@@ -32,6 +32,7 @@ _PATH_MAP = [
     ("/productos",        "billing"),
     ("/sitio",            "billing"),   # web propia: pagos, cuentas, medios de pago
     ("/organizacion",     "billing"),   # datos de IPIDET y consejo directivo
+    ("/egresos",          "finanzas"),  # egresos: registra el administrador, aprueba el tesorero
     ("/wc-orders",        "finanzas"),
     ("/sync-usuarios",    "finanzas"),
     ("/billing",          "billing"),

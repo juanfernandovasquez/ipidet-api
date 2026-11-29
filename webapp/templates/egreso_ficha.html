@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Nuevo egreso' if nuevo else 'Egreso N.º ' ~ e.numero }} — IPIDET{% endblock %}
+{% block heading %}{{ 'Registrar egreso' if nuevo else 'Egreso N.º ' ~ e.numero }}{% endblock %}
+{% block header_actions %}<a href="/egresos" class="btn-ghost text-sm"><i class="fa-solid fa-arrow-left mr-1"></i> Egresos</a>{% endblock %}
+{% block content %}
+{% include "_aviso_query.html" %}
+
+{% if not nuevo %}
+<div class="flex flex-wrap items-center gap-2 mb-4">
+  <span class="badge badge-{{ estados[e.estado][1] }}">{{ estados[e.estado][0] }}</span>
+  {% if e.aprobado_por %}<span class="text-xs text-slate-500">Aprobado por {{ e.aprobado_por }}</span>{% endif %}
+  {% if e.estado == 'pagado' %}<span class="text-xs text-slate-500">Pagado el {{ e.fecha_pago | format_fecha }}{% if e.operacion %} · op. {{ e.operacion }}{% endif %}</span>{% endif %}
+  {% if e.observacion_tesorero and e.estado == 'registrado' %}<span class="badge badge-red">Tesorero: {{ e.observacion_tesorero }}</span>{% endif %}
+</div>
+{% if e.observaciones %}
+<div class="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-sm text-amber-800 mb-4">
+  <p class="font-medium mb-1"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Para revisar</p>
+  <ul class="list-disc pl-5">{% for o in e.observaciones %}<li>{{ o }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% endif %}
+
+<form method="post" action="/egresos/guardar" class="bg-white rounded-xl border border-slate-200 p-5 space-y-4"
+      data-archivos='{{ (e.archivos or []) | tojson }}' data-moneda="{{ e.moneda or 'PEN' }}"
+      x-data="{ archivos: [], moneda: 'PEN', original: '', tc: '', monto: '', retencion: '',
+                get enSoles() { return this.moneda === 'USD' ? (Number(this.original || 0) * Number(this.tc || 0)) : Number(this.monto || 0); },
+                get aPagar() { return Math.max(0, this.enSoles - Number(this.retencion || 0)); } }"
+      x-init="archivos = JSON.parse($el.dataset.archivos); if (!archivos.length) archivos.push(''); moneda = $el.dataset.moneda;
+              original = $refs.orig ? $refs.orig.value : ''; tc = $refs.tc ? $refs.tc.value : ''; monto = $refs.monto.value; retencion = $refs.ret.value">
+  <input type="hidden" name="id" value="{{ e._id or '' }}">
+  {% set solo_lectura = e.estado == 'pagado' %}
+
+  <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+    <div class="md:col-span-3"><label class="block text-xs font-medium text-slate-600 mb-1">Concepto</label>
+      <input name="concepto" value="{{ e.concepto or '' }}" required maxlength="400" class="input w-full" placeholder="Servicio contable de noviembre 2026"></div>
+    <div><label class="block text-xs font-medium text-slate-600 mb-1">Fecha del documento</label>
+      <input name="fecha_documento" type="date" value="{{ e.fecha_documento or '' }}" required class="input w-full"></div>
+
+    <div><label class="block text-xs font-medium text-slate-600 mb-1">Categoría</label>
+      <select name="categoria" class="input w-full"><option value="">—</option>{% for c in categorias %}<option {% if c == e.categoria %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
+    <div class="md:col-span-2"><label class="block text-xs font-medium text-slate-600 mb-1">Proveedor <a href="/egresos/proveedores/lista" class="text-blue-600 hover:underline font-normal">(agregar o editar)</a></label>
+      <select name="proveedor_id" class="input w-full"><option value="">— Sin proveedor (reembolso, tasa…)</option>{% for p in proveedores %}<option value="{{ p._id }}" {% if (p._id | string) == e.proveedor_id %}selected{% endif %}>{{ p.nombre }}{% if p.ruc %} · {{ p.ruc }}{% endif %}</option>{% endfor %}</select></div>
+    <div><label class="block text-xs font-medium text-slate-600 mb-1">Evento (si es un gasto de un evento)</label>
+      <select name="evento_id" class="input w-full"><option value="">—</option>{% for ev in eventos %}<option value="{{ ev._id }}" {% if (ev._id | string) == e.evento_id %}selected{% endif %}>{{ ev.fecha }} · {{ ev.titulo[:50] }}</option>{% endfor %}</select></div>
+
+    <div><label class="block text-xs font-medium text-slate-600 mb-1">Comprobante</label>
+      <select name="tipo_doc" class="input w-full"><option value="">—</option>{% for t in tipos_doc %}<option {% if t == e.tipo_doc %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+    <div><label class="block text-xs font-medium text-slate-600 mb-1">N.º del comprobante</label>
+      <input name="numero_doc" value="{{ e.numero_doc or '' }}" maxlength="60" class="input w-full font-mono" placeholder="E001-123"></div>
+    <div><label class="block text-xs font-medium text-slate-600 mb-1">Moneda</label>
+      <select name="moneda" x-model="moneda" class="input w-full">{% for k, v in monedas.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+    <div x-show="moneda === 'PEN'"><label class="block text-xs font-medium text-slate-600 mb-1">Monto total (S/, con IGV si lleva)</label>
+      <input name="monto" x-ref="monto" x-model="monto" type="number" step="0.01" min="0" value="{{ e.monto if e.moneda != 'USD' and e.monto is not none else '' }}" class="input w-full"></div>
+    <div x-show="moneda === 'USD'" x-cloak><label class="block text-xs font-medium text-slate-600 mb-1">Monto en dólares</label>
+      <input name="monto_original" x-ref="orig" x-model="original" type="number" step="0.01" min="0" value="{{ e.monto_original if e.moneda == 'USD' else '' }}" class="input w-full"></div>
+    <div x-show="moneda === 'USD'" x-cloak><label class="block text-xs font-medium text-slate-600 mb-1">Tipo de cambio</label>
+      <input name="tipo_cambio" x-ref="tc" x-model="tc" type="number" step="0.001" min="0" value="{{ e.tipo_cambio if e.moneda == 'USD' else '' }}" class="input w-full"></div>
+    <div><label class="block text-xs font-medium text-slate-600 mb-1">Retención (S/)</label>
+      <input name="retencion" x-ref="ret" x-model="retencion" type="number" step="0.01" min="0" value="{{ e.retencion or '' }}" class="input w-full" placeholder="0.00"></div>
+    <div class="md:col-span-2 flex items-end"><p class="text-sm text-slate-700">En soles: <strong x-text="'S/ ' + enSoles.toFixed(2)"></strong> · A pagar: <strong x-text="'S/ ' + aPagar.toFixed(2)"></strong></p></div>
+  </div>
+
+  <div>
+    <label class="block text-xs font-medium text-slate-600 mb-1">Archivos en el Drive (comprobante, constancia…)</label>
+    <div class="space-y-1.5 max-w-2xl">
+      <template x-for="(a, i) in archivos" :key="i">
+        <div class="flex gap-2"><input name="archivo" type="url" x-model="archivos[i]" placeholder="https://drive.google.com/…" class="input w-full text-sm" :aria-label="'Enlace ' + (i + 1)">
+          <a x-show="archivos[i]" :href="archivos[i]" target="_blank" rel="noopener noreferrer" class="btn-ghost text-xs" aria-label="Abrir"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+          <button type="button" class="btn-ghost text-xs w-8 justify-center" @click="archivos.splice(i, 1); if (!archivos.length) archivos.push('')" aria-label="Quitar"><i class="fa-solid fa-xmark"></i></button></div>
+      </template>
+    </div>
+    <button type="button" class="text-xs text-blue-700 hover:underline mt-1" @click="archivos.push('')"><i class="fa-solid fa-plus mr-1"></i>Agregar otro enlace</button>
+    {% if e.archivo_referencia %}<p class="text-xs text-slate-500 mt-1">Nombre del archivo en la hoja: {{ e.archivo_referencia }}</p>{% endif %}
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+    <div><label class="block text-xs font-medium text-slate-600 mb-1">Reembolsar a (si lo pagó una persona)</label>
+      <input name="reembolsar_a" value="{{ e.reembolsar_a or '' }}" maxlength="120" class="input w-full" placeholder="Nombre"></div>
+    <div><label class="block text-xs font-medium text-slate-600 mb-1">CCI de esa persona</label>
+      <input name="cci_tercero" value="{{ e.cci_tercero or '' }}" maxlength="30" class="input w-full font-mono"></div>
+    {% if proveedor and (proveedor.cci or proveedor.cuenta) %}<div class="text-xs text-slate-600 self-end pb-2">Pagar a {{ proveedor.nombre }}: {{ proveedor.banco }} {{ proveedor.cuenta }}{% if proveedor.cci %} · CCI {{ proveedor.cci }}{% endif %}</div>{% endif %}
+  </div>
+  <div><label class="block text-xs font-medium text-slate-600 mb-1">Notas</label><textarea name="notas" rows="2" class="input w-full text-sm">{{ e.notas or '' }}</textarea></div>
+  {% if e.correo_aprobacion %}<p class="text-xs text-slate-500">Aprobación en la hoja: <a class="text-blue-600 hover:underline" href="{{ e.correo_aprobacion }}" target="_blank" rel="noopener noreferrer">correo</a></p>{% endif %}
+
+  {% if not solo_lectura and e.estado != 'anulado' %}<button class="btn-primary text-sm">{{ 'Registrar' if nuevo else 'Guardar cambios' }}</button>{% endif %}
+  {% if solo_lectura %}<p class="text-xs text-slate-500">Un egreso pagado no se edita.</p>{% endif %}
+</form>
+
+{% if not nuevo and e.estado != 'anulado' %}
+<div class="flex flex-wrap gap-3 mt-4">
+  {% if puede_aprobar and e.estado == 'registrado' %}
+  <form method="post" action="/egresos/aprobar"><input type="hidden" name="id" value="{{ e._id }}"><input type="hidden" name="volver" value="/egresos/{{ e._id }}">
+    <button class="btn-primary text-sm"><i class="fa-solid fa-check mr-1"></i> Aprobar</button></form>
+  {% endif %}
+  {% if puede_aprobar and e.estado in ('registrado', 'aprobado') %}
+  <form method="post" action="/egresos/{{ e._id }}/observar" class="flex gap-2"><input name="motivo" placeholder="Qué hay que corregir" class="input text-sm w-64" required>
+    <button class="btn-ghost text-sm">Observar</button></form>
+  {% endif %}
+  {% if e.estado == 'aprobado' %}
+  <form method="post" action="/egresos/pagar" class="flex flex-wrap gap-2 items-end bg-white border border-slate-200 rounded-xl p-3">
+    <input type="hidden" name="id" value="{{ e._id }}"><input type="hidden" name="volver" value="/egresos/{{ e._id }}">
+    <label class="text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" required class="input text-sm block"></label>
+    <label class="text-xs text-slate-600">N.º de operación<input name="operacion" maxlength="40" class="input text-sm block"></label>
+    <label class="text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input text-sm block"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}</option>{% endfor %}</select></label>
+    <label class="text-xs text-slate-600">Medio<select name="medio_pago" class="input text-sm block">{% for m in medios %}<option>{{ m }}</option>{% endfor %}</select></label>
+    <button class="btn-primary text-sm">Marcar pagado ({{ e.a_pagar | soles }})</button>
+  </form>
+  {% endif %}
+  <form method="post" action="/egresos/{{ e._id }}/anular" data-confirm="¿Anular el egreso N.º {{ e.numero }}?" class="flex gap-2 ml-auto">
+    <input name="motivo" placeholder="Motivo" class="input text-sm w-48"><button class="btn-danger text-sm">Anular</button></form>
+</div>
+{% endif %}
+
+{% if e.historial %}
+<details class="bg-white rounded-xl border border-slate-200 p-4 mt-4"><summary class="cursor-pointer text-sm font-semibold text-slate-700">Historial</summary>
+  <ul class="text-xs text-slate-600 mt-2 space-y-1">{% for h in e.historial | reverse %}<li>{{ h.fecha.strftime('%Y-%m-%d %H:%M') if h.fecha.strftime is defined else h.fecha }} · {{ h.accion }} · {{ h.usuario }}{% if h.detalle %} · {{ h.detalle }}{% endif %}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% endblock %}

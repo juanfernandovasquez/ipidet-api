@@ -116,6 +116,8 @@ from webapp.sitio import biblioteca as _sitio_biblioteca  # Sitio web → Biblio
 app.include_router(_sitio_biblioteca.router)
 from webapp.sitio import empresas as _sitio_empresas  # ficha de empresa: grupo, socios ligados y acceso web
 app.include_router(_sitio_empresas.router)
+from webapp import egresos as _egresos  # Finanzas → Egresos
+app.include_router(_egresos.router)
 app.mount("/web/estatico", _StaticFiles(directory=str(_sitio_rutas.AQUI / "estatico")), name="sitio_estatico")
 app.include_router(_sitio_rutas.router)
 
@@ -293,6 +295,7 @@ async def _startup():
         _im.asegurar_indices()
         from webapp.sitio import empresas as _e
         _e.asegurar_indices()
+        _egresos.asegurar_indices()
     asyncio.get_running_loop().run_in_executor(None, _indices_sitio)
 
 

@@ -111,6 +111,7 @@
       {{ nav('/productos', 'fa-solid fa-tags', 'Productos', ruta.startswith('/productos')) }}
       {% endif %}
       {% if is_admin or 'finanzas' in p %}
+      {{ nav('/egresos', 'fa-solid fa-money-bill-transfer', 'Egresos', ruta.startswith('/egresos')) }}
       {{ nav('/wc-orders', 'fa-brands fa-wordpress', 'Pedidos web', ruta.startswith('/wc-orders')) }}
       {% endif %}
 

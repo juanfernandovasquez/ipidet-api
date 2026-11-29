@@ -35,6 +35,7 @@ Proyecto de automatización para la administración de IPIDET (asociación profe
 27. [Postulantes](#postulantes)
 28. [IPIDET y consejo directivo](#organizacion)
 29. [Sitio público y mockups](#web)
+30. [Egresos](#egresos)
 
 ---
 
@@ -65,6 +66,9 @@ python migrate_tipos_evento.py --probar
 
 # Trae de ipidet.org los eventos pasados (flyers, fotos, grabaciones) y la biblioteca (idempotente; --probar solo cuenta)
 python migrate_wordpress.py --probar
+
+# Pasa a Egresos la hoja «INGRESOS Y EGRESOS» exportada a JSON (fuera del repo: tiene cuentas); idempotente
+python migrate_egresos_hoja.py ruta/egresos_hoja.json --probar
 
 # Asigna cuenta y clave por Message-ID a la cola de correos (idempotente; ver sección 11)
 python migrate_correos_cuentas.py
@@ -505,6 +509,8 @@ Base: `ipidet_agent` — URI en `.env` como `MONGODB_URI`. En Atlas, el cliente 
 | `redes_posts_col` | `redes_posts` | `webapp/db.py` | Posts publicados en RRSS |
 | `redes_cronograma_col` | `redes_cronograma` | `webapp/db.py` | Calendario de publicaciones planificadas |
 | `users_col` | `users` | `webapp/auth.py` | Usuarios de la plataforma web |
+| `egresos_col` | `egresos` | `webapp/egresos.py` | Gastos de IPIDET: registro, aprobación del tesorero y pago (sección 30) |
+| `proveedores_col` | `proveedores` | `webapp/egresos.py` | A quién paga IPIDET, con RUC y datos bancarios (no son las empresas empleadoras) |
 | `fotos_col` | `members_fotos` | `webapp/fotos.py` | Foto de perfil de cada socio (bytes JPEG 512 px; `member_id` único) |
 | `correos_col` | `correos` | `webapp/agente_db.py` | Cola del agente de correos: un documento por correo recibido (ver 7.13) |
 | `_blocked` | `blocked_senders` | `webapp/agente_db.py` | Remitentes bloqueados desde la cola o con /bloquear en Telegram |
@@ -2039,3 +2045,20 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 **Nombres:** «página web» es el sitio público; «panel de administración» es la plataforma interna (así lo pide el usuario).
 
 **Mockups** (`mockup_*.html` en la raíz): referencia de diseño, no son la web. Se generan con `python mockup_assets/generar_mockups.py`; no editar los HTML a mano. Cambiar la web no cambia los mockups, ni al revés.
+
+---
+
+## 30. Egresos {#egresos}
+
+`/egresos` (módulo `webapp/egresos.py`, permiso `finanzas`) reemplaza la hoja «INGRESOS Y EGRESOS». Decisiones del usuario (2026-11-28):
+
+- **Flujo:** el administrador registra → el tesorero aprueba → el administrador paga en BCP Telecrédito (fuera de la plataforma) y lo marca pagado con fecha, operación, cuenta de IPIDET y medio. El tesorero puede observar (vuelve a «Por aprobar» con el motivo). Quien registra no aprueba su propio egreso; cambiar el monto o la retención de algo aprobado lo devuelve a aprobación; un pagado no se edita (se anula; solo un admin anula lo pagado).
+- **Quién aprueba:** `config.egresos_config.aprobadores` (correos de usuarios), al pie de la lista; vacío = un admin.
+- **Archivos:** enlaces al Drive (`archivos`). No se suben archivos ni XML, no se registra desde la cola de correos y no hay Telegram (lo pidió el usuario).
+- **Montos:** `monto` siempre en soles (en dólares: `monto_original` × `tipo_cambio`); `retencion` es un campo y se paga `monto - retencion`.
+- **Reembolsos:** `reembolsar_a` y `cci_tercero`; la pestaña «Por reembolsar» suma por persona.
+- **Para revisar:** `observaciones` (sin proveedor en factura o recibo, sin número, comprobante repetido del mismo proveedor, dólares que no cuadran). Nunca impiden guardar.
+- Catálogos `categorias_egreso` y `tipos_comprobante_egreso` (Configuración). Excel con los filtros de la lista para el contador.
+- **Importado de la hoja** (`migrate_egresos_hoja.py`): N.º = ID de la hoja; REALIZADO → pagado, PENDIENTE → por pagar, EN REVISIÓN → por aprobar; la diferencia entre monto y pagado en soles es retención; categoría y proveedores recurrentes asignados por palabras del concepto (`categoria_auto`, `proveedor_auto`: se muestran como «auto» para revisar). `archivo_referencia` guarda el nombre del archivo para enlazarlo al Drive.
+- Pendiente: gastos fijos que se crean solos cada mes, conciliación con el estado de cuenta del BCP (PDF con texto; ver memoria del proyecto) y reportes por evento. Telecrédito no (decisión del usuario).
+

@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Egresos — IPIDET{% endblock %}
+{% block heading %}Egresos{% endblock %}
+{% block header_actions %}
+<a href="/egresos/proveedores/lista" class="btn-ghost text-sm"><i class="fa-solid fa-truck-field mr-1"></i> Proveedores</a>
+<a href="/egresos/exportar/excel?{{ {'vista': vista, 'mes': mes, 'categoria': categoria, 'buscar': buscar, 'proveedor': proveedor} | urlencode }}" class="btn-ghost text-sm" download><i class="fa-solid fa-file-excel mr-1"></i> Excel</a>
+<a href="/egresos/nuevo" class="btn-primary text-sm"><i class="fa-solid fa-plus mr-1"></i> Registrar egreso</a>
+{% endblock %}
+{% block content %}
+{% include "_aviso_query.html" %}
+{% set volver = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+
+<div class="rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-3 text-sm text-slate-700 mb-4">
+  <strong class="font-medium">Cómo funciona:</strong> el administrador registra el egreso con el enlace al archivo en el Drive →
+  {% if aprobadores %}el tesorero ({{ aprobadores | join(', ') }}){% else %}el tesorero{% endif %} lo aprueba →
+  el administrador lo paga en Telecrédito y lo marca como pagado. Quien registra no aprueba su propio egreso.
+  {% if not aprobadores %}<span class="text-amber-700"> Falta definir quién es el tesorero: mientras tanto aprueba un administrador.</span>{% endif %}
+</div>
+
+{# Pestañas #}
+<nav class="flex flex-wrap gap-1 mb-4 border-b border-slate-200">
+  {% for k, t in (('todos', 'Todos'), ('por_aprobar', 'Por aprobar'), ('por_pagar', 'Por pagar'), ('reembolsos', 'Por reembolsar'), ('pagados', 'Pagados'), ('revisar', 'Para revisar')) %}
+  <a href="/egresos?vista={{ k }}" class="px-3 py-2 text-sm -mb-px border-b-2 {{ 'border-brand-700 text-brand-800 font-semibold' if vista == k else 'border-transparent text-slate-500 hover:text-slate-800' }}">
+    {{ t }}{% if conteos.get(k) %} <span class="badge {{ 'badge-amber' if k in ('por_aprobar', 'revisar') else 'badge-blue' }}">{{ conteos[k] }}</span>{% endif %}</a>
+  {% endfor %}
+</nav>
+
+<form method="get" x-ref="filtros" x-data class="flex flex-wrap gap-2 items-end mb-4">
+  <input type="hidden" name="vista" value="{{ vista }}">
+  <label class="text-xs text-slate-600">Mes<input type="month" name="mes" value="{{ mes }}" class="input text-sm block" @change="$refs.filtros.submit()"></label>
+  <label class="text-xs text-slate-600">Categoría<select name="categoria" class="input text-sm block" @change="$refs.filtros.submit()"><option value="">Todas</option>{% for c in categorias %}<option {% if c == categoria %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+  <label class="text-xs text-slate-600">Proveedor<select name="proveedor" class="input text-sm block" @change="$refs.filtros.submit()"><option value="">Todos</option>{% for p in proveedores %}<option value="{{ p._id }}" {% if (p._id | string) == proveedor %}selected{% endif %}>{{ p.nombre }}</option>{% endfor %}</select></label>
+  <label class="text-xs text-slate-600 flex-1 min-w-[12rem]">Buscar<input name="buscar" value="{{ buscar }}" placeholder="Concepto, N.º de comprobante o persona…" class="input text-sm block w-full"
+    x-data="{ t: null }" @input="clearTimeout(t); t = setTimeout(() => $refs.filtros.submit(), 450)"></label>
+  {% if mes or categoria or buscar or proveedor %}<a href="/egresos?vista={{ vista }}" class="text-sm text-slate-500 hover:text-slate-800 pb-2">Limpiar</a>{% endif %}
+</form>
+
+{% if vista == 'reembolsos' and reembolsos %}
+<div class="bg-white rounded-xl border border-slate-200 p-4 mb-4">
+  <h2 class="text-sm font-semibold text-slate-700 mb-2">Por reembolsar a cada persona</h2>
+  <ul class="text-sm space-y-1">{% for r in reembolsos %}<li><a class="text-blue-700 hover:underline" href="/egresos?vista=reembolsos&buscar={{ r._id | urlencode }}">{{ r._id }}</a> · {{ r.n }} gasto(s) · <strong>{{ r.total | soles }}</strong></li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<form method="post" x-data="{ sel: [] }" @change="sel = [...$el.querySelectorAll('input[name=id]:checked')].map(x => x.value)">
+  <input type="hidden" name="volver" value="{{ volver }}">
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead><tr class="text-left text-xs text-slate-500 border-b border-slate-100">
+        <th class="px-3 py-2 w-8"><input type="checkbox" aria-label="Elegir todo" @change="$el.closest('form').querySelectorAll('input[name=id]').forEach(c => c.checked = $event.target.checked)"></th>
+        <th class="px-3 py-2 font-medium">N.º</th><th class="px-3 py-2 font-medium">Fecha</th><th class="px-3 py-2 font-medium">Concepto</th>
+        <th class="px-3 py-2 font-medium">Categoría</th><th class="px-3 py-2 font-medium text-right">Monto</th><th class="px-3 py-2 font-medium text-right">A pagar</th>
+        <th class="px-3 py-2 font-medium">Estado</th></tr></thead>
+      <tbody>
+      {% for e in filas %}
+      <tr class="border-b border-slate-50 align-top hover:bg-slate-50/60">
+        <td class="px-3 py-2"><input type="checkbox" name="id" value="{{ e._id }}" aria-label="Elegir egreso {{ e.numero }}"></td>
+        <td class="px-3 py-2 font-mono text-xs"><a href="/egresos/{{ e._id }}" class="text-blue-700 hover:underline">{{ e.numero }}</a></td>
+        <td class="px-3 py-2 whitespace-nowrap">{{ e.fecha_documento | format_fecha }}</td>
+        <td class="px-3 py-2 min-w-[16rem]"><a href="/egresos/{{ e._id }}" class="text-slate-800 hover:underline">{{ e.concepto }}</a>
+          {% if e.archivos %}<a href="{{ e.archivos[0] }}" target="_blank" rel="noopener noreferrer" class="text-blue-600 ml-1" title="Abrir el archivo en el Drive"><i class="fa-solid fa-paperclip"></i></a>{% else %}<span class="text-slate-300 ml-1" title="Sin enlace al Drive"><i class="fa-solid fa-paperclip"></i></span>{% endif %}
+          <div class="text-xs text-slate-500">{{ e.proveedor.nombre or '' }}{% if e.tipo_doc %} · {{ e.tipo_doc }}{% endif %}{% if e.numero_doc %} {{ e.numero_doc }}{% endif %}{% if e.reembolsar_a %} · reembolsar a {{ e.reembolsar_a }}{% endif %}</div>
+          {% if e.observaciones %}<div class="text-xs text-amber-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i>{{ e.observaciones | join(' ') }}</div>{% endif %}
+          {% if e.observacion_tesorero and e.estado == 'registrado' %}<div class="text-xs text-red-700"><i class="fa-solid fa-comment mr-1"></i>Tesorero: {{ e.observacion_tesorero }}</div>{% endif %}
+        </td>
+        <td class="px-3 py-2 text-xs">{{ e.categoria or '—' }}{% if e.categoria_auto %} <span class="text-slate-400" title="Asignada al importar la hoja: revísala">(auto)</span>{% endif %}</td>
+        <td class="px-3 py-2 text-right whitespace-nowrap">{{ e.monto | soles }}{% if e.moneda == 'USD' %}<div class="text-xs text-slate-500">US$ {{ '%.2f' | format(e.monto_original) }} × {{ e.tipo_cambio }}</div>{% endif %}</td>
+        <td class="px-3 py-2 text-right whitespace-nowrap">{{ e.a_pagar | soles }}{% if e.retencion %}<div class="text-xs text-slate-500">ret. {{ e.retencion | soles }}</div>{% endif %}</td>
+        <td class="px-3 py-2"><span class="badge badge-{{ estados[e.estado][1] }}">{{ estados[e.estado][0] }}</span>
+          {% if e.estado == 'pagado' and e.fecha_pago %}<div class="text-xs text-slate-500">{{ e.fecha_pago | format_fecha }}</div>{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8" class="px-3 py-10 text-center text-slate-500">No hay egresos aquí.</td></tr>
+      {% endfor %}
+      </tbody>
+      {% if filas %}<tfoot><tr class="text-sm font-semibold"><td colspan="5" class="px-3 py-2 text-right text-slate-600">{{ filas | length }} egreso(s)</td>
+        <td class="px-3 py-2 text-right">{{ total | soles }}</td><td class="px-3 py-2 text-right">{{ total_a_pagar | soles }}</td><td></td></tr></tfoot>{% endif %}
+    </table>
+  </div>
+
+  <div class="flex flex-wrap items-end gap-3 mt-3" x-show="sel.length > 0" x-cloak>
+    <span class="text-sm text-slate-600" x-text="sel.length + ' elegido(s)'"></span>
+    {% if puede_aprobar %}<button formaction="/egresos/aprobar" class="btn-primary text-sm"><i class="fa-solid fa-check mr-1"></i> Aprobar</button>{% endif %}
+    <details class="relative">
+      <summary class="btn-ghost text-sm cursor-pointer list-none"><i class="fa-solid fa-money-bill-transfer mr-1"></i> Marcar como pagados…</summary>
+      <div class="absolute z-10 mt-2 bg-white border border-slate-200 rounded-xl shadow-lg p-3 w-80 space-y-2">
+        <label class="block text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" value="{{ hoy_iso | default('') }}" class="input w-full text-sm"></label>
+        <label class="block text-xs text-slate-600">N.º de operación<input name="operacion" maxlength="40" class="input w-full text-sm"></label>
+        <label class="block text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input w-full text-sm"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}{% if c.numero %} · {{ c.numero }}{% endif %}</option>{% endfor %}</select></label>
+        <label class="block text-xs text-slate-600">Medio<select name="medio_pago" class="input w-full text-sm">{% for m in medios %}<option>{{ m }}</option>{% endfor %}</select></label>
+        <button formaction="/egresos/pagar" class="btn-primary text-sm w-full">Marcar pagados</button>
+        <p class="text-[11px] text-slate-500">Solo se marcan los aprobados por el tesorero.</p>
+      </div>
+    </details>
+  </div>
+</form>
+
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
+  <section class="bg-white rounded-xl border border-slate-200 p-4">
+    <h2 class="text-sm font-semibold text-slate-700 mb-2">Gasto por mes <span class="font-normal text-slate-500">(aprobado y pagado)</span></h2>
+    <table class="w-full text-sm">{% for r in resumen_mes %}<tr class="border-b border-slate-50"><td class="py-1"><a href="/egresos?mes={{ r._id }}" class="text-blue-700 hover:underline">{{ r._id }}</a></td><td class="py-1 text-xs text-slate-500">{{ r.n }}</td><td class="py-1 text-right">{{ r.total | soles }}</td></tr>{% else %}<tr><td class="text-slate-500">Sin datos.</td></tr>{% endfor %}</table>
+  </section>
+  <section class="bg-white rounded-xl border border-slate-200 p-4">
+    <h2 class="text-sm font-semibold text-slate-700 mb-2">Por categoría {% if mes %}<span class="font-normal text-slate-500">({{ mes }})</span>{% endif %}</h2>
+    {% set _max = (resumen_cat | map(attribute='total') | max) if resumen_cat else 0 %}
+    <div class="space-y-1.5">{% for r in resumen_cat %}<div class="text-sm"><div class="flex justify-between"><a class="hover:underline" href="/egresos?categoria={{ (r._id or '') | urlencode }}&mes={{ mes }}">{{ r._id or 'Sin categoría' }}</a><span>{{ r.total | soles }}</span></div>
+      <div class="h-1.5 bg-slate-100 rounded"><div class="h-1.5 bg-brand-700 rounded" style="width: {{ (100 * r.total / _max) | round(1) if _max else 0 }}%"></div></div></div>{% else %}<p class="text-sm text-slate-500">Sin datos.</p>{% endfor %}</div>
+  </section>
+</div>
+
+{% if current_user_role == 'admin' %}
+<details class="bg-white rounded-xl border border-slate-200 p-4 mt-4">
+  <summary class="cursor-pointer text-sm font-semibold text-slate-700">Quién aprueba (tesorero)</summary>
+  <form method="post" action="/egresos/configuracion" class="mt-3 space-y-2" data-lista='{{ aprobadores | tojson }}'
+        x-data="{ correos: [] }" x-init="correos = JSON.parse($el.dataset.lista); if (!correos.length) correos.push('')">
+    <p class="text-xs text-slate-500">Correo con el que entra a la plataforma. Puede haber más de uno.</p>
+    <template x-for="(c, i) in correos" :key="i"><div class="flex gap-2 max-w-md"><input name="aprobador" type="email" x-model="correos[i]" class="input w-full text-sm" :aria-label="'Aprobador ' + (i + 1)">
+      <button type="button" class="btn-ghost text-xs w-8 justify-center" @click="correos.splice(i, 1); if (!correos.length) correos.push('')" aria-label="Quitar"><i class="fa-solid fa-xmark"></i></button></div></template>
+    <button type="button" class="text-xs text-blue-700 hover:underline" @click="correos.push('')"><i class="fa-solid fa-plus mr-1"></i>Agregar</button>
+    <div><button class="btn-primary text-sm">Guardar</button></div>
+  </form>
+</details>
+{% endif %}
+{% endblock %}
