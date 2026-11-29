@@ -5453,6 +5453,7 @@ async def inbox_configuracion_guardar(request: Request):
     }
     if form.get("matricular_publico_presente"):
         campos["matricular_publico"] = form.get("matricular_publico") == "1"
+        campos["telegram_consultas_publico"] = form.get("telegram_consultas_publico") == "1"
         campos["datos_socio_en_borradores"] = form.get("datos_socio_en_borradores") == "1"
     if form.get("categorias_cuenta_2_presente"):
         campos["categorias_cuenta_2"] = [k for k in form.getlist("categorias_cuenta_2")

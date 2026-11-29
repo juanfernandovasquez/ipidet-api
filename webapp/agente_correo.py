@@ -407,10 +407,14 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
     if estado == "pendiente" and not motivos:
         ok, _ = enviar_respuesta(correo_id, respuesta, usuario="agente", automatico=True, gmail=gmail)
         if ok:
-            avisar_telegram_enviado_solo(agente_db.get_correo(correo_id))
+            doc = agente_db.get_correo(correo_id)
+            if va_a_telegram(doc, cfg):
+                avisar_telegram_enviado_solo(doc)
             return "enviados_solos"
     if estado == "pendiente":
-        avisar_telegram(agente_db.get_correo(correo_id))
+        doc = agente_db.get_correo(correo_id)
+        if va_a_telegram(doc, cfg):
+            avisar_telegram(doc)
     return "analizados" if estado == "pendiente" else "sin_respuesta"
 
 
@@ -1104,6 +1108,17 @@ def _teclado(doc: dict, linea_estado: str = "") -> dict:
     if base.startswith("https://"):
         filas.append([{"text": "Abrir en la plataforma", "url": f"{base}/inbox?ver={doc['_id']}"}])
     return {"inline_keyboard": filas}
+
+
+def va_a_telegram(doc: dict | None, cfg: dict | None = None) -> bool:
+    """Las consultas del público (evento, admisión o consulta general de quien no es socio, sin datos sensibles) se
+    atienden desde la cola sin aviso por Telegram, salvo que se active en la configuración. Lo demás sí se avisa."""
+    if not doc:
+        return False
+    cfg = cfg or catalogos.get_agente_config()
+    publico = (doc.get("categoria") in catalogos.CATEGORIAS_PUBLICO_AUTO and not doc.get("member_id")
+               and not doc.get("posible_member_id") and not doc.get("datos_sensibles"))
+    return not publico or bool(cfg.get("telegram_consultas_publico"))
 
 
 def avisar_telegram(doc: dict | None) -> None:

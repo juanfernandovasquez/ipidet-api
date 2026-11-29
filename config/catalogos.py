@@ -271,6 +271,9 @@ _AGENTE_DEFECTO = {
     "categorias_cuenta_2": CATEGORIAS_CUENTA_2_DEFECTO,
     # Quien escribe una consulta y no es socio entra solo a Público; si quiere asociarse, a Postulantes.
     "matricular_publico": True,
+    # Consultas del público (evento, admisión, consulta general de quien no es socio) se atienden desde la cola,
+    # sin aviso por Telegram (decisión del usuario, 2026-11-29). Lo sensible y lo de socios sí se avisa.
+    "telegram_consultas_publico": False,
     # El agente puede LEER la cuenta del socio que escribe (verificado) para el borrador; nunca escribe.
     "datos_socio_en_borradores": True,
     # USD por millón de tokens (tarifa de Haiku 5.5); solo para estimar el costo que se muestra.
