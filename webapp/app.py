@@ -4184,8 +4184,17 @@ async def eventos_list(
     search: str = "",
     estado: str = "",
     page: int = 1,
+    origen: str = "",
+    tipo: str = "",
+    anio: str = "",
+    vista: str = "",
 ):
-    eventos, total = pdb.get_eventos(search=search, estado=estado, page=page)
+    tipos_evento = catalogos.get_catalogo("tipos_evento")
+    if vista == "graficos":
+        return templates.TemplateResponse(request, "eventos_graficos.html", _ctx(request,
+            st=pdb.estadisticas_eventos(anio=anio, tipo=tipo, origen=origen), anio=anio, tipo=tipo, origen=origen,
+            tipos_evento=tipos_evento, meses=MESES_ES))
+    eventos, total = pdb.get_eventos(search=search, estado=estado, page=page, origen=origen, tipo=tipo, anio=anio)
     nuevos = pdb.nuevos_por_evento()
     for ev in eventos:
         ev["captacion"] = nuevos.get(str(ev["_id"]))
@@ -4201,22 +4210,17 @@ async def eventos_list(
     grupos_list = []
     for clave, evs in grupos.items():
         if len(clave) == 7:
-            anio, mes = clave.split("-")
-            label = f"{MESES_ES.get(mes, mes)} {anio}"
+            anio_g, mes = clave.split("-")
+            label = f"{MESES_ES.get(mes, mes)} {anio_g}"
         else:
             label = clave
         grupos_list.append({"clave": clave, "label": label, "eventos": evs})
-    # Primero lo que viene, del más cercano al más lejano; después lo ya realizado.
-    from datetime import date as _d
-    mes_actual = _d.today().strftime("%Y-%m")
-    grupos_list = (
-        [g for g in grupos_list if g["clave"] >= mes_actual]
-        + sorted((g for g in grupos_list if g["clave"] < mes_actual), key=lambda g: g["clave"], reverse=True)
-    )
+    # Del mes más reciente al más antiguo, igual que la paginación (los eventos ya vienen en ese orden).
     pages = (total + 39) // 40
     return templates.TemplateResponse(request, "eventos.html", _ctx(request,
         grupos=grupos_list, total=total, page=page, pages=pages,
-        search=search, estado=estado,
+        search=search, estado=estado, origen=origen, tipo=tipo, anio=anio, tipos_evento=tipos_evento,
+        anios=sorted({(e.get("fecha") or "")[:4] for e in pdb.eventos_col.find({}, {"fecha": 1}) if e.get("fecha")}, reverse=True),
     ))
 
 
@@ -5573,60 +5577,28 @@ async def inbox_vincular_socio(request: Request, correo_id: str, member_id: str 
 @app.post("/inbox/{correo_id}/publico")
 async def inbox_publico(request: Request, correo_id: str):
     """Agrega a Público a quien escribió (o cambia su estado y etiquetas) y une sus correos a la ficha."""
-    doc = agente_db.get_correo(correo_id)
-    if not doc:
-        return _volver(request, error="No se encontró el correo")
-    if doc.get("member_id"):
-        return _volver(request, correo_id, error="Quien escribió ya es socio: su ficha está en el padrón")
-    socio = pdb._socio_con_email(doc.get("de_email", ""))
-    if socio:   # Público y Postulantes no se mezclan con el padrón: se revisa antes de escribir nada
-        return _volver(request, correo_id, error=f"Su correo ya es del socio {socio.get('member_id')}: no se agrega a Público")
     form = await request.form()
-    etiquetas = [t for t in form.getlist("tags") if isinstance(t, str)]
     try:
-        prospecto_id, creado = pdb.guardar_prospecto_desde_correo(
-            doc.get("de_email", ""),
-            {k: str(form.get(k) or "") for k in ("nombre", "apellido", "celular", "titulo", "empresa", "ciudad", "notas")},
-            str(form.get("estado") or ""), etiquetas,
-            fuente_detalle=f"«{doc.get('asunto') or 'sin asunto'}»",
-            prospecto_id=doc.get("prospecto_id") or "",
-        )
+        r = agente_correo.registrar_remitente(
+            correo_id, usuario=_usuario(request),
+            datos={k: str(form.get(k) or "") for k in ("nombre", "apellido", "celular", "titulo", "empresa", "ciudad", "notas")},
+            estado=str(form.get("estado") or ""), tags=[t for t in form.getlist("tags") if isinstance(t, str)])
     except ValueError as e:
         return _volver(request, correo_id, error=str(e))
-    agente_db.vincular_prospecto(doc.get("de_email", ""), prospecto_id, _usuario(request))
-    if str(form.get("estado") or "") == "postulante":
-        try:
-            pdb.crear_postulacion(prospecto_id, origen="correo", usuario=_usuario(request), correo_id=correo_id,
-                                  detalle=f"Correo: {doc.get('asunto') or ''}".strip())
-        except ValueError as e:
-            return _volver(request, correo_id, error=str(e))
-    return _volver(request, correo_id, ok="Agregado a Público" if creado else "Ficha en Público actualizada")
+    texto = "Agregado a Público" if r["publico_creado"] else "Ficha en Público actualizada"
+    if r.get("postulante_id"):
+        texto += " y registrado en Postulantes" if r.get("postulacion_creada") else "; ya estaba en Postulantes"
+    return _volver(request, correo_id, ok=texto)
 
 
 @app.post("/inbox/{correo_id}/postulante")
 async def inbox_postulante(request: Request, correo_id: str):
-    """Registra en Postulantes a quien escribió (y en Público si aún no estaba)."""
-    doc = agente_db.get_correo(correo_id)
-    if not doc:
-        return _volver(request, error="No se encontró el correo")
-    if doc.get("member_id"):
-        return _volver(request, correo_id, error="Quien escribió ya es socio")
-    socio = pdb._socio_con_email(doc.get("de_email", ""))
-    if socio:   # se revisa antes de crear su ficha en Público
-        return _volver(request, correo_id, error=f"Su correo ya es del socio {socio.get('member_id')}: no se registra como postulante")
+    """Registra en Postulantes a quien escribió (y en Público si aún no estaba): mismo camino que el agente."""
     try:
-        prospecto_id = doc.get("prospecto_id") or ""
-        if not prospecto_id:
-            datos = agente_correo.datos_para_publico(doc)
-            prospecto_id, _ = pdb.guardar_prospecto_desde_correo(
-                doc.get("de_email", ""), datos, "postulante", datos["tags"],
-                fuente_detalle=f"«{doc.get('asunto') or 'sin asunto'}»")
-            agente_db.vincular_prospecto(doc.get("de_email", ""), prospecto_id, _usuario(request))
-        pid, creada = pdb.crear_postulacion(prospecto_id, origen="correo", usuario=_usuario(request),
-                                            correo_id=correo_id, detalle=f"Correo: {doc.get('asunto') or ''}".strip())
+        r = agente_correo.registrar_remitente(correo_id, usuario=_usuario(request), postular=True)
     except ValueError as e:
         return _volver(request, correo_id, error=str(e))
-    return _volver(request, correo_id, ok="Registrado en Postulantes" if creada else "Ya estaba en Postulantes")
+    return _volver(request, correo_id, ok="Registrado en Postulantes" if r.get("postulacion_creada") else "Ya estaba en Postulantes")
 
 
 # Lo que acepta Brevo como adjunto (rechaza el envío completo si llega otro tipo).

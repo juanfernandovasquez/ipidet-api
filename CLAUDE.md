@@ -1112,7 +1112,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/eventos` | Lista de eventos; filtros: search, estado |
+| `GET` | `/eventos` | Lista por mes, del más reciente al más antiguo (también entre páginas); filtros: search, estado, origen (plataforma \| archivo de WordPress), tipo, anio. `vista=graficos`: cifras, eventos por mes o año, por tipo e inscritos/asistentes por evento (`db.estadisticas_eventos`) |
 | `POST` | `/eventos/nuevo` | Crear evento |
 | `GET` | `/eventos/{id}` | Detalle: info, inscritos, asistencia |
 | `POST` | `/eventos/{id}/update` | Editar evento |
@@ -1666,6 +1666,8 @@ nuevo → interesado → postulante → convertido
 
 **Escribir a Público:** solo desde Comunicaciones (modo Público); los botones de Público abren esa pantalla con el mismo segmento (`ciudad`, `titulo`, `fuente`, `tag` y los filtros de evento por URL).
 
+**Un solo camino correo → Público → Postulantes:** `agente_correo.registrar_remitente(correo_id, usuario, datos, estado, tags, postular)` lo usan el agente (`matricular`) y los botones de la cola («Agregar a Público», «Pasar a Postulantes»). Orden: 1) socio o dirección de IPIDET no entra; 2) ficha de Público creada o completada (nunca pisa lo del equipo); 3) se le unen sus correos; 4) si quiere asociarse, `crear_postulacion` (convocatoria que corresponde, o suma el correo a la abierta). El estado «postulante» de Público lo pone solo una postulación abierta (con una abierta, el estado elegido a mano se ignora). Lo hecho queda en `correos.matriculado`.
+
 **Desde la cola de correos:** el agente registra solo en Público a quien escribe una consulta (`catalogos.CATEGORIAS_PUBLICO_AUTO`: evento, admisión, consulta general) y no es socio ni posible socio (`agente_correo.matricular`, tras analizar cada correo; se apaga con `matricular_publico` en `/inbox/configuracion`). A una ficha existente solo le completa datos y suma etiquetas: nunca le cambia el estado. Si el correo es de admisión, además abre su postulación (sección 27). El resto se agrega a mano con «Agregar a Público» (`/inbox/{id}/publico` → `db.guardar_prospecto_desde_correo`), con fuente `correo`, los datos que el agente leyó en la firma (`correos.contacto`) y el estado sugerido por categoría (`catalogos.ESTADO_PUBLICO_POR_CATEGORIA`: admisión → postulante). Si la ficha ya existe por email solo completa campos vacíos y suma etiquetas. La ficha muestra «Correos que nos escribió». No aparece para correos automáticos, internos ni de proveedores.
 
 ### Segmentación comercial
@@ -1979,6 +1981,7 @@ Colección `ponentes`: `nombre`, `clave` (única), `cargo`, `institucion`, `pais
 - **Público refleja la postulación** (`_sync_estado_publico`): abierta → «postulante»; alta → «convertido»; cerrada → «interesado». El antiguo campo `publico.postulacion` ya no se usa (`migrate_postulantes.py` lo pasa a la colección).
 - **Línea de tiempo:** `historial` y `notas` de la postulación más los correos de la persona en la cola (`agente_db.correos_de_remitente`).
 - La ruta `/postulantes` usa el permiso `members`, como el padrón.
+- **En la página web:** quien no es socio ve en Mi cuenta su postulación (etapa explicada, entrevista y próxima fecha: `convocatorias.de_la_persona`). Admisión muestra primero el cronograma; el botón dice «Quiero asociarme» hasta la fecha límite, «Avísame en la próxima convocatoria» después y «Ver mi postulación» si ya tiene una abierta.
 
 Colección `postulantes`: `prospecto_id`, `etapa`, `etapa_desde`, `tipo_socio`, `origen` (`catalogos.ORIGENES_POSTULANTE`), `responsable`, `proxima_accion`, `fecha_seguimiento`, `requisitos{id: {hecho, fecha, usuario}}`, `notas[{texto, usuario, fecha}]`, `correo_ids[]`, `historial[{fecha, accion, usuario, detalle}]`, `member_id`, `motivo_cierre`, `created_at`, `updated_at`.
 

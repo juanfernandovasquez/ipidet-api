@@ -449,44 +449,84 @@ def datos_para_publico(doc: dict, titulo_evento: str = "") -> dict:
     }
 
 
-def matricular(correo_id: str, cfg: dict | None = None) -> dict:
-    """Pasa a Público a quien escribió una consulta y no es socio; si quiere asociarse, abre su
-    postulación. Nunca baja de etapa a nadie ni pisa lo que cargó el equipo. No interrumpe el ciclo."""
+def _titulo_evento(doc: dict) -> str:
     from webapp import db as pdb
+    if doc.get("evento_id") and re.fullmatch(r"[0-9a-f]{24}", doc["evento_id"]):
+        ev = pdb.eventos_col.find_one({"_id": pdb.ObjectId(doc["evento_id"])}, {"titulo": 1})
+        return (ev or {}).get("titulo", "")
+    return ""
+
+
+def registrar_remitente(correo_id: str, *, usuario: str = "agente", datos: dict | None = None,
+                        estado: str = "", tags: list | None = None, postular: bool = False) -> dict:
+    """ÚNICO camino para pasar a quien escribió a Público y, si quiere asociarse, a Postulantes.
+    Lo usan el agente (`matricular`, automático) y los botones de la cola («Agregar a Público», «Pasar a
+    Postulantes»); antes cada uno lo hacía a su manera.
+
+    Orden: 1) quien es socio (o una dirección de IPIDET) no entra; 2) ficha de Público: se crea o se completa
+    (nunca se pisa lo que cargó el equipo); 3) se le unen todos sus correos; 4) si quiere asociarse, se abre su
+    postulación en la convocatoria que corresponde, o se le suma el correo a la que ya tiene abierta.
+    El estado «postulante» de Público lo pone SOLO una postulación abierta (`crear_postulacion`), así nunca
+    queda alguien «postulante» sin postulación. Lanza ValueError con un mensaje para el equipo."""
+    from webapp import db as pdb
+    doc = agente_db.get_correo(correo_id)
+    if not doc:
+        raise ValueError("No se encontró el correo")
+    email = (doc.get("de_email") or "").strip().lower()
+    if not email:
+        raise ValueError("El correo no tiene la dirección del remitente")
+    if email in direcciones_propias():
+        raise ValueError("Es una dirección de IPIDET")
+    socio = pdb._socio_con_email(email)
+    if doc.get("member_id") or socio:
+        raise ValueError(f"Quien escribió ya es socio ({(socio or {}).get('member_id') or doc.get('member_id')}): "
+                         "su ficha está en el padrón, no en Público")
+    if estado == "postulante":
+        postular, estado = True, ""
+    existente = (pdb.publico_col.find_one({"_id": pdb.ObjectId(doc["prospecto_id"])}, {"estado": 1})
+                 if pdb.ObjectId.is_valid(doc.get("prospecto_id") or "") else None) \
+        or pdb.publico_col.find_one({"email": email}, {"estado": 1})
+    if existente and existente.get("estado") == "convertido":
+        raise ValueError("Esta persona ya se convirtió en socio")
+    if existente and estado and pdb.postulacion_abierta(str(existente["_id"])):
+        estado = ""   # con una postulación abierta, su estado en Público lo manda la postulación
+    datos = datos or datos_para_publico(doc, _titulo_evento(doc))
+    if not existente and not estado:
+        estado = "nuevo" if postular else datos.get("estado", "nuevo")
+        if estado == "postulante":
+            estado = "nuevo"
+    prospecto_id, creado = pdb.guardar_prospecto_desde_correo(
+        email, datos, estado, datos.get("tags", []) if tags is None else tags,
+        fuente_detalle=f"«{doc.get('asunto') or 'sin asunto'}»", prospecto_id=doc.get("prospecto_id") or "")
+    agente_db.vincular_prospecto(email, prospecto_id, usuario)
+    res = {"prospecto_id": prospecto_id, "publico_creado": creado, "por": usuario,
+           "fecha": datetime.now(timezone.utc)}
+    if postular:
+        postulante_id, creada = pdb.crear_postulacion(
+            prospecto_id, origen="correo", usuario=usuario, correo_id=correo_id,
+            detalle=f"Correo: {doc.get('asunto') or ''}".strip())
+        res.update({"postulante_id": postulante_id, "postulacion_creada": creada})
+    agente_db.actualizar(correo_id, {"matriculado": res})
+    return res
+
+
+def matricular(correo_id: str, cfg: dict | None = None) -> dict:
+    """Paso automático tras analizar un correo: si es una consulta (evento, admisión o general) de alguien que no
+    es socio, lo registra con `registrar_remitente`; si es de admisión, también abre su postulación.
+    Nunca baja de etapa a nadie ni pisa lo que cargó el equipo. No interrumpe el ciclo."""
     cfg = cfg or catalogos.get_agente_config()
     doc = agente_db.get_correo(correo_id)
     if (not doc or not cfg.get("matricular_publico", True) or doc.get("member_id")
             or doc.get("posible_member_id") or doc.get("filtrado_sin_ia")
             or doc.get("categoria") not in catalogos.CATEGORIAS_PUBLICO_AUTO):
         return {}
-    email = (doc.get("de_email") or "").strip().lower()
-    if not email or email in direcciones_propias() or pdb._socio_con_email(email):
-        return {}
-    res: dict = {}
     try:
-        titulo_evento = ""
-        if doc.get("evento_id") and re.fullmatch(r"[0-9a-f]{24}", doc["evento_id"]):
-            ev = pdb.eventos_col.find_one({"_id": pdb.ObjectId(doc["evento_id"])}, {"titulo": 1})
-            titulo_evento = (ev or {}).get("titulo", "")
-        datos = datos_para_publico(doc, titulo_evento)
-        existente = pdb.publico_col.find_one({"email": email}, {"_id": 1, "estado": 1})
-        if existente and existente.get("estado") == "convertido":
-            return {}
-        # A una ficha existente solo se le completan datos y se le suman etiquetas (estado intacto).
-        prospecto_id, creado = pdb.guardar_prospecto_desde_correo(
-            email, datos, "" if existente else datos["estado"], datos["tags"],
-            fuente_detalle=f"«{doc.get('asunto') or 'sin asunto'}»")
-        agente_db.vincular_prospecto(email, prospecto_id, "agente")
-        res = {"prospecto_id": prospecto_id, "publico_creado": creado}
-        if doc.get("categoria") == "admision":
-            postulante_id, abierta = pdb.crear_postulacion(
-                prospecto_id, origen="correo", usuario="agente", correo_id=correo_id,
-                detalle=f"Correo: {doc.get('asunto') or ''}".strip())
-            res.update({"postulante_id": postulante_id, "postulacion_creada": abierta})
-        agente_db.actualizar(correo_id, {"matriculado": res})
-    except Exception as e:  # la ficha es un extra: el correo sigue su curso
+        return registrar_remitente(correo_id, usuario="agente", postular=doc.get("categoria") == "admision")
+    except ValueError:
+        return {}      # socio, dirección propia o ya convertido: no corresponde
+    except Exception as e:  # noqa: BLE001  la ficha es un extra: el correo sigue su curso
         logger.warning("No se pudo pasar a Público el correo %s: %s", correo_id, e)
-    return res
+        return {}
 
 
 def _motivos_para_no_enviar_solo(cfg: dict, doc: dict, fuentes: dict) -> list[str]:

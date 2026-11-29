@@ -394,3 +394,38 @@ def eliminar_ruta(request: Request, cid: str):
     if ObjectId.is_valid(cid):
         convocatorias_col.delete_one({"_id": ObjectId(cid)})
     return _volver("/postulantes/convocatorias", ok="Convocatoria eliminada.")
+
+
+# ── Para la persona, en la página web (Mi cuenta) ───────────────────────────────
+
+# Cómo ve la persona cada etapa (sin la jerga interna del equipo).
+ETAPAS_PARA_LA_PERSONA = {
+    "consulta":   "Recibimos tu interés. Revisa los requisitos y envía tu documentación.",
+    "documentos": "Estamos recibiendo tus documentos.",
+    "evaluacion": "Tu expediente está completo: lo evalúa el Comité Calificador.",
+    "aprobado":   "¡Fuiste admitido! Te escribiremos para el pago de las cuotas y la ceremonia de incorporación.",
+    "socio":      "Ya eres asociado de IPIDET.",
+    "desistio":   "Tu postulación quedó cerrada. Puedes volver a postular en la próxima convocatoria.",
+    "rechazado":  "Tu postulación no fue admitida en esta convocatoria.",
+}
+
+
+def de_la_persona(email: str, hoy: str | None = None) -> dict | None:
+    """La postulación más reciente de quien tiene ese correo (por su ficha de Público), para Mi cuenta:
+    etapa explicada, entrevista y cronograma de su convocatoria. Solo lectura."""
+    email = (email or "").strip().lower()
+    ficha = db.publico.find_one({"email": email}, {"_id": 1}) if email else None
+    if not ficha:
+        return None
+    p = db.postulantes.find_one({"prospecto_id": str(ficha["_id"])}, sort=[("created_at", -1)])
+    if not p:
+        return None
+    conv = por_id(p.get("convocatoria_id") or "")
+    texto = ETAPAS_PARA_LA_PERSONA.get(p.get("etapa"), "")
+    if p.get("etapa") in ("consulta", "documentos") and not conv:
+        texto = "Quedaste registrado para la próxima convocatoria: te escribiremos cuando abra la recepción de postulaciones."
+    return {"etapa": p.get("etapa"), "texto": texto,
+            "abierta": p.get("etapa") in catalogos.ETAPAS_POSTULANTE_ABIERTAS,
+            "entrevista": {"fecha": p.get("entrevista_fecha") or "", "hora": p.get("entrevista_hora") or ""},
+            "conv": conv if conv and conv.get("publicada") else None,
+            "estado": estado(conv, hoy) if conv and conv.get("publicada") else None}

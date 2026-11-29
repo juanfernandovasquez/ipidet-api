@@ -3,7 +3,29 @@
 {% block titulo %}Admisión — IPIDET{% endblock %}
 {% block contenido %}
 {{ heroe('Admisión', 'Asóciate a IPIDET', 'Cuatro pasos, todos los documentos en un solo lugar y alguien del equipo para acompañarte.', 'portada-tramites.jpg') }}
-<section class="seccion" id="cuota"><div class="contenedor">
+{% if convocatoria %}{% set ce = convocatoria.estado %}
+<section class="seccion" id="cronograma"><div class="contenedor">
+  <div class="cabeza aparece"><span class="etiqueta">{{ convocatoria.conv.nombre }}</span><h2>Cronograma de admisión</h2>
+    {% if ce.abierta %}<p class="aviso aviso--bien">Recibimos postulaciones hasta el <strong>{{ ce.limite_texto }}</strong>{% if ce.dias_al_limite is not none and ce.dias_al_limite <= 7 %} · {{ 'último día' if ce.dias_al_limite == 0 else 'faltan ' ~ ce.dias_al_limite ~ ' días' }}{% endif %}.</p>
+    {% elif ce.fecha_limite and ce.terminada %}<p class="aviso">Esta convocatoria terminó. Déjanos tus datos y te avisaremos cuando abra la siguiente.</p>
+    {% elif ce.fecha_limite and ce.dias_al_limite is not none and ce.dias_al_limite < 0 %}<p class="aviso">La recepción de postulaciones cerró. Si te interesa, déjanos tus datos y te escribiremos para la próxima convocatoria.</p>
+    {% else %}<p class="aviso">La recepción de postulaciones abre pronto. Revisa las fechas.</p>{% endif %}
+  </div>
+  <ol class="cronograma aparece" data-escalonar>
+    {% for h in ce.hitos %}
+    <li class="cronograma__hito cronograma__hito--{{ h.situacion }}">
+      <span class="cronograma__punto" aria-hidden="true">{% if h.situacion == 'pasada' %}{{ i('check') }}{% endif %}</span>
+      <div><strong>{{ h.nombre }}</strong><span class="cronograma__fecha">{{ h.texto }}</span>{% if h.nota %}<small>{{ h.nota }}</small>{% endif %}
+        {% if h.situacion == 'en_curso' %}<span class="chip">Ahora</span>{% endif %}</div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% if convocatoria.conv.nota_web %}<p class="suave espacio-chico">{{ convocatoria.conv.nota_web }}</p>{% endif %}
+  {% if ce.abierta %}<p class="suave espacio-chico">Envía tu documentación a <a class="enlace" href="mailto:{{ convocatoria.conv.correo_envio or c.email }}">{{ convocatoria.conv.correo_envio or c.email }}</a>.</p>{% endif %}
+</div></section>
+{% endif %}
+
+<section class="seccion seccion--blanca" id="cuota"><div class="contenedor">
   <div class="fila-cabeza aparece">
     <div><span class="etiqueta">Cuota anual</span><h2>¿Dónde ejerces?</h2></div>
     <div class="selector" role="group" aria-label="Sede">
@@ -26,10 +48,12 @@
       <div class="acciones">
         {% if persona and persona.socio %}
           <a class="btn btn--primario" href="{{ B }}/cuenta#cuotas">Pagar mi cuota {{ i('flecha') }}</a>
+        {% elif postulacion_abierta %}
+          <a class="btn btn--primario" href="{{ B }}/cuenta">Ver mi postulación {{ i('flecha') }}</a>
         {% elif persona and persona.registrada %}
-          <button class="btn btn--primario" type="button" data-post="{{ B }}/api/postular">Quiero asociarme {{ i('flecha') }}</button>
+          <button class="btn btn--primario" type="button" data-post="{{ B }}/api/postular">{{ 'Quiero asociarme' if recibe else 'Avísame en la próxima convocatoria' }} {{ i('flecha') }}</button>
         {% else %}
-          <a class="btn btn--primario" href="{{ B }}/ingresar?next={{ B }}/tramites">Crear cuenta y postular {{ i('flecha') }}</a>
+          <a class="btn btn--primario" href="{{ B }}/ingresar?next={{ B }}/tramites">{{ 'Crear cuenta y postular' if recibe else 'Crear cuenta y recibir el aviso' }} {{ i('flecha') }}</a>
         {% endif %}
       </div>
       <p class="estado-form" role="status"></p>
@@ -37,27 +61,7 @@
   </div>
 </div></section>
 
-{% if convocatoria %}{% set ce = convocatoria.estado %}
-<section class="seccion" id="cronograma"><div class="contenedor">
-  <div class="cabeza aparece"><span class="etiqueta">{{ convocatoria.conv.nombre }}</span><h2>Cronograma de admisión</h2>
-    {% if ce.abierta %}<p class="aviso aviso--bien">Recibimos postulaciones hasta el <strong>{{ ce.limite_texto }}</strong>{% if ce.dias_al_limite is not none and ce.dias_al_limite <= 7 %} · {{ 'último día' if ce.dias_al_limite == 0 else 'faltan ' ~ ce.dias_al_limite ~ ' días' }}{% endif %}.</p>
-    {% elif ce.fecha_limite and ce.terminada %}<p class="aviso">Esta convocatoria terminó. Déjanos tus datos y te avisaremos cuando abra la siguiente.</p>
-    {% elif ce.fecha_limite and ce.dias_al_limite is not none and ce.dias_al_limite < 0 %}<p class="aviso">La recepción de postulaciones cerró. Si te interesa, déjanos tus datos y te escribiremos para la próxima convocatoria.</p>
-    {% else %}<p class="aviso">La recepción de postulaciones abre pronto. Revisa las fechas.</p>{% endif %}
-  </div>
-  <ol class="cronograma aparece" data-escalonar>
-    {% for h in ce.hitos %}
-    <li class="cronograma__hito cronograma__hito--{{ h.situacion }}">
-      <span class="cronograma__punto" aria-hidden="true">{% if h.situacion == 'pasada' %}{{ i('check') }}{% endif %}</span>
-      <div><strong>{{ h.nombre }}</strong><span class="cronograma__fecha">{{ h.texto }}</span>{% if h.nota %}<small>{{ h.nota }}</small>{% endif %}
-        {% if h.situacion == 'en_curso' %}<span class="chip">Ahora</span>{% endif %}</div>
-    </li>
-    {% endfor %}
-  </ol>
-  {% if convocatoria.conv.nota_web %}<p class="suave espacio-chico">{{ convocatoria.conv.nota_web }}</p>{% endif %}
-  <p class="suave espacio-chico">Envía tu documentación a <a class="enlace" href="mailto:{{ convocatoria.conv.correo_envio or c.email }}">{{ convocatoria.conv.correo_envio or c.email }}</a>.</p>
-</div></section>
-{% endif %}
+
 
 <section class="seccion seccion--blanca" id="pasos"><div class="contenedor">
   <div class="cabeza aparece"><span class="etiqueta">Proceso de admisión</span><h2>Los pasos para asociarte</h2></div>

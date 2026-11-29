@@ -229,7 +229,13 @@ def tramites(request: Request):
     valores = config.marcadores()
     cfg = config.cargar()
     from webapp import convocatorias
-    return _pagina(request, "tramites.html", "tramites", cuotas=config.cuotas(), convocatoria=convocatorias.para_la_web(),
+    w = convocatorias.para_la_web()
+    p = cuentas.persona(request)
+    mia = convocatorias.de_la_persona(p["email"]) if p and not p.get("socio") else None
+    return _pagina(request, "tramites.html", "tramites", cuotas=config.cuotas(), convocatoria=w,
+                   # Se puede postular hasta la fecha límite (también antes de que abra); después, solo pedir aviso.
+                   recibe=(not w) or w["estado"]["dias_al_limite"] is None or w["estado"]["dias_al_limite"] >= 0,
+                   postulacion_abierta=bool(mia and mia["abierta"]),
                    preguntas=[(q, config.rellenar(r, valores)) for q, r in cfg.get("preguntas") or []])
 
 
@@ -421,6 +427,7 @@ def _eventos_cuenta(p: dict, mis_ordenes: list[dict]) -> list[dict]:
 
 @router.get("/cuenta")
 def cuenta(request: Request):
+    from webapp import convocatorias as convocatorias_mod
     p = cuentas.persona(request)
     if not p:
         return _a_ingresar(request)
@@ -465,6 +472,7 @@ def cuenta(request: Request):
                    empresa=empresas.acceso(p["email"]),
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
                    mis_eventos=_eventos_cuenta(p, mias), comprobantes=comprobantes,
+                   postulacion=None if p.get("socio") else convocatorias_mod.de_la_persona(p["email"]),
                    estados=ordenes.ESTADOS)
 
 

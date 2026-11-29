@@ -22,7 +22,7 @@
       {% if persona.socio %}
         <button class="btn btn--borde" type="button" data-ir-pestana="p-constancias">{{ i('premio') }} Mi constancia</button>
       {% else %}
-        <a class="btn btn--borde" href="{{ B }}/tramites">{{ i('personas') }} Quiero asociarme</a>
+        {% if not (postulacion and postulacion.abierta) %}<a class="btn btn--borde" href="{{ B }}/tramites">{{ i('personas') }} Quiero asociarme</a>{% endif %}
       {% endif %}
       {% if empresa %}<a class="btn btn--primario" href="{{ B }}/empresa">{{ i('edificio') }} {{ empresa.grupo }}: socios y pagos</a>{% endif %}
       <button class="btn btn--borde" type="button" data-post="{{ B }}/api/salir">{{ i('salir') }} Salir</button>
@@ -37,6 +37,19 @@
     </div>
 
     <div role="tabpanel" id="p-resumen" aria-labelledby="t-resumen" class="panel-pestana">
+      {% if postulacion %}
+      <div class="postulacion {% if not postulacion.abierta %}postulacion--cerrada{% endif %}">
+        <div class="postulacion__cabeza"><strong>Tu postulación{% if postulacion.conv %} · {{ postulacion.conv.nombre }}{% endif %}</strong></div>
+        <p>{{ postulacion.texto }}</p>
+        {% if postulacion.abierta and postulacion.entrevista.fecha %}
+        <p class="postulacion__entrevista">{{ i('calendario') }} Tu entrevista: <strong>{{ (postulacion.entrevista.fecha | fecha).larga }}{% if postulacion.entrevista.hora %}, {{ postulacion.entrevista.hora }}{% endif %}</strong></p>
+        {% endif %}
+        {% if postulacion.abierta and postulacion.estado and postulacion.estado.siguiente %}
+        <p class="suave">Próxima fecha: {{ postulacion.estado.siguiente.nombre }} · {{ postulacion.estado.siguiente.texto }}</p>
+        {% endif %}
+        <a class="enlace" href="{{ B }}/tramites#cronograma">Ver el cronograma y los requisitos {{ i('flecha') }}</a>
+      </div>
+      {% endif %}
       {% for o in tramites %}
         {% call renglon('recibo', o.descripcion, o.monto | soles) %}
           <span class="estado estado--pendiente">{{ estados[o.estado][0] }}</span><a class="btn btn--borde btn--chico" href="{{ B }}/pagar/{{ o._id }}">Ver</a>
@@ -50,7 +63,7 @@
       {% elif persona.socio %}
         {{ renglon('check', 'No tienes cuotas pendientes') }}
       {% endif %}
-      {% if not tramites and not persona.socio %}
+      {% if not tramites and not persona.socio and not postulacion %}
         {{ renglon('estrella', 'Tu cuenta está lista', 'Inscríbete a eventos y mira las grabaciones abiertas a personas registradas.') }}
       {% endif %}
     </div>

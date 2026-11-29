@@ -3203,7 +3203,7 @@ def get_credito_stats() -> dict:
 eventos_col = _db.eventos_ipidet
 
 
-def get_eventos(search: str = "", estado: str = "", page: int = 1, per_page: int = 40):
+def _q_eventos(search: str = "", estado: str = "", origen: str = "", tipo: str = "", anio: str = "") -> dict:
     q: dict = {}
     if search:
         q["$or"] = [
@@ -3212,9 +3212,27 @@ def get_eventos(search: str = "", estado: str = "", page: int = 1, per_page: int
         ]
     if estado:
         q["estado"] = estado
+    if origen == "plataforma":     # creados en el panel (con inscritos, Zoom, cobros…)
+        q["origen.wp_id"] = {"$exists": False}
+    elif origen == "archivo":      # traídos de la página anterior (WordPress)
+        q["origen.wp_id"] = {"$exists": True}
+    if tipo == "sin":
+        q["tipo_evento"] = {"$in": [None, ""]}
+    elif tipo:
+        q["tipo_evento"] = tipo
+    if _re.fullmatch(r"\d{4}", anio or ""):
+        q["fecha"] = {"$regex": f"^{anio}-"}
+    return q
+
+
+def get_eventos(search: str = "", estado: str = "", page: int = 1, per_page: int = 40,
+                origen: str = "", tipo: str = "", anio: str = ""):
+    """Del más reciente al más antiguo, en las páginas y dentro de cada página (pedido del usuario, 2026-11-29).
+    Antes iba de antiguo a reciente: con el archivo de WordPress, la primera página eran eventos de 2016."""
+    q = _q_eventos(search, estado, origen, tipo, anio)
     total = eventos_col.count_documents(q)
     skip = (page - 1) * per_page
-    docs = list(eventos_col.find(q).sort("fecha", 1).skip(skip).limit(per_page))
+    docs = list(eventos_col.find(q).sort([("fecha", -1), ("hora", -1)]).skip(skip).limit(per_page))
     for d in docs:
         d["_id"] = str(d["_id"])
         n_ins  = len(d.get("inscritos", []))
@@ -3225,6 +3243,55 @@ def get_eventos(search: str = "", estado: str = "", page: int = 1, per_page: int
         d["cupo_disponible"] = (cupo - total_ins) if cupo else None
         d["lleno"]           = bool(cupo and total_ins >= cupo)
     return docs, total
+
+
+def estadisticas_eventos(anio: str = "", tipo: str = "", origen: str = "") -> dict:
+    """Para la vista gráfica de Eventos: totales, eventos por mes o por año, por tipo y asistencia por evento.
+    Asistencia = inscritos de la plataforma + registrados de Zoom; «asistió» es lo que marcó el equipo o informó Zoom."""
+    q = _q_eventos(estado="", origen=origen, tipo=tipo, anio=anio)
+    q["estado"] = {"$ne": "cancelado"}
+    hoy = str(_date.today())
+    filas = []
+    for e in eventos_col.find(q, {"titulo": 1, "fecha": 1, "tipo_evento": 1, "inscritos": 1, "zoom_registrants": 1, "origen": 1}):
+        regs = (e.get("inscritos") or []) + (e.get("zoom_registrants") or [])
+        asis = [r for r in regs if r.get("asistio")]
+        filas.append({
+            "_id": str(e["_id"]), "titulo": e.get("titulo") or "", "fecha": e.get("fecha") or "",
+            "tipo": e.get("tipo_evento") or "Sin tipo", "realizado": bool(e.get("fecha")) and e["fecha"] < hoy,
+            "inscritos": len(regs), "asistentes": len(asis),
+            "socios": sum(1 for r in asis if r.get("member_id") or r.get("es_socio")),
+        })
+    realizados = [f for f in filas if f["realizado"]]
+    con_datos = sorted([f for f in filas if f["inscritos"]], key=lambda f: f["fecha"], reverse=True)
+    por_periodo: dict[str, int] = {}
+    if anio:
+        for mes in range(1, 13):
+            por_periodo[f"{anio}-{mes:02d}"] = 0
+        for f in realizados + [f for f in filas if not f["realizado"]]:
+            if f["fecha"][:7] in por_periodo:
+                por_periodo[f["fecha"][:7]] += 1
+    else:
+        for f in filas:
+            if f["fecha"]:
+                por_periodo[f["fecha"][:4]] = por_periodo.get(f["fecha"][:4], 0) + 1
+        por_periodo = dict(sorted(por_periodo.items()))
+    por_tipo: dict[str, int] = {}
+    for f in filas:
+        por_tipo[f["tipo"]] = por_tipo.get(f["tipo"], 0) + 1
+    ins = sum(f["inscritos"] for f in con_datos)
+    asi = sum(f["asistentes"] for f in con_datos)
+    nuevos = nuevos_por_evento()
+    for f in con_datos:
+        f["nuevos"] = (nuevos.get(f["_id"]) or {}).get("nuevos", 0)
+    return {
+        "total": len(filas), "realizados": len(realizados), "proximos": len(filas) - len(realizados),
+        "inscritos": ins, "asistentes": asi, "tasa": round(100 * asi / ins) if ins else None,
+        "socios_asistentes": sum(f["socios"] for f in con_datos), "nuevos": sum(f["nuevos"] for f in con_datos),
+        "por_periodo": por_periodo, "periodo_es_mes": bool(anio),
+        "por_tipo": dict(sorted(por_tipo.items(), key=lambda x: -x[1])),
+        "asistencia": con_datos[:15],
+        "anios": sorted({(e.get("fecha") or "")[:4] for e in eventos_col.find({}, {"fecha": 1}) if e.get("fecha")}, reverse=True),
+    }
 
 
 def get_evento(evento_id: str) -> dict | None:

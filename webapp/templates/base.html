@@ -112,7 +112,7 @@
       {% endif %}
       {% if is_admin or 'finanzas' in p %}
       {{ nav('/egresos', 'fa-solid fa-money-bill-transfer', 'Egresos', ruta.startswith('/egresos')) }}
-      {{ nav('/wc-orders', 'fa-brands fa-wordpress', 'Pedidos web', ruta.startswith('/wc-orders')) }}
+      {{ nav('/wc-orders', 'fa-brands fa-wordpress', 'Pedidos WordPress', ruta.startswith('/wc-orders')) }}
       {% endif %}
 
       {% if is_admin or 'faqs' in p or 'marketing' in p or 'comunicaciones' in p or 'eventos' in p %}

@@ -1,0 +1,10 @@
+{# Pestañas de Eventos: lista (por mes) y gráficos. Conservan los filtros de origen, tipo y año. #}
+{% set _qs = 'origen=' ~ (origen or '') ~ '&tipo=' ~ ((tipo or '') | urlencode) ~ '&anio=' ~ (anio or '') %}
+<nav class="flex gap-1 mb-4 border-b border-slate-200" aria-label="Vistas de eventos">
+  {% for clave, texto, icono in (('', 'Lista por mes', 'fa-list'), ('graficos', 'Gráficos', 'fa-chart-column')) %}
+  {% set activa = (vista_actual | default('')) == clave %}
+  <a href="/eventos?{{ 'vista=graficos&' if clave else '' }}{{ _qs }}"
+     class="px-3 py-2 text-sm -mb-px border-b-2 {{ 'border-brand-700 text-brand-800 font-medium' if activa else 'border-transparent text-slate-500 hover:text-slate-800' }}"
+     {% if activa %}aria-current="page"{% endif %}><i class="fa-solid {{ icono }} mr-1.5 text-slate-400" aria-hidden="true"></i>{{ texto }}</a>
+  {% endfor %}
+</nav>

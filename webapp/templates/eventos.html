@@ -10,6 +10,7 @@
 {% endblock %}
 
 {% block content %}
+{% include "_eventos_tabs.html" %}
 
 <!-- Filtros -->
 <div class="bg-white rounded-xl border border-slate-200 p-4 mb-5">
@@ -29,7 +30,31 @@
         <option value="finalizado"{% if estado == 'finalizado'%}selected{% endif %}>Finalizado</option>
       </select>
     </div>
-    {% if search or estado %}
+    <div>
+      <label class="block text-xs font-medium text-slate-600 mb-1">Origen</label>
+      <select name="origen" class="input" @change="$el.form.submit()">
+        <option value="">Todos</option>
+        <option value="plataforma" {% if origen == 'plataforma' %}selected{% endif %}>Creados en la plataforma</option>
+        <option value="archivo" {% if origen == 'archivo' %}selected{% endif %}>Archivo de la página anterior</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-medium text-slate-600 mb-1">Tipo</label>
+      <select name="tipo" class="input" @change="$el.form.submit()">
+        <option value="">Todos</option>
+        {% for t in tipos_evento %}<option value="{{ t }}" {% if tipo == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        <option value="sin" {% if tipo == 'sin' %}selected{% endif %}>Sin tipo</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-medium text-slate-600 mb-1">Año</label>
+      <select name="anio" class="input" @change="$el.form.submit()">
+        <option value="">Todos</option>
+        {% for a in anios %}<option value="{{ a }}" {% if anio == a %}selected{% endif %}>{{ a }}</option>{% endfor %}
+      </select>
+    </div>
+    <span class="text-sm text-slate-500 self-end pb-2">{{ total }} evento{{ '' if total == 1 else 's' }}</span>
+    {% if search or estado or origen or tipo or anio %}
     <a href="/eventos" class="btn-ghost text-sm self-end">Limpiar</a>
     {% endif %}
   </form>
@@ -113,11 +138,11 @@
   {% if pages > 1 %}
   <div class="flex justify-center gap-2 mt-6">
     {% if page > 1 %}
-    <a href="?page={{ page - 1 }}&search={{ search }}&estado={{ estado }}" class="btn-ghost text-sm">← Anterior</a>
+    <a href="?page={{ page - 1 }}&search={{ search | urlencode }}&estado={{ estado }}&origen={{ origen }}&tipo={{ tipo | urlencode }}&anio={{ anio }}" class="btn-ghost text-sm">← Anterior</a>
     {% endif %}
     <span class="text-sm text-slate-500 self-center">Página {{ page }} / {{ pages }}</span>
     {% if page < pages %}
-    <a href="?page={{ page + 1 }}&search={{ search }}&estado={{ estado }}" class="btn-ghost text-sm">Siguiente →</a>
+    <a href="?page={{ page + 1 }}&search={{ search | urlencode }}&estado={{ estado }}&origen={{ origen }}&tipo={{ tipo | urlencode }}&anio={{ anio }}" class="btn-ghost text-sm">Siguiente →</a>
     {% endif %}
   </div>
   {% endif %}

@@ -138,3 +138,12 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
   .cronograma__hito { flex-direction: column; gap: .6rem; padding: 0; }
   .cronograma__hito:not(:last-child)::before { left: 26px; right: -1rem; top: 12px; bottom: auto; width: auto; height: 2px; }
 }
+
+/* Mi cuenta: la postulación de quien no es socio */
+.postulacion { border: 1px solid var(--verde-100); background: var(--verde-50); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+.postulacion--cerrada { background: #f8fafc; border-color: var(--linea); }
+.postulacion p { margin: .35rem 0; }
+.postulacion__entrevista svg { width: 1rem; height: 1rem; vertical-align: -3px; }
+
+/* La foto de fondo de la portada suele ser un flyer con texto: más tenue y difusa para que no compita con el título */
+.heroe__foto { opacity: .1; filter: grayscale(.6) blur(7px); }
