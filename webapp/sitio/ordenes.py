@@ -285,14 +285,23 @@ def pagar_empresa(persona: dict, claves: list[str], sociedad_id: str) -> tuple[d
 
 # ── Informar el pago ──────────────────────────────────────────────────────────
 
+def ruc_valido(ruc: str) -> bool:
+    """11 dígitos, prefijo de SUNAT (10, 15, 16, 17, 20) y dígito verificador (módulo 11)."""
+    if not re.fullmatch(r"(10|15|16|17|20)\d{9}", ruc or ""):
+        return False
+    suma = sum(int(d) * p for d, p in zip(ruc[:10], (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)))
+    dv = 11 - suma % 11
+    return {10: 0, 11: 1}.get(dv, dv) == int(ruc[10])
+
+
 def _facturacion(datos: dict, monto: float) -> dict:
     from webapp.web_publica import dato_persona
     if datos.get("comp_tipo") == "factura":
         f = {"tipo": "factura", "ruc": re.sub(r"\D", "", str(datos.get("ruc") or "")),
              "razon_social": dato_persona(datos.get("razon_social"), 160),
              "direccion": dato_persona(datos.get("direccion"), 200)}
-        if not re.fullmatch(r"(10|15|16|17|20)\d{9}", f["ruc"]):
-            raise Invalido("El RUC debe tener 11 dígitos.")
+        if not ruc_valido(f["ruc"]):
+            raise Invalido("Revisa el RUC: debe tener 11 dígitos y ser uno válido de SUNAT.")
         if not f["razon_social"] or not f["direccion"]:
             raise Invalido("Para la factura faltan la razón social o la dirección fiscal.")
         return f

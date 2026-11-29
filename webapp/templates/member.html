@@ -213,12 +213,44 @@
       <ul class="text-sm space-y-1">{% for c in cuentas_web %}<li><span class="font-mono text-xs">{{ c.email }}</span>
         {% if c.perfil_completo %}<span class="badge badge-green">Cuenta activa</span>{% else %}<span class="badge badge-amber">Sin completar</span>{% endif %}
         {% if c.bloqueada %}<span class="badge badge-red">Bloqueada</span>{% endif %}
-        <span class="text-xs text-slate-500">· último ingreso {{ c.ultimo_ingreso | format_fecha if c.ultimo_ingreso else '—' }}</span></li>{% endfor %}</ul>
+        <span class="text-xs text-slate-500">· último ingreso {{ c.ultimo_ingreso | format_fecha if c.ultimo_ingreso else '—' }}</span>
+        {% if c.facturacion and c.facturacion.ruc %}<div class="text-xs text-slate-500 ml-1">Factura a {{ c.facturacion.razon_social }} · RUC <span class="font-mono">{{ c.facturacion.ruc }}</span>{% if c.facturacion.tipo == 'factura' %} <span class="badge badge-blue">la prefiere</span>{% endif %}<br>{{ c.facturacion.direccion }}</div>{% endif %}</li>{% endfor %}</ul>
       {% if not web_socio %}<p class="text-xs text-amber-700 mt-2"><i class="fa-solid fa-triangle-exclamation mr-1"></i>La página web no lo reconoce como socio activo: {{ web_motivo }}</p>{% endif %}
+      {% if web_aviso %}<p class="text-xs text-amber-700 mt-2"><i class="fa-solid fa-circle-info mr-1"></i>{{ web_aviso }}</p>{% endif %}
       {% else %}
       <p class="text-sm text-slate-500">Todavía no creó su cuenta. Puede hacerlo en la página web con cualquiera de sus correos habilitados{% if not web_socio %}; {{ web_motivo }}{% endif %}.</p>
+      {% if web_aviso %}<p class="text-xs text-amber-700 mt-2"><i class="fa-solid fa-circle-info mr-1"></i>{{ web_aviso }}</p>{% endif %}
       {% endif %}
     </div>
+
+    {% if duplicados %}
+    <div class="bg-white rounded-xl border border-amber-200 p-5">
+      <h2 class="text-sm font-semibold text-slate-700 mb-1"><i class="fa-solid fa-clone text-slate-400 mr-1.5"></i> Posibles fichas duplicadas</h2>
+      <p class="text-xs text-slate-500 mb-3">Si es la misma persona, une la otra ficha a esta: pasan sus pagos, comprobantes, eventos y correos, y la otra se borra (queda una copia).</p>
+      <ul class="space-y-3">
+      {% for d in duplicados %}
+        <li class="text-sm">
+          <a href="/members/{{ d.member_id }}" class="text-blue-700 hover:underline font-mono text-xs">{{ d.member_id }}</a> {{ d.nombre }}
+          {% if d.estado != 'activo' %}<span class="badge badge-gray">{{ d.estado }}</span>{% endif %}
+          <span class="text-xs text-slate-500">· {{ d.motivos | join(' · ') }}</span>
+          {% if d.misma_persona %}
+            {% if d.conflictos %}
+            <p class="text-xs text-red-700 mt-1"><i class="fa-solid fa-ban mr-1"></i>No se puede unir todavía: {{ d.conflictos | join('; ') }}. Corrige el pago que no corresponde en Cobranzas.</p>
+            {% else %}
+            <p class="text-xs text-slate-500 mt-1">Al unir quedan estos pagos: {% for x in d.pagos %}{{ x.periodo }} <span class="badge {{ 'badge-green' if x.estado == 'pagado' else 'badge-amber' }}">{{ status_labels[x.estado][0] if x.estado in status_labels else x.estado }}</span>{% if x.queda == 'duplicada' %} <span class="text-slate-400">(de {{ d.member_id }})</span>{% endif %}{% if not loop.last %}, {% endif %}{% else %}ninguno{% endfor %}.</p>
+            {% if current_user_role == 'admin' %}
+            <form method="post" action="/members/{{ member.member_id }}/unir" class="mt-2" data-confirm="¿Unir {{ d.member_id }} a esta ficha? La ficha {{ d.member_id }} se borra y todo pasa aquí.">
+              <input type="hidden" name="duplicado" value="{{ d.member_id }}"><button class="btn-primary text-xs">Unir a esta ficha</button></form>
+            {% else %}<p class="text-xs text-slate-400 mt-1">Un administrador puede unirlas.</p>{% endif %}
+            {% endif %}
+          {% else %}
+            <p class="text-xs text-slate-500 mt-1">Parece otra persona que usa el mismo correo (por ejemplo, quien paga en su empresa). Si ese correo no es suyo, quítalo de una de las dos fichas.</p>
+          {% endif %}
+        </li>
+      {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
 
     <!-- ── Emails ── -->
     <div class="bg-white rounded-xl border border-slate-200 p-6" x-data="{ addEmail: false }">

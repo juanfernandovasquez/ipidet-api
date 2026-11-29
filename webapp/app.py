@@ -512,6 +512,7 @@ async def member_detail(request: Request, member_id: str):
         pagos_eventos=pdb.pagos_eventos_de_socio(doc.get("member_id") or member_id),
         cargos_consejo=_org.cargos_de_socio(doc.get("member_id") or member_id),
         **_web_de_socio(doc),
+        duplicados=_duplicados_de(member_id),
         sociedades=sorted(pdb.companies_col.find({}, {"nombre": 1, "razon_social": 1, "grupo": 1}),
                           key=lambda c: ((c.get("grupo") or c.get("nombre") or "").lower(), (c.get("razon_social") or "").lower())),
         nombres_producto=productos,
@@ -520,25 +521,58 @@ async def member_detail(request: Request, member_id: str):
     ))
 
 
+def _duplicados_de(member_id: str) -> list[dict]:
+    """Fichas que parecen la misma persona, con lo que haría la unión (sin escribir nada)."""
+    from webapp import socios_unir
+    salida = []
+    for x in socios_unir.posibles(member_id):
+        if x["misma_persona"]:
+            try:
+                pl = socios_unir.plan(member_id, x["member_id"])
+                x["pagos"], x["conflictos"] = pl["pagos"], pl["conflictos"]
+            except ValueError as e:
+                x["pagos"], x["conflictos"] = [], [str(e)]
+        salida.append(x)
+    return salida
+
+
+@app.post("/members/{member_id}/unir")
+async def member_unir(request: Request, member_id: str, duplicado: str = Form(...)):
+    """Une una ficha duplicada a esta (solo administradores). Ver webapp/socios_unir.py."""
+    from webapp import socios_unir
+    if request.session.get("user_role") != "admin":
+        return RedirectResponse(f"/members/{member_id}?error=" + _quote("Solo un administrador puede unir fichas."), status_code=303)
+    try:
+        r = socios_unir.unir(member_id, duplicado.strip(), request.session.get("user_email", ""))
+    except ValueError as e:
+        return RedirectResponse(f"/members/{member_id}?error=" + _quote(str(e)), status_code=303)
+    return RedirectResponse(f"/members/{member_id}?ok=" + _quote(f"Se unió {duplicado}. Pagos: "
+                            + (", ".join(f"{x['periodo']} {x['estado']}" for x in r["pagos"]) or "ninguno") + "."), status_code=303)
+
+
 def _web_de_socio(doc: dict) -> dict:
     """Cómo ve la página web a este socio: sus cuentas (por los correos de su ficha) y si lo reconoce como socio."""
     from webapp.sitio import cuentas as _cuentas
     correos = [(e.get("email") or "").strip().lower() for e in doc.get("emails") or [] if e.get("email")]
     filas = list(_cuentas.cuentas_col.find({"email": {"$in": correos}},
-                                           {"email": 1, "perfil_completo": 1, "ultimo_ingreso": 1, "bloqueada": 1}).sort("ultimo_ingreso", -1))
+                                           {"email": 1, "perfil_completo": 1, "ultimo_ingreso": 1, "bloqueada": 1,
+                                            "facturacion": 1}).sort("ultimo_ingreso", -1))
     validos = [e for e in doc.get("emails") or [] if e.get("estado") != "inhabilitado" and e.get("origen") != "portal"]
     motivo = ""
     if doc.get("estado") != "activo":
         motivo = "su estado no es «activo»."
     elif not validos:
         motivo = "no tiene correos habilitados (los del portal de WordPress no sirven para ingresar)."
-    else:
-        dobles = [e["email"] for e in validos if len(_cuentas.activas_con(e["email"])) > 1]
-        if dobles:
-            motivo = f"el correo {dobles[0]} está también en otra ficha activa; corrígelo para que lo reconozca."
+    dobles = [e["email"] for e in validos if len(_cuentas.activas_con(e["email"])) > 1] if not motivo else []
+    aviso = ""
+    if dobles and len(dobles) == len(validos):
+        motivo = f"el correo {dobles[0]} está también en otra ficha activa; corrígelo o une las fichas para que lo reconozca."
+    elif dobles:
+        # Con sus otros correos sí entra como socio; con el compartido, no (no se sabe de quién es).
+        aviso = f"El correo {', '.join(dobles)} está también en otra ficha: con ese correo la página web no lo reconoce."
     for f in filas:
         f.pop("_id", None)
-    return {"cuentas_web": filas, "web_socio": not motivo, "web_motivo": motivo}
+    return {"cuentas_web": filas, "web_socio": not motivo, "web_motivo": motivo, "web_aviso": aviso}
 
 
 @app.post("/members/{member_id}/emails/toggle")

@@ -288,10 +288,9 @@
   }
 
   function comprobante() {
-    const sel = $("[data-comprobante]");
-    sel?.addEventListener("change", () => {
+    $$("[data-comprobante]").forEach((sel) => sel.addEventListener("change", () => {
       $$("[data-solo]", sel.form).forEach((x) => { x.hidden = x.dataset.solo !== sel.value; });
-    });
+    }));
   }
 
   function empresa() {

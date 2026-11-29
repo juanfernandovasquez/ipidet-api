@@ -149,6 +149,26 @@
           <div class="ancho"><button class="btn btn--primario" type="submit">Guardar</button></div>
         </div>
       </form>
+      {% set fc = persona.facturacion %}
+      <form class="espacio" data-json="{{ B }}/api/facturacion" data-sin-ir data-ok="Guardamos tus datos para comprobantes." novalidate>
+        <h3>Datos para tus comprobantes</h3>
+        <p class="suave">Los usamos para tu boleta o factura electrónica (SUNAT) cada vez que pagues. Al pagar puedes cambiarlos.</p>
+        <div class="formulario">
+          <div class="ancho"><label for="f-tipo">Normalmente quiero</label><select class="campo" id="f-tipo" name="tipo" data-comprobante>
+            <option value="boleta" {% if fc.tipo != 'factura' %}selected{% endif %}>Boleta a mi nombre</option>
+            <option value="factura" {% if fc.tipo == 'factura' %}selected{% endif %}>Factura a una empresa (RUC)</option></select></div>
+          {% if persona.socio %}
+          <p class="suave ancho" data-solo="boleta" {% if fc.tipo == 'factura' %}hidden{% endif %}>La boleta sale a nombre de {{ ficha.nombres }} {{ ficha.apellidos }}{% if ficha.dni %}, DNI {{ ficha.dni }}{% else %}. Agrega tu DNI arriba si tus pagos superan S/ 700{% endif %}.</p>
+          {% else %}
+          <div data-solo="boleta" {% if fc.tipo == 'factura' %}hidden{% endif %}><label for="f-dni">DNI <span class="ayuda">(obligatorio en boletas de más de S/ 700)</span></label><input class="campo" id="f-dni" name="dni" inputmode="numeric" maxlength="8" value="{{ fc.dni or '' }}"></div>
+          {% endif %}
+          <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-ruc">RUC</label><input class="campo" id="f-ruc" name="ruc" inputmode="numeric" maxlength="11" value="{{ fc.ruc or '' }}"></div>
+          <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-razon">Razón social</label><input class="campo" id="f-razon" name="razon_social" maxlength="160" value="{{ fc.razon_social or '' }}"></div>
+          <div class="ancho" data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-dir">Dirección fiscal</label><input class="campo" id="f-dir" name="direccion" maxlength="200" value="{{ fc.direccion or '' }}"><span class="ayuda">Tal como figura en la ficha RUC de SUNAT.</span></div>
+          <p class="estado-form ancho" role="status"></p>
+          <div class="ancho"><button class="btn btn--primario" type="submit">Guardar datos para comprobantes</button></div>
+        </div>
+      </form>
       {% if persona.socio %}
       <form data-multipart="{{ B }}/api/foto" class="foto-perfil" novalidate>
         <div class="foto-perfil__vista">{% if persona.socio.foto_at %}<img src="{{ B }}/cuenta/foto?v={{ persona.socio.foto_at }}" alt="Tu foto de perfil">{% else %}<span>{{ persona.nombre[:1] }}</span>{% endif %}</div>

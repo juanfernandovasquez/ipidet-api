@@ -161,6 +161,26 @@ def _persona(token: str) -> dict | None:
     return de_cuenta(cuenta)
 
 
+def guardar_facturacion(cuenta_id: str, datos: dict, socio: bool = False) -> dict:
+    """Guarda en la cuenta el tipo de comprobante que prefiere y sus datos de SUNAT (RUC, razón social y dirección
+    fiscal). Una factura exige un RUC válido; la boleta usa el nombre y el DNI de la persona."""
+    from webapp.sitio.ordenes import Invalido, ruc_valido
+    from webapp.web_publica import dato_persona
+    tipo = "factura" if datos.get("tipo") == "factura" else "boleta"
+    f = {"tipo": tipo, "ruc": re.sub(r"\D", "", str(datos.get("ruc") or ""))[:11],
+         "razon_social": dato_persona(datos.get("razon_social"), 160), "direccion": dato_persona(datos.get("direccion"), 200)}
+    if not socio:
+        f["dni"] = re.sub(r"\D", "", str(datos.get("dni") or ""))[:8]
+        if f["dni"] and len(f["dni"]) != 8:
+            raise Invalido("El DNI debe tener 8 dígitos.")
+    if f["ruc"] and not ruc_valido(f["ruc"]):
+        raise Invalido("Revisa el RUC: debe tener 11 dígitos y ser uno válido de SUNAT.")
+    if tipo == "factura" and not (f["ruc"] and f["razon_social"] and f["direccion"]):
+        raise Invalido("Para la factura escribe el RUC, la razón social y la dirección fiscal.")
+    db.web_cuentas.update_one({"_id": ObjectId(cuenta_id)}, {"$set": {"facturacion": f, "updated_at": config.ahora()}})
+    return f
+
+
 def de_cuenta(cuenta: dict) -> dict:
     socio = socio_de(cuenta["email"])
     nombre, apellido = cuenta.get("nombre") or "", cuenta.get("apellido") or ""
@@ -184,4 +204,6 @@ def de_cuenta(cuenta: dict) -> dict:
         "socio": socio if cuenta.get("perfil_completo") else None,
         "socio_detectado": socio,
         "member_id": socio["member_id"] if socio and cuenta.get("perfil_completo") else None,
+        # Datos para sus comprobantes (SUNAT): se proponen al pagar. Del socio, el DNI sale de su ficha.
+        "facturacion": cuenta.get("facturacion") or {},
     }

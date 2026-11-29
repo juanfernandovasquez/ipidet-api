@@ -74,6 +74,7 @@
         <div data-solo="factura" {% if not es_factura %}hidden{% endif %}><label for="o-ruc">RUC</label><input class="campo" id="o-ruc" name="ruc" inputmode="numeric" maxlength="11" value="{{ fact.ruc or '' }}"></div>
         <div data-solo="factura" {% if not es_factura %}hidden{% endif %}><label for="o-razon">Razón social</label><input class="campo" id="o-razon" name="razon_social" maxlength="160" value="{{ fact.razon_social or '' }}"></div>
         <div class="ancho" data-solo="factura" {% if not es_factura %}hidden{% endif %}><label for="o-dir">Dirección fiscal</label><input class="campo" id="o-dir" name="direccion" maxlength="200" value="{{ fact.direccion or '' }}"></div>
+        <label class="casilla ancho"><input type="checkbox" name="guardar_datos" value="1" checked> <span>Guardar estos datos para mis próximos pagos{% if fact.tipo %} <span class="ayuda">(los tomamos de «Mis datos»)</span>{% endif %}</span></label>
         <p class="suave ancho">{{ i('candado') }} Nunca te pediremos por aquí datos de tu tarjeta ni claves del banco.</p>
         <p class="estado-form ancho" role="status"></p>
         <div class="ancho"><button class="btn btn--primario" type="submit"><span data-solo-manual>Enviar para verificación</span><span data-solo-tarjeta hidden>Pagar {{ orden.monto | soles }} con tarjeta</span> {{ i('enviar') }}</button></div>

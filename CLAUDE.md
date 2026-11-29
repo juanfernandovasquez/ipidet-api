@@ -1479,6 +1479,15 @@ save_faq(question, answer, category) → str
 delete_faq(faq_id)  # soft delete: active=False
 ```
 
+### Fichas duplicadas (`webapp/socios_unir.py`)
+
+```python
+posibles(member_id) → [{member_id, nombre, motivos, misma_persona}]   # mismo correo, DNI o nombre completo
+plan(conservar, duplicado) → {pagos, conflictos}                       # sin escribir
+unir(conservar, duplicado, usuario)                                    # solo admin: POST /members/{id}/unir
+```
+Por período queda un pago: el que tiene información sobre uno recién generado; si los dos tienen información distinta no une (se corrige en Cobranzas). Repunta todas las FK por `member_id`, completa vacíos, guarda copia en `members_unidos` y borra la duplicada. Un correo compartido entre dos personas distintas solo se avisa: con sus otros correos cada una sigue entrando como socio.
+
 ### Utils
 
 ```python
@@ -2024,6 +2033,8 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 **Niubiz** (`sitio/niubiz.py`): formulario de pago web, mismo comercio que WordPress; direcciones del complemento oficial. En la página de pago es un medio más («Tarjeta»): el navegador pide la sesión (`/api/ordenes/{id}/niubiz`, con los datos del comprobante), abre la ventana de Niubiz y manda el `transactionToken` a `/api/ordenes/{id}/niubiz/autorizar`; Niubiz también puede avisar por formulario a `/web/pagos/niubiz/{id}/{compra}` (la única ruta POST de la web que acepta otro origen: solo confirma si nuestro servidor obtiene la autorización). Aprobado = `STATUS: "Authorized"` en `dataMap`; entonces `ordenes.confirmar`. Una autorización por compra (`pasarela.estado` iniciada → autorizando). Números de compra desde 9 000 000 (`config.niubiz_compras`). Solo la página de pago lleva la CSP con los dominios de Niubiz (`x-csp-niubiz`). Nunca se ve ni guarda la tarjeta: solo la enmascarada. Credenciales solo en Render; probar primero con `NIUBIZ_AMBIENTE=sandbox` y credenciales de prueba de Niubiz.
 
 **Yape, Plin y transferencia** (`sitio/pagos.py`, tipos `yape`, `plin`, `deposito`, `billetera`): las cuentas se cargan en IPIDET y consejo o en Sitio web → Medios de pago (solo un admin), con QR opcional (`qr_id`, imagen en `web_imagenes`). Sin ninguna cuenta activa la página de pago pide escribir al equipo. Quien paga ve número, CCI y QR con botón «Copiar», paga fuera de la web e informa fecha, operación y constancia (`ordenes.informar_pago`, firma de bytes, 4 MB) → `en_revision` y aviso al equipo. El menú del panel tiene «Pagos web» con el contador de pagos por verificar; se confirma solo marcando «Vi el abono en el banco» (`ordenes.confirmar`, R3). Al abrir Mi cuenta, `ordenes.cerrar_cuotas_ya_pagadas` cierra las solicitudes de cuotas por pagar que el equipo ya registró como pagadas por otro lado; Mi cuenta → Cuotas muestra el comprobante de cada período (`db.detalle_comprobantes_de_pagos`).
+
+**Datos para comprobantes (SUNAT):** cada cuenta guarda `web_cuentas.facturacion` {tipo (boleta|factura preferida), ruc, razon_social, direccion, dni (solo si no es socio: el del socio sale de su ficha)} desde Mis datos (`POST /web/api/facturacion`, `cuentas.guardar_facturacion`) o al pagar con «Guardar estos datos para mis próximos pagos». Se proponen en la página de pago y el equipo los ve en la ficha del socio. El RUC se valida con el dígito verificador (`ordenes.ruc_valido`) también al pagar.
 
 **Cuotas desde la web:** el monto lo pone el servidor. `ordenes.confirmar()` usa `update_payment`, `update_cuota` y `add_pago_parcial` (R3).
 

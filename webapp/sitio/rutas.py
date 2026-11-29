@@ -508,6 +508,8 @@ def pagar(request: Request, orden_id: str):
     if not ordenes.es_de(o, p):
         raise HTTPException(404)
     f = o.get("facturacion") or {}
+    if not f and o["tipo"] != "empresa":   # lo que guardó en «Datos para tus comprobantes»
+        f = dict(p.get("facturacion") or {})
     if o["tipo"] == "empresa" and not f:   # la factura va a la sociedad que eligieron
         emp = o.get("empresa") or {}
         f = {"tipo": "factura", "ruc": emp.get("ruc", ""), "razon_social": emp.get("razon_social", "")}
@@ -540,6 +542,7 @@ def api_niubiz_iniciar(request: Request, orden_id: str, datos: dict = Body(...))
                                 o["monto"])
     ordenes.ordenes_col.update_one({"_id": ObjectId(orden_id), "estado": {"$in": list(ordenes.SIN_COBRAR)}},
                                    {"$set": {"facturacion": fact, "metodo": {"id": "niubiz", "tipo": "tarjeta", "nombre": niubiz.MEDIO}}})
+    _recordar_facturacion(p, fact, datos.get("guardar_datos"))
     try:
         sesion = niubiz.iniciar(o, p["email"], seguridad.ip_cliente(request))
     except niubiz.ErrorNiubiz as e:
@@ -758,7 +761,7 @@ def api_informar(request: Request, orden_id: str, tareas: BackgroundTasks,
                  metodo_id: str = Form(""), fecha_pago: str = Form(""), operacion: str = Form(""),
                  comp_tipo: str = Form("boleta"), comp_nombre: str = Form(""), dni: str = Form(""),
                  ruc: str = Form(""), razon_social: str = Form(""), direccion: str = Form(""),
-                 archivo: UploadFile | None = File(None)):
+                 guardar_datos: str = Form(""), archivo: UploadFile | None = File(None)):
     p = _con_cuenta(request)
     o = ordenes.por_id(orden_id)
     if not ordenes.es_de(o, p):
@@ -769,11 +772,36 @@ def api_informar(request: Request, orden_id: str, tareas: BackgroundTasks,
              "comp_nombre": comp_nombre, "dni": dni, "ruc": ruc, "razon_social": razon_social, "direccion": direccion}
     crudo = archivo.file.read(ordenes.MAX_ARCHIVO + 1) if archivo and archivo.filename else b""
     o = ordenes.informar_pago(o, datos, crudo, p["email"])
+    _recordar_facturacion(p, o.get("facturacion"), guardar_datos)
     tareas.add_task(avisos.de_orden, o)
     tareas.add_task(avisos.equipo, f"💰 Pago por verificar · {o['descripcion']}\n{o['nombre']} <{o['email']}>\n"
                                    f"{config.soles(o['monto'])} · {o['metodo']['nombre']} · op. {o.get('operacion') or 's/n'}\n"
                                    "Revísalo en Sitio web → Pagos. No lo des por pagado sin ver el abono en el banco.")
     return JSONResponse({"ok": True, "ir": f"{BASE}/pagar/{orden_id}"}, background=tareas)
+
+
+def _recordar_facturacion(p: dict, fact: dict | None, marcado) -> None:
+    """«Guardar estos datos para mis próximos pagos»: lo que usó en este pago queda en su cuenta."""
+    if not fact or str(marcado or "") not in ("1", "on", "true", "True"):
+        return
+    datos = {"tipo": fact.get("tipo"), "ruc": fact.get("ruc", ""), "razon_social": fact.get("razon_social", ""),
+             "direccion": fact.get("direccion", ""), "dni": fact.get("dni", "")}
+    if fact.get("tipo") == "boleta":   # una boleta no borra la factura que ya tenía guardada
+        previo = p.get("facturacion") or {}
+        datos.update(ruc=previo.get("ruc", ""), razon_social=previo.get("razon_social", ""), direccion=previo.get("direccion", ""))
+    try:
+        cuentas.guardar_facturacion(p["id"], datos, socio=bool(p.get("socio")))
+    except ordenes.Invalido:
+        pass
+
+
+@router.post("/api/facturacion")
+def api_facturacion(request: Request, datos: dict = Body(...)):
+    """Mis datos → Datos para tus comprobantes (SUNAT)."""
+    p = _con_cuenta(request)
+    _limite(f"facturacion:{p['id']}", 30)
+    f = cuentas.guardar_facturacion(p["id"], datos, socio=bool(p.get("socio")))
+    return _bien(mensaje="Guardamos tus datos para comprobantes." if f["tipo"] == "boleta" or f["ruc"] else "Listo.")
 
 
 @router.post("/api/ordenes/{orden_id}/anular")
