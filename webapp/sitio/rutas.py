@@ -436,10 +436,7 @@ def cuenta(request: Request):
         for f in por_pagar:
             clave = f"cuota:{f['payment_id']}:{f['cuota_numero'] or 0}"
             f["orden"] = next((o for o in mias if o.get("activa") and o.get("clave") == clave), None)
-    from webapp import constancia
-    constancias = constancia.de_socio(p["member_id"]) if p.get("member_id") else []
-    return _pagina(request, "cuenta.html", "cuenta", periodos=periodos, por_pagar=por_pagar, constancias=constancias,
-                   tratamiento=(constancias[0].get("tratamiento") if constancias else ""),
+    return _pagina(request, "cuenta.html", "cuenta", periodos=periodos, por_pagar=por_pagar,
                    empresa=empresas.acceso(p["email"]),
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
                    mis_eventos=_eventos_cuenta(p, mias), comprobantes=_comprobantes_de(p, mias),
@@ -780,25 +777,23 @@ def api_constancia(request: Request, datos: dict = Body(default={})):
     p = _con_cuenta(request)
     if not p.get("socio"):
         return _error("La constancia es solo para socios activos.")
-    _limite(f"constancia:{p['id']}", 10, 86400)
-    tratamiento = str(datos.get("tratamiento") or "")
-    if tratamiento not in constancia.TRATAMIENTOS:
+    clave = str(datos.get("tratamiento") or "")
+    if clave not in constancia.TRATAMIENTOS:
         return _error("Elige cómo quieres que figure tu nombre: «el señor» o «la señora».")
-    cid, _ = constancia.emitir(p["member_id"], tratamiento, "web", por=p["email"])
-    return _bien(ir=f"{BASE}/constancia/{cid}.pdf")
+    return _bien(ir=f"{BASE}/constancia/{clave}.pdf")
 
 
-@router.get("/constancia/{cid}.pdf")
-def ver_constancia(request: Request, cid: str):
+@router.get("/constancia/{clave}.pdf")
+def ver_constancia(request: Request, clave: str):
+    """Se genera en el momento, con la fecha de hoy, y no se guarda: no hay historial de constancias."""
     from webapp import constancia
     p = cuentas.persona(request)
     if not p:
         return _a_ingresar(request)
-    if not config.id_valido(cid) or not p.get("member_id"):
+    if not p.get("socio") or clave not in constancia.TRATAMIENTOS:
         raise HTTPException(404)
-    doc = pdb.constancias_col.find_one({"_id": ObjectId(cid), "member_id": p["member_id"], "datos": {"$exists": True}})
-    if not doc:
-        raise HTTPException(404)
-    return Response(bytes(doc["datos"]), media_type="application/pdf", headers={
-        "Content-Disposition": f'inline; filename="{constancia.nombre_archivo(doc["member_id"], doc["fecha_emision"])}"',
+    _limite(f"constancia:{p['id']}", 20, 86400)
+    pdf = constancia.generar_de_socio(p["member_id"], constancia.TRATAMIENTOS[clave])
+    return Response(pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="{constancia.nombre_archivo(p["member_id"], config.hoy())}"',
         "X-Content-Type-Options": "nosniff"})

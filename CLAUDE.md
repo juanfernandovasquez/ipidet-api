@@ -1898,7 +1898,7 @@ Un solo lugar para las `{{variables}}` del envío directo, las campañas por lot
 `webapp/constancia.py` — genera constancias en PDF (fpdf2) que acreditan la membresía activa del socio.
 
 - `POST /members/{id}/constancia/enviar` — genera el PDF y lo envía por email al socio.
-- **Un solo camino:** `constancia.emitir(member_id, tratamiento, origen)` genera el PDF y lo guarda en `constancias` (con `datos`, `origen` panel | web). El socio activo la genera en la página web (Mi cuenta → Constancias, `POST /web/api/constancia` con `tratamiento`) y ve todas las suyas, también las que envió el equipo (`/web/constancia/{id}.pdf`, solo su dueño). Es el mismo documento que sale del panel.
+- **Un solo camino:** `constancia.generar_de_socio(member_id, tratamiento)` arma el PDF con la fecha de hoy; lo usan el panel (para enviarlo) y la página web (Mi cuenta → Constancias: `POST /web/api/constancia` → `/web/constancia/{senor|senora}.pdf`, solo socios activos). **No hay historial de constancias** (decisión del usuario, 2026-11-29): no se guardan ni se listan.
 - `get_next_constancia_number(year)` — correlativo anual.
 - `save_constancia(member_id, numero, ...)` — registra la constancia emitida en BD.
 
@@ -2056,7 +2056,7 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 `/egresos` (módulo `webapp/egresos.py`, permiso `finanzas`) reemplaza la hoja «INGRESOS Y EGRESOS». Decisiones del usuario (2026-11-28):
 
 - **Flujo:** el administrador registra → el tesorero aprueba → el administrador paga en BCP Telecrédito (fuera de la plataforma) y lo marca pagado con fecha, operación, cuenta de IPIDET y medio. El tesorero puede observar (vuelve a «Por aprobar» con el motivo). Quien registra no aprueba su propio egreso; cambiar el monto o la retención de algo aprobado lo devuelve a aprobación; un pagado no se edita (se anula; solo un admin anula lo pagado).
-- **Quién aprueba:** `config.egresos_config.aprobadores` (correos de usuarios), al pie de la lista; vacío = un admin.
+- **Quién aprueba:** quien ocupe HOY el cargo de tesorero en el consejo (`organizacion.quien_ocupa`, cargo en `config.egresos_config.cargo_aprobador`, por defecto «Tesorero»). La persona cambia cada cierto tiempo: se consulta en cada aprobación y nunca se guarda una lista. Aprueba con un usuario del panel cuyo correo esté en su ficha de socio (la pantalla avisa si le falta usuario o acceso a Finanzas). Cada aprobación guarda `aprobado_por_nombre`, `aprobado_cargo` y `aprobado_member_id` de ese día. Cargo vacante = aprueba un admin.
 - **Archivos:** enlaces al Drive (`archivos`). No se suben archivos ni XML, no se registra desde la cola de correos y no hay Telegram (lo pidió el usuario).
 - **Montos:** `monto` siempre en soles (en dólares: `monto_original` × `tipo_cambio`); `retencion` es un campo y se paga `monto - retencion`.
 - **Reembolsos:** `reembolsar_a` y `cci_tercero`; la pestaña «Por reembolsar» suma por persona.

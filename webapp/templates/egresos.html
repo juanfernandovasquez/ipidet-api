@@ -12,9 +12,19 @@
 
 <div class="rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-3 text-sm text-slate-700 mb-4">
   <strong class="font-medium">Cómo funciona:</strong> el administrador registra el egreso con el enlace al archivo en el Drive →
-  {% if aprobadores %}el tesorero ({{ aprobadores | join(', ') }}){% else %}el tesorero{% endif %} lo aprueba →
+  lo aprueba quien ocupe hoy el cargo de <strong class="font-medium">{{ cargo_aprobador }}</strong> en
+  <a href="/organizacion#consejo" class="text-blue-700 hover:underline">IPIDET y consejo</a> →
   el administrador lo paga en Telecrédito y lo marca como pagado. Quien registra no aprueba su propio egreso.
-  {% if not aprobadores %}<span class="text-amber-700"> Falta definir quién es el tesorero: mientras tanto aprueba un administrador.</span>{% endif %}
+  <div class="mt-2 text-xs">
+  {% for t in tesoreros %}
+    <p><i class="fa-solid fa-user-check text-slate-400 mr-1"></i>{{ cargo_aprobador }} actual: <strong>{{ t.nombre }}</strong> ({{ t.member_id }}), desde el {{ t.desde | format_fecha }}{% if t.hasta %} hasta el {{ t.hasta | format_fecha }}{% endif %}.
+    {% if t.usuario and t.con_finanzas %}Aprueba con su usuario {{ t.usuario }}.
+    {% elif t.usuario %}<span class="text-amber-700">Su usuario {{ t.usuario }} no tiene acceso a Finanzas: dáselo en <a class="underline" href="/admin/users">Usuarios</a>.</span>
+    {% else %}<span class="text-amber-700">Todavía no tiene usuario en el panel: créalo en <a class="underline" href="/admin/users">Usuarios</a> con uno de los correos de su ficha{% if t.emails %} ({{ t.emails | join(', ') }}){% endif %} y acceso a Finanzas.</span>{% endif %}</p>
+  {% else %}
+    <p class="text-amber-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Nadie ocupa hoy el cargo de {{ cargo_aprobador }}: mientras tanto aprueba un administrador. Asígnalo en <a class="underline" href="/organizacion#consejo">IPIDET y consejo</a>.</p>
+  {% endfor %}
+  </div>
 </div>
 
 {# Pestañas #}
@@ -110,14 +120,12 @@
 
 {% if current_user_role == 'admin' %}
 <details class="bg-white rounded-xl border border-slate-200 p-4 mt-4">
-  <summary class="cursor-pointer text-sm font-semibold text-slate-700">Quién aprueba (tesorero)</summary>
-  <form method="post" action="/egresos/configuracion" class="mt-3 space-y-2" data-lista='{{ aprobadores | tojson }}'
-        x-data="{ correos: [] }" x-init="correos = JSON.parse($el.dataset.lista); if (!correos.length) correos.push('')">
-    <p class="text-xs text-slate-500">Correo con el que entra a la plataforma. Puede haber más de uno.</p>
-    <template x-for="(c, i) in correos" :key="i"><div class="flex gap-2 max-w-md"><input name="aprobador" type="email" x-model="correos[i]" class="input w-full text-sm" :aria-label="'Aprobador ' + (i + 1)">
-      <button type="button" class="btn-ghost text-xs w-8 justify-center" @click="correos.splice(i, 1); if (!correos.length) correos.push('')" aria-label="Quitar"><i class="fa-solid fa-xmark"></i></button></div></template>
-    <button type="button" class="text-xs text-blue-700 hover:underline" @click="correos.push('')"><i class="fa-solid fa-plus mr-1"></i>Agregar</button>
-    <div><button class="btn-primary text-sm">Guardar</button></div>
+  <summary class="cursor-pointer text-sm font-semibold text-slate-700">Qué cargo del consejo aprueba los egresos</summary>
+  <form method="post" action="/egresos/configuracion" class="mt-3 flex flex-wrap gap-2 items-end">
+    <label class="text-xs text-slate-600">Cargo<select name="cargo_aprobador" class="input text-sm block">
+      {% for c in cargos %}<option {% if c == cargo_aprobador %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+    <button class="btn-primary text-sm">Guardar</button>
+    <p class="text-xs text-slate-500 w-full">La persona no se elige aquí: es quien ocupe ese cargo en IPIDET y consejo en el momento de aprobar. Cuando cambie el consejo, cambia sola.</p>
   </form>
 </details>
 {% endif %}

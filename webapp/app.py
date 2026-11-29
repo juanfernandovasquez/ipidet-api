@@ -619,8 +619,8 @@ async def enviar_constancia(
 
     from webapp import constancia as _constancia
     fecha_emision = date.today()
-    # La misma que el socio puede descargar en Mi cuenta: queda guardada con su PDF.
-    constancia_id, pdf_bytes = _constancia.emitir(member_id, tratamiento, "panel", email_dest, request.session.get("user_email", ""))
+    # El mismo PDF que el socio genera en Mi cuenta de la página web.
+    pdf_bytes = _constancia.generar_de_socio(member_id, tratamiento)
 
     fecha_str = fecha_emision.strftime("%Y%m%d")
     asunto = "Constancia de Asociado — IPIDET"
@@ -643,8 +643,8 @@ async def enviar_constancia(
             }],
         )
     except Exception as exc:
-        pdb.constancias_col.update_one({"_id": pdb.ObjectId(constancia_id)}, {"$set": {"envio_fallido": str(exc)[:300]}})
         raise HTTPException(status_code=502, detail=f"Error al enviar email: {exc}")
+    # Sin historial de constancias (decisión del usuario, 2026-11-29): se genera, se envía y no se guarda.
 
     return RedirectResponse(f"/members/{member_id}?msg=constancia_enviada", status_code=303)
 

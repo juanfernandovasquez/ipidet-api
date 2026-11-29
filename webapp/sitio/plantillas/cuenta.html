@@ -98,22 +98,14 @@
         <div class="formulario">
           <div><label for="c-trat">Tu nombre irá precedido de</label>
             <select class="campo" id="c-trat" name="tratamiento" required>
-              <option value="" {% if not tratamiento %}selected{% endif %} disabled>Elige…</option>
-              <option value="el señor" {% if tratamiento == 'el señor' %}selected{% endif %}>el señor</option>
-              <option value="la señora" {% if tratamiento == 'la señora' %}selected{% endif %}>la señora</option>
+              <option value="" selected disabled>Elige…</option>
+              <option value="senor">el señor</option>
+              <option value="senora">la señora</option>
             </select></div>
           <div class="ancho"><button class="btn btn--primario" type="submit">{{ i('descargar') }} Generar mi constancia</button></div>
           <p class="estado-form ancho" role="status"></p>
         </div>
       </form>
-      {% if constancias %}
-      <h3 class="espacio-chico">Constancias emitidas</h3>
-      {% for k in constancias %}
-        {% call renglon('premio', 'Constancia del ' ~ (k.fecha_emision | fecha).larga, 'Generada por ti en la web' if k.origen == 'web' else 'Enviada por IPIDET') %}
-          <a class="btn btn--borde btn--chico" href="{{ B }}/constancia/{{ k._id }}.pdf" target="_blank" rel="noopener">Ver PDF</a>
-        {% endcall %}
-      {% endfor %}
-      {% endif %}
     </div>
     {% endif %}
 

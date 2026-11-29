@@ -38,6 +38,25 @@ def es_vigente(fila: dict, hoy: str | None = None) -> bool:
     return (fila.get("desde") or "") <= hoy and (not fila.get("hasta") or fila["hasta"] >= hoy)
 
 
+def quien_ocupa(cargo: str, hoy: str | None = None) -> list[dict]:
+    """Quién tiene HOY ese cargo en el consejo (puede cambiar en cualquier momento: se consulta siempre, nunca se copia).
+    [{member_id, nombre, desde, hasta, emails}] con los correos habilitados de su ficha."""
+    cargo = (cargo or "").strip().lower()
+    if not cargo:
+        return []
+    filas = [f for f in consejo_col.find({}) if (f.get("cargo") or "").strip().lower() == cargo and es_vigente(f, hoy)]
+    socios = {m["member_id"]: m for m in db.members.find({"member_id": {"$in": [f.get("member_id") for f in filas]}},
+                                                         {"member_id": 1, "apellidos": 1, "nombres": 1, "emails": 1})}
+    res = []
+    for f in sorted(filas, key=lambda x: x.get("desde") or ""):
+        m = socios.get(f.get("member_id")) or {}
+        res.append({"member_id": f.get("member_id"), "desde": f.get("desde") or "", "hasta": f.get("hasta") or "",
+                    "nombre": f"{(m.get('nombres') or '').strip()} {(m.get('apellidos') or '').strip()}".strip() or f.get("member_id", ""),
+                    "emails": [e["email"].strip().lower() for e in m.get("emails") or []
+                               if e.get("email") and e.get("estado") != "inhabilitado"]})
+    return res
+
+
 def consejo(incluir_anteriores: bool = True) -> dict:
     """{vigente: [...], anteriores: [...]} con los datos del socio (de members) y su pago del período."""
     periodo = catalogos.get_periodo_actual()

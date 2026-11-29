@@ -8,7 +8,7 @@
 {% if not nuevo %}
 <div class="flex flex-wrap items-center gap-2 mb-4">
   <span class="badge badge-{{ estados[e.estado][1] }}">{{ estados[e.estado][0] }}</span>
-  {% if e.aprobado_por %}<span class="text-xs text-slate-500">Aprobado por {{ e.aprobado_por }}</span>{% endif %}
+  {% if e.aprobado_por %}<span class="text-xs text-slate-500">Aprobado por {{ e.aprobado_por_nombre or e.aprobado_por }}{% if e.aprobado_cargo %} ({{ e.aprobado_cargo }}){% endif %}{% if e.aprobado_at %} el {{ e.aprobado_at.strftime('%Y-%m-%d') if e.aprobado_at.strftime is defined else e.aprobado_at }}{% endif %}</span>{% endif %}
   {% if e.estado == 'pagado' %}<span class="text-xs text-slate-500">Pagado el {{ e.fecha_pago | format_fecha }}{% if e.operacion %} · op. {{ e.operacion }}{% endif %}</span>{% endif %}
   {% if e.observacion_tesorero and e.estado == 'registrado' %}<span class="badge badge-red">Tesorero: {{ e.observacion_tesorero }}</span>{% endif %}
 </div>

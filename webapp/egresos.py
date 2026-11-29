@@ -3,8 +3,11 @@
 - Flujo: el ADMINISTRADOR registra → el TESORERO aprueba → el administrador paga (en BCP Telecrédito, fuera de la
   plataforma) y lo marca pagado con fecha, operación y cuenta de origen. El tesorero puede observar (vuelve a
   «registrado» con el motivo). Quien registra no aprueba su propio egreso.
-- Quién aprueba: `config.egresos_config.aprobadores` (correos de usuarios de la plataforma). Mientras esté vacío,
-  aprueba un administrador.
+- Quién aprueba: quien ocupe HOY el cargo de tesorero en el consejo directivo (IPIDET y consejo). El cargo cambia de
+  persona cada cierto tiempo, así que se consulta en cada aprobación (`organizacion.quien_ocupa`), nunca se guarda una
+  lista de personas. Aprueba con su usuario del panel, que debe ser uno de los correos de su ficha de socio. El nombre
+  del cargo es configurable (`config.egresos_config.cargo_aprobador`, por defecto «Tesorero»). Si el cargo está vacante,
+  aprueba un administrador (y la pantalla lo avisa). Cada aprobación guarda quién era el tesorero en ese momento.
 - Archivos: en un Drive; cada egreso guarda los enlaces (`archivos`). No se suben archivos ni XML, ni se registra
   desde la cola de correos. Sin Telegram.
 - Retención (recibos por honorarios): campo `retencion`; se paga `monto - retencion`.
@@ -54,12 +57,35 @@ def ajustes() -> dict:
     return catalogos._cached(_CONFIG, lambda: db.config.find_one({"_id": _CONFIG}) or {})
 
 
-def puede_aprobar(request: Request) -> bool:
+def cargo_aprobador() -> str:
+    return (ajustes().get("cargo_aprobador") or "Tesorero").strip()
+
+
+def tesoreros() -> list[dict]:
+    """Quién ocupa hoy el cargo que aprueba, con si tiene usuario en el panel para hacerlo."""
+    from webapp import organizacion
+    res = organizacion.quien_ocupa(cargo_aprobador())
+    for t in res:
+        u = db.users.find_one({"email": {"$in": t["emails"]}, "active": {"$ne": False}}, {"email": 1, "role": 1, "permisos": 1}) if t["emails"] else None
+        t["usuario"] = u["email"] if u else ""
+        t["con_finanzas"] = bool(u and (u.get("role") == "admin" or "finanzas" in (u.get("permisos") or [])))
+    return res
+
+
+def aprobador_de(request: Request) -> dict | None:
+    """El tesorero vigente que tiene esta sesión, o None. Sin tesorero vigente, un administrador hace sus veces."""
     email = (request.session.get("user_email") or "").lower()
-    aprobadores = [a.lower() for a in ajustes().get("aprobadores") or []]
-    if aprobadores:
-        return email in aprobadores
-    return request.session.get("user_role") == "admin"
+    vigentes = tesoreros()
+    t = next((t for t in vigentes if email and email in t["emails"]), None)
+    if t:
+        return {"email": email, "nombre": t["nombre"], "member_id": t["member_id"], "cargo": cargo_aprobador()}
+    if not vigentes and request.session.get("user_role") == "admin":
+        return {"email": email, "nombre": email, "member_id": "", "cargo": f"Administrador (sin {cargo_aprobador().lower()} vigente)"}
+    return None
+
+
+def puede_aprobar(request: Request) -> bool:
+    return aprobador_de(request) is not None
 
 
 def _usuario(request: Request) -> str:
@@ -239,7 +265,8 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
         request, filas=filas, vista=vista, mes=mes, categoria=categoria, buscar=buscar, proveedor=proveedor,
         conteos=conteos, total=round(sum(e["monto"] for e in filas), 2), total_a_pagar=round(sum(e["a_pagar"] for e in filas), 2),
         resumen_mes=resumen_mes, resumen_cat=resumen_cat, reembolsos=reembolsos, puede_aprobar=puede_aprobar(request),
-        aprobadores=ajustes().get("aprobadores") or [], **_ctx_comun()))
+        tesoreros=tesoreros(), cargo_aprobador=cargo_aprobador(), cargos=list(dict.fromkeys(catalogos.get_catalogo("cargos_consejo"))),
+        **_ctx_comun()))
 
 
 # ── Ficha (nuevo / editar) ────────────────────────────────────────────────────
@@ -313,14 +340,18 @@ async def _ids(request: Request) -> tuple[list, dict]:
 
 @router.post("/egresos/aprobar")
 async def aprobar(request: Request):
-    if not puede_aprobar(request):
-        raise HTTPException(403, "Solo el tesorero aprueba egresos.")
+    ap = aprobador_de(request)
+    if not ap:
+        raise HTTPException(403, f"Solo quien ocupa hoy el cargo de {cargo_aprobador().lower()} aprueba egresos.")
     ids, form = await _ids(request)
     usuario = _usuario(request)
     propios = egresos_col.count_documents({"_id": {"$in": ids}, "registrado_por": usuario})
+    # Se guarda quién era el tesorero ese día: el cargo cambia de persona con el tiempo.
     r = egresos_col.update_many({"_id": {"$in": ids}, "estado": "registrado", "registrado_por": {"$ne": usuario}},
-                                {"$set": {"estado": "aprobado", "aprobado_por": usuario, "aprobado_at": _ahora(), "observacion_tesorero": ""},
-                                 "$push": {"historial": _hist("aprobado", usuario)}})
+                                {"$set": {"estado": "aprobado", "aprobado_por": usuario, "aprobado_at": _ahora(), "observacion_tesorero": "",
+                                          "aprobado_por_nombre": ap["nombre"], "aprobado_cargo": ap["cargo"],
+                                          "aprobado_member_id": ap["member_id"]},
+                                 "$push": {"historial": _hist("aprobado", usuario, f"{ap['nombre']} · {ap['cargo']}")}})
     msg = f"{r.modified_count} egreso(s) aprobado(s)."
     if propios:
         msg += f" {propios} no: quien registra no aprueba su propio egreso."
@@ -330,7 +361,7 @@ async def aprobar(request: Request):
 @router.post("/egresos/{egreso_id}/observar")
 async def observar(request: Request, egreso_id: str):
     if not puede_aprobar(request):
-        raise HTTPException(403, "Solo el tesorero observa egresos.")
+        raise HTTPException(403, f"Solo quien ocupa hoy el cargo de {cargo_aprobador().lower()} observa egresos.")
     form = await request.form()
     motivo = str(form.get("motivo") or "").strip()[:500]
     if not motivo:
@@ -429,13 +460,16 @@ async def guardar_proveedor(request: Request):
 
 @router.post("/egresos/configuracion")
 async def configuracion(request: Request):
+    """Qué cargo del consejo aprueba (por defecto «Tesorero»). La persona sale siempre del consejo vigente."""
     if request.session.get("user_role") != "admin":
-        raise HTTPException(403, "Solo un administrador define quién aprueba.")
+        raise HTTPException(403, "Solo un administrador define qué cargo aprueba.")
     form = await request.form()
-    correos = sorted({str(x).strip().lower() for x in form.getlist("aprobador") if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", str(x).strip())})
-    db.config.update_one({"_id": _CONFIG}, {"$set": {"aprobadores": correos}}, upsert=True)
+    cargo = str(form.get("cargo_aprobador") or "").strip()
+    if cargo not in catalogos.get_catalogo("cargos_consejo"):
+        return _volver(error="Elige un cargo del consejo directivo.")
+    db.config.update_one({"_id": _CONFIG}, {"$set": {"cargo_aprobador": cargo}, "$unset": {"aprobadores": ""}}, upsert=True)
     catalogos.invalidar()
-    return _volver(ok="Aprobadores guardados.")
+    return _volver(ok=f"Aprueba quien ocupe el cargo de {cargo}.")
 
 
 # ── Excel para el contador ────────────────────────────────────────────────────
