@@ -10,7 +10,7 @@
     {% if ev.descripcion %}<p class="parrafo espacio-chico">{{ ev.descripcion }}</p>{% endif %}
     {% if ev.fotos %}
     <h3 class="espacio-chico">Fotos del evento</h3>
-    <div class="galeria">{% for f in ev.fotos %}<a href="{{ f }}" target="_blank" rel="noopener"><img src="{{ f }}" alt="Foto {{ loop.index }} del evento" loading="lazy"></a>{% endfor %}</div>
+    <div class="galeria">{% for f in ev.fotos %}<a href="{{ f }}"><img src="{{ f }}" alt="Foto {{ loop.index }} del evento" loading="lazy"></a>{% endfor %}</div>
     {% endif %}
     {% if ev.expositores %}
     <h3 class="espacio-chico">Expositores</h3>

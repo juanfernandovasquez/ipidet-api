@@ -341,5 +341,65 @@
     total();
   }
 
-  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, comprobante, empresa, medioDePago].forEach((f) => f());
+  /* Fotos de un evento: visor en la misma página (flechas, teclado, deslizar y Esc). */
+  function galeria() {
+    const enlaces = $$(".galeria a");
+    if (!enlaces.length) return;
+    const fotos = enlaces.map((a) => ({ src: a.getAttribute("href"), alt: $("img", a)?.alt || "" }));
+    let actual = 0, x0 = null, origen = null;
+    const caja = document.createElement("div");
+    caja.className = "visor";
+    caja.hidden = true;
+    caja.setAttribute("role", "dialog");
+    caja.setAttribute("aria-modal", "true");
+    caja.setAttribute("aria-label", "Fotos del evento");
+    const img = document.createElement("img");
+    const cuenta = document.createElement("p");
+    cuenta.className = "visor__cuenta";
+    const boton = (clase, texto, etiqueta, accion) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = clase; b.textContent = texto; b.setAttribute("aria-label", etiqueta);
+      b.addEventListener("click", (e) => { e.stopPropagation(); accion(); });
+      return b;
+    };
+    const cerrar = () => { caja.hidden = true; document.body.style.overflow = ""; origen?.focus(); };
+    const mostrar = (i) => {
+      actual = (i + fotos.length) % fotos.length;
+      img.src = fotos[actual].src;
+      img.alt = fotos[actual].alt;
+      cuenta.textContent = `${actual + 1} de ${fotos.length}`;
+      const sig = new Image(); sig.src = fotos[(actual + 1) % fotos.length].src;   // la siguiente ya cargada
+    };
+    const cerrarBtn = boton("visor__cerrar", "×", "Cerrar", cerrar);
+    caja.append(img, cuenta, cerrarBtn);
+    if (fotos.length > 1) {
+      caja.append(boton("visor__flecha visor__flecha--izq", "‹", "Foto anterior", () => mostrar(actual - 1)),
+                  boton("visor__flecha visor__flecha--der", "›", "Foto siguiente", () => mostrar(actual + 1)));
+    }
+    caja.addEventListener("click", (e) => { if (e.target === caja) cerrar(); });
+    caja.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+    caja.addEventListener("touchend", (e) => {
+      if (x0 === null) return;
+      const dx = e.changedTouches[0].clientX - x0;
+      if (Math.abs(dx) > 40) mostrar(actual + (dx < 0 ? 1 : -1));
+      x0 = null;
+    });
+    document.addEventListener("keydown", (e) => {
+      if (caja.hidden) return;
+      if (e.key === "Escape") cerrar();
+      else if (e.key === "ArrowRight") mostrar(actual + 1);
+      else if (e.key === "ArrowLeft") mostrar(actual - 1);
+    });
+    document.body.appendChild(caja);
+    enlaces.forEach((a, i) => a.addEventListener("click", (e) => {
+      e.preventDefault();
+      origen = a;
+      mostrar(i);
+      caja.hidden = false;
+      document.body.style.overflow = "hidden";
+      cerrarBtn.focus();
+    }));
+  }
+
+  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, comprobante, empresa, medioDePago, galeria].forEach((f) => f());
 })();
