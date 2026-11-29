@@ -10,7 +10,8 @@
     <h1>Instituto Peruano de <em>Investigación y Desarrollo</em> Tributario</h1>
     <p class="heroe__texto">{{ cfg.lema }}</p>
     <div class="heroe__acciones">
-      <a class="btn btn--laton" href="{{ B }}/tramites">Quiero asociarme {{ i('flecha', 'icono--flecha') }}</a>
+      {% if persona and persona.socio %}<a class="btn btn--laton" href="{{ B }}/cuenta">Mi cuenta {{ i('flecha', 'icono--flecha') }}</a>
+      {% else %}<a class="btn btn--laton" href="{{ B }}/tramites">Quiero asociarme {{ i('flecha', 'icono--flecha') }}</a>{% endif %}
       <a class="btn btn--claro" href="#agenda">{{ i('calendario') }} Ver eventos</a>
     </div>
   </div>
@@ -47,7 +48,11 @@
   <div class="rejilla rejilla--3" data-escalonar>
     <a class="tarjeta tarjeta--viva" href="{{ B }}/eventos"><div class="tarjeta__icono">{{ i('micro') }}</div><h3>Eventos y conversatorios</h3><p>Inscríbete a conversatorios, presentaciones y foros con especialistas.</p><span class="enlace">Ver eventos {{ i('flecha') }}</span></a>
     <a class="tarjeta tarjeta--viva" href="{{ B }}/grabaciones"><div class="tarjeta__icono">{{ i('play') }}</div><h3>Grabaciones</h3><p>Vuelve a ver los eventos. Los asociados activos acceden a todas.</p><span class="enlace">Ver grabaciones {{ i('flecha') }}</span></a>
+    {% if persona and persona.socio %}
+    <a class="tarjeta tarjeta--viva" href="{{ B }}/cuenta"><div class="tarjeta__icono">{{ i('premio') }}</div><h3>Mi cuenta</h3><p>Tu constancia de asociado, tus cuotas, comprobantes e inscripciones.</p><span class="enlace">Ir a mi cuenta {{ i('flecha') }}</span></a>
+    {% else %}
     <a class="tarjeta tarjeta--viva" href="{{ B }}/tramites"><div class="tarjeta__icono">{{ i('archivo') }}</div><h3>Admisión</h3><p>Requisitos, cuota anual y los pasos para asociarte.</p><span class="enlace">Cómo asociarme {{ i('flecha') }}</span></a>
+    {% endif %}
   </div>
 </div></section>
 

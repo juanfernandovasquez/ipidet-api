@@ -600,11 +600,11 @@ async def member_update(member_id: str, request: Request):
 
 @app.post("/members/{member_id}/constancia/enviar")
 async def enviar_constancia(
+    request: Request,
     member_id: str,
     tratamiento: str = Form("el señor"),
 ):
     from datetime import date
-    from webapp.constancia import generar_constancia_pdf
 
     doc = pdb.get_member(member_id)
     if not doc:
@@ -617,17 +617,10 @@ async def enviar_constancia(
     if not email_dest:
         raise HTTPException(status_code=400, detail="El socio no tiene email habilitado")
 
+    from webapp import constancia as _constancia
     fecha_emision = date.today()
-    nombre_completo = f"{doc.get('apellidos', '')} {doc.get('nombres', '')}".strip().upper()
-
-    pdf_bytes = generar_constancia_pdf(
-        nombre_completo=nombre_completo,
-        titulo=doc.get("titulo", ""),
-        dni=doc.get("dni") or None,
-        tipo_socio=doc.get("tipo_socio", "ordinario"),
-        tratamiento=tratamiento,
-        fecha_emision=fecha_emision,
-    )
+    # La misma que el socio puede descargar en Mi cuenta: queda guardada con su PDF.
+    constancia_id, pdf_bytes = _constancia.emitir(member_id, tratamiento, "panel", email_dest, request.session.get("user_email", ""))
 
     fecha_str = fecha_emision.strftime("%Y%m%d")
     asunto = "Constancia de Asociado — IPIDET"
@@ -650,14 +643,8 @@ async def enviar_constancia(
             }],
         )
     except Exception as exc:
+        pdb.constancias_col.update_one({"_id": pdb.ObjectId(constancia_id)}, {"$set": {"envio_fallido": str(exc)[:300]}})
         raise HTTPException(status_code=502, detail=f"Error al enviar email: {exc}")
-
-    pdb.save_constancia(
-        member_id=member_id,
-        fecha_emision=fecha_emision.isoformat(),
-        email_destino=email_dest,
-        tratamiento=tratamiento,
-    )
 
     return RedirectResponse(f"/members/{member_id}?msg=constancia_enviada", status_code=303)
 

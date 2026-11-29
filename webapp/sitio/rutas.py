@@ -436,7 +436,10 @@ def cuenta(request: Request):
         for f in por_pagar:
             clave = f"cuota:{f['payment_id']}:{f['cuota_numero'] or 0}"
             f["orden"] = next((o for o in mias if o.get("activa") and o.get("clave") == clave), None)
-    return _pagina(request, "cuenta.html", "cuenta", periodos=periodos, por_pagar=por_pagar,
+    from webapp import constancia
+    constancias = constancia.de_socio(p["member_id"]) if p.get("member_id") else []
+    return _pagina(request, "cuenta.html", "cuenta", periodos=periodos, por_pagar=por_pagar, constancias=constancias,
+                   tratamiento=(constancias[0].get("tratamiento") if constancias else ""),
                    empresa=empresas.acceso(p["email"]),
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
                    mis_eventos=_eventos_cuenta(p, mias), comprobantes=_comprobantes_de(p, mias),
@@ -771,14 +774,31 @@ def api_postular(request: Request, tareas: BackgroundTasks):
 
 
 @router.post("/api/constancia")
-def api_constancia(request: Request, tareas: BackgroundTasks):
+def api_constancia(request: Request, datos: dict = Body(default={})):
+    """El socio activo genera su constancia: el mismo PDF que envía el equipo desde el panel."""
+    from webapp import constancia
     p = _con_cuenta(request)
     if not p.get("socio"):
         return _error("La constancia es solo para socios activos.")
-    titulo = "Web · Constancia de membresía"
-    if not pdb.pendientes_col.find_one({"member_id": p["member_id"], "titulo": titulo, "estado": {"$ne": "resuelto"}}):
-        pdb.create_pendiente(titulo=titulo, member_id=p["member_id"], nombre_miembro=p["nombre_completo"],
-                             descripcion=f"La pide desde la web con {p['email']}. "
-                                         f"Se genera y envía en /members/{p['member_id']}.")
-        tareas.add_task(avisos.equipo, f"📄 Pide constancia (web) · {p['nombre_completo']} · {p['member_id']}")
-    return JSONResponse({"ok": True, "mensaje": "Pedido recibido. Te la enviaremos por correo."}, background=tareas)
+    _limite(f"constancia:{p['id']}", 10, 86400)
+    tratamiento = str(datos.get("tratamiento") or "")
+    if tratamiento not in constancia.TRATAMIENTOS:
+        return _error("Elige cómo quieres que figure tu nombre: «el señor» o «la señora».")
+    cid, _ = constancia.emitir(p["member_id"], tratamiento, "web", por=p["email"])
+    return _bien(ir=f"{BASE}/constancia/{cid}.pdf")
+
+
+@router.get("/constancia/{cid}.pdf")
+def ver_constancia(request: Request, cid: str):
+    from webapp import constancia
+    p = cuentas.persona(request)
+    if not p:
+        return _a_ingresar(request)
+    if not config.id_valido(cid) or not p.get("member_id"):
+        raise HTTPException(404)
+    doc = pdb.constancias_col.find_one({"_id": ObjectId(cid), "member_id": p["member_id"], "datos": {"$exists": True}})
+    if not doc:
+        raise HTTPException(404)
+    return Response(bytes(doc["datos"]), media_type="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="{constancia.nombre_archivo(doc["member_id"], doc["fecha_emision"])}"',
+        "X-Content-Type-Options": "nosniff"})

@@ -1,5 +1,7 @@
 {% from "_macros.html" import i %}
 {% set menu = [('inicio', B, 'Inicio'), ('nosotros', B ~ '/nosotros', 'Nosotros'), ('eventos', B ~ '/eventos', 'Eventos'), ('grabaciones', B ~ '/grabaciones', 'Grabaciones'), ('biblioteca', B ~ '/biblioteca', 'Biblioteca'), ('tramites', B ~ '/tramites', 'Admisión'), ('contacto', B ~ '/contacto', 'Contacto')] %}
+{# Un socio activo ya es asociado: no le mostramos Admisión. A visitantes y cuentas que no son socias, sí. #}
+{% if persona and persona.socio %}{% set menu = menu | rejectattr(0, 'equalto', 'tramites') | list %}{% endif %}
 <!DOCTYPE html>
 <html lang="es">
 <head>

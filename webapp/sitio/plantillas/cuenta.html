@@ -21,7 +21,7 @@
     <div class="acciones acciones--columna">
       <a class="btn btn--laton" href="{{ B }}/grabaciones">{{ i('play') }} Grabaciones</a>
       {% if persona.socio %}
-        <button class="btn btn--borde" type="button" data-post="{{ B }}/api/constancia">{{ i('premio') }} Pedir mi constancia</button>
+        <button class="btn btn--borde" type="button" data-ir-pestana="p-constancias">{{ i('premio') }} Mi constancia</button>
       {% else %}
         <a class="btn btn--borde" href="{{ B }}/tramites">{{ i('personas') }} Quiero asociarme</a>
       {% endif %}
@@ -33,7 +33,7 @@
   </aside>
 
   <div class="tarjeta">
-    {% set tabs = [('resumen', 'Resumen'), ('eventos', 'Mis eventos')] + ([('cuotas', 'Cuotas')] if persona.socio else []) + [('comprobantes', 'Comprobantes'), ('datos', 'Mis datos')] %}
+    {% set tabs = [('resumen', 'Resumen'), ('eventos', 'Mis eventos')] + ([('cuotas', 'Cuotas'), ('constancias', 'Constancias')] if persona.socio else []) + [('comprobantes', 'Comprobantes'), ('datos', 'Mis datos')] %}
     <div class="pestanas" role="tablist" aria-label="Mi cuenta">
       {% for k, texto in tabs %}<button role="tab" id="t-{{ k }}" aria-controls="p-{{ k }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ texto }}</button>{% endfor %}
     </div>
@@ -88,6 +88,32 @@
         {% set detalle = [('Pagada el ' ~ (p.fecha_pago | fecha).larga) if p.fecha_pago and p.estado == 'pagado' else '', ('Pagó ' ~ p.empresa) if p.empresa else ''] | select | join(' · ') %}
         {% call renglon('recibo', 'Cuota ' ~ p.periodo, detalle) %}<span class="estado {% if p.estado not in ('pagado', 'exonerado', 'no_aplica') %}estado--pendiente{% endif %}">{{ p.etiqueta }}</span>{% endcall %}
       {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if persona.socio %}
+    <div role="tabpanel" id="p-constancias" aria-labelledby="t-constancias" class="panel-pestana" hidden>
+      <form data-json="{{ B }}/api/constancia" novalidate>
+        <p class="suave">Tu constancia de asociado en PDF, la misma que emite IPIDET, firmada y con la fecha de hoy. Puedes generarla cuando la necesites.</p>
+        <div class="formulario">
+          <div><label for="c-trat">Tu nombre irá precedido de</label>
+            <select class="campo" id="c-trat" name="tratamiento" required>
+              <option value="" {% if not tratamiento %}selected{% endif %} disabled>Elige…</option>
+              <option value="el señor" {% if tratamiento == 'el señor' %}selected{% endif %}>el señor</option>
+              <option value="la señora" {% if tratamiento == 'la señora' %}selected{% endif %}>la señora</option>
+            </select></div>
+          <div class="ancho"><button class="btn btn--primario" type="submit">{{ i('descargar') }} Generar mi constancia</button></div>
+          <p class="estado-form ancho" role="status"></p>
+        </div>
+      </form>
+      {% if constancias %}
+      <h3 class="espacio-chico">Constancias emitidas</h3>
+      {% for k in constancias %}
+        {% call renglon('premio', 'Constancia del ' ~ (k.fecha_emision | fecha).larga, 'Generada por ti en la web' if k.origen == 'web' else 'Enviada por IPIDET') %}
+          <a class="btn btn--borde btn--chico" href="{{ B }}/constancia/{{ k._id }}.pdf" target="_blank" rel="noopener">Ver PDF</a>
+        {% endcall %}
+      {% endfor %}
+      {% endif %}
     </div>
     {% endif %}
 

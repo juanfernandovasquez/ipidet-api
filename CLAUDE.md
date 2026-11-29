@@ -1898,6 +1898,7 @@ Un solo lugar para las `{{variables}}` del envío directo, las campañas por lot
 `webapp/constancia.py` — genera constancias en PDF (fpdf2) que acreditan la membresía activa del socio.
 
 - `POST /members/{id}/constancia/enviar` — genera el PDF y lo envía por email al socio.
+- **Un solo camino:** `constancia.emitir(member_id, tratamiento, origen)` genera el PDF y lo guarda en `constancias` (con `datos`, `origen` panel | web). El socio activo la genera en la página web (Mi cuenta → Constancias, `POST /web/api/constancia` con `tratamiento`) y ve todas las suyas, también las que envió el equipo (`/web/constancia/{id}.pdf`, solo su dueño). Es el mismo documento que sale del panel.
 - `get_next_constancia_number(year)` — correlativo anual.
 - `save_constancia(member_id, numero, ...)` — registra la constancia emitida en BD.
 
@@ -2041,6 +2042,8 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 **Tipo de evento:** campo `tipo_evento` de la ficha, del catálogo `tipos_evento` (/configuracion). La página web arma el filtro de Eventos con los tipos que tienen eventos (`sitio.eventos.filtros_de`); sin tipo = «Otros». Nunca se deduce del título.
 
 **Novedades:** los comunicados del inicio están en el primer grupo de `/sitio/contenido`. La Agenda sale de Eventos (con flyer o «Mostrar en la página web»).
+
+**Menú:** a un socio activo no se le muestra Admisión (ni «Quiero asociarme» en la portada): ve Mi cuenta. A visitantes y cuentas que no son socias, sí.
 
 **Nombres:** «página web» es el sitio público; «panel de administración» es la plataforma interna (así lo pide el usuario).
 

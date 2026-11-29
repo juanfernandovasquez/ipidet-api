@@ -147,3 +147,43 @@ def generar_constancia_pdf(
     pdf.cell(0, 4, org["ciudad"])
 
     return bytes(pdf.output())
+
+
+# ── Emisión (panel y página web usan la misma) ────────────────────────────────
+
+TRATAMIENTOS = ("el señor", "la señora")
+
+
+def emitir(member_id: str, tratamiento: str, origen: str, email_destino: str = "", por: str = "") -> tuple[str, bytes]:
+    """Genera la constancia de un socio y la guarda (con el PDF) en `constancias`. Devuelve (id, pdf).
+
+    `origen`: «panel» (la envía el equipo) o «web» (la genera el socio en Mi cuenta). Es el mismo documento.
+    El PDF queda guardado para que el socio vuelva a descargar exactamente lo que se emitió."""
+    from datetime import datetime, timezone
+    from bson import Binary
+    from config.mongo_client import db
+    socio = db.members.find_one({"member_id": member_id})
+    if not socio:
+        raise ValueError("Socio no encontrado.")
+    tratamiento = tratamiento if tratamiento in TRATAMIENTOS else "el señor"
+    hoy = _date.today()
+    pdf = generar_constancia_pdf(
+        nombre_completo=f"{socio.get('apellidos', '')} {socio.get('nombres', '')}".strip().upper(),
+        titulo=socio.get("titulo", ""), dni=socio.get("dni") or None,
+        tipo_socio=socio.get("tipo_socio", "ordinario"), tratamiento=tratamiento, fecha_emision=hoy)
+    cid = db.constancias.insert_one({
+        "member_id": member_id, "fecha_emision": hoy.isoformat(), "email_destino": email_destino,
+        "tratamiento": tratamiento, "origen": origen, "por": por, "datos": Binary(pdf),
+        "created_at": datetime.now(timezone.utc)}).inserted_id
+    return str(cid), pdf
+
+
+def de_socio(member_id: str, limite: int = 20) -> list[dict]:
+    """Constancias emitidas a un socio (las que guardaron su PDF), más recientes primero."""
+    from config.mongo_client import db
+    filas = db.constancias.find({"member_id": member_id, "datos": {"$exists": True}}, {"datos": 0}).sort("created_at", -1).limit(limite)
+    return [{**f, "_id": str(f["_id"])} for f in filas]
+
+
+def nombre_archivo(member_id: str, fecha_iso: str) -> str:
+    return f"Constancia_IPIDET_{member_id}_{fecha_iso.replace('-', '')}.pdf"
