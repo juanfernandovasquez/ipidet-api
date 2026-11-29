@@ -4184,6 +4184,7 @@ async def evento_detalle(request: Request, evento_id: str):
         seguimiento=pdb.seguimiento_comercial_evento(evento_id),
         captacion=pdb.nuevos_por_evento().get(evento_id),
         web=_sitio_panel.contexto_evento(evento),
+        tipos_evento=catalogos.get_catalogo("tipos_evento"),
         checklist_pre=catalogos.get_catalogo("checklist_evento_pre"),
         checklist_post=catalogos.get_catalogo("checklist_evento_post"),
     ))
@@ -4206,12 +4207,13 @@ async def evento_update(
     link_grabacion: str | None = Form(None),
     precio:         str = Form(""),
     fecha_limite_inscripcion: str = Form(""),
+    tipo_evento:    str | None = Form(None),
 ):
     cupo = int(cupo_max) if cupo_max.strip() else None
     pdb.update_evento(evento_id, titulo, descripcion, fecha, hora, lugar, cupo, estado,
                       modalidad=modalidad, link_registro=link_registro,
                       link_zoom=link_zoom, link_grabacion=link_grabacion,
-                      precio=precio, fecha_limite_inscripcion=fecha_limite_inscripcion)
+                      precio=precio, fecha_limite_inscripcion=fecha_limite_inscripcion, tipo_evento=tipo_evento)
     return RedirectResponse(f"/eventos/{evento_id}", status_code=303)
 
 

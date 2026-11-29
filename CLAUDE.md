@@ -60,6 +60,9 @@ python migrate_catalogos.py
 # Carga las FAQs de admisión de asociados, sin autorizar (idempotente; no duplica)
 python migrate_faqs_admision.py
 
+# Pone el «Tipo de evento» a los eventos sin tipo, leyendo el título una sola vez (idempotente; --probar solo cuenta)
+python migrate_tipos_evento.py --probar
+
 # Asigna cuenta y clave por Message-ID a la cola de correos (idempotente; ver sección 11)
 python migrate_correos_cuentas.py
 
@@ -1483,6 +1486,8 @@ Corre dentro de la web: `scheduler.run_agente_correo_scheduler()` revisa cada mi
 5. Si requiere respuesta → `pendiente` y aviso por Telegram (siempre). En modo automático sale solo si `evaluar_envio_auto` no devuelve motivos (ver R12); lo enviado solo se avisa por Telegram con sus fuentes.
 6. Reintenta los análisis en `error` (máx. 3; la falta de saldo o de red no gasta intentos) y marca `respondido_gmail` los pendientes que el equipo contestó desde Gmail.
 
+**Sin doble respuesta:** además de esa revisión por ciclo, `enviar_respuesta` mira Gmail justo antes de enviar (`respondido_fuera`: el hilo en el buzón que lo recibió y, en cada buzón, respuestas a su Message-ID por `In-Reply-To`). Si alguien ya contestó, no envía y lo deja «Respondido en Gmail» (`respondido_desde`). Si Gmail no contesta, no bloquea. Las fechas de MongoDB vienen sin zona: `GmailClient._escrito_por_nosotros` las trata como UTC (antes la comparación fallaba en silencio y nunca se detectaban).
+
 **Prompt:** sistema = reglas (tono y firma de la config) + conocimiento (`agente_contexto.conocimiento()` → texto y mapa de fuentes): FUENTES AUTORIZADAS con id (`faq:<id>`, `evento:<id>`, `org`) y CONTEXTO DE APOYO (FAQs sin autorizar, comunicaciones/campañas/programadas de 45 días, cronograma de 30 días, `informacion_adicional`), con `cache_control`. El correo va en el mensaje de usuario dentro de `<correo>`. Modelo por defecto `claude-haiku-5-5` (≈ US$ 0,001 por correo); `fallbacks="default"` solo se envía a los modelos que lo admiten (Haiku no). `/faqs` tiene un probador que simula un correo sin guardar ni enviar.
 
 **Envío:** SMTP de Gmail (queda en Enviados y en el hilo). Si falla —en Render siempre, porque el plan gratuito bloquea el SMTP— usa la API de Brevo con `In-Reply-To`/`References` y guarda copia en Enviados por IMAP. Brevo envía como la cuenta de respuesta (el dominio ipidet.org está autenticado en Brevo); si rechaza ese remitente, reintenta como `BREVO_FROM_EMAIL` con «responder a» la cuenta. `enviado_desde` guarda el remitente real. La respuesta cita el original.
@@ -2005,5 +2010,11 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 **API anterior** (`webapp/web_publica.py`, `/api/web/`): `sitio`, `contacto` y `suscribir`. Sigue la misma publicación. No devuelve correos, teléfonos, DNI, pagos ni el conteo real de socios: la cifra que se muestra la escribe el equipo (`cifra_socios`).
 
 **Contenido (`/sitio/contenido`):** las listas y tablas se editan por filas (una celda por columna: `clave__0`, `clave__1`…; los nombres de columna salen de la etiqueta en `config.GRUPOS`). Los textos legales son `parrafos` (un texto). No vuelvas a pedir datos separados con «|» o «uno por línea» en un solo campo.
+
+**Tipo de evento:** campo `tipo_evento` de la ficha, del catálogo `tipos_evento` (/configuracion). La página web arma el filtro de Eventos con los tipos que tienen eventos (`sitio.eventos.filtros_de`); sin tipo = «Otros». Nunca se deduce del título.
+
+**Novedades:** los comunicados del inicio están en el primer grupo de `/sitio/contenido`. La Agenda sale de Eventos (con flyer o «Mostrar en la página web»).
+
+**Nombres:** «página web» es el sitio público; «panel de administración» es la plataforma interna (así lo pide el usuario).
 
 **Mockups** (`mockup_*.html` en la raíz): referencia de diseño, no son la web. Se generan con `python mockup_assets/generar_mockups.py`; no editar los HTML a mano. Cambiar la web no cambia los mockups, ni al revés.

@@ -618,14 +618,39 @@ def reprocesar(correo_id: str, gmail: GmailClient | None = None, cache: dict | N
         return "errores"
 
 
+def respondido_fuera(doc: dict) -> str:
+    """Cuenta desde la que alguien respondió este correo en Gmail (fuera de la plataforma), o "".
+
+    Mira el hilo en el buzón que lo recibió y, en cada buzón configurado, las respuestas a su Message-ID
+    (alguien pudo contestar desde la otra cuenta). Si Gmail no responde, devuelve "" y no bloquea."""
+    if not doc.get("fecha"):
+        return ""
+    propias, recibida = direcciones_propias(), cuenta_de(doc)
+    for cuenta in cuentas():
+        try:
+            g = _gmail(cuenta)
+            if cuenta == recibida and g.respondido_despues(doc.get("gm_thrid", ""), doc["fecha"], propias):
+                return cuenta
+            if g.respondido_a(doc.get("message_id", ""), doc["fecha"], propias):
+                return cuenta
+        except Exception as e:  # noqa: BLE001
+            logger.warning("No se pudo revisar en %s si %s ya fue respondido: %s", cuenta, doc.get("asunto"), e)
+    return ""
+
+
+def marcar_respondido_fuera(correo_id: str, cuenta: str, usuario: str = "agente") -> None:
+    agente_db.actualizar(correo_id, {"estado": "respondido_gmail", "respondido_desde": cuenta},
+                         accion="respondido desde Gmail", usuario=usuario,
+                         detalle=f"Alguien respondió desde {cuenta} fuera de la plataforma")
+    _cerrar_telegram(agente_db.get_correo(correo_id), "✔ Respondido en Gmail")
+
+
 def _verificar_respondidos_en_gmail(gmail: GmailClient, principal: bool) -> None:
     propias = direcciones_propias()
     for doc in agente_db.pendientes_para_verificar(gmail.address, principal):
         try:
             if gmail.respondido_despues(doc["gm_thrid"], doc["fecha"], propias):
-                agente_db.actualizar(str(doc["_id"]), {"estado": "respondido_gmail"},
-                                     accion="respondido desde Gmail", detalle="El equipo respondió el hilo fuera de la plataforma")
-                _cerrar_telegram(agente_db.get_correo(str(doc["_id"])), "✔ Respondido en Gmail")
+                marcar_respondido_fuera(str(doc["_id"]), gmail.address)
         except Exception as e:
             logger.warning("No se pudo verificar el hilo %s: %s", doc.get("gm_thrid"), e)
 
@@ -789,6 +814,12 @@ def enviar_respuesta(correo_id: str, texto: str, usuario: str, automatico: bool 
     doc = agente_db.reclamar_para_envio(correo_id, usuario)
     if not doc:
         return False, "Este correo ya fue atendido por otra persona."
+    # Última revisión antes de enviar: ¿alguien lo contestó directamente en Gmail? Entonces no sale dos veces.
+    fuera = respondido_fuera(doc)
+    if fuera:
+        marcar_respondido_fuera(correo_id, fuera, usuario)
+        return False, (f"No se envió: alguien ya respondió este correo desde Gmail ({fuera}). "
+                       "Quedó como «Respondido en Gmail»; si hace falta, reábrelo.")
     # Imágenes: solo las que siguen en el texto. Adjuntos: todos los que el equipo cargó.
     usadas = {m.group(1).strip().lower() for m in MARCA_IMAGEN.finditer(texto)}
     imagenes = {a["nombre"].lower(): a["url"] for a in archivos if a["tipo"] == "imagen" and a["nombre"].lower() in usadas}

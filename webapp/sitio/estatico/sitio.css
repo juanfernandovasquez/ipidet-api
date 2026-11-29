@@ -204,7 +204,7 @@ a.tarjeta .enlace { margin-top: auto; padding-top: 18px; }
 .evento:hover .evento__ir { color: var(--verde-700); }
 .tipo { display: inline-block; font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: .2rem .6rem; border-radius: 999px; background: var(--verde-50); color: var(--verde-700); }
 .tipo--presentacion { background: #fbf3e2; color: #8a6420; }
-.tipo--evento { background: #eef2f7; color: #3d5a80; }
+.tipo--evento, .tipo--otros, .tipo--foro { background: #eef2f7; color: #3d5a80; }
 .tipo--proximo { background: var(--verde-700); color: #fff; }
 .vacio { padding: 28px; text-align: center; color: var(--gris); border: 1.5px dashed var(--linea); border-radius: var(--radio); }
 

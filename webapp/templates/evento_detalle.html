@@ -103,7 +103,16 @@
           </select>
         </div>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Tipo de evento</label>
+          <select name="tipo_evento" class="input w-full">
+            <option value="">— Sin tipo (en la web: «Otros»)</option>
+            {% for t in tipos_evento %}<option value="{{ t }}" {% if evento.tipo_evento == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
+            {% if evento.tipo_evento and evento.tipo_evento not in tipos_evento %}<option value="{{ evento.tipo_evento }}" selected>{{ evento.tipo_evento }} (ya no está en la lista)</option>{% endif %}
+          </select>
+          <a href="/configuracion#tipos_evento" class="text-[11px] text-blue-600 hover:underline">Editar la lista de tipos</a>
+        </div>
         <div>
           <label class="block text-xs font-medium text-slate-600 mb-1">Lugar</label>
           <input name="lugar" value="{{ evento.lugar }}" class="input w-full">
@@ -161,14 +170,14 @@
 </div>
 <form id="ev-delete-form" method="post" action="/eventos/{{ evento._id }}/delete" class="hidden"></form>
 
-{# Publicación en ipidet.org (web_publica): sin marcar, sale si tiene flyer #}
+{# Publicación en la página web: sin decidir, sale si tiene flyer #}
 {% set _en_web = evento.publicar_web if evento.publicar_web is defined and evento.publicar_web is not none else (evento.flyer_url | default('') != '') %}
 <form method="post" action="/eventos/{{ evento._id }}/publicar-web"
       class="bg-white rounded-xl border border-slate-200 px-5 py-3 mb-5 flex flex-wrap items-center justify-between gap-3">
   <div class="text-sm text-slate-700">
     <i class="fa-solid fa-globe text-slate-400 mr-1.5"></i>
-    {% if _en_web %}<span class="badge badge-green mr-1">Se muestra en ipidet.org</span>{% else %}<span class="badge badge-gray mr-1">No se muestra en ipidet.org</span>{% endif %}
-    <span class="text-xs text-slate-500">{% if evento.publicar_web is not defined or evento.publicar_web is none %}Automático: los eventos con flyer salen en la web.{% endif %}</span>
+    {% if _en_web %}<span class="badge badge-green mr-1">Se muestra en la página web</span>{% else %}<span class="badge badge-gray mr-1">No se muestra en la página web</span>{% endif %}
+    <span class="text-xs text-slate-500">{% if evento.publicar_web is not defined or evento.publicar_web is none %}Automático: un evento con flyer sale solo en la página web (Agenda del inicio y Eventos).{% else %}Sale en la Agenda del inicio y en Eventos de la página web.{% endif %}</span>
   </div>
   <input type="hidden" name="publicar" value="{{ '' if _en_web else '1' }}">
   <button class="btn-ghost text-xs">{{ 'Quitar de la web' if _en_web else 'Mostrar en la web' }}</button>

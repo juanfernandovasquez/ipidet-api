@@ -244,7 +244,8 @@ def lista_eventos(request: Request):
     todos = ag["proximos"] + ag["pasados"]
     for e in todos:
         e["precio_texto"] = eventos.texto_precio(e)
-    return _pagina(request, "eventos.html", "eventos", principal=todos[0] if todos else None, resto=todos[1:])
+    return _pagina(request, "eventos.html", "eventos", principal=todos[0] if todos else None, resto=todos[1:],
+                   filtros=eventos.filtros_de(todos[1:]))
 
 
 @router.get("/eventos/{evento_id}")

@@ -17,7 +17,7 @@
   {% else %}<div class="vacio">Pronto anunciaremos nuevos eventos.</div>{% endif %}
   {% if resto %}
   <div class="filtros aparece" role="group" aria-label="Filtrar eventos">
-    {% for valor, texto in (('todos', 'Todos'), ('proximos', 'Próximos'), ('conversatorio', 'Conversatorios'), ('presentacion', 'Presentaciones'), ('evento', 'Otros')) %}
+    {% for valor, texto in [('todos', 'Todos'), ('proximos', 'Próximos')] + filtros %}
     <button class="pastilla" type="button" data-filtro="{{ valor }}" aria-pressed="{{ 'true' if valor == 'todos' else 'false' }}">{{ texto }}</button>
     {% endfor %}
     <label class="buscador"><span class="sr">Buscar evento</span>{{ i('buscar') }}<input type="search" placeholder="Buscar por tema…" data-buscar></label>

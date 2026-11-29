@@ -4,6 +4,15 @@
 {% block content %}
 {% include "_tabs_sitio.html" %}
 <form method="post" action="/sitio/contenido" class="space-y-3 max-w-5xl">
+  <div class="rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-3 text-sm text-slate-700">
+    <p class="font-medium text-slate-800">¿De dónde sale cada parte de la página web?</p>
+    <ul class="list-disc pl-5 mt-1 space-y-0.5 text-xs">
+      <li><strong>Agenda y Eventos:</strong> de <a href="/eventos" class="text-blue-700 hover:underline">Eventos</a>. Sale el evento que tiene flyer o «Mostrar en la página web» en su ficha (los últimos 18 meses y los próximos). El filtro por tipo usa el «Tipo de evento» de cada ficha.</li>
+      <li><strong>Novedades (comunicados):</strong> el primer grupo de esta página.</li>
+      <li><strong>Consejo directivo:</strong> de <a href="/organizacion" class="text-blue-700 hover:underline">IPIDET y consejo</a>. <strong>Cuentas para pagar:</strong> <a href="/sitio/metodos" class="text-blue-700 hover:underline">Medios de pago</a> (es la misma lista que «Cuentas de IPIDET»).</li>
+      <li><strong>Grabaciones:</strong> de la sección «Grabación» de cada evento.</li>
+    </ul>
+  </div>
   <p class="text-xs text-slate-500">En las listas, cada fila es un elemento: «Agregar fila» suma uno y la ✕ lo quita. El RUC, la razón social, la dirección, el correo y las cuotas se completan solos donde dice <span class="font-mono">{{ '{ruc}' }}</span>, <span class="font-mono">{{ '{razon_social}' }}</span>, <span class="font-mono">{{ '{direccion}' }}</span>, <span class="font-mono">{{ '{email}' }}</span>, <span class="font-mono">{{ '{cuota_lima}' }}</span>.</p>
   {% for titulo, campos in grupos %}
   <details class="bg-white rounded-xl border border-slate-200 p-4" {% if loop.first %}open{% endif %}>

@@ -64,13 +64,27 @@ def publicable(ev: dict) -> bool:
     return ev.get("publicar_web") is True or bool(ev.get("flyer_url"))
 
 
-def tipo(titulo: str) -> tuple[str, str]:
-    s = (titulo or "").lower()
-    if s.startswith("conversatorio"):
-        return "conversatorio", "Conversatorio"
-    if s.startswith(("presentación", "presentacion")):
-        return "presentacion", "Presentación"
-    return "evento", "Foro" if "foro" in s else "Evento"
+def slug(texto: str) -> str:
+    t = (texto or "").lower()
+    for a, b in (("áàä", "a"), ("éèë", "e"), ("íìï", "i"), ("óòö", "o"), ("úùü", "u"), ("ñ", "n")):
+        t = re.sub(f"[{a}]", b, t)
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-") or "otros"
+
+
+def tipo(ev: dict) -> tuple[str, str]:
+    """(clave, texto) del tipo de evento elegido en la ficha (catálogo «tipos_evento»). Sin tipo: «Otros»."""
+    t = (ev.get("tipo_evento") or "").strip()
+    return (slug(t), t) if t else ("otros", "Evento")
+
+
+def filtros_de(filas: list[dict]) -> list[tuple[str, str]]:
+    """Filtros de la página de eventos: los tipos del catálogo, en su orden, que tienen eventos."""
+    usados = {e["tipo_web"] for e in filas}
+    res = [(slug(t), t) for t in catalogos.get_catalogo("tipos_evento") if slug(t) in usados]
+    vistos = {c for c, _ in res}
+    res += [(e["tipo_web"], e["tipo_texto"]) for e in filas
+            if e["tipo_web"] not in vistos and e["tipo_web"] != "otros" and not vistos.add(e["tipo_web"])]
+    return res + ([("otros", "Otros")] if "otros" in usados else [])
 
 
 def agenda() -> dict:
@@ -84,7 +98,7 @@ def agenda() -> dict:
     for e in filas:
         e["_id"] = str(e["_id"])
         e["flyer"] = flyer(e)
-        e["tipo_web"], e["tipo_texto"] = tipo(e.get("titulo", ""))
+        e["tipo_web"], e["tipo_texto"] = tipo(e)
         e["proximo"] = (e.get("fecha") or "") >= hoy
     return {"proximos": [e for e in filas if e["proximo"]],
             "pasados": [e for e in reversed(filas) if not e["proximo"]]}

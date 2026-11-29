@@ -20,6 +20,9 @@ LIMA = timezone(timedelta(hours=-5))
 #   texto · parrafo · url · numero · lista (una fila por elemento) · tabla (filas con columnas; los nombres de
 #   las columnas van en la etiqueta después de «:», separados con «|») · parrafos (texto largo: un párrafo por línea)
 GRUPOS: list[tuple[str, dict[str, tuple[str, str, int]]]] = [
+    ("Novedades: comunicados del inicio", {
+        "comunicados":      ("Comunicados (salen junto a la Agenda del inicio; al hacer clic se abre la imagen): título | fecha | imagen", "tabla", 3),
+    }),
     ("Contacto", {
         "direccion":   ("Dirección", "texto", 0),
         "mapa_url":    ("Enlace al mapa", "url", 0),
@@ -42,7 +45,6 @@ GRUPOS: list[tuple[str, dict[str, tuple[str, str, int]]]] = [
         "cifras":           ("Cifras: valor | texto", "tabla", 2),
         "objetivos":        ("Objetivos: título | texto", "tabla", 2),
         "valores":          ("Valores", "lista", 0),
-        "comunicados":      ("Comunicados: título | fecha | imagen", "tabla", 3),
     }),
     ("Consejo e historia", {
         "consejo_periodo":  ("Período del consejo", "texto", 0),

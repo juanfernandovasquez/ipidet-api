@@ -255,25 +255,42 @@ class GmailClient:
                 res[msgid] = next((p[1] for p in data or [] if isinstance(p, tuple)), None)
         return res
 
+    @staticmethod
+    def _escrito_por_nosotros(conn, uids: list[bytes], desde: datetime, propias: set[str]) -> bool:
+        """¿Alguno de estos mensajes lo escribió una dirección nuestra después de `desde`?"""
+        if desde.tzinfo is None:          # MongoDB devuelve las fechas en UTC sin zona
+            desde = desde.replace(tzinfo=timezone.utc)
+        for uid in uids[-8:]:
+            _, data = conn.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (FROM DATE)])")
+            for parte in data or []:
+                if not isinstance(parte, tuple):
+                    continue
+                cab = email_lib.message_from_bytes(parte[1])
+                try:
+                    fecha = parsedate_to_datetime(cab.get("Date", ""))
+                    fecha = (fecha if fecha.tzinfo else fecha.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+                except Exception:
+                    continue
+                if email_de(cab.get("From", "")) in propias and fecha > desde:
+                    return True
+        return False
+
     def respondido_despues(self, gm_thrid: str, desde: datetime, propias: set[str]) -> bool:
         """True si alguna de nuestras direcciones escribió en el hilo después de `desde`."""
         if not gm_thrid:
             return False
         with self._imap(self.carpeta("\\All")) as conn:
-            uids = self._buscar_en_todos(conn, f"X-GM-THRID {gm_thrid}")
-            for uid in uids[-5:]:
-                _, data = conn.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (FROM DATE)])")
-                for parte in data or []:
-                    if not isinstance(parte, tuple):
-                        continue
-                    cab = email_lib.message_from_bytes(parte[1])
-                    try:
-                        fecha = parsedate_to_datetime(cab.get("Date", "")).astimezone(timezone.utc)
-                    except Exception:
-                        continue
-                    if email_de(cab.get("From", "")) in propias and fecha > desde:
-                        return True
-        return False
+            return self._escrito_por_nosotros(conn, self._buscar_en_todos(conn, f"X-GM-THRID {gm_thrid}"), desde, propias)
+
+    def respondido_a(self, message_id: str, desde: datetime, propias: set[str]) -> bool:
+        """True si en ESTE buzón hay una respuesta nuestra a ese Message-ID (In-Reply-To), aunque el
+        correo original haya llegado a otro buzón: así se ve lo respondido desde la otra cuenta."""
+        mid = re.sub(r'[\s"\\]', "", message_id or "")
+        if not mid:
+            return False
+        with self._imap(self.carpeta("\\All")) as conn:
+            return self._escrito_por_nosotros(conn, self._buscar_en_todos(conn, f'HEADER In-Reply-To "{mid}"'),
+                                              desde, propias)
 
     def marcar_leido(self, gm_msgid: str) -> None:
         try:

@@ -3271,9 +3271,13 @@ def update_evento(evento_id: str, titulo: str, descripcion: str, fecha: str,
                   hora: str, lugar: str, cupo_max: int | None, estado: str,
                   modalidad: str = "", link_registro: str = "",
                   link_zoom: str = "", link_grabacion: str | None = None,
-                  precio: str = "", fecha_limite_inscripcion: str = ""):
-    """`link_grabacion` None = no se toca (las grabaciones se editan en su propia sección de la ficha)."""
+                  precio: str = "", fecha_limite_inscripcion: str = "", tipo_evento: str | None = None):
+    """`link_grabacion` None = no se toca (las grabaciones se editan en su propia sección de la ficha).
+    `tipo_evento`: uno del catálogo «tipos_evento» o "" (sin tipo); None = no se toca."""
     extra = {} if link_grabacion is None else {"link_grabacion": link_grabacion.strip()}
+    if tipo_evento is not None:
+        from config import catalogos
+        extra["tipo_evento"] = tipo_evento if tipo_evento in catalogos.get_catalogo("tipos_evento") else ""
     eventos_col.update_one(
         {"_id": ObjectId(evento_id)},
         {"$set": {**extra,
