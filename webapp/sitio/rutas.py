@@ -425,13 +425,31 @@ def cuenta(request: Request):
         return _a_ingresar(request)
     if not p["registrada"]:
         return RedirectResponse(f"{BASE}/completar", status_code=303)
+    if p.get("member_id"):
+        ordenes.cerrar_cuotas_ya_pagadas(p["member_id"])
     mias = ordenes.de_persona(p)
+    comprobantes = _comprobantes_de(p, mias)
     periodos, por_pagar = [], []
     if p.get("member_id"):
-        periodos = [{"periodo": x.get("periodo", ""), "estado": x.get("estado", ""),
-                     "etiqueta": catalogos.ESTADOS_PAGO.get(x.get("estado"), (x.get("estado", ""),))[0],
-                     "fecha_pago": x.get("fecha_pago") or "", "empresa": x.get("empresa_pagadora") or ""}
-                    for x in pdb.payments_col.find({"member_id": p["member_id"]}).sort("periodo", -1)]
+        pagos_socio = list(pdb.payments_col.find({"member_id": p["member_id"]}).sort("periodo", -1))
+        detalle = pdb.detalle_comprobantes_de_pagos(pagos_socio)
+        descargables = {c["_id"] for c in comprobantes if c["descargar"]}
+        for x in pagos_socio:
+            comps = []
+            for e in detalle.get(str(x["_id"]), []):
+                c = e.get("comprobante")
+                if c and c.get("estado") not in ("anulado", "pre_registrado") and c.get("numero"):
+                    comps.append({"tipo": c.get("tipo", ""), "numero": c["numero"], "fecha": c.get("fecha_emision", ""),
+                                  "parte": e.get("parte", ""), "descargar": c["_id"] in descargables, "_id": c["_id"],
+                                  "empresa": c.get("empresa", "")})
+                elif not c and e.get("num_texto"):   # pagos antiguos: solo el número escrito
+                    comps.append({"tipo": x.get("tipo_comprobante") or "", "numero": e["num_texto"],
+                                  "fecha": x.get("fecha_emision_comprobante") or "", "parte": e.get("parte", ""),
+                                  "descargar": False, "_id": "", "empresa": ""})
+            periodos.append({"periodo": x.get("periodo", ""), "estado": x.get("estado", ""),
+                             "etiqueta": catalogos.ESTADOS_PAGO.get(x.get("estado"), (x.get("estado", ""),))[0],
+                             "fecha_pago": x.get("fecha_pago") or "", "empresa": x.get("empresa_pagadora") or "",
+                             "comprobantes": comps})
         por_pagar = ordenes.cuotas_por_pagar(p["member_id"])
         for f in por_pagar:
             clave = f"cuota:{f['payment_id']}:{f['cuota_numero'] or 0}"
@@ -445,7 +463,7 @@ def cuenta(request: Request):
                    alterno=perfil_socio.correo_alternativo(ficha or {}), tratamiento=perfil_socio.tratamiento_de(ficha),
                    empresa=empresas.acceso(p["email"]),
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
-                   mis_eventos=_eventos_cuenta(p, mias), comprobantes=_comprobantes_de(p, mias),
+                   mis_eventos=_eventos_cuenta(p, mias), comprobantes=comprobantes,
                    estados=ordenes.ESTADOS)
 
 

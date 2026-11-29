@@ -19,13 +19,11 @@
       </div>
     </div>
     <div class="acciones acciones--columna">
-      <a class="btn btn--laton" href="{{ B }}/grabaciones">{{ i('play') }} Grabaciones</a>
       {% if persona.socio %}
         <button class="btn btn--borde" type="button" data-ir-pestana="p-constancias">{{ i('premio') }} Mi constancia</button>
       {% else %}
         <a class="btn btn--borde" href="{{ B }}/tramites">{{ i('personas') }} Quiero asociarme</a>
       {% endif %}
-      <a class="btn btn--borde" href="{{ B }}/biblioteca">{{ i('libro') }} Biblioteca</a>
       {% if empresa %}<a class="btn btn--primario" href="{{ B }}/empresa">{{ i('edificio') }} {{ empresa.grupo }}: socios y pagos</a>{% endif %}
       <button class="btn btn--borde" type="button" data-post="{{ B }}/api/salir">{{ i('salir') }} Salir</button>
       <p class="estado-form" role="status"></p>
@@ -87,6 +85,13 @@
       {% for p in periodos %}
         {% set detalle = [('Pagada el ' ~ (p.fecha_pago | fecha).larga) if p.fecha_pago and p.estado == 'pagado' else '', ('Pagó ' ~ p.empresa) if p.empresa else ''] | select | join(' · ') %}
         {% call renglon('recibo', 'Cuota ' ~ p.periodo, detalle) %}<span class="estado {% if p.estado not in ('pagado', 'exonerado', 'no_aplica') %}estado--pendiente{% endif %}">{{ p.etiqueta }}</span>{% endcall %}
+        {% for k in p.comprobantes %}
+        <div class="comprobante-cuota">
+          <span>{{ i('recibo') }} {{ (k.tipo or 'comprobante') | capitalize }} <strong class="num">{{ k.numero }}</strong>{% if k.fecha %} · emitida el {{ (k.fecha | fecha).larga }}{% endif %}{% if k.parte and k.parte != 'Pago' %} · {{ k.parte }}{% endif %}{% if k.empresa %} · a nombre de {{ k.empresa }}{% endif %}</span>
+          {% if k.descargar %}<a class="enlace" href="{{ B }}/comprobante/{{ k._id }}">{{ i('descargar') }} Descargar</a>{% endif %}
+        </div>
+        {% endfor %}
+        {% if p.estado == 'pagado' and not p.comprobantes %}<p class="comprobante-cuota suave">Comprobante en preparación.</p>{% endif %}
       {% endfor %}
     </div>
     {% endif %}

@@ -205,6 +205,24 @@ def claves_en_curso() -> set[str]:
     return claves
 
 
+def cerrar_cuotas_ya_pagadas(member_id: str) -> int:
+    """Cierra las solicitudes de cuota abiertas en la web cuya cuota ya figura pagada en Cobranzas (la registró el
+    equipo por otro lado). Sin esto, Mi cuenta seguiría mostrándola «Por pagar». Las que tienen un pago informado
+    (en revisión) no se tocan: esas las revisa el equipo."""
+    pendientes = {(f["payment_id"], int(f["cuota_numero"] or 0)) for f in cuotas_por_pagar(member_id)}
+    n = 0
+    for o in ordenes_col.find({"tipo": "cuota", "member_id": member_id, "activa": True, "estado": {"$in": ["por_pagar", "observada"]}},
+                              {"payment_id": 1, "cuota_numero": 1, "estado": 1}):
+        if (o.get("payment_id"), int(o.get("cuota_numero") or 0)) in pendientes:
+            continue
+        r = ordenes_col.update_one({"_id": o["_id"], "estado": o["estado"]}, {
+            "$set": {"estado": "anulada", "activa": False, "observacion": "Esta cuota ya figura pagada en IPIDET.",
+                     "updated_at": config.ahora()},
+            "$push": {"historial": _hist("cerrada: la cuota ya figuraba pagada", "sistema")}})
+        n += r.modified_count
+    return n
+
+
 def pagar_cuota(payment_id: str, cuota_numero, persona: dict) -> tuple[dict, bool]:
     if not persona.get("member_id"):
         raise Invalido("Las cuotas solo las pagan desde aquí los socios activos.")
