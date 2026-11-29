@@ -23,6 +23,7 @@
   "fecha_nacimiento": member.fecha_nacimiento[:10] if member.fecha_nacimiento else "",
   "wp_user_id":       member.wp_user_id | string if member.wp_user_id else "",
   "linkedin":         member.linkedin or "",
+  "sexo":             member.sexo or "",
 } %}
 
 <script id="member-init" type="application/json">{{ mdata | tojson }}</script>
@@ -160,6 +161,7 @@
           ("fa-calendar-plus",         "Fecha de ingreso",    member.fecha_ingreso | format_fecha),
           ("fa-cake-candles",          "Fecha de nacimiento", member.fecha_nacimiento | format_fecha),
           ("fa-id-card",               "DNI",                 member.dni),
+          ("fa-venus-mars",            "Sexo",                {"F": "Femenino", "M": "Masculino"}.get(member.sexo or "", "")),
         ] %}
         {% for icon, label, value in _fields %}
         <div class="px-5 py-4">
@@ -201,6 +203,21 @@
           </form>
         </div>
       </div>
+    </div>
+
+    <!-- ── Página web ── -->
+    <div class="bg-white rounded-xl border border-slate-200 p-5">
+      <h2 class="text-sm font-semibold text-slate-700 mb-2"><i class="fa-solid fa-globe text-slate-400 mr-1.5"></i> Página web</h2>
+      {% if cuentas_web %}
+      <p class="text-xs text-slate-500 mb-2">Entra con estos correos de su ficha. Lo que cambie en «Mis datos» se guarda aquí mismo (queda en los comentarios).</p>
+      <ul class="text-sm space-y-1">{% for c in cuentas_web %}<li><span class="font-mono text-xs">{{ c.email }}</span>
+        {% if c.perfil_completo %}<span class="badge badge-green">Cuenta activa</span>{% else %}<span class="badge badge-amber">Sin completar</span>{% endif %}
+        {% if c.bloqueada %}<span class="badge badge-red">Bloqueada</span>{% endif %}
+        <span class="text-xs text-slate-500">· último ingreso {{ c.ultimo_ingreso | format_fecha if c.ultimo_ingreso else '—' }}</span></li>{% endfor %}</ul>
+      {% if not web_socio %}<p class="text-xs text-amber-700 mt-2"><i class="fa-solid fa-triangle-exclamation mr-1"></i>La página web no lo reconoce como socio activo: {{ web_motivo }}</p>{% endif %}
+      {% else %}
+      <p class="text-sm text-slate-500">Todavía no creó su cuenta. Puede hacerlo en la página web con cualquiera de sus correos habilitados{% if not web_socio %}; {{ web_motivo }}{% endif %}.</p>
+      {% endif %}
     </div>
 
     <!-- ── Emails ── -->
@@ -689,6 +706,10 @@
             <label class="block text-xs font-medium text-slate-600 mb-1">Fecha de nacimiento</label>
             <input type="date" x-model="form.fecha_nacimiento" class="input w-full text-sm">
           </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Sexo</label>
+            <select x-model="form.sexo" class="input w-full text-sm"><option value="">—</option><option value="F">Femenino</option><option value="M">Masculino</option></select>
+          </div>
         </div>
       </div>
 
@@ -783,6 +804,7 @@ function memberPage() {
       fecha_nacimiento: (raw.fecha_nacimiento || '').slice(0, 10),
       wp_user_id:       raw.wp_user_id != null ? String(raw.wp_user_id) : '',
       linkedin:         raw.linkedin || '',
+      sexo:             raw.sexo || '',
     },
     openEdit() {
       this.error     = '';

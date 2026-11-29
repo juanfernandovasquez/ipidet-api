@@ -134,7 +134,8 @@ def activas_con(email: str) -> list[dict]:
                                    # Lo que llegó por el portal de WordPress no prueba identidad.
                                    "origen": {"$ne": "portal"}}}},
         {"member_id": 1, "apellidos": 1, "nombres": 1, "titulo": 1, "tipo_socio": 1, "dni": 1, "foto_at": 1,
-         "centro_trabajo": 1, "celular": 1, "ubicacion": 1, "emails": 1, "fecha_ingreso": 1},
+         "centro_trabajo": 1, "celular": 1, "ubicacion": 1, "emails": 1, "fecha_ingreso": 1,
+         "sexo": 1, "fecha_nacimiento": 1, "linkedin": 1},
     ).limit(3))
 
 
@@ -165,13 +166,18 @@ def de_cuenta(cuenta: dict) -> dict:
     nombre, apellido = cuenta.get("nombre") or "", cuenta.get("apellido") or ""
     if socio and not (nombre or apellido):
         nombre, apellido = (socio.get("nombres") or "").title(), (socio.get("apellidos") or "").title()
+    # Un socio tiene sus datos en su ficha del padrón: se leen de ahí (una sola fuente, sincronizada con el panel).
+    ficha = socio if socio and cuenta.get("perfil_completo") else {}
+    if ficha:
+        nombre, apellido = (ficha.get("nombres") or nombre).strip(), (ficha.get("apellidos") or apellido).strip().title()
     return {
         "id": str(cuenta["_id"]),
         "email": cuenta["email"],
         "nombre": nombre, "apellido": apellido,
         "nombre_completo": f"{nombre} {apellido}".strip() or cuenta["email"],
-        "celular": cuenta.get("celular") or "", "empresa": cuenta.get("empresa") or "",
-        "ciudad": cuenta.get("ciudad") or "",
+        "celular": (ficha.get("celular") if ficha else cuenta.get("celular")) or "",
+        "empresa": (ficha.get("centro_trabajo") if ficha else cuenta.get("empresa")) or "",
+        "ciudad": (ficha.get("ubicacion") if ficha else cuenta.get("ciudad")) or "",
         "acepta_avisos": bool(cuenta.get("acepta_avisos")),
         "registrada": bool(cuenta.get("perfil_completo")),
         # Socio completo solo con el perfil terminado (aceptó términos y privacidad).

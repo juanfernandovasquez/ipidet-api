@@ -505,12 +505,34 @@ async def member_detail(request: Request, member_id: str):
         eventos_socio=pdb.eventos_de_socio(doc.get("member_id") or member_id),
         pagos_eventos=pdb.pagos_eventos_de_socio(doc.get("member_id") or member_id),
         cargos_consejo=_org.cargos_de_socio(doc.get("member_id") or member_id),
+        **_web_de_socio(doc),
         sociedades=sorted(pdb.companies_col.find({}, {"nombre": 1, "razon_social": 1, "grupo": 1}),
                           key=lambda c: ((c.get("grupo") or c.get("nombre") or "").lower(), (c.get("razon_social") or "").lower())),
         nombres_producto=productos,
         titulos=pdb.get_member_titulos(),
         ubicaciones=pdb.get_member_ubicaciones(),
     ))
+
+
+def _web_de_socio(doc: dict) -> dict:
+    """Cómo ve la página web a este socio: sus cuentas (por los correos de su ficha) y si lo reconoce como socio."""
+    from webapp.sitio import cuentas as _cuentas
+    correos = [(e.get("email") or "").strip().lower() for e in doc.get("emails") or [] if e.get("email")]
+    filas = list(_cuentas.cuentas_col.find({"email": {"$in": correos}},
+                                           {"email": 1, "perfil_completo": 1, "ultimo_ingreso": 1, "bloqueada": 1}).sort("ultimo_ingreso", -1))
+    validos = [e for e in doc.get("emails") or [] if e.get("estado") != "inhabilitado" and e.get("origen") != "portal"]
+    motivo = ""
+    if doc.get("estado") != "activo":
+        motivo = "su estado no es «activo»."
+    elif not validos:
+        motivo = "no tiene correos habilitados (los del portal de WordPress no sirven para ingresar)."
+    else:
+        dobles = [e["email"] for e in validos if len(_cuentas.activas_con(e["email"])) > 1]
+        if dobles:
+            motivo = f"el correo {dobles[0]} está también en otra ficha activa; corrígelo para que lo reconozca."
+    for f in filas:
+        f.pop("_id", None)
+    return {"cuentas_web": filas, "web_socio": not motivo, "web_motivo": motivo}
 
 
 @app.post("/members/{member_id}/emails/toggle")

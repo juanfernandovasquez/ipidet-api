@@ -106,3 +106,6 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .visor__flecha--der { right: 1rem; }
 .visor__cerrar:hover, .visor__flecha:hover, .visor__cerrar:focus-visible, .visor__flecha:focus-visible { background: rgba(255,255,255,.25); outline: 2px solid #fff; }
 @media (max-width: 600px) { .visor__flecha { width: 2.5rem; height: 2.5rem; font-size: 1.8rem; } .visor__flecha--izq { left: .4rem; } .visor__flecha--der { right: .4rem; } }
+
+/* Dato que el socio no edita (lo cambia el equipo) */
+.campo--fijo { background: #f8fafc; color: #334155; margin: 0; }

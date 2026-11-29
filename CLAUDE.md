@@ -2043,6 +2043,8 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 
 **Novedades:** los comunicados del inicio están en el primer grupo de `/sitio/contenido`. La Agenda sale de Eventos (con flyer o «Mostrar en la página web»).
 
+**Socio = su ficha** (`sitio/perfil_socio.py`, decisión del usuario, 2026-11-29): para un socio, «Mis datos» lee y escribe su ficha del padrón (`members`), la misma del panel; no hay copias en `web_cuentas` (`cuentas.de_cuenta` toma nombre, celular, centro de trabajo y ubicación de la ficha). Edita: DNI, sexo (`members.sexo` F|M), fecha de nacimiento, celular, LinkedIn, centro de trabajo y un correo alternativo (`emails` con `origen: "web"`, reemplazable; nunca uno que ya esté en otra ficha, porque dejaría al otro socio sin reconocer). El nombre lo cambia el equipo. Cada cambio queda como comentario en la ficha. La ficha del socio en el panel muestra sus cuentas de la página web y, si no lo reconoce como socio, por qué. El sexo elige el «el señor / la señora» de la constancia.
+
 **Menú:** a un socio activo no se le muestra Admisión (ni «Quiero asociarme» en la portada): ve Mi cuenta. A visitantes y cuentas que no son socias, sí.
 
 **Nombres:** «página web» es el sitio público; «panel de administración» es la plataforma interna (así lo pide el usuario).

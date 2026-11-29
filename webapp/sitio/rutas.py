@@ -436,7 +436,13 @@ def cuenta(request: Request):
         for f in por_pagar:
             clave = f"cuota:{f['payment_id']}:{f['cuota_numero'] or 0}"
             f["orden"] = next((o for o in mias if o.get("activa") and o.get("clave") == clave), None)
+    from webapp.sitio import perfil_socio
+    ficha = pdb.members_col.find_one({"member_id": p["member_id"]}, {"dni": 1, "sexo": 1, "fecha_nacimiento": 1, "celular": 1,
+                                                                     "linkedin": 1, "centro_trabajo": 1, "emails": 1,
+                                                                     "nombres": 1, "apellidos": 1}) if p.get("member_id") else None
     return _pagina(request, "cuenta.html", "cuenta", periodos=periodos, por_pagar=por_pagar,
+                   ficha=ficha or {}, sexos=perfil_socio.SEXOS,
+                   alterno=perfil_socio.correo_alternativo(ficha or {}), tratamiento=perfil_socio.tratamiento_de(ficha),
                    empresa=empresas.acceso(p["email"]),
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
                    mis_eventos=_eventos_cuenta(p, mias), comprobantes=_comprobantes_de(p, mias),
@@ -636,11 +642,24 @@ def api_perfil(request: Request, datos: dict = Body(...)):
         raise HTTPException(401, "Ingresa a tu cuenta para continuar.")
     if not p["registrada"] and not datos.get("acepta"):
         return _error("Para crear tu cuenta necesitas aceptar los términos y la política de privacidad.")
-    campos = {k: dato_persona(datos.get(k), n) for k, n in (("nombre", 80), ("apellido", 80),
-                                                          ("empresa", 120), ("ciudad", 80))}
-    campos["celular"] = re.sub(r"[^0-9+() -]", "", str(datos.get("celular") or ""))[:30].strip()
-    if not campos["nombre"] or not campos["apellido"]:
-        return _error("Escribe tu nombre y tus apellidos.")
+    cambiados: list[str] = []
+    if p.get("socio") and p.get("member_id"):
+        # Socio: se guarda en su ficha del padrón (la misma que ve el equipo). El nombre lo cambia el equipo.
+        from webapp.sitio import perfil_socio
+        try:
+            cambiados = perfil_socio.actualizar(p["member_id"], datos, p["email"])
+        except ValueError as e:
+            return _error(str(e))
+        socio = pdb.members_col.find_one({"member_id": p["member_id"]}, {"nombres": 1, "apellidos": 1, "centro_trabajo": 1,
+                                                                         "ubicacion": 1, "celular": 1}) or {}
+        campos = {"nombre": (socio.get("nombres") or p["nombre"]).strip(), "apellido": (socio.get("apellidos") or p["apellido"]).title(),
+                  "empresa": socio.get("centro_trabajo") or "", "ciudad": socio.get("ubicacion") or "", "celular": socio.get("celular") or ""}
+    else:
+        campos = {k: dato_persona(datos.get(k), n) for k, n in (("nombre", 80), ("apellido", 80),
+                                                              ("empresa", 120), ("ciudad", 80))}
+        campos["celular"] = re.sub(r"[^0-9+() -]", "", str(datos.get("celular") or ""))[:30].strip()
+        if not campos["nombre"] or not campos["apellido"]:
+            return _error("Escribe tu nombre y tus apellidos.")
     avisar = bool(datos.get("acepta_avisos"))
     cambios = {**campos, "acepta_avisos": avisar, "updated_at": config.ahora()}
     if not p["registrada"]:
@@ -656,7 +675,8 @@ def api_perfil(request: Request, datos: dict = Body(...)):
         # No autorizó o retiró su autorización: sale de los envíos masivos a Público.
         pdb.publico_col.update_one({"_id": ObjectId(pid)},
                                    {"$set": {"sin_avisos": True}, "$pull": {"tags": "boletin"}})
-    return _bien(ir=_siguiente(datos.get("next")), mensaje="Tus datos quedaron guardados.")
+    return _bien(ir=_siguiente(datos.get("next")), mensaje="Tus datos quedaron guardados." + (
+        " Ya están en tu ficha de asociado." if cambiados else ""))
 
 
 # ── API: inscripciones y pagos ────────────────────────────────────────────────

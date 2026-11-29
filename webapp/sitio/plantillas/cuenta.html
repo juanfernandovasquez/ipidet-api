@@ -98,9 +98,9 @@
         <div class="formulario">
           <div><label for="c-trat">Tu nombre irá precedido de</label>
             <select class="campo" id="c-trat" name="tratamiento" required>
-              <option value="" selected disabled>Elige…</option>
-              <option value="senor">el señor</option>
-              <option value="senora">la señora</option>
+              <option value="" {% if not tratamiento %}selected{% endif %} disabled>Elige…</option>
+              <option value="senor" {% if tratamiento == 'senor' %}selected{% endif %}>el señor</option>
+              <option value="senora" {% if tratamiento == 'senora' %}selected{% endif %}>la señora</option>
             </select></div>
           <div class="ancho"><button class="btn btn--primario" type="submit">{{ i('descargar') }} Generar mi constancia</button></div>
           <p class="estado-form ancho" role="status"></p>
@@ -122,10 +122,23 @@
     <div role="tabpanel" id="p-datos" aria-labelledby="t-datos" class="panel-pestana" hidden>
       <form data-json="{{ B }}/api/perfil" data-sin-ir data-ok="Tus datos quedaron guardados." novalidate>
         <div class="formulario">
+          {% if persona.socio %}
+          {# Socio: estos datos son los de su ficha de asociado (la misma que usa el equipo) #}
+          <div class="ancho"><label>Nombre</label><p class="campo campo--fijo">{{ ficha.nombres }} {{ ficha.apellidos }}</p><span class="ayuda">Para corregir tu nombre, escríbenos.</span></div>
+          <div><label for="d-dni">DNI o carné de extranjería</label><input class="campo" id="d-dni" name="dni" inputmode="numeric" maxlength="12" value="{{ ficha.dni or '' }}"></div>
+          <div><label for="d-sexo">Sexo</label><select class="campo" id="d-sexo" name="sexo"><option value="">Prefiero no decirlo</option>{% for k, v in sexos.items() %}<option value="{{ k }}" {% if ficha.sexo == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+          <div><label for="d-nac">Fecha de nacimiento</label><input class="campo" id="d-nac" name="fecha_nacimiento" type="date" max="{{ hoy }}" value="{{ (ficha.fecha_nacimiento | string)[:10] if ficha.fecha_nacimiento else '' }}"></div>
+          <div><label for="d-cel">Celular</label><input class="campo" id="d-cel" name="celular" inputmode="tel" maxlength="20" value="{{ ficha.celular or '' }}"></div>
+          <div class="ancho"><label for="d-trabajo">Centro de trabajo</label><input class="campo" id="d-trabajo" name="centro_trabajo" maxlength="120" value="{{ ficha.centro_trabajo or '' }}"></div>
+          <div class="ancho"><label for="d-li">LinkedIn</label><input class="campo" id="d-li" name="linkedin" type="url" maxlength="300" placeholder="https://www.linkedin.com/in/…" value="{{ ficha.linkedin or '' }}"></div>
+          <div class="ancho"><label for="d-alt">Correo alternativo</label><input class="campo" id="d-alt" name="correo_alternativo" type="email" maxlength="120" value="{{ alterno }}"><span class="ayuda">También podrás ingresar con él y te escribiremos ahí si tu correo principal falla.</span></div>
+          <p class="suave ancho">Correo de ingreso: <strong>{{ persona.email }}</strong>. Lo que guardes aquí actualiza tu ficha de asociado en IPIDET.</p>
+          {% else %}
           {% for campo, texto in (('nombre', 'Nombres'), ('apellido', 'Apellidos'), ('celular', 'Celular'), ('ciudad', 'Ciudad'), ('empresa', 'Empresa')) %}
           <div {% if campo == 'empresa' %}class="ancho"{% endif %}><label for="d-{{ campo }}">{{ texto }}</label><input class="campo" id="d-{{ campo }}" name="{{ campo }}" maxlength="80" value="{{ persona[campo] }}" {% if campo in ('nombre', 'apellido') %}required{% endif %}></div>
           {% endfor %}
-          <p class="suave ancho">Correo de ingreso: <strong>{{ persona.email }}</strong>{% if persona.socio %}. Los datos de tu ficha de asociado los actualiza el equipo: escríbenos si cambiaron.{% endif %}</p>
+          <p class="suave ancho">Correo de ingreso: <strong>{{ persona.email }}</strong></p>
+          {% endif %}
           <label class="casilla ancho"><input type="checkbox" name="acepta_avisos" {% if persona.acepta_avisos %}checked{% endif %}> <span>Quiero recibir invitaciones a eventos y novedades.</span></label>
           <p class="estado-form ancho" role="status"></p>
           <div class="ancho"><button class="btn btn--primario" type="submit">Guardar</button></div>
