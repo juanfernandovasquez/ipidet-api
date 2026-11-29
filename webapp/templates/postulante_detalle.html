@@ -182,6 +182,12 @@
             {% for c in convocatorias %}<option value="{{ c._id }}" {% if pos.convocatoria_id == c._id %}selected{% endif %}>{{ c.nombre }}</option>{% endfor %}
           </select>
         </label>
+        <label class="block text-xs font-medium text-slate-600">Sede (decide la cuota anual que paga al ingresar)
+          <select name="sede" class="input w-full mt-1 text-sm font-normal" {% if pos.pago_ingreso %}disabled{% endif %}>
+            <option value="lima" {% if pos.sede != 'provincia' %}selected{% endif %}>Lima</option>
+            <option value="provincia" {% if pos.sede == 'provincia' %}selected{% endif %}>Provincias</option>
+          </select>
+        </label>
         <div class="grid grid-cols-2 gap-2">
           <label class="block text-xs font-medium text-slate-600">Entrevista
             <input type="date" name="entrevista_fecha" value="{{ pos.entrevista_fecha or '' }}" class="input w-full mt-1 text-sm font-normal"></label>
@@ -220,14 +226,26 @@
       <p class="text-sm text-green-800"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>
         Ya es socio{% if pos.member_id %}: <a href="/members/{{ pos.member_id }}" class="underline font-medium">{{ pos.member_id }}</a>{% endif %}.</p>
       {% elif pos.etapa == 'aprobado' %}
+      {% if pos.pago_ingreso %}
+      <div class="text-xs rounded-lg bg-green-50 border border-green-200 text-green-800 px-3 py-2 mb-3">
+        <i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>Pagó su ingreso: {{ pos.pago_ingreso.monto | soles }} el {{ pos.pago_ingreso.fecha_pago | format_fecha }}{% if pos.pago_ingreso.medio %} ({{ pos.pago_ingreso.medio }}){% endif %}.
+        Al darle de alta, su cuota anual {{ pos.pago_ingreso.periodo }} queda pagada{% if pos.pago_ingreso.comprobante_id %} y unida al comprobante{% endif %}.
+      </div>
+      {% else %}
+      <p class="text-xs text-amber-700 mb-3"><i class="fa-solid fa-hourglass-half mr-1" aria-hidden="true"></i>Aún no paga su ingreso. Lo ve en «Mi cuenta» de la página web; también puede pagar por transferencia y lo registras en Pagos web.</p>
+      {% endif %}
       <p class="text-xs text-slate-500 mb-3">Crea su ficha en el padrón con los datos de Público{% if pos.tipo_socio %} como socio {{ tipos_map.get(pos.tipo_socio, pos.tipo_socio) | lower }}{% endif %}. No se puede deshacer.</p>
       <form method="post" action="/postulantes/{{ pos._id }}/alta" class="space-y-3"
             data-confirm="¿Dar de alta a {{ pe.nombre_completo or pe.email }} como socio de IPIDET? Se creará su ficha en el padrón.">
+        {% if pos.pago_ingreso %}
+        <input type="hidden" name="periodo_actual" value="{{ pos.pago_ingreso.periodo }}">
+        {% else %}
         <label class="block text-xs font-medium text-slate-600">Período inicial de cuota
           <select name="periodo_actual" class="input w-full mt-1 text-sm font-normal">
             {% for yr in periodos_cobro %}<option value="{{ yr }}" {% if yr == periodo_actual %}selected{% endif %}>{{ yr }}</option>{% endfor %}
           </select>
         </label>
+        {% endif %}
         <button type="submit" class="btn-primary w-full text-sm"><i class="fa-solid fa-user-check mr-1.5" aria-hidden="true"></i> Dar de alta como socio</button>
       </form>
       {% else %}

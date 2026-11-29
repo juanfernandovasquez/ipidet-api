@@ -425,6 +425,16 @@ def _eventos_cuenta(p: dict, mis_ordenes: list[dict]) -> list[dict]:
     return sorted(filas, key=lambda f: f["fecha"], reverse=True)
 
 
+def _ingreso_de(p: dict, mias: list[dict]) -> dict | None:
+    """Para el admitido (nunca para un socio): qué paga para ingresar y en qué va su pedido."""
+    pos = ordenes.postulacion_aprobada(p)
+    if not pos:
+        return None
+    d = ordenes.detalle_ingreso(pos)
+    pedido = next((o for o in mias if o.get("tipo") == "ingreso" and o.get("estado") != "anulada"), None)
+    return {**d, "pagado": bool(pos.get("pago_ingreso")), "pedido": pedido}
+
+
 @router.get("/cuenta")
 def cuenta(request: Request):
     from webapp import convocatorias as convocatorias_mod
@@ -473,6 +483,7 @@ def cuenta(request: Request):
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
                    mis_eventos=_eventos_cuenta(p, mias), comprobantes=comprobantes,
                    postulacion=None if p.get("socio") else convocatorias_mod.de_la_persona(p["email"]),
+                   ingreso=_ingreso_de(p, mias),
                    estados=ordenes.ESTADOS)
 
 
@@ -755,6 +766,15 @@ def api_pagar_empresa(request: Request, tareas: BackgroundTasks, datos: dict = B
         tareas.add_task(avisos.equipo, f"🏢 Pago de empresa · {o['descripcion']}" + chr(10) + f"{o['nombre']} <{o['email']}>"
                         + chr(10) + f"{len(o['items'])} cuota(s) · por pagar {config.soles(o['monto'])}")
     return JSONResponse({"ok": True, "ir": f"{BASE}/pagar/{o['_id']}"}, background=tareas)
+
+
+@router.post("/api/ingreso/pagar")
+def api_pagar_ingreso(request: Request, datos: dict = Body(default={})):
+    """Solo un postulante admitido: crea (o retoma) su pedido de ingreso. Un socio nunca llega aquí."""
+    p = _con_cuenta(request)
+    _limite(f"ingreso:{p['id']}", 10)
+    o, _ = ordenes.pagar_ingreso(p)
+    return _bien(ir=f"{BASE}/pagar/{o['_id']}")
 
 
 @router.post("/api/cuotas/pagar")

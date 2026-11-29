@@ -3857,7 +3857,9 @@ def delete_ia_tarea(tarea_id: str) -> None:
 
 # ── Productos facturables ──────────────────────────────────────────────────────
 
-TIPOS_PRODUCTO = ["cuota_anual", "cuota_provincia", "evento", "fraccionamiento", "otro"]
+# «cuota_ingreso»: la cuota única de quien es admitido. No es una cuota anual: no entra a Cobranzas, a los
+# períodos de cobro ni a los precios de la web, y nunca salda pagos (tributos.TIPOS_QUE_SALDAN_CUOTA).
+TIPOS_PRODUCTO = ["cuota_anual", "cuota_provincia", "cuota_ingreso", "evento", "fraccionamiento", "otro"]
 
 
 def _codigo_sunat_para_producto(tipo: str, periodo: str) -> str | None:
@@ -6326,6 +6328,11 @@ def actualizar_postulante(postulante_id: str, campos: dict, usuario: str) -> Non
         if (campos["tipo_socio"] in tipos or campos["tipo_socio"] == "") and campos["tipo_socio"] != d.get("tipo_socio"):
             cambios["tipo_socio"] = campos["tipo_socio"]
             eventos.append(_hist("tipo de socio", usuario, tipos.get(campos["tipo_socio"]) or "por definir"))
+    if "sede" in campos and campos["sede"] in ("lima", "provincia") and campos["sede"] != (d.get("sede") or "lima"):
+        if d.get("pago_ingreso"):
+            raise ValueError("Ya pagó su ingreso: la sede no se cambia")
+        cambios["sede"] = campos["sede"]
+        eventos.append(_hist("sede", usuario, "Provincias" if campos["sede"] == "provincia" else "Lima"))
     if "convocatoria_id" in campos:
         from webapp import convocatorias
         cid = (campos["convocatoria_id"] or "").strip()
@@ -6378,6 +6385,29 @@ def agregar_nota_postulante(postulante_id: str, texto: str, usuario: str) -> Non
     })
 
 
+def _aplicar_pago_de_ingreso(member_id: str, pi: dict, anual: dict, usuario: str) -> None:
+    """El admitido pagó su ingreso desde la web y el equipo lo confirmó: su pago anual nace pagado (R3: transición
+    manual por update_payment) y la línea anual del borrador queda unida a ese pago por FK (R8)."""
+    pago = payments_col.find_one({"member_id": member_id, "periodo": anual["periodo"]}, {"_id": 1})
+    pid = str(pago["_id"]) if pago else get_or_create_payment(member_id, anual["periodo"])
+    if anual.get("producto_id"):
+        payments_col.update_one({"_id": ObjectId(pid)}, {"$set": {"producto_id": anual["producto_id"]}})
+    update_payment(pid, estado="pagado", fecha_pago=pi.get("fecha_pago") or None, medio=pi.get("medio") or None,
+                   pagado_por="Pago de ingreso (web)")
+    cid = pi.get("comprobante_id")
+    if cid and ObjectId.is_valid(cid):
+        comprobantes_col.update_one(
+            {"_id": ObjectId(cid)},
+            {"$set": {"items.$[x].payment_id": pid, "items.$[x].tipo_pago": "principal", "items.$[x].member_id": member_id,
+                      "destinatario_id": member_id},
+             "$addToSet": {"socios": member_id}},
+            array_filters=[{"x.ingreso_concepto": "anual"}])
+        comp = comprobantes_col.find_one({"_id": ObjectId(cid)})
+        if comp and comp.get("estado") == "emitido" and comp.get("numero"):
+            sync_comprobante_to_payments(comp["items"], comp["numero"], comp.get("tipo", ""), comp.get("fecha_emision", ""),
+                                         comp.get("empresa", ""), comprobante_id=cid, fecha_pago=comp.get("fecha_pago", ""))
+
+
 def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, usuario: str) -> str:
     """Único paso que crea al socio: solo desde «Aprobado». Devuelve el member_id."""
     d = postulantes_col.find_one({"_id": ObjectId(postulante_id)})
@@ -6389,9 +6419,15 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
     socio = _socio_con_email((persona or {}).get("email", ""))
     if socio:
         raise ValueError(f"Su correo ya pertenece al socio {socio.get('member_id')}")
+    pi = d.get("pago_ingreso") or {}
+    anual = next((i for i in pi.get("items") or [] if i.get("concepto") == "anual"), None)
+    if anual:
+        periodo_actual = anual["periodo"]   # pagó esa cuota anual: su primer pago es de ese período
     mid = convert_prospecto_to_member(d["prospecto_id"], periodo_actual, cerrar_postulacion=False)
     if d.get("tipo_socio"):
         update_member_tipo_socio(mid, d["tipo_socio"])
+    if anual:
+        _aplicar_pago_de_ingreso(mid, pi, anual, usuario)
     postulantes_col.update_one({"_id": d["_id"]}, {
         "$set": {"etapa": "socio", "etapa_desde": datetime.now(timezone.utc), "member_id": mid,
                  "updated_at": datetime.now(timezone.utc)},

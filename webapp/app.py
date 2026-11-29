@@ -6318,7 +6318,7 @@ async def postulante_actualizar(request: Request, postulante_id: str):
     form = await request.form()
     campos = {k: str(form.get(k)) for k in ("etapa", "motivo_cierre", "tipo_socio", "responsable",
                                             "proxima_accion", "fecha_seguimiento", "convocatoria_id",
-                                            "entrevista_fecha", "entrevista_hora") if k in form}
+                                            "entrevista_fecha", "entrevista_hora", "sede") if k in form}
     try:
         pdb.actualizar_postulante(postulante_id, campos, _usuario(request))
     except ValueError as e:

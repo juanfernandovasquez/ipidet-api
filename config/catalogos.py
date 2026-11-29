@@ -186,7 +186,7 @@ EFECTO_NC_SUGERIDO = {"02": "reemplazo", "03": "reemplazo", "06": "devolucion", 
 # Afectación = catálogo 07 de SUNAT: «10» gravado, «20» exonerado, «30» inafecto, "" = elegir en cada venta.
 _FACTURACION_DEFECTO = {
     "tasa_igv": 18,
-    "afectacion_por_tipo": {"cuota_anual": "20", "cuota_provincia": "20", "fraccionamiento": "20",
+    "afectacion_por_tipo": {"cuota_anual": "20", "cuota_provincia": "20", "fraccionamiento": "20", "cuota_ingreso": "20",
                             "evento": "", "otro": ""},
     # El ambiente de APISPERU lo fija su token, no una variable nuestra: la emisión con IGV se habilita
     # a mano cuando el contador revisó la primera prueba.

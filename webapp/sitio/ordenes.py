@@ -244,6 +244,63 @@ def pagar_cuota(payment_id: str, cuota_numero, persona: dict) -> tuple[dict, boo
     }, persona["email"])
 
 
+def postulacion_aprobada(persona: dict) -> dict | None:
+    """La postulación «Aprobado» de quien tiene esta cuenta (por su ficha de Público), o None."""
+    if not persona or persona.get("socio"):
+        return None
+    ficha = pdb.publico_col.find_one({"email": persona["email"]}, {"_id": 1})
+    if not ficha:
+        return None
+    return pdb.postulantes_col.find_one({"prospecto_id": str(ficha["_id"]), "etapa": "aprobado"})
+
+
+def detalle_ingreso(postulacion: dict) -> dict:
+    """Lo que paga un admitido: la cuota de ingreso y la cuota anual de su sede en el período de su convocatoria.
+    Todo sale de Productos (R10). {items, total, faltan: [qué falta cargar]}"""
+    from webapp import convocatorias
+    faltan, items = [], []
+    ing = pdb.productos_col.find_one({"tipo": "cuota_ingreso", "activo": True}, sort=[("created_at", -1)])
+    if ing and ing.get("precio"):
+        items.append({"concepto": "ingreso", "producto_id": str(ing["_id"]), "descripcion": ing["nombre"],
+                      "monto": float(ing["precio"]), "tipo_producto": "cuota_ingreso"})
+    else:
+        faltan.append("el producto «Cuota de ingreso» con su precio")
+    conv = convocatorias.por_id(postulacion.get("convocatoria_id") or "")
+    periodo = (conv or {}).get("periodo_cuota") or catalogos.get_periodo_actual()
+    tipo = "cuota_provincia" if postulacion.get("sede") == "provincia" else "cuota_anual"
+    anual = pdb.productos_col.find_one({"tipo": tipo, "periodo": periodo, "activo": True})
+    if anual and anual.get("precio"):
+        items.append({"concepto": "anual", "producto_id": str(anual["_id"]), "descripcion": anual["nombre"],
+                      "monto": float(anual["precio"]), "periodo": periodo, "tipo_producto": tipo})
+    else:
+        faltan.append(f"la cuota anual {'de provincias' if tipo == 'cuota_provincia' else 'de Lima'} {periodo}")
+    return {"items": items, "total": round(sum(i["monto"] for i in items), 2), "faltan": faltan, "periodo": periodo}
+
+
+def pagar_ingreso(persona: dict) -> tuple[dict, bool]:
+    """Solo quien fue admitido (postulación «Aprobado») paga su ingreso desde la web. Los socios nunca lo ven.
+    No toca Cobranzas: todavía no es socio. Al confirmarse queda en su postulación y se aplica en el alta."""
+    pos = postulacion_aprobada(persona)
+    if not pos:
+        raise Invalido("El pago de ingreso es solo para postulantes admitidos.")
+    if pos.get("pago_ingreso"):
+        raise Invalido("Tu pago de ingreso ya está registrado.")
+    ya = ordenes_col.find_one({"clave": f"ingreso:{pos['_id']}", "activa": True})
+    if ya:
+        ya["_id"] = str(ya["_id"])
+        return ya, False
+    d = detalle_ingreso(pos)
+    if d["faltan"] or len(d["items"]) < 2:
+        raise Invalido("Todavía no tenemos cargados los montos de ingreso. Escríbenos y te los confirmamos.")
+    return _insertar({
+        "tipo": "ingreso", "clave": f"ingreso:{pos['_id']}", "postulante_id": str(pos["_id"]),
+        "items": d["items"], "periodo": d["periodo"],
+        "descripcion": "Ingreso a IPIDET: " + " + ".join(i["descripcion"] for i in d["items"]),
+        "cuenta_id": persona["id"], "email": persona["email"], "nombre": persona["nombre_completo"],
+        "member_id": None, "monto": d["total"], "estado": "por_pagar",
+    }, persona["email"])
+
+
 def pagar_empresa(persona: dict, claves: list[str], sociedad_id: str) -> tuple[dict, bool]:
     """Una orden con las cuotas que la empresa eligió de sus socios. El monto lo pone el servidor."""
     import uuid
@@ -400,6 +457,20 @@ def confirmar(orden_id: str, usuario: str, monto=None, fecha_pago: str = "", med
             if recibido + 0.009 < orden["monto"]:
                 raise Invalido(f"El evento cuesta {config.soles(orden['monto'])}: con menos no se confirma la inscripción.")
             _inscripcion_confirmada(orden)
+        elif orden["tipo"] == "ingreso":
+            # No toca Cobranzas (aún no es socio): queda en su postulación y se aplica al darle de alta.
+            if abs(recibido - orden["monto"]) > 0.009:
+                raise Invalido(f"El ingreso es por {config.soles(orden['monto'])}: confírmalo completo o pide que corrija el pago.")
+            r = pdb.postulantes_col.update_one(
+                {"_id": ObjectId(orden["postulante_id"]), "etapa": "aprobado", "pago_ingreso": {"$exists": False}},
+                {"$set": {"pago_ingreso": {"orden_id": orden["_id"], "monto": recibido, "fecha_pago": fecha, "medio": medio,
+                                           "periodo": orden.get("periodo"), "items": orden["items"],
+                                           "confirmado_por": usuario, "fecha": config.ahora()},
+                          "updated_at": config.ahora()},
+                 "$push": {"historial": _hist("pago de ingreso confirmado", usuario, config.soles(recibido))}})
+            if not r.matched_count:
+                raise Invalido("La postulación ya no está «Aprobado» o ya tiene su pago de ingreso: revísala antes de confirmar.")
+            cambios["activa"] = False
         elif orden["tipo"] == "empresa":
             if abs(recibido - orden["monto"]) > 0.009:
                 raise Invalido(f"El pago de la empresa es por {config.soles(orden['monto'])}: confírmalo completo. "
@@ -575,6 +646,8 @@ def preparar_comprobante(orden_id: str, usuario: str) -> str:
     ap = o.get("pago_aplicado") or {}
     if o["tipo"] == "empresa":
         return _comprobante_empresa(o, usuario)
+    if o["tipo"] == "ingreso":
+        return _comprobante_ingreso(o, usuario)
     if o["tipo"] == "evento":
         item["evento_id"] = o["evento_id"]   # nunca se cruza con cuotas
         afect = o.get("tipo_afectacion") or eventos.afectacion(eventos.por_id(o["evento_id"]) or {})
@@ -601,6 +674,37 @@ def preparar_comprobante(orden_id: str, usuario: str) -> str:
     ordenes_col.update_one({"_id": ObjectId(orden_id)}, {
         "$set": {"comprobante_id": cid, "updated_at": config.ahora()},
         "$push": {"historial": _hist("borrador de comprobante", usuario)}})
+    return cid
+
+
+def _comprobante_ingreso(o: dict, usuario: str) -> str:
+    """Borrador con dos líneas: la cuota de ingreso (nunca salda pagos) y la cuota anual. Esta última recibe su
+    payment_id al darle de alta como socio (antes no existe el pago); recién entonces cruza con Cobranzas (R8)."""
+    f = o.get("facturacion") or {}
+    factura = f.get("tipo") == "factura"
+    items = []
+    for it in o["items"]:
+        prod = pdb.productos_col.find_one({"_id": ObjectId(it["producto_id"])}, {"tipo_afectacion": 1}) \
+            if ObjectId.is_valid(it.get("producto_id") or "") else None
+        linea = {"member_id": "", "producto_nombre": it["descripcion"], "monto": it["monto"], "orden_id": o["_id"],
+                 "producto_id": it.get("producto_id", ""), "tipo_producto": it["tipo_producto"],
+                 "ingreso_concepto": it["concepto"]}
+        if (prod or {}).get("tipo_afectacion"):
+            linea["tipo_afectacion"] = prod["tipo_afectacion"]
+        items.append(linea)
+    monto = round(sum(i["monto"] for i in items), 2)
+    cid = pdb.create_comprobante(
+        numero="", tipo="factura" if factura else "boleta", fecha_emision="", monto_total=monto,
+        producto_nombre="Ingreso de nuevo asociado", concepto=o["descripcion"],
+        empresa=f.get("razon_social", "") if factura else "", socios=[], items=items,
+        ruc=f.get("ruc", "") if factura else "", estado="pre_registrado", destinatario_id="",
+        destinatario_nombre="" if factura else (f.get("nombre") or o.get("nombre", "")),
+        destinatario_dni="" if factura else f.get("dni", ""),
+        medio_pago=o.get("medio_pago", ""), fecha_pago=o.get("fecha_pago", ""))
+    ordenes_col.update_one({"_id": ObjectId(o["_id"])}, {
+        "$set": {"comprobante_id": cid, "updated_at": config.ahora()},
+        "$push": {"historial": _hist("borrador de comprobante", usuario)}})
+    pdb.postulantes_col.update_one({"_id": ObjectId(o["postulante_id"])}, {"$set": {"pago_ingreso.comprobante_id": cid}})
     return cid
 
 

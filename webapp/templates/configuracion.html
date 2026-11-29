@@ -60,7 +60,7 @@
         <label class="block text-xs font-medium text-slate-600 mb-1">Tasa de IGV (%)</label>
         <input name="tasa_igv" type="number" min="0.01" max="30" step="0.01" value="{{ facturacion.tasa_igv }}" class="input w-full text-sm" required>
       </div>
-      {% set nombres = {'cuota_anual': 'Membresía Lima', 'cuota_provincia': 'Membresía provincias', 'fraccionamiento': 'Cuota fraccionada', 'evento': 'Entradas a eventos', 'otro': 'Otras ventas'} %}
+      {% set nombres = {'cuota_anual': 'Membresía Lima', 'cuota_provincia': 'Membresía provincias', 'fraccionamiento': 'Cuota fraccionada', 'cuota_ingreso': 'Cuota de ingreso', 'evento': 'Entradas a eventos', 'otro': 'Otras ventas'} %}
       {% for tipo, valor in facturacion.afectacion_por_tipo.items() %}
       <div>
         <label class="block text-xs font-medium text-slate-600 mb-1">{{ nombres.get(tipo, tipo) }}</label>

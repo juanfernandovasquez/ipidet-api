@@ -18,8 +18,14 @@
       <input name="nombre" required maxlength="120" value="{{ c.nombre or ('Convocatoria ' ~ anio_sugerido) }}" class="input w-full mt-1 text-sm font-normal"></label>
     <label class="text-xs font-medium text-slate-600">Año
       <input name="anio" required inputmode="numeric" maxlength="4" value="{{ c.anio or anio_sugerido }}" class="input w-full mt-1 text-sm font-normal"></label>
-    <label class="text-xs font-medium text-slate-600">Recibe la documentación
-      <input name="correo_envio" type="email" maxlength="120" value="{{ c.correo_envio or '' }}" placeholder="{{ org_email }}" class="input w-full mt-1 text-sm font-normal"></label>
+    <div class="text-xs font-medium text-slate-600" data-correos='{{ (c.correos_envio or ([c.correo_envio] if c.correo_envio else [])) | tojson }}'
+         x-data="{ correos: [] }" x-init="correos = JSON.parse($el.dataset.correos); if (!correos.length) correos.push('')">Reciben la documentación
+      <template x-for="(e, n) in correos" :key="n">
+        <div class="flex gap-1 mt-1"><input name="correo_envio" type="email" maxlength="120" x-model="correos[n]" placeholder="{{ org_email }}" class="input w-full text-sm font-normal">
+          <button type="button" class="btn-ghost text-xs" x-show="correos.length > 1" @click="correos.splice(n, 1)" aria-label="Quitar correo">✕</button></div>
+      </template>
+      <button type="button" class="text-xs text-blue-700 mt-1 font-normal" x-show="correos.length < 3" @click="correos.push('')">+ Otro correo</button>
+    </div>
   </div>
 
   <div class="overflow-x-auto">
@@ -45,6 +51,9 @@
   </div>
   <button type="button" class="btn-ghost text-sm" @click="agregar()"><i class="fa-solid fa-plus mr-1" aria-hidden="true"></i> Agregar fecha</button>
 
+  <label class="block text-xs font-medium text-slate-600 max-w-xs">Cuota anual que pagan los admitidos (período)
+    <input name="periodo_cuota" inputmode="numeric" maxlength="4" value="{{ c.periodo_cuota or '' }}" placeholder="{{ (c.anio | int + 1) if c.anio else '' }}" class="input w-full mt-1 text-sm font-normal">
+    <span class="block font-normal text-slate-400 mt-0.5">Con la cuota de ingreso, en Mi cuenta. Vacío = el período de trabajo.</span></label>
   <label class="block text-xs font-medium text-slate-600">Nota para la página web <span class="font-normal text-slate-400">(opcional)</span>
     <textarea name="nota_web" rows="2" maxlength="600" class="input w-full mt-1 text-sm font-normal" placeholder="Ej.: las cuotas se pagan solo si eres admitido.">{{ c.nota_web or '' }}</textarea></label>
   <div class="flex flex-wrap items-center gap-4">

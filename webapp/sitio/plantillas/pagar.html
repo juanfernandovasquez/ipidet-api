@@ -8,6 +8,9 @@
     <span>Total<strong class="monto">{{ orden.monto | soles }}</strong>{% if igv %}<small class="suave">Incluye IGV de {{ igv | soles }}</small>{% endif %}</span>
     <span class="estado {% if orden.estado != 'confirmada' %}estado--pendiente{% endif %}">{{ estados[orden.estado][0] }}</span>
   </div>
+  {% if orden.tipo == 'ingreso' %}
+  <ul class="lista-chica espacio-chico">{% for it in orden['items'] %}<li>{{ it.descripcion }} · {{ it.monto | soles }}</li>{% endfor %}</ul>
+  {% endif %}
   {% if orden.tipo == 'empresa' %}
   <details class="tarjeta espacio-chico"><summary>{{ orden['items'] | length }} cuota(s) de {{ orden.empresa.grupo }}</summary>
     <ul class="lista-chica">{% for it in orden['items'] %}<li>{{ it.socio }} · {{ it.descripcion }} · {{ it.monto | soles }}</li>{% endfor %}</ul>

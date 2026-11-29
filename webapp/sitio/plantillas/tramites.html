@@ -21,7 +21,7 @@
     {% endfor %}
   </ol>
   {% if convocatoria.conv.nota_web %}<p class="suave espacio-chico">{{ convocatoria.conv.nota_web }}</p>{% endif %}
-  {% if ce.abierta %}<p class="suave espacio-chico">Envía tu documentación a <a class="enlace" href="mailto:{{ convocatoria.conv.correo_envio or c.email }}">{{ convocatoria.conv.correo_envio or c.email }}</a>.</p>{% endif %}
+  {% if ce.abierta %}<p class="suave espacio-chico">Envía tu documentación a {% for e in convocatoria.correos %}<a class="enlace" href="mailto:{{ e }}">{{ e }}</a>{{ ' o ' if not loop.last }}{% endfor %}.</p>{% endif %}
 </div></section>
 {% endif %}
 

@@ -101,6 +101,15 @@ def hito(conv: dict, tipo: str) -> dict | None:
     return next((h for h in conv.get("hitos") or [] if h.get("tipo") == tipo), None)
 
 
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", re.I)
+
+
+def correos_envio(c: dict | None) -> list[str]:
+    """A dónde se envía la documentación: los correos de la convocatoria o, si no hay, el de la organización."""
+    lista = list((c or {}).get("correos_envio") or ([c["correo_envio"]] if (c or {}).get("correo_envio") else []))
+    return lista or [e for e in [catalogos.get_organizacion().get("email", "")] if e]
+
+
 def validar(datos: dict) -> dict:
     nombre = re.sub(r"\s+", " ", str(datos.get("nombre") or "")).strip()[:120]
     anio = re.sub(r"\D", "", str(datos.get("anio") or ""))[:4]
@@ -125,9 +134,28 @@ def validar(datos: dict) -> dict:
     repetidos = {t for t in tipos if tipos.count(t) > 1}
     if repetidos:
         raise ValueError("Cada fase va una sola vez: " + ", ".join(TIPOS_HITO[t][0] for t in repetidos) + ".")
-    return {"nombre": nombre, "anio": anio, "hitos": hitos, "publicada": bool(datos.get("publicada")),
-            "correo_envio": str(datos.get("correo_envio") or "").strip()[:120],
+    periodo_cuota = re.sub(r"\D", "", str(datos.get("periodo_cuota") or ""))[:4]
+    if periodo_cuota and len(periodo_cuota) != 4:
+        raise ValueError("El período de la cuota anual de los admitidos es un año (por ejemplo 2027).")
+    return {"nombre": nombre, "anio": anio, "hitos": hitos, "periodo_cuota": periodo_cuota, "publicada": bool(datos.get("publicada")),
+            "correos_envio": _correos(datos),
             "nota_web": str(datos.get("nota_web") or "").strip()[:600]}
+
+
+def _correos(datos: dict) -> list[str]:
+    lista = datos.get("correos_envio")
+    if lista is None:
+        lista = [datos.get("correo_envio") or ""]
+    salida = []
+    for e in lista:
+        e = str(e or "").strip().lower()[:120]
+        if not e:
+            continue
+        if not _EMAIL.fullmatch(e):
+            raise ValueError(f"Revisa el correo «{e}».")
+        if e not in salida:
+            salida.append(e)
+    return salida[:3]
 
 
 def guardar(datos: dict, cid: str = "", usuario: str = "") -> str:
@@ -167,7 +195,8 @@ def copiar_siguiente(cid: str, usuario: str = "") -> str:
     if convocatorias_col.find_one({"anio": anio}, {"_id": 1}):
         raise ValueError(f"Ya existe una convocatoria {anio}.")
     datos = {"nombre": c["nombre"].replace(c["anio"], anio) if c["anio"] in c["nombre"] else f"Convocatoria {anio}",
-             "anio": anio, "publicada": False, "correo_envio": c.get("correo_envio", ""), "nota_web": c.get("nota_web", ""),
+             "anio": anio, "publicada": False, "correos_envio": correos_envio(c), "nota_web": c.get("nota_web", ""),
+             "periodo_cuota": str(int(c["periodo_cuota"]) + 1) if (c.get("periodo_cuota") or "").isdigit() else "",
              "hitos": [{**h, "desde": _mas_un_anio(h["desde"]), "hasta": _mas_un_anio(h.get("hasta", ""))} for h in c["hitos"]]}
     return guardar(datos, usuario=usuario)
 
@@ -304,7 +333,7 @@ def para_la_web(hoy: str | None = None) -> dict | None:
     c = actual(hoy, solo_publicadas=True)
     if not c:
         return None
-    return {"conv": c, "estado": estado(c, hoy)}
+    return {"conv": c, "estado": estado(c, hoy), "correos": correos_envio(c)}
 
 
 def como_fuente(hoy: str | None = None) -> dict | None:
@@ -320,7 +349,7 @@ def como_fuente(hoy: str | None = None) -> dict | None:
                       "fecha_limite_de_postulacion": fecha_larga(e["fecha_limite"]) if e["fecha_limite"] else "",
                       "cronograma": [{"etapa": h["nombre"], "fecha": h["texto"], **({"nota": h["nota"]} if h.get("nota") else {})}
                                      for h in e["hitos"]],
-                      "enviar_postulaciones_a": c.get("correo_envio") or org.get("email", ""),
+                      "enviar_postulaciones_a": correos_envio(c),
                       **({"nota": c["nota_web"]} if c.get("nota_web") else {})}}
 
 
@@ -357,7 +386,8 @@ def _datos_form(form) -> dict:
     if not (len(tipos) == len(nombres) == len(desdes) == len(hastas) == len(notas)):
         raise ValueError("El cronograma llegó incompleto. Vuelve a cargar la página.")
     return {"nombre": form.get("nombre"), "anio": form.get("anio"), "publicada": form.get("publicada") == "1",
-            "correo_envio": form.get("correo_envio"), "nota_web": form.get("nota_web"),
+            "correos_envio": [str(x) for x in form.getlist("correo_envio")], "nota_web": form.get("nota_web"),
+            "periodo_cuota": form.get("periodo_cuota"),
             "hitos": [{"tipo": t, "nombre": n, "desde": a, "hasta": b, "nota": o}
                       for t, n, a, b, o in zip(tipos, nombres, desdes, hastas, notas)]}
 

@@ -6,7 +6,7 @@
 <form method="get" class="flex flex-wrap items-end gap-2 mb-4">
   <input name="search" value="{{ f.search }}" placeholder="Nombre, correo, evento u operación" class="input text-sm w-72">
   <select name="estado" class="input text-sm"><option value="">Todos los estados</option>{% for k, v in estados.items() %}<option value="{{ k }}" {% if f.estado == k %}selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select>
-  <select name="tipo" class="input text-sm"><option value="">Eventos y cuotas</option><option value="evento" {% if f.tipo == 'evento' %}selected{% endif %}>Eventos</option><option value="cuota" {% if f.tipo == 'cuota' %}selected{% endif %}>Cuotas</option><option value="empresa" {% if f.tipo == 'empresa' %}selected{% endif %}>Pagos de empresas</option></select>
+  <select name="tipo" class="input text-sm"><option value="">Eventos y cuotas</option><option value="evento" {% if f.tipo == 'evento' %}selected{% endif %}>Eventos</option><option value="cuota" {% if f.tipo == 'cuota' %}selected{% endif %}>Cuotas</option><option value="empresa" {% if f.tipo == 'empresa' %}selected{% endif %}>Pagos de empresas</option><option value="ingreso" {% if f.tipo == 'ingreso' %}selected{% endif %}>Ingreso de admitidos</option></select>
   {% if f.evento %}<input type="hidden" name="evento" value="{{ f.evento }}">{% endif %}
   <button class="btn-ghost text-sm">Filtrar</button>
   <span class="text-xs text-slate-500 ml-auto">{{ total }} en total</span>
@@ -18,7 +18,7 @@
 <article class="bg-white rounded-xl border border-slate-200 p-4">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div class="min-w-0">
-      <div class="font-medium text-slate-800">{% if o.tipo == 'evento' %}<a class="hover:underline" href="/eventos/{{ o.evento_id }}#web">{{ o.descripcion }}</a>{% else %}{{ o.descripcion }}{% endif %}</div>
+      <div class="font-medium text-slate-800">{% if o.tipo == 'evento' %}<a class="hover:underline" href="/eventos/{{ o.evento_id }}#web">{{ o.descripcion }}</a>{% elif o.tipo == 'ingreso' %}<a class="hover:underline" href="/postulantes/{{ o.postulante_id }}">{{ o.descripcion }}</a> <span class="badge badge-blue">Admitido</span>{% else %}{{ o.descripcion }}{% endif %}</div>
       <div class="text-xs text-slate-500 break-words">{{ o.nombre }} · {{ o.email }}{% if o.member_id %} · <a class="text-blue-700 hover:underline" href="/members/{{ o.member_id }}">{{ o.member_id }}</a>{% else %} · no socio{% endif %}</div>
       {% if o.metodo or o.operacion %}<div class="text-xs text-slate-500">{{ (o.metodo or {}).get('nombre', '') }}{% if o.operacion %} · operación <span class="font-mono">{{ o.operacion }}</span>{% endif %}{% if o.fecha_pago %} · {{ o.fecha_pago | format_fecha }}{% endif %}</div>{% endif %}
       {% set fc = o.facturacion or {} %}

@@ -79,6 +79,9 @@ python migrate_postulantes.py --probar
 # Carga la Convocatoria 2026 de admisión, los requisitos (si no hay) y asigna las postulaciones abiertas (idempotente)
 python migrate_convocatorias.py --probar
 
+# Crea el producto «Cuota única de ingreso» y fija la cuota anual 2027 de los admitidos de la Convocatoria 2026 (idempotente)
+python migrate_cuota_ingreso.py --probar
+
 # Carga las plantillas de cobranza de Comunicaciones (idempotente; no pisa las editadas; ver sección 22)
 python migrate_plantillas_cobranza.py --probar
 
@@ -86,7 +89,7 @@ python migrate_plantillas_cobranza.py --probar
 python investigacion.py contexto ponentes "Pilar 2"      # lo que usa el comando; ver sección 25
 ```
 
-El servidor de producción corre en Render.com (auto-deploy desde GitHub `main`). El archivo `passenger_wsgi.py` es para entornos cPanel/Passenger y no se usa en Render.
+El servidor de producción corre en Render.com (auto-deploy desde GitHub `main`).
 
 **Render no se duerme:** el usuario tiene un servicio externo que entra a la página cada 10 minutos. No proponer el plan de pago por ese motivo ni volver a advertir que el plan gratuito se duerme (decisión del usuario, 2026-11-22).
 
@@ -369,7 +372,6 @@ billing/
 
 knowledge_base/
   db.py              — FAQs, eventos y offset del bot (lo usan Telegram y los scripts de admin)
-  faqs/              — YAML antiguos; ya no se cargan (las FAQs se editan en /faqs)
 
 telegram_bot/
   notifications.py   — Envío de alertas al admin vía Telegram
@@ -400,7 +402,6 @@ sync_redes.py        — Scrapper Playwright (usa Brave) para métricas de RRSS;
 admin.py             — Script de administración CLI (utilidades)
 migrate_fks.py       — Backfill de FKs en documentos históricos (idempotente)
 telegram_main.py     — Punto de entrada del bot de Telegram (independiente)
-debug_imap.py        — Herramienta de diagnóstico IMAP
 launcher.py          — Lanzador de procesos
 ```
 
@@ -841,7 +842,8 @@ gm_msgid, gm_thrid string    IDs estables de Gmail del mensaje y del hilo
 uid                int       UID IMAP en el INBOX al llegar
 message_id, references       cabeceras para encadenar la respuesta
 de, de_nombre, de_email, reply_to, para[], cc[], asunto, fecha
-cuerpo             string    texto (HTML convertido), máx. 20 000 caracteres
+cuerpo             string    texto (HTML convertido), máx. 20 000 caracteres. En los «ignorado» de más de 7 días
+                             se borró para ahorrar espacio (texto_borrado: true; 2026-11-29)
 adjuntos           [{n, nombre, tipo, tamano}]   el archivo se relee de Gmail al abrirlo
 estado             string    procesando | pendiente | enviando | enviado | enviado_auto |
                              respondido_gmail | reenviado | descartado | ignorado | error
@@ -1975,12 +1977,13 @@ Colección `ponentes`: `nombre`, `clave` (única), `cargo`, `institucion`, `pais
 
 - **Etapas** (`catalogos.ETAPAS_POSTULANTE`, lógica): consulta → documentos → evaluación → aprobado → socio; cierres: desistió y no admitido (piden motivo). «socio» nunca se elige a mano. Una persona tiene como máximo una postulación abierta; si vuelve tras cerrarse, se abre otra.
 - **Requisitos:** catálogo editable `requisitos_admision` en `/configuracion` (R10); en cada ficha se marcan (`requisitos.{id}`).
-- **Cronograma (convocatorias, `webapp/convocatorias.py`, decisión del usuario 2026-11-29: «siempre será así»):** cada año hay una convocatoria (colección `convocatorias`: `nombre`, `anio`, `hitos[{tipo, nombre, desde, hasta, nota}]`, `publicada`, `correo_envio`, `nota_web`). Los tipos de fase son lógica (`TIPOS_HITO`: recepcion —su última fecha es la fecha límite—, entrevistas, asamblea, resultados, ceremonia, otro); nombres y fechas se editan en `/postulantes/convocatorias`, y «Crear la del año siguiente» copia la anterior un año después, sin publicar. Cada postulación guarda `convocatoria_id` (al abrirse, `para_nueva_postulacion`: la que recibe postulaciones o, fuera de plazo, la siguiente que exista; si no hay, vacío) y `entrevista_fecha` / `entrevista_hora`. `alertas()` cruza fechas y etapas (fecha límite cerca, pasó el límite y siguen reuniendo requisitos, entrevistas sin hora, Asamblea sin decisión, admitidos sin alta) y se muestran arriba de `/postulantes`. Nunca toca pagos. La publicada (una por año) sale en Admisión de la página web y es fuente autorizada del agente (`convocatoria:<id>`, `como_fuente`).
+- **Cronograma (convocatorias, `webapp/convocatorias.py`, decisión del usuario 2026-11-29: «siempre será así»):** cada año hay una convocatoria (colección `convocatorias`: `nombre`, `anio`, `hitos[{tipo, nombre, desde, hasta, nota}]`, `publicada`, `correos_envio[]` (hasta 3), `periodo_cuota` (cuota anual que pagan los admitidos), `nota_web`). Los tipos de fase son lógica (`TIPOS_HITO`: recepcion —su última fecha es la fecha límite—, entrevistas, asamblea, resultados, ceremonia, otro); nombres y fechas se editan en `/postulantes/convocatorias`, y «Crear la del año siguiente» copia la anterior un año después, sin publicar. Cada postulación guarda `convocatoria_id` (al abrirse, `para_nueva_postulacion`: la que recibe postulaciones o, fuera de plazo, la siguiente que exista; si no hay, vacío) y `entrevista_fecha` / `entrevista_hora`. `alertas()` cruza fechas y etapas (fecha límite cerca, pasó el límite y siguen reuniendo requisitos, entrevistas sin hora, Asamblea sin decisión, admitidos sin alta) y se muestran arriba de `/postulantes`. Nunca toca pagos. La publicada (una por año) sale en Admisión de la página web y es fuente autorizada del agente (`convocatoria:<id>`, `como_fuente`).
 - **Seguimiento:** responsable, próximo paso y fecha. El menú muestra cuántas están sin responsable o con el seguimiento vencido (`catalogos.get_postulantes_por_atender`).
 - **Entradas:** correo de admisión (automático, `agente_correo.matricular`), «Pasar a Postulantes» en la cola o en Público, estado «postulante» en Público o en el Excel de importación, y «Nuevo postulante».
 - **Público refleja la postulación** (`_sync_estado_publico`): abierta → «postulante»; alta → «convertido»; cerrada → «interesado». El antiguo campo `publico.postulacion` ya no se usa (`migrate_postulantes.py` lo pasa a la colección).
 - **Línea de tiempo:** `historial` y `notas` de la postulación más los correos de la persona en la cola (`agente_db.correos_de_remitente`).
 - La ruta `/postulantes` usa el permiso `members`, como el padrón.
+- **Cuota de ingreso** (decisión del usuario, 2026-11-29: S/ 780, solo para los nuevos socios): producto de tipo `cuota_ingreso` (exonerado). No es una cuota anual: no entra a Cobranzas, a los períodos de cobro, a los precios de la web ni al portal, y nunca salda pagos. Solo un postulante «Aprobado» la ve en Mi cuenta («Completa tu ingreso»): `ordenes.pagar_ingreso` arma un pedido `tipo: "ingreso"` con la cuota de ingreso y la cuota anual de su `sede` (lima | provincia, en la ficha) del período `convocatorias.periodo_cuota`. Al confirmarlo en Pagos web no toca Cobranzas (aún no es socio): queda en `postulantes.pago_ingreso` y el borrador tiene dos líneas sin `payment_id`. El alta (`alta_postulante_como_socio` → `_aplicar_pago_de_ingreso`) crea su pago de ese período ya pagado (`update_payment`, R3) y une la línea anual por FK (R8).
 - **En la página web:** quien no es socio ve en Mi cuenta su postulación (etapa explicada, entrevista y próxima fecha: `convocatorias.de_la_persona`). Admisión muestra primero el cronograma; el botón dice «Quiero asociarme» hasta la fecha límite, «Avísame en la próxima convocatoria» después y «Ver mi postulación» si ya tiene una abierta.
 
 Colección `postulantes`: `prospecto_id`, `etapa`, `etapa_desde`, `tipo_socio`, `origen` (`catalogos.ORIGENES_POSTULANTE`), `responsable`, `proxima_accion`, `fecha_seguimiento`, `requisitos{id: {hecho, fecha, usuario}}`, `notas[{texto, usuario, fecha}]`, `correo_ids[]`, `historial[{fecha, accion, usuario, detalle}]`, `member_id`, `motivo_cierre`, `created_at`, `updated_at`.

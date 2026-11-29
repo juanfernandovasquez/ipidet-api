@@ -13,7 +13,7 @@ from config import catalogos
 from config.mongo_client import db
 
 CONVOCATORIA = {
-    "nombre": "Convocatoria 2026", "anio": "2026", "publicada": True, "correo_envio": "ipidet@ipidet.org",
+    "nombre": "Convocatoria 2026", "anio": "2026", "publicada": True, "correos_envio": ["ipidet@ipidet.org", "administracion@ipidet.org"],
     "nota_web": "Las cuotas (S/ 780 de ingreso y S/ 780 de cuota anual ordinaria) se pagan solo si eres admitido.",
     "hitos": [
         # El documento dice «Del lunes 5 al viernes 27 de noviembre»; el 5 de noviembre de 2026 es jueves.

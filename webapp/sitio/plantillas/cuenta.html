@@ -50,7 +50,27 @@
         <a class="enlace" href="{{ B }}/tramites#cronograma">Ver el cronograma y los requisitos {{ i('flecha') }}</a>
       </div>
       {% endif %}
-      {% for o in tramites %}
+      {% if ingreso %}
+      <div class="postulacion">
+        <div class="postulacion__cabeza"><strong>Completa tu ingreso</strong></div>
+        {% if ingreso.pagado %}
+          <p>{{ i('check') }} Recibimos tu pago de ingreso. Te daremos de alta como asociado y te avisaremos.</p>
+        {% elif ingreso.faltan %}
+          <p>En breve te confirmaremos los montos de ingreso. Si tienes dudas, escríbenos.</p>
+        {% else %}
+          <ul class="lista-chica">{% for it in ingreso['items'] %}<li>{{ it.descripcion }} · <strong>{{ it.monto | soles }}</strong></li>{% endfor %}</ul>
+          <p>Total: <strong>{{ ingreso.total | soles }}</strong></p>
+          {% if ingreso.pedido %}
+            <a class="btn btn--primario btn--chico" href="{{ B }}/pagar/{{ ingreso.pedido._id }}">{{ 'Ver mi pago' if ingreso.pedido.estado == 'en_revision' else 'Continuar con el pago' }}</a>
+            <span class="estado estado--pendiente">{{ estados[ingreso.pedido.estado][0] }}</span>
+          {% else %}
+            <button class="btn btn--primario btn--chico" type="button" data-post="{{ B }}/api/ingreso/pagar">Pagar mi ingreso {{ i('flecha') }}</button>
+            <p class="estado-form" role="status"></p>
+          {% endif %}
+        {% endif %}
+      </div>
+      {% endif %}
+      {% for o in tramites if o.tipo != 'ingreso' %}
         {% call renglon('recibo', o.descripcion, o.monto | soles) %}
           <span class="estado estado--pendiente">{{ estados[o.estado][0] }}</span><a class="btn btn--borde btn--chico" href="{{ B }}/pagar/{{ o._id }}">Ver</a>
         {% endcall %}
