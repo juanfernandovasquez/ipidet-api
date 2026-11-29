@@ -72,8 +72,9 @@
     <p class="font-semibold text-slate-800 mb-1"><i class="fa-solid fa-graduation-cap text-slate-400 mr-1" aria-hidden="true"></i>Cómo aprende el agente de tus respuestas</p>
     <ol class="list-decimal pl-5 space-y-0.5">
       <li>En un borrador completas un dato que faltaba, le das una indicación en la conversación o lo corriges a mano.</li>
-      <li>Al enviar, el agente separa lo que sirve para cualquiera de lo que es solo de esa persona y propone una FAQ nueva o la mejora de una existente.</li>
-      <li>Aquí la revisas: la guardas (puedes editarla), o la descartas. <strong class="font-medium">Nada cambia hasta que la apruebes.</strong></li>
+      <li>Al enviar, el agente separa lo que sirve para cualquiera de lo que es solo de esa persona. Una FAQ nueva, o la mejora de una que no responde sola, la guarda él <strong class="font-medium">sin autorizar</strong>: solo la usa en borradores.</li>
+      <li>Si la mejora es para una FAQ que ya responde sola, aparece aquí: la guardas (puedes editarla) o la descartas. <strong class="font-medium">Una FAQ autorizada no cambia hasta que la apruebes.</strong></li>
+      <li>En la conversación de un borrador también puedes pedirle «guarda esto como FAQ».</li>
       <li>Si marcas «Responde sola», el agente podrá usarla para responder sin revisión las consultas de evento y admisión (cuando esté en modo automático). Sin marcarla, solo la usa para borradores.</li>
     </ol>
     <p class="mt-1 text-xs text-slate-500">Si envías el borrador tal cual, no hay nada nuevo que aprender y no se propone ninguna FAQ.</p>
@@ -426,6 +427,10 @@
           <button type="submit" class="btn-ghost"><i class="fa-solid fa-share" aria-hidden="true"></i> Reenviar</button>
         </form>
 
+        {% if c.consultas_usadas %}
+        <p class="text-xs text-slate-500"><i class="fa-solid fa-magnifying-glass text-slate-400 mr-1" aria-hidden="true"></i><strong class="font-medium">Consultó la plataforma:</strong>
+          {% for q in c.consultas_usadas %}{{ q.herramienta | replace('_', ' ') }}{% if q.entrada.values() | select | list %} («{{ q.entrada.values() | select | join(', ') }}»){% endif %}{{ ' · ' if not loop.last }}{% endfor %}</p>
+        {% endif %}
         {% if c.envio_auto_bloqueado_por and agente_cfg.modo == 'automatico' %}
         <p class="text-xs text-slate-500"><strong class="font-medium">No se envió solo porque:</strong> {{ c.envio_auto_bloqueado_por | join(' · ') }}</p>
         {% endif %}
@@ -484,6 +489,10 @@
             </div>
           </form>
         </div>
+        {% elif fs and fs.estado == 'guardada' and fs.guardada_por == 'agente' %}
+        <p class="text-sm text-slate-700"><i class="fa-solid fa-lightbulb text-slate-400 mr-1" aria-hidden="true"></i>
+          El agente guardó la FAQ «{{ fs.pregunta }}» sin autorizar (solo la usa en borradores).
+          <a href="/faqs?autorizada=no#faq-{{ fs.faq_id }}" class="text-blue-600 hover:underline">Revisarla o autorizarla</a></p>
         {% elif not c.faq_creada %}
         <form method="post" action="/inbox/{{ cid }}/sugerir-faq" x-data="{ enviando: false }" @submit="enviando = true">
           <button type="submit" class="text-sm text-blue-600 hover:underline" :disabled="enviando">

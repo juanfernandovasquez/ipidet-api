@@ -4,15 +4,45 @@
 {% block content %}
 {% include "_tabs_sitio.html" %}
 <form method="post" action="/sitio/contenido" class="space-y-3 max-w-5xl">
-  <p class="text-xs text-slate-500">En las listas con columnas, sepáralas con «|». El RUC, la razón social, la dirección, el correo y las cuotas se completan solos donde dice <span class="font-mono">{{ '{ruc}' }}</span>, <span class="font-mono">{{ '{razon_social}' }}</span>, <span class="font-mono">{{ '{direccion}' }}</span>, <span class="font-mono">{{ '{email}' }}</span>, <span class="font-mono">{{ '{cuota_lima}' }}</span>.</p>
+  <p class="text-xs text-slate-500">En las listas, cada fila es un elemento: «Agregar fila» suma uno y la ✕ lo quita. El RUC, la razón social, la dirección, el correo y las cuotas se completan solos donde dice <span class="font-mono">{{ '{ruc}' }}</span>, <span class="font-mono">{{ '{razon_social}' }}</span>, <span class="font-mono">{{ '{direccion}' }}</span>, <span class="font-mono">{{ '{email}' }}</span>, <span class="font-mono">{{ '{cuota_lima}' }}</span>.</p>
   {% for titulo, campos in grupos %}
   <details class="bg-white rounded-xl border border-slate-200 p-4" {% if loop.first %}open{% endif %}>
     <summary class="cursor-pointer text-sm font-semibold text-slate-700">{{ titulo }}</summary>
     <div class="space-y-3 mt-3">
       {% for clave, d in campos.items() %}
+      {% if d[1] in ('lista', 'tabla') %}
+      {% set cols = columnas[clave] %}
+      <fieldset data-filas='{{ filas[clave] | tojson }}' data-n="{{ cols | length }}"
+                x-data="{ filas: [], n: 1, vacia() { return Array(this.n).fill(''); } }"
+                x-init="n = Number($el.dataset.n); filas = JSON.parse($el.dataset.filas); if (!filas.length) filas.push(vacia())">
+        <legend class="block text-xs font-medium text-slate-600 mb-1">{{ titulos[clave] }}</legend>
+        <input type="hidden" name="{{ clave }}__filas" value="1">
+        {% if cols | length > 1 %}
+        <div class="hidden md:grid gap-2 text-[11px] text-slate-500 mb-1" style="grid-template-columns: repeat({{ cols | length }}, minmax(0, 1fr)) 2rem">
+          {% for c in cols %}<span>{{ c }}</span>{% endfor %}<span></span></div>
+        {% endif %}
+        <div class="space-y-1.5">
+          <template x-for="(fila, i) in filas" :key="i">
+            <div class="grid grid-cols-1 md:grid-cols-none gap-2 items-start" style="grid-template-columns: repeat({{ cols | length }}, minmax(0, 1fr)) 2rem">
+              {% for c in cols %}
+              {% if c | lower in ('texto', 'respuesta') %}
+              <textarea name="{{ clave }}__{{ loop.index0 }}" x-model="fila[{{ loop.index0 }}]" rows="2" class="input w-full text-sm" aria-label="{{ c }}" placeholder="{{ c if cols | length > 1 else '' }}"></textarea>
+              {% else %}
+              <input name="{{ clave }}__{{ loop.index0 }}" x-model="fila[{{ loop.index0 }}]" class="input w-full text-sm" aria-label="{{ c }}" placeholder="{{ c if cols | length > 1 else '' }}">
+              {% endif %}
+              {% endfor %}
+              <button type="button" class="btn-ghost text-xs w-8 justify-center" title="Quitar fila" aria-label="Quitar fila"
+                      @click="filas.splice(i, 1); if (!filas.length) filas.push(vacia())"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+          </template>
+        </div>
+        <button type="button" class="text-xs text-blue-700 hover:underline mt-1" @click="filas.push(vacia())"><i class="fa-solid fa-plus mr-1"></i>Agregar fila</button>
+      </fieldset>
+      {% else %}
       <div><label class="block text-xs font-medium text-slate-600 mb-1">{{ d[0] }}</label>
-        {% if d[1] in ('lista', 'tabla', 'parrafo') %}<textarea name="{{ clave }}" rows="{{ 3 if d[1] == 'parrafo' else 7 }}" class="input w-full text-sm">{{ valores[clave] }}</textarea>
+        {% if d[1] in ('parrafo', 'parrafos') %}<textarea name="{{ clave }}" rows="{{ 3 if d[1] == 'parrafo' else 10 }}" class="input w-full text-sm">{{ valores[clave] }}</textarea>
         {% else %}<input name="{{ clave }}" value="{{ valores[clave] }}" class="input w-full text-sm">{% endif %}</div>
+      {% endif %}
       {% endfor %}
     </div>
   </details>

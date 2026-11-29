@@ -142,8 +142,10 @@
           <input name="link_zoom" type="url" value="{{ evento.link_zoom or '' }}" placeholder="https://zoom.us/…" class="input w-full text-sm">
         </div>
         <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1"><i class="fa-solid fa-circle-play text-red-400 mr-1"></i>Link grabación</label>
-          <input name="link_grabacion" type="url" value="{{ evento.link_grabacion or '' }}" placeholder="https://…" class="input w-full text-sm">
+          <span class="block text-xs font-medium text-slate-600 mb-1"><i class="fa-solid fa-circle-play text-red-400 mr-1"></i>Grabación</span>
+          <a href="#grabacion" @click="editando = false" class="input w-full text-sm flex items-center text-blue-700 hover:underline">
+            {% set _n = (1 if evento.link_grabacion else 0) + (evento.grabaciones_extra or []) | length %}
+            {% if _n %}{{ _n }} parte{{ 's' if _n > 1 }} · editar abajo{% else %}Agregar en la sección Grabación{% endif %}</a>
         </div>
       </div>
       <div class="flex gap-3">

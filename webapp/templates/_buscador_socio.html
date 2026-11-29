@@ -1,0 +1,20 @@
+{# Buscador de socios con autocompletado: deja el N.º en un campo oculto «member_id». #}
+{% macro buscador(requerido=True, nombre='member_id') %}
+<div class="relative min-w-0" x-data="{ q: '', res: [], sel: '',
+          async buscar() { if (this.q.length < 2) { this.res = []; return; }
+            const r = await fetch('/api/members?search=' + encodeURIComponent(this.q));
+            this.res = ((await r.json()).members || []).slice(0, 8); } }">
+  <input type="text" class="input w-full text-sm" placeholder="Buscar socio por nombre o N.º" x-model="q"
+         @input.debounce.350ms="sel = ''; buscar()" autocomplete="off"{% if requerido %} required{% endif %}>
+  <input type="hidden" name="{{ nombre }}" :value="sel">
+  <div x-show="res.length" x-cloak class="absolute z-20 mt-1 w-full bg-white border border-slate-200 rounded-lg shadow-lg max-h-60 overflow-auto">
+    <template x-for="m in res" :key="m.member_id">
+      <button type="button" class="block w-full text-left px-3 py-2 text-sm hover:bg-slate-50"
+              @click="sel = m.member_id; q = (m.apellidos || '') + ' ' + (m.nombres || '') + ' · ' + m.member_id; res = []">
+        <span x-text="(m.apellidos || '') + ' ' + (m.nombres || '')"></span>
+        <span class="text-xs text-slate-400" x-text="m.member_id"></span>
+      </button>
+    </template>
+  </div>
+</div>
+{% endmacro %}

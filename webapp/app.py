@@ -4203,7 +4203,7 @@ async def evento_update(
     modalidad:      str = Form(""),
     link_registro:  str = Form(""),
     link_zoom:      str = Form(""),
-    link_grabacion: str = Form(""),
+    link_grabacion: str | None = Form(None),
     precio:         str = Form(""),
     fecha_limite_inscripcion: str = Form(""),
 ):

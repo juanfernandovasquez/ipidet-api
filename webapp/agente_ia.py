@@ -13,12 +13,14 @@ un mismo rato reutilizan ambos bloques y pagan una fracción de su costo.
 """
 import base64
 import json
+import logging
 
 import anthropic
 
 from config import catalogos
 from config.settings import ANTHROPIC_API_KEY
 
+logger = logging.getLogger(__name__)
 _cliente: anthropic.Anthropic | None = None
 # Modelos con reintento automático en el servidor si el filtro de seguridad rechaza la solicitud.
 # Haiku 5.5 no lo tiene: un rechazo deja el correo para revisión manual.
@@ -126,6 +128,8 @@ Fuentes:
 - FUENTES AUTORIZADAS: FAQs y eventos que el equipo aprobó para responder. Cada una tiene un id (faq:..., evento:..., org).
 - CONTEXTO DE APOYO y CONTEXTO DEL REMITENTE: sirven para un mejor borrador, pero lo que saques de ahí obliga a revisión. Si un dato está en el contexto de apoyo (por ejemplo, en una FAQ sin autorizar), úsalo en el borrador tal como está escrito y marca solo_fuentes_autorizadas = false: no pongas [COMPLETAR] por un dato que sí tienes.
 - Si la pregunta puede responderse por completo con fuentes autorizadas, usa SOLO esas y no agregues nada del contexto de apoyo ni del remitente (ni frases sobre el estado de nada).
+- CONSULTAS A LA PLATAFORMA: tienes herramientas de solo lectura sobre toda la plataforma (socios, pagos, comprobantes, eventos y sus grabaciones, Público y postulantes, inscripciones de la web, empresas, productos, consejo y cuentas, correos anteriores y FAQs). Úsalas cuando lo de arriba no alcanza para responder bien (el enlace de una grabación, un comprobante, si una empresa ya pagó, un evento pasado). Lo que obtengas por consulta es contexto de apoyo: solo_fuentes_autorizadas = false. Lo que veas de otras personas sirve solo para el resumen y el motivo dirigidos al equipo, nunca para la respuesta (regla 3). Sobre la cuenta de quien escribe vale la regla 4: en la respuesta solo lo que trae cuenta_del_remitente.
+- Grabaciones: si ver_evento trae las partes con enlace (quien_escribe_puede_verla = true), dale cada parte con su título y enlace. Si no, explica quién puede verla y no escribas enlaces.
 - fuentes_usadas: los ids de las fuentes autorizadas en que te basaste (puede ir vacía). solo_fuentes_autorizadas: true solo si TODO lo que afirma la respuesta, salvo saludo y cortesía, sale de esas fuentes.
 
 Reglas:
@@ -192,21 +196,24 @@ def _costo(uso, cfg: dict) -> dict:
             "costo_usd": round(costo, 5)}
 
 
-def _llamar(sistema, contenido: list, esquema: dict, cfg: dict, max_tokens: int = 16000) -> tuple[dict, dict]:
-    modelo = cfg["modelo"]
-    parametros = dict(
-        model=modelo,
-        max_tokens=max_tokens,
-        system=sistema,
-        messages=[{"role": "user", "content": contenido}],
-        output_config={"effort": cfg.get("esfuerzo") or "medium",
-                       "format": {"type": "json_schema", "schema": esquema}},
-    )
+MAX_RONDAS_CONSULTA = 4   # rondas de consultas a la plataforma antes de exigir la respuesta
+
+
+def _sumar_uso(total: dict | None, r, cfg: dict) -> dict:
+    uso = {**_costo(r.usage, cfg), "modelo": r.model}
+    if not total:
+        return uso
+    for k in ("entrada", "salida", "cache_lectura", "cache_escritura"):
+        total[k] += uso[k]
+    total["costo_usd"] = round(total["costo_usd"] + uso["costo_usd"], 5)
+    return total
+
+
+def _crear(parametros: dict, modelo: str):
     try:
         if modelo in _MODELOS_CON_FALLBACK:
-            r = _client().beta.messages.create(**parametros, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
-        else:
-            r = _client().messages.create(**parametros)
+            return _client().beta.messages.create(**parametros, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+        return _client().messages.create(**parametros)
     except anthropic.AuthenticationError as e:
         raise AgenteIAError("La API key de Anthropic no es válida.") from e
     except anthropic.PermissionDeniedError as e:
@@ -223,11 +230,51 @@ def _llamar(sistema, contenido: list, esquema: dict, cfg: dict, max_tokens: int 
     except anthropic.APIConnectionError as e:
         raise AgenteIAError("Sin conexión con la API; se reintentará.", transitorio=True) from e
 
-    uso = {**_costo(r.usage, cfg), "modelo": r.model}
-    if r.stop_reason == "refusal":
-        raise AgenteIAError("Claude no quiso procesar este correo; revísalo a mano.")
-    if r.stop_reason == "max_tokens":
-        raise AgenteIAError("La respuesta de Claude quedó cortada; se reintentará.")
+
+def _llamar(sistema, contenido: list, esquema: dict, cfg: dict, max_tokens: int = 16000,
+            consultas=None) -> tuple[dict, dict]:
+    """Una llamada con salida estructurada. Con `consultas` (agente_consultas.Consultas), Claude puede
+    consultar la plataforma (solo lectura) en hasta MAX_RONDAS_CONSULTA rondas antes de responder."""
+    modelo = cfg["modelo"]
+    mensajes: list = [{"role": "user", "content": contenido}]
+    uso = None
+    con_herramientas = consultas is not None
+    ronda = 0
+    while True:
+        parametros = dict(
+            model=modelo, max_tokens=max_tokens, system=sistema, messages=mensajes,
+            output_config={"effort": cfg.get("esfuerzo") or "medium",
+                           "format": {"type": "json_schema", "schema": esquema}},
+        )
+        if con_herramientas:
+            parametros["tools"] = consultas.herramientas()
+            # En la última ronda ya no consulta: tiene que responder.
+            parametros["tool_choice"] = {"type": "none" if ronda >= MAX_RONDAS_CONSULTA else "auto"}
+        try:
+            r = _crear(parametros, modelo)
+        except AgenteIAError as e:
+            # Si la API no aceptara las herramientas en esta llamada, se sigue como antes, sin consultas.
+            if con_herramientas and ronda == 0 and not e.transitorio and "saldo" not in str(e):
+                logger.warning("Consultas desactivadas para esta llamada: %s", e)
+                con_herramientas = False
+                continue
+            raise
+        uso = _sumar_uso(uso, r, cfg)
+        if r.stop_reason == "refusal":
+            raise AgenteIAError("Claude no quiso procesar este correo; revísalo a mano.")
+        if r.stop_reason == "max_tokens":
+            raise AgenteIAError("La respuesta de Claude quedó cortada; se reintentará.")
+        if r.stop_reason == "tool_use" and con_herramientas:
+            resultados = []
+            for b in r.content:
+                if b.type == "tool_use":
+                    texto, error = consultas.ejecutar(b.name, b.input if isinstance(b.input, dict) else {})
+                    resultados.append({"type": "tool_result", "tool_use_id": b.id, "content": texto,
+                                       **({"is_error": True} if error else {})})
+            mensajes += [{"role": "assistant", "content": r.content}, {"role": "user", "content": resultados}]
+            ronda += 1
+            continue
+        break
     texto = next((b.text for b in r.content if b.type == "text"), "")
     try:
         return json.loads(texto), uso
@@ -235,12 +282,13 @@ def _llamar(sistema, contenido: list, esquema: dict, cfg: dict, max_tokens: int 
         raise AgenteIAError("Claude devolvió una respuesta ilegible; se reintentará.") from e
 
 
-def analizar(correo: dict, contexto_remitente: dict, adjuntos: list[dict], conocimiento: str, cuenta: str) -> tuple[dict, dict]:
+def analizar(correo: dict, contexto_remitente: dict, adjuntos: list[dict], conocimiento: str, cuenta: str,
+             consultas=None) -> tuple[dict, dict]:
     """Devuelve (análisis según ESQUEMA_ANALISIS, uso con costo estimado)."""
     cfg = catalogos.get_agente_config()
     datos, uso = _llamar(_sistema(conocimiento, cfg, cuenta),
                          _bloques_correo(correo, contexto_remitente, adjuntos),
-                         ESQUEMA_ANALISIS, cfg)
+                         ESQUEMA_ANALISIS, cfg, consultas=consultas)
     datos["confianza"] = max(0.0, min(1.0, float(datos.get("confianza") or 0)))
     datos["fuentes_usadas"] = [str(f).strip() for f in datos.get("fuentes_usadas") or [] if str(f).strip()]
     return datos, uso
@@ -270,7 +318,7 @@ def verificar(respuesta: str, pregunta: str, fuentes: dict[str, dict]) -> tuple[
 
 def reescribir(correo: dict, contexto_remitente: dict, conocimiento: str, cuenta: str,
                borrador: str, instruccion: str, datos_equipo: list[dict] | None = None,
-               conversacion: list[dict] | None = None) -> tuple[dict, dict]:
+               conversacion: list[dict] | None = None, consultas=None) -> tuple[dict, dict]:
     """Nueva versión del borrador en la conversación con el equipo (que sí es de confianza).
 
     `datos_equipo`: lo que el equipo completó ([{dato, respuesta}]); `conversacion`: los turnos previos.
@@ -294,15 +342,19 @@ def reescribir(correo: dict, contexto_remitente: dict, conocimiento: str, cuenta
         "fuentes. Deja [COMPLETAR: …] solo para lo que siga faltando y anótalo en datos_faltantes. "
         "Las marcas [imagen: …] son imágenes que el equipo insertó: consérvalas exactas y en el mismo lugar del "
         "texto, salvo que el equipo pida moverlas o quitarlas. "
-        "nota: una o dos frases para el equipo sobre qué cambiaste y qué falta, si falta algo.")
+        "Puedes consultar la plataforma con las herramientas si el equipo pregunta algo o falta un dato. "
+        "Si el equipo pide guardar algo como FAQ (o aportó información general que sirve a otros), usa guardar_faq "
+        "y dilo en la nota. "
+        "nota: una o dos frases para el equipo sobre qué cambiaste y qué falta, si falta algo; si el equipo te hizo "
+        "una pregunta, respóndela aquí.")
     contenido.append({"type": "text", "text": "\n\n".join(partes)})
-    return _llamar(_sistema(conocimiento, cfg, cuenta), contenido, ESQUEMA_REDACCION, cfg)
+    return _llamar(_sistema(conocimiento, cfg, cuenta), contenido, ESQUEMA_REDACCION, cfg, consultas=consultas)
 
 
 def sugerir_faq(pregunta: str, respuesta: str, aportes_equipo: list[str], faqs: list[dict]) -> tuple[dict, dict]:
     """Propone una FAQ nueva o la mejora de una existente con lo que el equipo aportó al responder.
 
-    Solo información general, útil para otras personas. Nunca se guarda sola: el equipo la aprueba.
+    Solo información general, útil para otras personas. Queda sin autorizar: el equipo decide si responde sola.
     """
     cfg = catalogos.get_agente_config()
     sistema = (

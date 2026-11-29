@@ -187,7 +187,8 @@ def youtube(url: str) -> str:
 
 
 def grabaciones_de(ev: dict) -> list[dict]:
-    filas = [{"titulo": "Grabación", "url": ev.get("link_grabacion") or ""}, *(ev.get("grabaciones_extra") or [])]
+    filas = [{"titulo": ev.get("grabacion_titulo") or "Grabación", "url": ev.get("link_grabacion") or ""},
+             *(ev.get("grabaciones_extra") or [])]
     res = []
     for f in filas:
         url = config.url_segura((f.get("url") or "").strip())

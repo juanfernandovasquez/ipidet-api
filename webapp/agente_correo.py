@@ -39,7 +39,7 @@ from config.settings import (
     TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID,
 )
 from gmail.client import GmailClient, detectar_automatico, email_de, parsear
-from webapp import agente_contexto, agente_db, agente_ia
+from webapp import agente_consultas, agente_contexto, agente_db, agente_ia
 
 logger = logging.getLogger("agente_correo")
 
@@ -351,8 +351,9 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
     hilo = _hilo(gmail, doc)
     contexto, vinculos = agente_contexto.remitente(doc, hilo)
     texto_conocimiento, fuentes = _conocimiento(cache)
+    consultas = agente_consultas.Consultas(doc)
     try:
-        analisis, uso = agente_ia.analizar(doc, contexto, adjuntos, texto_conocimiento, cuenta_de(doc))
+        analisis, uso = agente_ia.analizar(doc, contexto, adjuntos, texto_conocimiento, cuenta_de(doc), consultas=consultas)
     except agente_ia.AgenteIAError as e:
         agente_db.marcar_error(correo_id, str(e), contar_intento=not e.transitorio)
         if e.transitorio:
@@ -373,6 +374,8 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
         # Usó la cuenta del socio (solo lectura): siempre sensible y nunca sale sola.
         "uso_cuenta_del_remitente": bool(vinculos.get("uso_cuenta_socio") and analisis.get("uso_cuenta_del_remitente")),
         "fuentes_titulos": {f: fuentes[f]["titulo"] for f in analisis.get("fuentes_usadas") or [] if f in fuentes},
+        # Consultas de solo lectura a la plataforma: lo que salga de ahí siempre lo revisa el equipo.
+        "consultas_usadas": consultas.usadas,
         "prioridad_orden": _PRIORIDAD_ORDEN.get(analisis.get("prioridad"), 1),
         "respuesta_borrador": respuesta,
         "borrador_original": respuesta,
@@ -515,6 +518,8 @@ def _motivos_para_no_enviar_solo(cfg: dict, doc: dict, fuentes: dict) -> list[st
         motivos.append("Toca datos personales, dinero o temas internos")
     if doc.get("uso_cuenta_del_remitente"):
         motivos.append("Usa datos de la cuenta del socio: siempre lo revisa el equipo")
+    if doc.get("consultas_usadas"):
+        motivos.append("Consultó la plataforma para responder: lo revisa el equipo")
     if not doc.get("puede_enviarse_sin_revision"):
         motivos.append("El agente indicó que necesita revisión")
     if float(doc.get("confianza") or 0) < float(cfg.get("umbral_auto") or 0.9):
@@ -565,9 +570,11 @@ def probar(texto: str, asunto: str = "", de_email: str = "") -> dict:
     }
     contexto, _ = agente_contexto.remitente(doc, [])
     texto_conocimiento, fuentes = agente_contexto.conocimiento()
-    analisis, uso = agente_ia.analizar(doc, contexto, [], texto_conocimiento, GMAIL_ADDRESS)
+    consultas = agente_consultas.Consultas(doc)
+    analisis, uso = agente_ia.analizar(doc, contexto, [], texto_conocimiento, GMAIL_ADDRESS, consultas=consultas)
     cfg = {**catalogos.get_agente_config(), "modo": "automatico"}
     doc.update({k: analisis.get(k) for k in analisis}, respuesta_borrador=(analisis.get("respuesta") or "").strip(),
+               consultas_usadas=consultas.usadas,
                cuenta_respuesta=elegir_cuenta_respuesta(cfg, analisis.get("categoria"), cuenta_principal()))
     motivos, verificacion, uso_v = evaluar_envio_auto(cfg, doc, fuentes) if analisis.get("requiere_respuesta") else (
         ["El agente considera que este correo no necesita respuesta"], None, None)
@@ -580,6 +587,7 @@ def probar(texto: str, asunto: str = "", de_email: str = "") -> dict:
         "responderia_desde": doc["cuenta_respuesta"],
         "motivos": motivos,
         "verificacion": verificacion,
+        "consultas": [c["herramienta"] for c in consultas.usadas],
         "costo_usd": round(uso["costo_usd"] + (uso_v or {}).get("costo_usd", 0), 4),
     }
 
@@ -894,13 +902,19 @@ def reescribir(correo_id: str, instruccion: str, usuario: str,
         if doc.get("hilo_previo"):
             contexto["mensajes_anteriores_del_hilo"] = [
                 {"de": m.get("de"), "texto": m.get("texto")} for m in doc["hilo_previo"]]
+        consultas = agente_consultas.Consultas(doc, equipo=True, usuario=usuario)
         respuesta, uso = agente_ia.reescribir(
             doc, contexto, agente_contexto.conocimiento()[0], cuenta_respuesta(doc),
-            doc.get("respuesta_borrador") or "", instruccion, completados, (doc.get("chat") or [])[-12:])
+            doc.get("respuesta_borrador") or "", instruccion, completados, (doc.get("chat") or [])[-12:],
+            consultas=consultas)
     except agente_ia.AgenteIAError as e:
         return False, str(e), ""
     nuevo = (respuesta.get("respuesta") or "").strip()
     nota = (respuesta.get("nota") or "").strip() or "Listo, revisa el borrador."
+    for f in consultas.faqs:
+        if f.get("estado") in ("creada", "actualizada"):
+            agente_db.actualizar(correo_id, {}, accion=f"FAQ {f['estado']} por el agente (sin autorizar)",
+                                 usuario=usuario, detalle=f.get("faq_id", ""))
     ahora = datetime.now(timezone.utc)
     agente_db.correos_col.update_one({"_id": doc["_id"]}, {
         "$inc": {"uso.costo_usd": uso["costo_usd"]},
@@ -931,7 +945,8 @@ def aportes_del_equipo(doc: dict) -> list[str]:
 def sugerir_faq(correo_id: str) -> bool:
     """Tras enviar una respuesta en la que el equipo aportó datos, propone mejorar las FAQs.
 
-    Queda en `faq_sugerida` (estado «pendiente») para que el equipo la apruebe: nunca se guarda sola.
+    Una FAQ nueva o la mejora de una sin autorizar la guarda el agente (sin autorizar: solo sirve para borradores).
+    La mejora de una FAQ autorizada queda en `faq_sugerida` (estado «pendiente») para que el equipo la apruebe.
     """
     doc = agente_db.get_correo(correo_id)
     if not doc or not doc.get("respuesta_enviada"):
@@ -954,6 +969,18 @@ def sugerir_faq(correo_id: str) -> bool:
     existente = None
     if datos.get("faq_id") and re.fullmatch(r"[0-9a-f]{24}", datos["faq_id"]):
         existente = next((f for f in faqs if f["id"] == datos["faq_id"]), None)
+    if not (existente and existente["autorizada"]):
+        # El agente escribe FAQs sin autorizar (solo borradores): la guarda él. Una autorizada la aprueba el equipo.
+        res = agente_consultas.guardar_faq(datos.get("pregunta", ""), datos.get("respuesta", ""),
+                                           datos.get("categoria", "") or (existente or {}).get("categoria", ""),
+                                           existente["id"] if existente else "", por="agente")
+        if res.get("estado") in ("creada", "actualizada"):
+            agente_db.actualizar(correo_id, {"faq_sugerida": {
+                "estado": "guardada", "guardada_por": "agente", "faq_id": res["faq_id"],
+                "pregunta": datos.get("pregunta", ""), "respuesta": datos.get("respuesta", ""),
+                "categoria": datos.get("categoria", ""), "faq_autorizada": False, "motivo": datos.get("motivo", ""),
+            }, "faq_creada": True}, accion=f"FAQ {res['estado']} por el agente (sin autorizar)", detalle=datos.get("pregunta", ""))
+            return True
     agente_db.actualizar(correo_id, {"faq_sugerida": {
         "estado": "pendiente", "pregunta": datos.get("pregunta", ""), "respuesta": datos.get("respuesta", ""),
         "categoria": datos.get("categoria", "") or (existente or {}).get("categoria", ""),

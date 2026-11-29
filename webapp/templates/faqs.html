@@ -66,6 +66,7 @@
             <ul class="list-disc pl-5 text-amber-800 text-xs space-y-0.5"><template x-for="m in r.motivos"><li x-text="m"></li></template></ul>
           </template>
           <p class="text-xs text-slate-500" x-show="r.fuentes.length">Se apoyó en: <span x-text="r.fuentes.join(' · ')"></span></p>
+          <p class="text-xs text-slate-500" x-show="(r.consultas || []).length">Consultó la plataforma: <span x-text="(r.consultas || []).join(' · ')"></span></p>
           <div class="rounded-lg border border-slate-200 bg-slate-50 p-3 whitespace-pre-wrap text-slate-800" x-text="r.respuesta || '(no respondería)'"></div>
         </div>
       </template>
@@ -97,6 +98,7 @@
             <div class="flex flex-wrap items-center gap-1.5 mb-1">
               {% if faq.autorizada %}<span class="badge badge-green">Responde sola</span>{% else %}<span class="badge badge-gray">Solo borradores</span>{% endif %}
               {% if faq.category %}<span class="badge badge-purple">{{ faq.category }}</span>{% endif %}
+              {% if faq.origen == 'agente' or faq.editada_por_agente %}<span class="badge badge-blue" title="Revísala antes de autorizarla">{{ 'La escribió el agente' if faq.origen == 'agente' else 'La editó el agente' }}</span>{% endif %}
               {% if faq.times_used %}<span class="text-xs text-slate-400">usada {{ faq.times_used }} {{ 'vez' if faq.times_used == 1 else 'veces' }}{% if faq.last_used %} · última {{ faq.last_used | format_fecha }}{% endif %}</span>{% endif %}
             </div>
             <div class="font-semibold text-slate-800 text-sm">{{ faq.question }}</div>

@@ -4,10 +4,13 @@
 
 {% block header_actions %}
 {# La cabecera de base.html está fuera de todo x-data: @click no funciona aquí, por eso onclick. #}
-<button type="button" onclick="window.dispatchEvent(new CustomEvent('open-campana'))"
-        class="btn-primary flex items-center gap-2">
-  <i class="fa-solid fa-paper-plane"></i> Enviar campaña
-</button>
+{# Un solo lugar para escribir a Público: Comunicaciones (editor, variables, vista previa y prueba) con este segmento. #}
+{% set _zids = request.query_params.getlist('zoom_evento_id') %}
+{% set _tags = request.query_params.getlist('tags') %}
+<a href="/comunicaciones?{{ {'modo': 'publico', 'zoom_evento_id': (_zids[0] if _zids else ''), 'zoom_asistio': request.query_params.get('zoom_asistio', '') or ('' if _zids else 'true'), 'interes': request.query_params.get('interes', ''), 'asistencias_min': request.query_params.get('asistencias_min', ''), 'actividad': request.query_params.get('actividad', ''), 'estado': request.query_params.get('estado', ''), 'es_socio': request.query_params.get('es_socio', '') or 'false', 'ciudad': request.query_params.get('ciudad', ''), 'titulo': request.query_params.get('titulo', ''), 'fuente': request.query_params.get('fuente', ''), 'tag': (_tags[0] if _tags else '')} | urlencode }}"
+   class="btn-primary flex items-center gap-2" title="Abre Comunicaciones con el segmento filtrado">
+  <i class="fa-solid fa-paper-plane"></i> Escribir a este segmento
+</a>
 <button type="button" onclick="window.dispatchEvent(new CustomEvent('open-nuevo'))"
         class="btn-ghost flex items-center gap-2 text-sm">
   <i class="fa-solid fa-plus"></i> Nuevo
@@ -31,8 +34,7 @@
      data-zoom-ids='{{ zoom_evento_ids | tojson }}'
      data-zoom-asistio="{{ zoom_asistio }}"
      @open-nuevo.window="modalNuevo=true"
-     @open-importar.window="modalImportar=true"
-     @open-campana.window="abrirCampana()">
+     @open-importar.window="modalImportar=true">
 
   {% set qp = request.query_params %}
   {% if qp.get('ok') == 'importado' %}
@@ -504,104 +506,6 @@
   </div>
 
 
-  <!-- ── Modal: Campaña ── -->
-  <div x-show="modalCampana" x-cloak
-       class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-       @keydown.escape.window="modalCampana=false">
-    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col" @click.stop>
-      <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 flex-shrink-0">
-        <h3 class="font-semibold text-slate-800 flex items-center gap-2">
-          <i class="fa-solid fa-paper-plane text-slate-500"></i> Enviar campaña
-        </h3>
-        <button @click="modalCampana=false" class="text-slate-400 hover:text-slate-600 text-xl w-7 h-7 flex items-center justify-center rounded hover:bg-slate-100">×</button>
-      </div>
-      <div class="overflow-y-auto px-6 py-5 space-y-4 flex-1">
-        <!-- Filtros activos -->
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 space-y-1">
-          <div class="font-medium text-slate-700 mb-1">Filtros activos:</div>
-          <div class="flex flex-wrap gap-1.5">
-            {% if search %}<span class="badge badge-slate">Búsqueda: {{ search }}</span>{% endif %}
-            {% if estado %}<span class="badge badge-blue">Estado: {{ estado }}</span>{% endif %}
-            {% if ciudad %}<span class="badge badge-slate">Ciudad: {{ ciudad }}</span>{% endif %}
-            {% if titulo %}<span class="badge badge-slate">Título: {{ titulo }}</span>{% endif %}
-            {% if fuente %}<span class="badge badge-slate">Fuente: {{ fuente }}</span>{% endif %}
-            {% if es_socio == 'false' %}<span class="badge badge-red">Solo no socios</span>{% elif es_socio == 'true' %}<span class="badge badge-green">Solo socios</span>{% endif %}
-            {% if zoom_evento_ids %}
-              {% set _zev = zoom_eventos_disp | selectattr('_id', 'equalto', zoom_evento_ids[0]) | first | default(None) %}
-              <span class="badge badge-cyan">Asistió: {{ _zev.titulo if _zev else zoom_evento_ids[0] }}</span>
-            {% elif zoom_asistio == 'excluir' %}<span class="badge badge-slate">Sin webinars Zoom</span>
-            {% elif zoom_asistio == 'true' %}<span class="badge badge-blue">Asistió a Zoom</span>
-            {% elif zoom_asistio == 'tiene' %}<span class="badge badge-blue">Con webinars Zoom</span>{% endif %}
-            {% for t in tags %}<span class="badge badge-purple"><i class="fa-solid fa-tag text-[9px] mr-0.5"></i>{{ t }}</span>{% endfor %}
-            {% if not (search or estado or ciudad or titulo or fuente or es_socio or zoom_asistio or zoom_evento_ids or tags) %}
-            <span class="text-slate-400">Sin filtros — se enviará a todos los prospectos activos.</span>
-            {% endif %}
-          </div>
-        </div>
-        <!-- Preview destinatarios -->
-        <div class="flex items-center gap-3">
-          <span x-show="loadingPreview" class="text-sm text-slate-400 flex items-center gap-1.5">
-            <i class="fa-solid fa-circle-notch fa-spin text-xs"></i> Calculando destinatarios…
-          </span>
-          <span x-show="!loadingPreview && destinatariosCount !== null"
-                class="text-sm font-semibold text-violet-700"
-                x-text="destinatariosCount + ' destinatario' + (destinatariosCount !== 1 ? 's' : '')"></span>
-          <button x-show="!loadingPreview" type="button" @click="previewDestinatarios()"
-                  class="text-xs text-slate-400 hover:text-slate-600 underline ml-auto">Recalcular</button>
-        </div>
-        <div x-show="destinatariosPreview.length > 0" class="border border-slate-200 rounded-xl overflow-hidden">
-          <div class="bg-slate-50 px-3 py-2 text-xs font-medium text-slate-500 border-b border-slate-200">Primeros destinatarios</div>
-          <ul class="divide-y divide-slate-100 max-h-36 overflow-y-auto text-sm">
-            <template x-for="d in destinatariosPreview.slice(0,10)" :key="d._id || d.email">
-              <li class="px-3 py-1.5 flex items-center gap-2">
-                <span class="font-medium text-slate-700" x-text="(d.apellido||'')+' '+(d.nombre||'')"></span>
-                <span class="text-slate-400 font-mono text-xs" x-text="d.email"></span>
-              </li>
-            </template>
-          </ul>
-        </div>
-        <!-- Asunto -->
-        <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1">Asunto <span class="text-red-500">*</span></label>
-          <input type="text" x-model="campAsunto" class="input w-full text-sm"
-                 placeholder="Únete a IPIDET — el gremio de los mejores profesionales">
-        </div>
-        <!-- Cuerpo -->
-        <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1">Cuerpo del email <span class="text-slate-400 font-normal">(HTML o texto plano)</span></label>
-          <textarea x-model="campCuerpo" rows="10" class="input w-full text-sm font-mono resize-y"
-                    placeholder="<p>Estimado/a {nombre},</p>&#10;<p>...</p>"></textarea>
-          <p class="text-xs text-slate-400 mt-1">Puedes usar <code class="bg-slate-100 px-1 rounded">{nombre}</code>, <code class="bg-slate-100 px-1 rounded">{apellido}</code>, <code class="bg-slate-100 px-1 rounded">{email}</code>.</p>
-        </div>
-        <div x-show="campError" class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
-          <i class="fa-solid fa-circle-exclamation mr-1.5"></i><span x-text="campError"></span>
-        </div>
-        <div x-show="campResultado" class="text-sm text-green-700 bg-green-50 border border-green-200 rounded-xl px-4 py-2.5">
-          <i class="fa-solid fa-circle-check mr-1.5"></i><span x-text="campResultado"></span>
-        </div>
-      </div>
-      <div class="px-6 py-4 border-t border-slate-200 flex items-center justify-between flex-shrink-0">
-        <button type="button" @click="modalCampana=false" class="btn-ghost">Cancelar</button>
-        <div class="flex items-center gap-2">
-          <button type="button" @click="crearCampana()"
-                  class="btn-ghost flex items-center gap-1.5"
-                  :disabled="enviando || !campAsunto || !campCuerpo || !destinatariosAll.length"
-                  :class="(!campAsunto || !campCuerpo || !destinatariosAll.length) ? 'opacity-50 cursor-not-allowed' : ''">
-            <i class="fa-solid fa-layer-group text-violet-500"></i> Crear campaña
-          </button>
-          <button type="button" @click="enviarCampana()"
-                  class="btn-primary flex items-center gap-2"
-                  :disabled="enviando || !campAsunto || !campCuerpo || !destinatariosAll.length"
-                  :class="(enviando || !campAsunto || !campCuerpo || !destinatariosAll.length) ? 'opacity-60 cursor-not-allowed' : ''">
-            <i class="fa-solid fa-paper-plane" :class="enviando ? 'animate-bounce' : ''"></i>
-            <span x-text="enviando ? 'Enviando…' : (destinatariosAll.length ? 'Enviar a '+destinatariosAll.length+' ahora' : 'Enviar campaña')"></span>
-          </button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-
   <!-- ── Modal: Importar Excel ── -->
   <div x-show="modalImportar" x-cloak
        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
@@ -651,17 +555,6 @@ function publicoPage() {
   return {
     modalNuevo:    {{ 'true' if request.query_params.get('ok') == 'creado' else 'false' }},
     modalImportar: false,
-    modalCampana:  false,
-
-    campAsunto:           '',
-    campCuerpo:           '',
-    campError:            '',
-    campResultado:        '',
-    enviando:             false,
-    loadingPreview:       false,
-    destinatariosCount:   null,
-    destinatariosAll:     [],
-    destinatariosPreview: [],
 
     _t: null, _t2: null,
 
@@ -695,100 +588,6 @@ function publicoPage() {
       location.href = u.toString();
     },
 
-    _filtros() {
-      const p = new URLSearchParams(window.location.search);
-      return {
-        search:       p.get('search')       || '',
-        estado:       p.get('estado')       || '',
-        ciudad:       p.get('ciudad')       || '',
-        titulo:       p.get('titulo')       || '',
-        fuente:       p.get('fuente')       || '',
-        es_socio:     p.get('es_socio')     || '',
-        zoom_asistio:     p.get('zoom_asistio')     || '',
-        zoom_evento_ids:  p.getAll('zoom_evento_id'),
-        tags:             p.getAll('tags'),
-      };
-    },
-
-    abrirCampana() {
-      this.campError = ''; this.campResultado = '';
-      this.destinatariosCount = null;
-      this.destinatariosPreview = [];
-      this.destinatariosAll = [];
-      this.modalCampana = true;
-      this.previewDestinatarios();
-    },
-
-    async previewDestinatarios() {
-      this.loadingPreview = true;
-      this.campError = '';
-      this.destinatariosAll = [];
-      this.destinatariosPreview = [];
-      this.destinatariosCount = null;
-      try {
-        const resp = await fetch('/api/publico/preview', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(this._filtros()),
-        });
-        const data = await resp.json();
-        if (data.error) { this.campError = data.error; return; }
-        this.destinatariosAll   = data.destinatarios || [];
-        this.destinatariosCount = data.total;
-        this.destinatariosPreview = this.destinatariosAll.slice(0, 10);
-      } catch { this.campError = 'Error al consultar destinatarios.'; }
-      finally  { this.loadingPreview = false; }
-    },
-
-    async crearCampana() {
-      if (!this.campAsunto || !this.campCuerpo || !this.destinatariosAll.length) return;
-      this.enviando = true;
-      try {
-        const r = await fetch('/campanas/crear', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            asunto:        this.campAsunto,
-            cuerpo:        this.campCuerpo,
-            fuente:        'publico',
-            filtros:       this._filtros(),
-            destinatarios: this.destinatariosAll,
-          }),
-        });
-        const data = await r.json();
-        if (r.ok && data.id) {
-          window.location.href = '/comunicaciones/campanas/' + data.id;
-        } else {
-          this.campError = data.error || 'Error al crear la campaña.';
-        }
-      } catch { this.campError = 'Error de red.'; }
-      finally  { this.enviando = false; }
-    },
-
-    async enviarCampana() {
-      if (!this.campAsunto || !this.campCuerpo || !this.destinatariosAll.length) return;
-      this.campError = ''; this.campResultado = '';
-      this.enviando = true;
-      try {
-        const resp = await fetch('/api/publico/enviar-comunicacion', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            asunto:        this.campAsunto,
-            cuerpo:        this.campCuerpo,
-            destinatarios: this.destinatariosAll,
-            filtros:       this._filtros(),
-          }),
-        });
-        const data = await resp.json();
-        if (data.error) { this.campError = data.error; return; }
-        this.campResultado = `Campaña enviada: ${data.enviados} emails` +
-          (data.fallidos ? `, ${data.fallidos} fallidos.` : '.');
-        this.campAsunto = ''; this.campCuerpo = '';
-        this.destinatariosAll = []; this.destinatariosCount = null; this.destinatariosPreview = [];
-      } catch { this.campError = 'Error al enviar la campaña.'; }
-      finally  { this.enviando = false; }
-    },
   };
 }
 </script>

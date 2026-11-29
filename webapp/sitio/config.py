@@ -17,12 +17,13 @@ _INICIAL = json.loads((Path(__file__).parent / "inicial.json").read_text(encodin
 LIMA = timezone(timedelta(hours=-5))
 
 # Formulario de /sitio/contenido: clave → (etiqueta, formato, columnas si es una lista)
-#   texto · parrafo · url · numero · lista (una por línea) · tabla (columnas separadas con «|»)
+#   texto · parrafo · url · numero · lista (una fila por elemento) · tabla (filas con columnas; los nombres de
+#   las columnas van en la etiqueta después de «:», separados con «|») · parrafos (texto largo: un párrafo por línea)
 GRUPOS: list[tuple[str, dict[str, tuple[str, str, int]]]] = [
     ("Contacto", {
         "direccion":   ("Dirección", "texto", 0),
         "mapa_url":    ("Enlace al mapa", "url", 0),
-        "telefonos":   ("Teléfonos (uno por línea)", "lista", 0),
+        "telefonos":   ("Teléfonos", "lista", 0),
         "whatsapp":    ("WhatsApp", "texto", 0),
         "email":       ("Correo de la web", "texto", 0),
         "facebook":    ("Facebook (si no está en IPIDET y consejo)", "url", 0),
@@ -40,24 +41,24 @@ GRUPOS: list[tuple[str, dict[str, tuple[str, str, int]]]] = [
         "quienes_somos":    ("Quiénes somos", "parrafo", 0),
         "cifras":           ("Cifras: valor | texto", "tabla", 2),
         "objetivos":        ("Objetivos: título | texto", "tabla", 2),
-        "valores":          ("Valores (uno por línea)", "lista", 0),
+        "valores":          ("Valores", "lista", 0),
         "comunicados":      ("Comunicados: título | fecha | imagen", "tabla", 3),
     }),
     ("Consejo e historia", {
         "consejo_periodo":  ("Período del consejo", "texto", 0),
         "consejo_respaldo": ("Consejo mientras no se cargue en «IPIDET y consejo»: nombre | cargo | foto", "tabla", 3),
         "expresidentes":    ("Expresidentes: período | nombre", "tabla", 2),
-        "honorarios":       ("Socios honorarios (uno por línea)", "lista", 0),
+        "honorarios":       ("Socios honorarios", "lista", 0),
     }),
     ("Admisión", {
-        "cuota_notas": ("Notas de la cuota (una por línea)", "lista", 0),
+        "cuota_notas": ("Notas de la cuota", "lista", 0),
         "pasos":       ("Pasos: título | texto", "tabla", 2),
         "documentos":  ("Documentos: nombre | enlace", "tabla", 2),
         "preguntas":   ("Preguntas: pregunta | respuesta", "tabla", 2),
     }),
     ("Textos legales", {
-        "privacidad": ("Política de privacidad (una línea por párrafo; «## » es subtítulo)", "lista", 0),
-        "terminos":   ("Términos y condiciones (igual)", "lista", 0),
+        "privacidad": ("Política de privacidad (un párrafo por línea; «## » al inicio es subtítulo)", "parrafos", 0),
+        "terminos":   ("Términos y condiciones (igual)", "parrafos", 0),
     }),
 ]
 CAMPOS = {k: v for _, campos in GRUPOS for k, v in campos.items()}
@@ -110,8 +111,41 @@ def url_segura(valor: str, imagen: bool = False) -> str:
     return v if partes.scheme in ("https", "http") and partes.netloc else ""
 
 
-def a_texto(valor, formato: str) -> str:
+def columnas_de(clave: str) -> list[str]:
+    """Nombres de las columnas de una lista o tabla del formulario (de su etiqueta)."""
+    etiqueta, formato, columnas = CAMPOS[clave]
     if formato == "lista":
+        return [etiqueta]
+    nombres = [x.strip().capitalize() for x in etiqueta.rpartition(":")[2].split("|")]
+    return nombres if len(nombres) == columnas else [f"Columna {i + 1}" for i in range(columnas)]
+
+
+def titulo_de(clave: str) -> str:
+    etiqueta, formato, _ = CAMPOS[clave]
+    return etiqueta.rpartition(":")[0].strip() if formato == "tabla" and ":" in etiqueta else etiqueta
+
+
+def filas_de(valor, formato: str) -> list[list[str]]:
+    if formato == "lista":
+        return [[str(x)] for x in valor or []]
+    return [[str(c) for c in fila] for fila in valor or []]
+
+
+def desde_filas(clave: str, filas: list[list[str]]):
+    """Filas del editor (una celda por columna) → valor guardado. Las filas vacías se ignoran."""
+    etiqueta, formato, columnas = CAMPOS[clave]
+    limpias = [[(c or "").replace("\r", "").strip()[:2000] for c in fila] for fila in filas]
+    limpias = [f for f in limpias if any(f)]
+    if formato == "lista":
+        return [f[0] for f in limpias][:200]
+    for n, fila in enumerate(limpias, 1):
+        if len(fila) != columnas:
+            raise ValueError(f"{titulo_de(clave)}: la fila {n} está incompleta.")
+    return limpias[:100]
+
+
+def a_texto(valor, formato: str) -> str:
+    if formato in ("lista", "parrafos"):
         return "\n".join(str(x) for x in valor or [])
     if formato == "tabla":
         return "\n".join(" | ".join(str(c) for c in fila) for fila in valor or [])
@@ -123,7 +157,7 @@ def desde_texto(clave: str, texto: str):
     etiqueta, formato, columnas = CAMPOS[clave]
     texto = (texto or "").replace("\r", "").strip()
     lineas = [x.strip() for x in texto.split("\n") if x.strip()]
-    if formato == "lista":
+    if formato in ("lista", "parrafos"):
         return lineas[:200]
     if formato == "tabla":
         filas = []

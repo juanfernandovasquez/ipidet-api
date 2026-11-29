@@ -3270,11 +3270,13 @@ def create_evento(titulo: str, descripcion: str, fecha: str, hora: str,
 def update_evento(evento_id: str, titulo: str, descripcion: str, fecha: str,
                   hora: str, lugar: str, cupo_max: int | None, estado: str,
                   modalidad: str = "", link_registro: str = "",
-                  link_zoom: str = "", link_grabacion: str = "",
+                  link_zoom: str = "", link_grabacion: str | None = None,
                   precio: str = "", fecha_limite_inscripcion: str = ""):
+    """`link_grabacion` None = no se toca (las grabaciones se editan en su propia sección de la ficha)."""
+    extra = {} if link_grabacion is None else {"link_grabacion": link_grabacion.strip()}
     eventos_col.update_one(
         {"_id": ObjectId(evento_id)},
-        {"$set": {
+        {"$set": {**extra,
             "titulo":         titulo,
             "descripcion":    descripcion or "",
             "fecha":          fecha,
@@ -3285,7 +3287,6 @@ def update_evento(evento_id: str, titulo: str, descripcion: str, fecha: str,
             "modalidad":      modalidad or "",
             "link_registro":  link_registro.strip(),
             "link_zoom":      link_zoom.strip(),
-            "link_grabacion": link_grabacion.strip(),
             "precio":         precio.strip(),
             "fecha_limite_inscripcion": fecha_limite_inscripcion.strip(),
         }},

@@ -1724,7 +1724,8 @@ function comunicaciones() {
       const q = new URLSearchParams(location.search);
       if (q.get('modo') === 'publico') {
         this.filtros.modo = 'publico';
-        ['zoom_evento_id', 'zoom_asistio', 'interes', 'asistencias_min', 'actividad', 'estado', 'es_socio', 'nuevos_evento']
+        ['zoom_evento_id', 'zoom_asistio', 'interes', 'asistencias_min', 'actividad', 'estado', 'es_socio', 'nuevos_evento',
+         'ciudad', 'titulo', 'fuente', 'tag']
           .forEach(k => { if (q.has(k)) this.filtrosPublico[k] = q.get(k); });
       } else if (q.get('evento_id')) {
         this.filtros.evento_id = q.get('evento_id');

@@ -66,14 +66,18 @@ def _enlaces_evento(e: dict, proximo: bool, hoy: str) -> dict:
                 datos["link_inscripcion"] = f"{sitio_cfg.cargar()['url_base'].rstrip('/')}/eventos/{e['_id']}"
         elif e.get("cobro") != "pago":
             datos["link_inscripcion"] = e.get("link_registro")
-    if e.get("link_grabacion"):
+    partes = sitio_ev.grabaciones_de(e)
+    if partes:
         nivel = sitio_ev.nivel_vigente(e, hoy)
         if (e.get("grabacion_desde") or "") > hoy or nivel == "oculta":
             datos["grabacion"] = "Todavía no está disponible. No enviar enlaces."
         elif nivel == "publico":
-            datos["link_grabacion"] = e.get("link_grabacion")
+            datos["grabaciones"] = [{"titulo": p["titulo"], "enlace": p["url"]} for p in partes]
         else:
-            datos["grabacion"] = f"Acceso restringido ({sitio_ev.NIVELES[nivel]}). No hay enlace para enviar por correo."
+            # Depende de quién escribe: ver_evento dice si esa persona puede verla y, si puede, trae los enlaces.
+            datos["grabacion"] = (f"Hay grabación ({len(partes)} parte{'s' if len(partes) > 1 else ''}). Quién puede "
+                                  f"verla: {sitio_ev.NIVELES[nivel]}. Para saber si quien escribe puede verla y obtener "
+                                  f"los enlaces, usa ver_evento con el id de este evento.")
     return datos
 
 

@@ -118,19 +118,31 @@ async def ajustes(request: Request):
 def contenido(request: Request):
     cfg = config.cargar()
     return _pintar(request, "sitio_contenido.html", grupos=config.GRUPOS,
-                   valores={k: config.a_texto(cfg.get(k), fmt) for k, (_, fmt, _c) in config.CAMPOS.items()})
+                   valores={k: config.a_texto(cfg.get(k), fmt) for k, (_, fmt, _c) in config.CAMPOS.items()},
+                   filas={k: config.filas_de(cfg.get(k), fmt) for k, (_, fmt, _c) in config.CAMPOS.items()
+                          if fmt in ("lista", "tabla")},
+                   columnas={k: config.columnas_de(k) for k, (_, fmt, _c) in config.CAMPOS.items() if fmt in ("lista", "tabla")},
+                   titulos={k: config.titulo_de(k) for k in config.CAMPOS})
 
 
 @router.post("/sitio/contenido")
 async def contenido_guardar(request: Request):
     _solo_admin(request)
-    f, cfg = await _form(request), config.cargar()
+    form, cfg = await request.form(), config.cargar()
+    f = {k: v for k, v in form.items() if isinstance(v, str)}
     cambios = {}
     try:
-        for clave, (_, formato, _c) in config.CAMPOS.items():
-            if clave not in f:
+        for clave, (_, formato, columnas) in config.CAMPOS.items():
+            if formato in ("lista", "tabla") and f"{clave}__filas" in f:
+                # Editor por filas: una lista de celdas por columna (nombre «clave__0», «clave__1»…).
+                celdas = [[str(x) for x in form.getlist(f"{clave}__{i}")] for i in range(max(columnas, 1))]
+                if len({len(c) for c in celdas}) > 1:
+                    raise ValueError(f"{config.titulo_de(clave)}: el formulario llegó incompleto; recarga la página.")
+                nuevo = config.desde_filas(clave, [list(fila) for fila in zip(*celdas)])
+            elif clave in f:
+                nuevo = config.desde_texto(clave, f[clave])
+            else:
                 continue
-            nuevo = config.desde_texto(clave, f[clave])
             # Solo se guarda lo que cambió: lo demás sigue tomando su valor inicial.
             if config.a_texto(nuevo, formato) != config.a_texto(cfg.get(clave), formato):
                 cambios[clave] = nuevo
@@ -308,8 +320,11 @@ def contexto_evento(evento: dict) -> dict:
         "afectaciones": tributos.AFECTACIONES, "afectacion": eventos.afectacion(evento),
         "tasa_igv": catalogos.get_facturacion()["tasa_igv"],
         "precio_texto": eventos.texto_precio(evento), "ordenes": filas, "estados": ordenes.ESTADOS,
-        "extra_texto": "\n".join(f"{g.get('titulo', '')} | {g.get('url', '')}"
-                                 for g in evento.get("grabaciones_extra") or []),
+        # Filas del editor de grabaciones: la primera es link_grabacion (+ grabacion_titulo).
+        "filas_grabacion": ([{"titulo": evento.get("grabacion_titulo") or "", "url": evento.get("link_grabacion") or ""}]
+                            if evento.get("link_grabacion") else [])
+                           + [{"titulo": g.get("titulo") or "", "url": g.get("url") or ""}
+                              for g in evento.get("grabaciones_extra") or []],
         "cobrado": sum(float(o.get("monto_pagado") or 0) for o in filas if o.get("estado") == "confirmada"),
         "publicable": eventos.publicable(evento),
     }
@@ -356,6 +371,48 @@ async def evento_web(request: Request, evento_id: str):
                 raise ValueError("Elige si la entrada lleva IGV, es exonerada o inafecta.")
         else:
             afect = ""
+    except ValueError as e:
+        return _volver(ruta, error=str(e))
+    cambios = {"inscripcion_web": inscribe, "cobro": cobro, "tipo_afectacion": afect, "precio_socio": socio, "precio_publico": publico}
+    if cobro:
+        # «precio» es el texto que ya usan la ficha, los correos y el agente: se deriva de los montos.
+        cambios["precio"] = eventos.texto_precio({**ev, **cambios}).replace(" ", " ")
+    pdb.eventos_col.update_one({"_id": ObjectId(evento_id)}, {"$set": cambios})
+    catalogos.invalidar()
+    return _volver(ruta, ok="Configuración de la web guardada.")
+
+
+MAX_PARTES = 12
+
+
+def partes_de_formulario(titulos: list[str], urls: list[str]) -> list[dict]:
+    """Filas «título + enlace» del editor → [{titulo, url}]. Las filas vacías se ignoran; ValueError si un enlace no sirve."""
+    partes = []
+    for n, (titulo, url) in enumerate(zip(titulos, urls), 1):
+        titulo, url = (titulo or "").strip()[:80], (url or "").strip()
+        if not url and not titulo:
+            continue
+        if not url:
+            raise ValueError(f"Fila {n} («{titulo}»): falta el enlace.")
+        if not config.url_segura(url).startswith("https://"):
+            raise ValueError(f"Fila {n}: el enlace debe empezar con https://")
+        partes.append({"titulo": titulo, "url": url})
+    if len(partes) > MAX_PARTES:
+        raise ValueError(f"Como máximo {MAX_PARTES} partes por evento.")
+    return partes
+
+
+@router.post("/eventos/{evento_id}/grabacion")
+async def evento_grabacion(request: Request, evento_id: str):
+    """Grabación del evento: sus partes (título + enlace) y quién puede verla. La usan la web y el agente."""
+    ev = eventos.por_id(evento_id)
+    if not ev:
+        raise HTTPException(404)
+    form, ruta = await request.form(), f"/eventos/{evento_id}"
+    f = {k: v for k, v in form.items() if isinstance(v, str)}
+    try:
+        partes = partes_de_formulario([str(x) for x in form.getlist("grab_titulo")],
+                                      [str(x) for x in form.getlist("grab_url")])
         nivel = f.get("grabacion_nivel") if f.get("grabacion_nivel") in eventos.NIVELES else ""
         ap_fecha = _fecha(f.get("apertura_fecha", ""), "Apertura")
         ap_nivel = f.get("apertura_nivel") if f.get("apertura_nivel") in eventos.NIVELES_APERTURA else ""
@@ -364,25 +421,20 @@ async def evento_web(request: Request, evento_id: str):
         desde = _fecha(f.get("grabacion_desde", ""), "Disponible desde")
         if ap_fecha and desde and ap_fecha < desde:
             raise ValueError("La apertura no puede ser antes de que la grabación esté disponible.")
-        extra = []
-        for n, linea in enumerate([x.strip() for x in f.get("grabaciones_extra", "").splitlines() if x.strip()][:12], 2):
-            titulo, sep, url = linea.rpartition("|")
-            url = url.strip()
-            if not eventos.youtube(url):
-                raise ValueError(f"Video {n}: no es un enlace de YouTube válido.")
-            extra.append({"titulo": titulo.strip()[:80] if sep else f"Parte {n}", "url": url})
     except ValueError as e:
         return _volver(ruta, error=str(e))
-    cambios = {"inscripcion_web": inscribe, "cobro": cobro, "tipo_afectacion": afect, "precio_socio": socio, "precio_publico": publico,
-               "grabacion_nivel": nivel, "grabacion_desde": desde,
-               "grabacion_apertura": {"fecha": ap_fecha, "nivel": ap_nivel} if ap_fecha else {},
-               "grabaciones_extra": extra}
-    if cobro:
-        # «precio» es el texto que ya usan la ficha, los correos y el agente: se deriva de los montos.
-        cambios["precio"] = eventos.texto_precio({**ev, **cambios}).replace(" ", " ")
-    pdb.eventos_col.update_one({"_id": ObjectId(evento_id)}, {"$set": cambios})
+    primera = partes[0] if partes else {"titulo": "", "url": ""}
+    extra = [{"titulo": p["titulo"] or f"Parte {n}", "url": p["url"]} for n, p in enumerate(partes[1:], 2)]
+    pdb.eventos_col.update_one({"_id": ObjectId(evento_id)}, {"$set": {
+        "link_grabacion": primera["url"], "grabacion_titulo": primera["titulo"], "grabaciones_extra": extra,
+        "grabacion_nivel": nivel, "grabacion_desde": desde,
+        "grabacion_apertura": {"fecha": ap_fecha, "nivel": ap_nivel} if ap_fecha else {},
+    }})
     catalogos.invalidar()
-    return _volver(ruta, ok="Configuración de la web guardada.")
+    sin_youtube = [p["titulo"] or p["url"] for p in partes if not eventos.youtube(p["url"])]
+    aviso = (f" Ojo: {', '.join(sin_youtube)} no es de YouTube; en la web se verá como enlace y no como video."
+             if sin_youtube else "")
+    return _volver(ruta, ok=("Grabación guardada." if partes else "Grabación quitada.") + aviso)
 
 
 @router.post("/eventos/{evento_id}/inscripcion-web")
