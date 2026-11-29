@@ -6,7 +6,7 @@
 <form method="get" class="flex flex-wrap items-end gap-2 mb-4">
   <input name="search" value="{{ f.search }}" placeholder="Nombre, correo, evento u operación" class="input text-sm w-72">
   <select name="estado" class="input text-sm"><option value="">Todos los estados</option>{% for k, v in estados.items() %}<option value="{{ k }}" {% if f.estado == k %}selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select>
-  <select name="tipo" class="input text-sm"><option value="">Eventos y cuotas</option><option value="evento" {% if f.tipo == 'evento' %}selected{% endif %}>Eventos</option><option value="cuota" {% if f.tipo == 'cuota' %}selected{% endif %}>Cuotas</option></select>
+  <select name="tipo" class="input text-sm"><option value="">Eventos y cuotas</option><option value="evento" {% if f.tipo == 'evento' %}selected{% endif %}>Eventos</option><option value="cuota" {% if f.tipo == 'cuota' %}selected{% endif %}>Cuotas</option><option value="empresa" {% if f.tipo == 'empresa' %}selected{% endif %}>Pagos de empresas</option></select>
   {% if f.evento %}<input type="hidden" name="evento" value="{{ f.evento }}">{% endif %}
   <button class="btn-ghost text-sm">Filtrar</button>
   <span class="text-xs text-slate-500 ml-auto">{{ total }} en total</span>
@@ -24,6 +24,10 @@
       {% set fc = o.facturacion or {} %}
       {% if fc.tipo == 'factura' %}<div class="text-xs text-slate-500">Factura · RUC {{ fc.ruc }} · {{ fc.razon_social }} · {{ fc.direccion }}</div>
       {% elif fc.tipo == 'boleta' %}<div class="text-xs text-slate-500">Boleta · {{ fc.nombre }}{% if fc.dni %} · DNI {{ fc.dni }}{% endif %}</div>{% endif %}
+      {% if o.tipo == 'empresa' %}
+      <details class="text-xs text-slate-600 mt-1"><summary class="cursor-pointer text-blue-700">{{ o['items'] | length }} cuota(s) de {{ (o.empresa or {}).get('grupo', '') }}</summary>
+        <ul class="list-disc pl-5 mt-1">{% for it in o['items'] %}<li><a class="hover:underline" href="/members/{{ it.member_id }}">{{ it.socio }}</a> · {{ it.descripcion }} · {{ it.monto | soles }}</li>{% endfor %}</ul></details>
+      {% endif %}
       {% if o.observacion %}<div class="text-xs text-amber-700">{{ o.observacion }}</div>{% endif %}
     </div>
     <div class="text-right">

@@ -63,6 +63,9 @@ python migrate_faqs_admision.py
 # Pone el «Tipo de evento» a los eventos sin tipo, leyendo el título una sola vez (idempotente; --probar solo cuenta)
 python migrate_tipos_evento.py --probar
 
+# Trae de ipidet.org los eventos pasados (flyers, fotos, grabaciones) y la biblioteca (idempotente; --probar solo cuenta)
+python migrate_wordpress.py --probar
+
 # Asigna cuenta y clave por Message-ID a la cola de correos (idempotente; ver sección 11)
 python migrate_correos_cuentas.py
 
@@ -508,7 +511,9 @@ Base: `ipidet_agent` — URI en `.env` como `MONGODB_URI`. En Atlas, el cliente 
 | `archivos_col` | `correos_archivos` | `webapp/agente_db.py` | Adjuntos e imágenes que el equipo agrega a una respuesta (bytes; `correo_id`, `tipo` adjunto\|imagen, `token`) |
 | `cuentas_col` | `web_cuentas` | `webapp/sitio/cuentas.py` | Cuentas de la web, sin contraseña (sección 29) |
 | `sesiones_col` · `codigos_col` · `limites_col` | `web_sesiones` · `web_codigos` · `web_limites` | `webapp/sitio/cuentas.py` | Sesión, código de ingreso y límites (se borran solos por TTL) |
-| `ordenes_col` | `web_ordenes` | `webapp/sitio/ordenes.py` | Inscripciones a eventos y pagos informados desde la web (sección 29) |
+| `ordenes_col` | `web_ordenes` | `webapp/sitio/ordenes.py` | Inscripciones, pagos de cuotas y pagos de empresas desde la web (sección 29) |
+| `biblioteca_col` | `biblioteca` | `webapp/sitio/biblioteca.py` | Revistas, libros, artículos y documentos de la Biblioteca (sección 29) |
+| `imagenes_col` | `web_imagenes` | `webapp/sitio/imagenes.py` | Imágenes públicas de la página web: flyers, portadas, fotos (JPEG, `huella` única) |
 | `archivos_col` | `web_archivos` | `webapp/sitio/ordenes.py` | Constancias de pago subidas (privadas) |
 | `bot_state` | `bot_state` | `knowledge_base/db.py` | Offset del bot de Telegram (solo polling local) |
 
@@ -911,6 +916,12 @@ IPIDET_NOMBRE_COMERCIAL     — Nombre comercial
 IPIDET_DIRECCION            — Dirección fiscal
 IPIDET_UBIGUEO              — Código ubigeo (default: 150101 Lima Centro)
 SUNAT_ENVIRONMENT           — "beta" | "produccion"
+
+# Niubiz: pago con tarjeta en la página web (mismo comercio que WordPress). Sin las tres primeras no aparece.
+NIUBIZ_MERCHANT_ID          — Código de comercio en soles
+NIUBIZ_USUARIO              — Usuario de la API de Niubiz
+NIUBIZ_CLAVE                — Contraseña de la API de Niubiz
+NIUBIZ_AMBIENTE             — "sandbox" (pruebas, por defecto) | "desarrollo" | "produccion"
 
 # Zoom Server-to-Server OAuth (webinars)
 ZOOM_ACCOUNT_ID             — Account ID de la app Zoom
@@ -1996,6 +2007,16 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 **Grabaciones:** salen de los eventos (`link_grabacion` + `grabacion_titulo` y `grabaciones_extra`). Se editan en la sección «Grabación» de la ficha (`POST /eventos/{id}/grabacion`): una fila por parte con título y enlace; la ficha y la sección Web ya no las tocan. `eventos.acceso()` es la única puerta. Niveles: público, registrados, inscritos, socios, oculta; sin nivel = socios. Se programan con `grabacion_desde` y `grabacion_apertura {fecha, nivel}`. El socio activo ve todas salvo ocultas y futuras. El enlace y la miniatura de YouTube nunca llegan a quien no tiene permiso, tampoco por el agente de correos (`agente_contexto._enlaces_evento`). Un video «no listado» sí puede reenviarlo quien ya lo vio: es un límite de YouTube.
 
 **Eventos de pago:** `inscripcion_web`, `cobro`, `precio_socio`, `precio_publico` en la ficha; `precio` (texto) se deriva. Orden: por_pagar → en_revision → confirmada (u observada / anulada). Una reserva sin pago informado retiene el cupo 48 h. Al confirmar, el socio entra a `inscritos` y toda persona a Público. Se ve en Ingresos, en la ficha del socio y en Mi cuenta.
+
+**Biblioteca** (`sitio/biblioteca.py`, Sitio web → Biblioteca, `/web/biblioteca`): `titulo`, `tipo` (catálogo `tipos_biblioteca`), `autores`, `fecha`, `descripcion`, `parrafos` (texto del artículo), `portada_id`, `archivo_url` (PDF o Drive), `acceso` (publico | registrados | socios), `publicado`, `destacado`, `origen`. Como las grabaciones: el texto y el enlace del archivo solo llegan a quien puede verlos (`biblioteca.puede`). El agente la consulta con `buscar_biblioteca`.
+
+**Imágenes** (`sitio/imagenes.py`): se redibujan como JPEG sin metadatos y se sirven en `/web/img/{id}.jpg` con caché larga (`immutable`; `_asegurar` respeta esa caché). Un flyer puede ser `/web/img/…` o un enlace https. Los eventos guardan sus fotos en `fotos_ids`.
+
+**Traído de WordPress** (`migrate_wordpress.py`, solo lee la API pública): eventos pasados con `origen.wp_id`, fecha leída del texto (`origen.fecha_exacta`), flyer, fotos del portafolio y grabaciones; la biblioteca (revistas, artículos, libros de la página privada y PDF de la biblioteca de medios). Lo institucional entra sin publicar. Nunca trae facturas ni datos de personas (`NO_TRAER`). Los PDF siguen enlazados a WordPress o Drive: pasarlos a Drive antes de apagar WordPress. La página Eventos muestra el archivo completo (`agenda(todos=True)`); el inicio, los últimos 18 meses.
+
+**Cuentas de empresa** (`sitio/empresas.py`, decisión del usuario, 2026-11-28): una empresa es un grupo de sociedades (`companies.grupo`); cada socio se liga a una sociedad con `members.empresa_id` (ficha de la empresa `/empresas/{id}` o ficha del socio; nunca se deduce: las sugerencias por centro de trabajo o pagos se confirman a mano). Quien tiene su correo en `companies.accesos_web` entra a `/web/empresa` y ve de los socios del grupo: nombre, DNI, N.º, sociedad, si está al día, lo que debe y su asistencia a eventos (24 meses); nada más. Elige qué cuotas pagar: `ordenes.pagar_empresa` crea UNA orden `tipo: "empresa"` con `items` [{clave, payment_id, cuota_numero, member_id, socio, monto}], factura a la sociedad elegida. Ninguna cuota está en dos órdenes activas (`claves_en_curso`, índice `items.clave`; el socio tampoco puede pagar lo que paga su empresa). `confirmar` exige el monto completo, revisa todas las cuotas y recién las aplica (R3), con `empresa_pagadora`. El borrador tiene una línea por cuota con su `payment_id` (R8). Cualquier usuario de la empresa ve sus solicitudes.
+
+**Niubiz** (`sitio/niubiz.py`): formulario de pago web, mismo comercio que WordPress; direcciones del complemento oficial. En la página de pago es un medio más («Tarjeta»): el navegador pide la sesión (`/api/ordenes/{id}/niubiz`, con los datos del comprobante), abre la ventana de Niubiz y manda el `transactionToken` a `/api/ordenes/{id}/niubiz/autorizar`; Niubiz también puede avisar por formulario a `/web/pagos/niubiz/{id}/{compra}` (la única ruta POST de la web que acepta otro origen: solo confirma si nuestro servidor obtiene la autorización). Aprobado = `STATUS: "Authorized"` en `dataMap`; entonces `ordenes.confirmar`. Una autorización por compra (`pasarela.estado` iniciada → autorizando). Números de compra desde 9 000 000 (`config.niubiz_compras`). Solo la página de pago lleva la CSP con los dominios de Niubiz (`x-csp-niubiz`). Nunca se ve ni guarda la tarjeta: solo la enmascarada. Credenciales solo en Render; probar primero con `NIUBIZ_AMBIENTE=sandbox` y credenciales de prueba de Niubiz.
 
 **Cuotas desde la web:** el monto lo pone el servidor. `ordenes.confirmar()` usa `update_payment`, `update_cuota` y `add_pago_parcial` (R3).
 

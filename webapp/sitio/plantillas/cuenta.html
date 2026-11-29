@@ -22,10 +22,11 @@
       <a class="btn btn--laton" href="{{ B }}/grabaciones">{{ i('play') }} Grabaciones</a>
       {% if persona.socio %}
         <button class="btn btn--borde" type="button" data-post="{{ B }}/api/constancia">{{ i('premio') }} Pedir mi constancia</button>
-        {% if c.biblioteca_url | enlace %}<a class="btn btn--borde" href="{{ c.biblioteca_url | enlace }}" target="_blank" rel="noopener noreferrer">{{ i('libro') }} Biblioteca</a>{% endif %}
       {% else %}
         <a class="btn btn--borde" href="{{ B }}/tramites">{{ i('personas') }} Quiero asociarme</a>
       {% endif %}
+      <a class="btn btn--borde" href="{{ B }}/biblioteca">{{ i('libro') }} Biblioteca</a>
+      {% if empresa %}<a class="btn btn--primario" href="{{ B }}/empresa">{{ i('edificio') }} {{ empresa.grupo }}: socios y pagos</a>{% endif %}
       <button class="btn btn--borde" type="button" data-post="{{ B }}/api/salir">{{ i('salir') }} Salir</button>
       <p class="estado-form" role="status"></p>
     </div>

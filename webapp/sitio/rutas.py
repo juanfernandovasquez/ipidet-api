@@ -19,7 +19,8 @@ from fastapi.templating import Jinja2Templates
 from config import catalogos
 from webapp import db as pdb
 from webapp import fotos, organizacion, tributos
-from webapp.sitio import avisos, config, cuentas, eventos, ordenes, pagos
+from webapp import seguridad
+from webapp.sitio import avisos, biblioteca, config, cuentas, empresas, eventos, imagenes, niubiz, ordenes, pagos
 from webapp.web_publica import _TEMAS_CONTACTO, _ficha_publico, _ip, dato_persona, email_valido
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,15 @@ plantillas.env.filters.update(soles=config.soles, fecha=_partes_fecha, corto=_ti
                               enlace=config.url_segura)
 plantillas.env.globals.update(B=BASE)
 
+_NIUBIZ_JS = "https://static-content.vnforapps.com https://static-content-qas.vnforapps.com"
+_NIUBIZ_API = "https://*.vnforapps.com https://*.vnforappstest.com"
+# La página de pago con tarjeta carga el formulario de Niubiz (su script, su ventana y sus llamadas).
+_CSP_NIUBIZ = "; ".join((
+    "default-src 'self'", f"script-src 'self' {_NIUBIZ_JS}", "object-src 'none'", "base-uri 'self'",
+    f"form-action 'self' {_NIUBIZ_API}", "frame-ancestors 'self'", f"connect-src 'self' {_NIUBIZ_API}", "img-src 'self' https: data:",
+    f"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com {_NIUBIZ_JS}", f"font-src https://fonts.gstatic.com {_NIUBIZ_JS}",
+    f"frame-src https://www.youtube-nocookie.com https://www.youtube.com {_NIUBIZ_API}",
+))
 _CSP = "; ".join((
     "default-src 'self'", "script-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'",
     "frame-ancestors 'self'", "connect-src 'self'", "img-src 'self' https: data:",
@@ -75,11 +85,15 @@ def _mismo_origen(request: Request) -> bool:
 
 
 def _asegurar(resp: Response, publicada: bool) -> Response:
-    resp.headers["Content-Security-Policy"] = _CSP
+    con_niubiz = "x-csp-niubiz" in resp.headers
+    if con_niubiz:
+        del resp.headers["x-csp-niubiz"]
+    resp.headers["Content-Security-Policy"] = _CSP_NIUBIZ if con_niubiz else _CSP
     resp.headers["X-Content-Type-Options"] = "nosniff"
     # YouTube necesita el origen: con no-referrer el reproductor da error 153.
     resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    resp.headers["Cache-Control"] = "private, no-store"
+    if "immutable" not in resp.headers.get("cache-control", ""):   # las imágenes de /web/img sí se guardan en caché
+        resp.headers["Cache-Control"] = "private, no-store"
     if not publicada:
         resp.headers["X-Robots-Tag"] = "noindex, nofollow"
     return resp
@@ -99,7 +113,10 @@ class RutaSitio(APIRoute):
                 return _asegurar(HTMLResponse(
                     '<!doctype html><html lang="es"><meta charset="utf-8"><title>IPIDET</title>'
                     "<p>Esta página todavía no está publicada.</p>", status_code=404), False)
-            if request.method != "GET":
+            # Aviso de Niubiz desde su ventana de pago: llega de otro origen y como formulario. Es seguro porque
+            # solo confirma si NUESTRO servidor obtiene la autorización de Niubiz para esa compra y ese monto.
+            aviso_niubiz = request.method == "POST" and re.fullmatch(rf"{BASE}/pagos/niubiz/[0-9a-f]{{24}}/\d{{1,12}}", ruta)
+            if request.method != "GET" and not aviso_niubiz:
                 foto = ruta == f"{BASE}/api/foto"
                 archivo = ruta.endswith("/informar") or foto
                 tipo = request.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -240,7 +257,7 @@ def _legal(request: Request, clave: str, titulo: str):
 
 @router.get("/eventos")
 def lista_eventos(request: Request):
-    ag = eventos.agenda()
+    ag = eventos.agenda(todos=True)   # la página de eventos es el archivo completo; el inicio, solo lo reciente
     todos = ag["proximos"] + ag["pasados"]
     for e in todos:
         e["precio_texto"] = eventos.texto_precio(e)
@@ -274,11 +291,31 @@ def ver_evento(request: Request, evento_id: str):
                        "sesion": config.url_segura(ev.get("link_zoom", ""))
                        if inscrito and (ev.get("fecha") or "") >= config.hoy() else "",
                        "expositores": [{k: x.get(k, "") for k in ("nombre", "titulo", "empresa")}
-                                       for x in ev.get("expositores") or [] if x.get("confirmado")]},
+                                       for x in ev.get("expositores") or [] if x.get("confirmado")],
+                       "fotos": [imagenes.url(x) for x in (ev.get("fotos_ids") or [])[:40]]},
                    inscripcion=eventos.estado_inscripcion(ev), inscrito=inscrito, orden=orden,
                    mi_precio=eventos.precio(ev, bool(p and p.get("socio"))),
                    con_grabacion=bool(eventos.grabaciones_de(ev))
                    and eventos.se_anuncia(ev, eventos.acceso(ev, p, mios)))
+
+
+@router.get("/img/{img_id}.jpg")
+def imagen(img_id: str):
+    return imagenes.respuesta(img_id)
+
+
+@router.get("/biblioteca")
+def lista_biblioteca(request: Request):
+    filas = biblioteca.listado(cuentas.persona(request))
+    return _pagina(request, "biblioteca.html", "biblioteca", filas=filas, tipos=biblioteca.tipos_usados(filas))
+
+
+@router.get("/biblioteca/{item_id}")
+def ver_biblioteca(request: Request, item_id: str):
+    item = biblioteca.ver(item_id, cuentas.persona(request))
+    if not item:
+        raise HTTPException(404)
+    return _pagina(request, "biblioteca_item.html", "biblioteca", item=item)
 
 
 @router.get("/grabaciones")
@@ -400,6 +437,7 @@ def cuenta(request: Request):
             clave = f"cuota:{f['payment_id']}:{f['cuota_numero'] or 0}"
             f["orden"] = next((o for o in mias if o.get("activa") and o.get("clave") == clave), None)
     return _pagina(request, "cuenta.html", "cuenta", periodos=periodos, por_pagar=por_pagar,
+                   empresa=empresas.acceso(p["email"]),
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
                    mis_eventos=_eventos_cuenta(p, mias), comprobantes=_comprobantes_de(p, mias),
                    estados=ordenes.ESTADOS)
@@ -446,12 +484,81 @@ def pagar(request: Request, orden_id: str):
     if not ordenes.es_de(o, p):
         raise HTTPException(404)
     f = o.get("facturacion") or {}
+    if o["tipo"] == "empresa" and not f:   # la factura va a la sociedad que eligieron
+        emp = o.get("empresa") or {}
+        f = {"tipo": "factura", "ruc": emp.get("ruc", ""), "razon_social": emp.get("razon_social", "")}
     igv = float(tributos.desglosar(o["monto"], o.get("tipo_afectacion") or "", o.get("tasa_igv") or 0)[1])
-    return _pagina(request, "pagar.html", "cuenta", orden=o, igv=igv, estados=ordenes.ESTADOS,
-                   metodos=pagos.disponibles("cuotas" if o["tipo"] == "cuota" else "eventos"),
+    con_tarjeta = niubiz.configurado() and o.get("monto", 0) > 0 and o.get("estado") in ordenes.SIN_COBRAR
+    resp = _pagina(request, "pagar.html", "cuenta", orden=o, igv=igv, estados=ordenes.ESTADOS, con_tarjeta=con_tarjeta,
+                   aviso_ok=request.query_params.get("ok", "")[:200], aviso_error=request.query_params.get("error", "")[:300],
+                   metodos=pagos.disponibles("eventos" if o["tipo"] == "evento" else "cuotas"),
                    fact={**f, "dni": f.get("dni") or ((p.get("socio") or {}).get("dni") or ""),
                          "nombre": f.get("nombre") or p["nombre_completo"]},
                    dni_desde=ordenes.BOLETA_CON_DNI_DESDE)
+    if con_tarjeta:
+        resp.headers["x-csp-niubiz"] = "1"
+    return resp
+
+
+@router.post("/api/ordenes/{orden_id}/niubiz")
+def api_niubiz_iniciar(request: Request, orden_id: str, datos: dict = Body(...)):
+    """Paso 1 del pago con tarjeta: guarda los datos del comprobante y abre la sesión de Niubiz."""
+    p = _con_cuenta(request)
+    o = ordenes.por_id(orden_id)
+    if not ordenes.es_de(o, p):
+        raise HTTPException(404)
+    _limite(f"niubiz:{p['id']}", 15)
+    if not niubiz.configurado():
+        return _error("El pago con tarjeta no está disponible.", 502)
+    if o.get("estado") not in ordenes.SIN_COBRAR:
+        raise ordenes.Invalido("Esta solicitud ya no admite pagos.")
+    fact = ordenes._facturacion({k: str(datos.get(k) or "") for k in ("comp_tipo", "comp_nombre", "dni", "ruc", "razon_social", "direccion")},
+                                o["monto"])
+    ordenes.ordenes_col.update_one({"_id": ObjectId(orden_id), "estado": {"$in": list(ordenes.SIN_COBRAR)}},
+                                   {"$set": {"facturacion": fact, "metodo": {"id": "niubiz", "tipo": "tarjeta", "nombre": niubiz.MEDIO}}})
+    try:
+        sesion = niubiz.iniciar(o, p["email"], seguridad.ip_cliente(request))
+    except niubiz.ErrorNiubiz as e:
+        return _error(str(e), 502)
+    raiz = str(request.base_url).rstrip("/")
+    return _bien(**sesion, autorizar=f"{BASE}/api/ordenes/{orden_id}/niubiz/autorizar",
+                 accion=f"{raiz}{BASE}/pagos/niubiz/{orden_id}/{sesion['purchasenumber']}",
+                 timeouturl=f"{raiz}{BASE}/pagar/{orden_id}", logo=f"{raiz}{BASE}/estatico/img/logo.png")
+
+
+def _tras_niubiz(tareas: BackgroundTasks, orden_id: str) -> None:
+    o = ordenes.por_id(orden_id)
+    if o and o.get("estado") == "confirmada":
+        tareas.add_task(avisos.de_orden, o)
+        tareas.add_task(avisos.equipo, f"💳 Pago con tarjeta (Niubiz) · {o['descripcion']}" + chr(10)
+                        + f"{o['nombre']} <{o['email']}> · {config.soles(o['monto'])}")
+
+
+@router.post("/api/ordenes/{orden_id}/niubiz/autorizar")
+def api_niubiz_autorizar(request: Request, orden_id: str, tareas: BackgroundTasks, datos: dict = Body(...)):
+    """Paso 2: la ventana de Niubiz entregó el transactionToken; nuestro servidor pide la autorización."""
+    p = _con_cuenta(request)
+    if not ordenes.es_de(ordenes.por_id(orden_id), p):
+        raise HTTPException(404)
+    _limite(f"niubiz-aut:{p['id']}", 15)
+    aprobado, mensaje = niubiz.autorizar(orden_id, str(datos.get("purchasenumber") or ""),
+                                          str(datos.get("transactionToken") or datos.get("token") or ""))
+    _tras_niubiz(tareas, orden_id)
+    if not aprobado:
+        return JSONResponse({"ok": False, "error": mensaje}, status_code=400, background=tareas)
+    return JSONResponse({"ok": True, "mensaje": mensaje, "ir": f"{BASE}/pagar/{orden_id}"}, background=tareas)
+
+
+@router.post("/pagos/niubiz/{orden_id}/{compra}")
+async def niubiz_aviso(request: Request, orden_id: str, compra: str, tareas: BackgroundTasks):
+    """El mismo paso 2 cuando Niubiz envía el formulario a nuestra dirección (campo «action»)."""
+    if not config.id_valido(orden_id):
+        raise HTTPException(404)
+    form = await request.form()
+    aprobado, mensaje = await run_in_threadpool(niubiz.autorizar, orden_id, compra, str(form.get("transactionToken") or ""))
+    _tras_niubiz(tareas, orden_id)
+    return RedirectResponse(f"{BASE}/pagar/{orden_id}?{'ok' if aprobado else 'error'}={quote(mensaje)}", status_code=303,
+                            background=tareas)
 
 
 @router.get("/comprobante/{comp_id}")
@@ -566,6 +673,38 @@ def api_inscribir(request: Request, evento_id: str, tareas: BackgroundTasks):
                                        + (f"Por pagar {config.soles(o['monto'])}" if o["monto"] else "Confirmada (sin costo)"))
     ir = f"{BASE}/eventos/{evento_id}" if o["estado"] == "confirmada" else f"{BASE}/pagar/{o['_id']}"
     return JSONResponse({"ok": True, "ir": ir}, background=tareas)
+
+
+@router.get("/empresa")
+def mi_empresa(request: Request):
+    p = cuentas.persona(request)
+    if not p:
+        return _a_ingresar(request)
+    if not p["registrada"]:
+        return RedirectResponse(f"{BASE}/completar", status_code=303)
+    acc = empresas.acceso(p["email"])
+    if not acc:
+        raise HTTPException(404)
+    filas = empresas.socios(acc)
+    mias = [o for o in ordenes.ordenes_col.find({"tipo": "empresa", "empresa.id": {"$in": [s["id"] for s in acc["sociedades"]]}},
+                                                {"historial": 0}).sort("created_at", -1).limit(30)]
+    for o in mias:
+        o["_id"] = str(o["_id"])
+    return _pagina(request, "empresa.html", "cuenta", acc=acc, filas=filas, ordenes_empresa=mias,
+                   estados=ordenes.ESTADOS, periodo=catalogos.get_periodo_actual(),
+                   al_dia=sum(1 for f in filas if f["al_dia"]), total_deuda=round(sum(f["debe"] for f in filas), 2))
+
+
+@router.post("/api/empresa/pagar")
+def api_pagar_empresa(request: Request, tareas: BackgroundTasks, datos: dict = Body(...)):
+    p = _con_cuenta(request)
+    _limite(f"empresa:{p['id']}", 20)
+    claves = datos.get("claves") if isinstance(datos.get("claves"), list) else []
+    o, creada = ordenes.pagar_empresa(p, claves, str(datos.get("sociedad_id") or ""))
+    if creada:
+        tareas.add_task(avisos.equipo, f"🏢 Pago de empresa · {o['descripcion']}" + chr(10) + f"{o['nombre']} <{o['email']}>"
+                        + chr(10) + f"{len(o['items'])} cuota(s) · por pagar {config.soles(o['monto'])}")
+    return JSONResponse({"ok": True, "ir": f"{BASE}/pagar/{o['_id']}"}, background=tareas)
 
 
 @router.post("/api/cuotas/pagar")

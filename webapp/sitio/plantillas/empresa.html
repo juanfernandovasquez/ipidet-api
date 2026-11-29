@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_macros.html" import i, heroe %}
+{% block titulo %}{{ acc.grupo }} — IPIDET{% endblock %}
+{% block contenido %}
+{{ heroe('Mi empresa', acc.grupo ~ ': socios y pagos', 'Quiénes de tu empresa son asociados, si están al día, su asistencia a eventos y qué cuotas puedes pagar por ellos.', compacto=true) }}
+<section class="seccion"><div class="contenedor">
+  <div class="resumen-empresa">
+    <div><span class="num">{{ filas | length }}</span><small>socios ligados</small></div>
+    <div><span class="num">{{ al_dia }}</span><small>al día</small></div>
+    <div><span class="num">{{ total_deuda | soles }}</span><small>por pagar</small></div>
+  </div>
+
+  {% if not filas %}
+  <div class="vacio">Todavía no hay socios ligados a {{ acc.grupo }}. Escríbenos para indicarnos quiénes son.</div>
+  {% else %}
+  <form class="tarjeta" data-empresa="{{ B }}/api/empresa/pagar" novalidate>
+    <div class="filtros-empresa">
+      {% if acc.sociedades | length > 1 %}
+      <label>Sociedad <select class="campo" data-filtro-sociedad><option value="">Todas</option>{% for s in acc.sociedades %}<option value="{{ s.id }}">{{ s.razon_social }}</option>{% endfor %}</select></label>
+      {% endif %}
+      <label>Mostrar <select class="campo" data-filtro-deuda><option value="">Todos</option><option value="debe">Solo los que deben</option><option value="al-dia">Solo al día</option></select></label>
+      <label class="buscador"><span class="sr">Buscar socio</span>{{ i('buscar') }}<input type="search" placeholder="Buscar por nombre o DNI…" data-buscar-socio></label>
+    </div>
+
+    <div class="socios-empresa" role="list">
+      <div class="socio-fila socio-fila--cabeza" aria-hidden="true">
+        <span><input type="checkbox" data-todos title="Elegir todo lo visible"></span><span>Socio</span><span>Sociedad</span><span>Estado</span><span>Eventos</span>
+      </div>
+      {% for f in filas %}
+      <div class="socio-fila" role="listitem" data-sociedad="{{ f.sociedad.id }}" data-deuda="{{ 'al-dia' if f.al_dia else 'debe' }}" data-texto="{{ (f.nombre ~ ' ' ~ f.dni ~ ' ' ~ f.member_id) | lower }}">
+        <span></span>
+        <span><strong>{{ f.nombre }}</strong><small>DNI {{ f.dni or '—' }} · {{ f.member_id }}{% if not f.activo %} · retirado{% endif %}</small></span>
+        <span>{{ f.sociedad.razon_social or '—' }}</span>
+        <span>{% if f.al_dia %}<span class="tipo tipo--proximo">Al día</span>{% else %}<span class="tipo tipo--presentacion">Debe {{ f.debe | soles }}</span>{% endif %}<small>{{ periodo }}: {{ f.estado_periodo }}</small></span>
+        <span>{% if f.asistencia.inscrito %}<details><summary>{{ f.asistencia.asistio }} de {{ f.asistencia.inscrito }} asistidos</summary>
+          <ul class="lista-chica">{% for e in f.asistencia.eventos %}<li>{{ (e.fecha | fecha).larga }} · {{ e.titulo | corto }} · {{ 'asistió' if e.asistio else 'no asistió' if e.asistio is sameas false else 'sin registro' }}</li>{% endfor %}</ul></details>
+          {% else %}<small>Sin eventos en los últimos 2 años</small>{% endif %}</span>
+        {% for p in f.pendientes %}
+        <label class="socio-cuota">
+          <input type="checkbox" name="clave" value="{{ p.clave }}" data-monto="{{ p.monto }}" {% if p.en_curso or not p.monto %}disabled{% endif %}>
+          <span>{{ p.descripcion }}{% if p.vence %} · vence {{ (p.vence | fecha).larga }}{% endif %}</span>
+          <strong>{{ p.monto | soles if p.monto else 'monto por confirmar' }}</strong>
+          {% if p.en_curso %}<small class="suave">ya está en una solicitud de pago</small>{% endif %}
+        </label>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    <div class="vacio" data-sin-socios hidden>Nadie coincide con ese filtro.</div>
+
+    <div class="pagar-empresa">
+      <label>Factura a nombre de <select class="campo" name="sociedad_id" required>{% for s in acc.sociedades %}<option value="{{ s.id }}">{{ s.razon_social }}{% if s.ruc %} · RUC {{ s.ruc }}{% endif %}</option>{% endfor %}</select></label>
+      <p><span data-cuenta>0</span> cuota(s) elegida(s) · Total <strong data-total>S/ 0.00</strong></p>
+      <button class="btn btn--primario" type="submit" disabled>Pagar lo elegido {{ i('flecha') }}</button>
+      <p class="estado-form" role="status"></p>
+    </div>
+  </form>
+  {% endif %}
+
+  {% if ordenes_empresa %}
+  <h2 class="espacio-chico">Solicitudes de pago de la empresa</h2>
+  <div class="tarjeta">
+    {% for o in ordenes_empresa %}
+    <div class="renglon"><span class="renglon__icono">{{ i('recibo') }}</span>
+      <span class="renglon__texto"><strong>{{ o.descripcion }}</strong><small>{{ o.monto | soles }} · {{ estados[o.estado][0] }} · {{ o.nombre }}</small></span>
+      <a class="btn btn--borde btn--chico" href="{{ B }}/pagar/{{ o._id }}">Ver</a></div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div></section>
+{% endblock %}

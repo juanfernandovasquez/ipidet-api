@@ -108,6 +108,8 @@ HERRAMIENTAS_LECTURA = [
     _h("buscar_correos", "Correos que ya pasaron por la cola (asunto, remitente, resumen y lo que se respondió), "
        "para ver cómo se atendió algo antes.", {"texto": _TEXTO}),
     _h("buscar_faqs", "Todas las FAQs activas (autorizadas o no) que coinciden con el texto.", {"texto": _TEXTO}),
+    _h("buscar_biblioteca", "Publicaciones de la Biblioteca de la página web (revistas, libros, artículos, documentos) "
+       "con su enlace si quien escribe puede verlas.", {"texto": _TEXTO}),
 ]
 
 HERRAMIENTA_FAQ = _h(
@@ -332,6 +334,23 @@ class Consultas:
         return [{"faq_id": str(f["_id"]), "categoria": f.get("category"), "pregunta": f.get("question"),
                  "respuesta": _texto(f.get("answer"), 1200), "autorizada": bool(f.get("autorizada"))}
                 for f in db.faqs.find(q).limit(MAX_FILAS)] or "Sin resultados."
+
+    def _t_buscar_biblioteca(self, texto: str):
+        from webapp.sitio import biblioteca, config as scfg
+        q = {"publicado": True, **_filtro_texto(texto, ["titulo", "autores", "tipo", "descripcion"])}
+        persona = None if self.equipo else self.persona_remitente()
+        filas = []
+        for b in db.biblioteca.find(q, {"parrafos": 0}).sort("fecha", -1).limit(MAX_FILAS):
+            ok = self.equipo or biblioteca.puede(b, persona)
+            fila = {"titulo": b.get("titulo"), "tipo": b.get("tipo"), "fecha": b.get("fecha"), "autores": b.get("autores"),
+                    "quien_puede_verla": biblioteca.ACCESOS.get(b.get("acceso"), "Solo socios activos"),
+                    "pagina": f"{scfg.cargar().get('url_base', '').rstrip('/')}/biblioteca/{b['_id']}"}
+            if ok:
+                fila["enlace_archivo"] = b.get("archivo_url") or ""
+            else:
+                fila["instruccion"] = "Quien escribe no tiene acceso: no escribas el enlace del archivo; explícale quién puede verla."
+            filas.append(fila)
+        return filas or "Sin resultados."
 
     # ── IPIDET ──
     def _t_datos_de_ipidet(self):

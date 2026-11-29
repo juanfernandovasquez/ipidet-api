@@ -8,7 +8,14 @@
     <span>Total<strong class="monto">{{ orden.monto | soles }}</strong>{% if igv %}<small class="suave">Incluye IGV de {{ igv | soles }}</small>{% endif %}</span>
     <span class="estado {% if orden.estado != 'confirmada' %}estado--pendiente{% endif %}">{{ estados[orden.estado][0] }}</span>
   </div>
+  {% if orden.tipo == 'empresa' %}
+  <details class="tarjeta espacio-chico"><summary>{{ orden['items'] | length }} cuota(s) de {{ orden.empresa.grupo }}</summary>
+    <ul class="lista-chica">{% for it in orden['items'] %}<li>{{ it.socio }} · {{ it.descripcion }} · {{ it.monto | soles }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
 
+  {% if aviso_ok %}<p class="aviso aviso--bien">{{ i('check') }} {{ aviso_ok }}</p>{% endif %}
+  {% if aviso_error %}<p class="aviso">{{ aviso_error }}</p>{% endif %}
   {% if orden.estado == 'confirmada' %}
     <p class="aviso aviso--bien">{{ i('check') }} Recibimos tu pago. Verás el comprobante en Mi cuenta cuando sea emitido.</p>
   {% elif orden.estado == 'anulada' %}
@@ -19,12 +26,18 @@
     {% if orden.estado == 'en_revision' %}<p class="aviso aviso--bien">{{ i('check') }} Recibimos los datos de tu pago y lo estamos verificando. Si te equivocaste, puedes corregirlos abajo.</p>{% endif %}
     {% if orden.estado == 'observada' %}<p class="aviso">Revisa tu pago: {{ orden.observacion }}</p>{% endif %}
 
-    {% if not metodos %}
+    {% if not metodos and not con_tarjeta %}
       <p class="aviso">Escríbenos a {{ c.email }} o por WhatsApp al {{ c.whatsapp }} y te indicamos cómo pagar.</p>
     {% else %}
-    <form class="tarjeta espacio-chico" data-multipart="{{ B }}/api/ordenes/{{ orden._id }}/informar" novalidate>
+    <form class="tarjeta espacio-chico" data-multipart="{{ B }}/api/ordenes/{{ orden._id }}/informar" {% if con_tarjeta %}data-niubiz="{{ B }}/api/ordenes/{{ orden._id }}/niubiz"{% endif %} novalidate>
       <h3>1. Paga por uno de estos medios</h3>
       <div class="medios">
+        {% if con_tarjeta %}
+        <label class="medio">
+          <input type="radio" name="metodo_id" value="niubiz" required {% if not metodos %}checked{% endif %}>
+          <span><strong>{{ i('tarjeta') }} Tarjeta de crédito o débito</strong><small>Visa, Mastercard, American Express o Diners, en la ventana segura de Niubiz. Se confirma al instante.</small></span>
+        </label>
+        {% endif %}
         {% for m in metodos %}
         <label class="medio">
           <input type="radio" name="metodo_id" value="{{ m.id }}" required {% if (orden.metodo and orden.metodo.id == m.id) or metodos | length == 1 %}checked{% endif %}>
@@ -40,14 +53,16 @@
         {% endfor %}
       </div>
 
+      <div data-solo-manual>
       <h3 class="espacio-chico">2. Cuéntanos de tu pago</h3>
       <div class="formulario">
         <div><label for="o-fecha">Fecha del pago</label><input class="campo" id="o-fecha" type="date" name="fecha_pago" max="{{ hoy }}" value="{{ orden.fecha_pago or hoy }}" required></div>
         <div><label for="o-op">Número de operación</label><input class="campo" id="o-op" name="operacion" maxlength="40" value="{{ orden.operacion or '' }}"></div>
         <div class="ancho"><label for="o-archivo">Constancia <span class="ayuda">(JPG, PNG o PDF, hasta 4 MB)</span></label><input class="campo" id="o-archivo" type="file" name="archivo" accept=".jpg,.jpeg,.png,.pdf">{% if orden.voucher_id %}<span class="ayuda">Ya tenemos una constancia: adjunta otra solo para reemplazarla.</span>{% endif %}</div>
       </div>
+      </div>
 
-      <h3 class="espacio-chico">3. Datos para tu comprobante</h3>
+      <h3 class="espacio-chico"><span data-solo-manual>3.</span><span data-solo-tarjeta hidden>2.</span> Datos para tu comprobante</h3>
       {% set es_factura = fact.tipo == 'factura' %}
       <div class="formulario">
         <div class="ancho"><label for="o-tipo">Comprobante</label><select class="campo" id="o-tipo" name="comp_tipo" data-comprobante>
@@ -60,7 +75,7 @@
         <div class="ancho" data-solo="factura" {% if not es_factura %}hidden{% endif %}><label for="o-dir">Dirección fiscal</label><input class="campo" id="o-dir" name="direccion" maxlength="200" value="{{ fact.direccion or '' }}"></div>
         <p class="suave ancho">{{ i('candado') }} Nunca te pediremos por aquí datos de tu tarjeta ni claves del banco.</p>
         <p class="estado-form ancho" role="status"></p>
-        <div class="ancho"><button class="btn btn--primario" type="submit">Enviar para verificación {{ i('enviar') }}</button></div>
+        <div class="ancho"><button class="btn btn--primario" type="submit"><span data-solo-manual>Enviar para verificación</span><span data-solo-tarjeta hidden>Pagar {{ orden.monto | soles }} con tarjeta</span> {{ i('enviar') }}</button></div>
       </div>
     </form>
     {% endif %}

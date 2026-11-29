@@ -54,6 +54,8 @@
             <i class="fa-solid fa-chevron-right text-slate-300 text-xs transition-transform duration-150"
                :class="expanded ? 'rotate-90' : ''"></i>
             <span class="font-semibold text-slate-800">{{ e.nombre }}</span>
+            {% if e.grupo %}<span class="badge badge-gray">{{ e.grupo }}</span>{% endif %}
+            <a href="/empresas/{{ e._id }}" @click.stop class="text-xs text-blue-600 hover:underline ml-1">Socios y acceso web</a>
           </div>
         </td>
         <td class="px-4 py-3 text-slate-600" x-show="!editing">{{ e.razon_social or '—' }}</td>

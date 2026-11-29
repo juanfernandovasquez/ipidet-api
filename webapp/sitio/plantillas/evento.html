@@ -8,6 +8,10 @@
   <div class="tarjeta">
     {{ meta(ev) }}
     {% if ev.descripcion %}<p class="parrafo espacio-chico">{{ ev.descripcion }}</p>{% endif %}
+    {% if ev.fotos %}
+    <h3 class="espacio-chico">Fotos del evento</h3>
+    <div class="galeria">{% for f in ev.fotos %}<a href="{{ f }}" target="_blank" rel="noopener"><img src="{{ f }}" alt="Foto {{ loop.index }} del evento" loading="lazy"></a>{% endfor %}</div>
+    {% endif %}
     {% if ev.expositores %}
     <h3 class="espacio-chico">Expositores</h3>
     {% for x in ev.expositores %}<div class="renglon"><span class="renglon__icono">{{ i('usuario') }}</span><span class="renglon__texto"><strong>{{ x.nombre }}</strong><small>{{ [x.titulo, x.empresa] | select | join(' · ') }}</small></span></div>{% endfor %}

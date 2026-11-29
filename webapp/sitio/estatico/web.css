@@ -64,3 +64,31 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .heroe--compacto .heroe__texto { margin-top: 4px; margin-bottom: 0; font-size: 1rem; }
 .heroe--compacto .heroe__corte { height: 26px; }
 .heroe--compacto + .seccion { padding-top: 24px; }
+
+/* Biblioteca y fotos de eventos */
+.portada-libro { background: var(--verde-50, #eef6f0); display: flex; align-items: center; justify-content: center; }
+.portada-libro img { object-fit: contain; background: #fff; }
+.portada-libro__marca svg { width: 3rem; height: 3rem; opacity: .5; }
+.galeria { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .5rem; margin: .75rem 0 1.25rem; }
+.galeria img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: .5rem; display: block; }
+
+/* Mi empresa */
+.resumen-empresa { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin-bottom: 1.25rem; }
+.resumen-empresa > div { background: #fff; border: 1px solid #e5e7eb; border-radius: .75rem; padding: .9rem 1rem; }
+.resumen-empresa .num { display: block; font-size: 1.4rem; font-weight: 700; }
+.resumen-empresa small, .socio-fila small { display: block; color: #64748b; font-size: .8rem; }
+.filtros-empresa { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
+.filtros-empresa label { font-size: .85rem; display: flex; flex-direction: column; gap: .25rem; }
+.socios-empresa { border-top: 1px solid #e5e7eb; }
+.socio-fila { display: grid; grid-template-columns: 2rem minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.4fr); gap: .5rem .75rem; padding: .75rem 0; border-bottom: 1px solid #f1f5f9; align-items: start; }
+.socio-fila--cabeza { font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: #64748b; padding: .5rem 0; }
+.socio-cuota { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; background: #f8fafc; border-radius: .5rem; padding: .4rem .6rem; font-size: .9rem; }
+.lista-chica { margin: .35rem 0 0; padding-left: 1rem; font-size: .8rem; color: #475569; }
+.pagar-empresa { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; justify-content: space-between; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #e5e7eb; }
+.pagar-empresa label { font-size: .85rem; display: flex; flex-direction: column; gap: .25rem; }
+@media (max-width: 760px) {
+  .socio-fila { grid-template-columns: 2rem minmax(0, 1fr); }
+  .socio-fila--cabeza { display: none; }
+  .socio-fila > span:nth-child(n+3) { grid-column: 2; }
+  .resumen-empresa { grid-template-columns: 1fr; }
+}

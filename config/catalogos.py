@@ -74,10 +74,13 @@ CATALOGOS: dict[str, dict] = {
                              # Los de ipidet.org/consejo-directivo (2026-11-28)
                              "inicial": ["Presidente", "Vicepresidente", "Secretaria", "Tesorero",
                                          "Vocal", "Vocal", "Vocal"]},
+    "tipos_biblioteca":     {"titulo": "Tipos de publicación (biblioteca)", "formato": "texto",
+                             "ayuda": "Secciones de la Biblioteca de la página web. Se eligen en Sitio web → Biblioteca.",
+                             "inicial": ["Revistas", "Libros", "Artículos", "Documentos institucionales", "Foros"]},
     "tipos_evento":         {"titulo": "Tipos de evento",          "formato": "texto",
                              "ayuda": "Se elige en la ficha de cada evento. La página web arma con ellos el filtro de "
                                       "eventos (solo muestra los tipos que tienen eventos).",
-                             "inicial": ["Conversatorio", "Presentación", "Foro"]},
+                             "inicial": ["Conversatorio", "Presentación", "Foro", "Asamblea"]},
     "tratamientos":         {"titulo": "Tratamiento por título",   "formato": "valor_label",
                              "ayuda": "Abreviatura que va antes del apellido en los correos ({{tratamiento}}). Valor = título tal como está en el padrón; etiqueta = abreviatura.",
                              "inicial": [{"valor": "Contador", "label": "C.P.C."}, {"valor": "Contadora", "label": "C.P.C."},

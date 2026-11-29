@@ -112,6 +112,10 @@ from webapp.web_publica import router as _web_router, email_valido  # API públi
 app.include_router(_web_router)
 from webapp.sitio import panel as _sitio_panel, rutas as _sitio_rutas  # web propia (/web) y su administración
 app.include_router(_sitio_panel.router)
+from webapp.sitio import biblioteca as _sitio_biblioteca  # Sitio web → Biblioteca
+app.include_router(_sitio_biblioteca.router)
+from webapp.sitio import empresas as _sitio_empresas  # ficha de empresa: grupo, socios ligados y acceso web
+app.include_router(_sitio_empresas.router)
 app.mount("/web/estatico", _StaticFiles(directory=str(_sitio_rutas.AQUI / "estatico")), name="sitio_estatico")
 app.include_router(_sitio_rutas.router)
 
@@ -282,9 +286,13 @@ async def _startup():
     asyncio.get_running_loop().run_in_executor(None, _backfills)
 
     def _indices_sitio():
-        from webapp.sitio import cuentas as _c, ordenes as _o
+        from webapp.sitio import biblioteca as _b, cuentas as _c, imagenes as _im, ordenes as _o
         _c.asegurar_indices()
         _o.asegurar_indices()
+        _b.asegurar_indices()
+        _im.asegurar_indices()
+        from webapp.sitio import empresas as _e
+        _e.asegurar_indices()
     asyncio.get_running_loop().run_in_executor(None, _indices_sitio)
 
 
@@ -494,6 +502,8 @@ async def member_detail(request: Request, member_id: str):
         eventos_socio=pdb.eventos_de_socio(doc.get("member_id") or member_id),
         pagos_eventos=pdb.pagos_eventos_de_socio(doc.get("member_id") or member_id),
         cargos_consejo=_org.cargos_de_socio(doc.get("member_id") or member_id),
+        sociedades=sorted(pdb.companies_col.find({}, {"nombre": 1, "razon_social": 1, "grupo": 1}),
+                          key=lambda c: ((c.get("grupo") or c.get("nombre") or "").lower(), (c.get("razon_social") or "").lower())),
         nombres_producto=productos,
         titulos=pdb.get_member_titulos(),
         ubicaciones=pdb.get_member_ubicaciones(),

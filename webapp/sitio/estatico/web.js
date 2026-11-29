@@ -153,10 +153,60 @@
     return j;
   }
 
+  /* Pago con tarjeta: el formulario y la tarjeta son de Niubiz; aquí solo se abre su ventana y se avisa el resultado. */
+  function cargarScript(src) {
+    return new Promise((ok, mal) => {
+      if (!/^https:\/\/static-content(-qas)?\.vnforapps\.com\//.test(src)) { mal(new Error("Pasarela no válida.")); return; }
+      if (window.VisanetCheckout) { ok(); return; }
+      const s = document.createElement("script");
+      s.src = src; s.onload = () => ok(); s.onerror = () => mal(new Error("No se pudo abrir Niubiz. Revisa tu conexión."));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function pagarConTarjeta(form, zona, boton) {
+    const datos = Object.fromEntries(new FormData(form).entries());
+    delete datos.archivo;
+    const s = await enviar(form.dataset.niubiz, datos);
+    await cargarScript(s.script);
+    window.VisanetCheckout.configure({
+      sessiontoken: s.sessiontoken, channel: "web", merchantid: s.merchantid, purchasenumber: s.purchasenumber,
+      amount: s.amount, expirationminutes: "20", timeouturl: s.timeouturl, merchantlogo: s.logo,
+      formbuttoncolor: "#1f5135", showamount: "true", action: s.accion,
+      complete: async (r) => {
+        decir(zona, "Confirmando tu pago con Niubiz…");
+        try {
+          const j = await enviar(s.autorizar, { transactionToken: (r && (r.transactionToken || r.token)) || "", purchasenumber: s.purchasenumber });
+          decir(zona, j.mensaje || "Pago confirmado.", "ok");
+          setTimeout(() => { if (!irA(j.ir)) location.reload(); }, 900);
+        } catch (err) { decir(zona, err.message, "error"); boton.disabled = false; }
+      },
+    });
+    window.VisanetCheckout.open();
+  }
+
+  function medioDePago() {
+    const form = $("form[data-niubiz]");
+    if (!form) return;
+    const poner = () => {
+      const tarjeta = (form.elements.metodo_id && form.elements.metodo_id.value) === "niubiz";
+      $$("[data-solo-manual]", form).forEach((x) => { x.hidden = tarjeta; });
+      $$("[data-solo-tarjeta]", form).forEach((x) => { x.hidden = !tarjeta; });
+    };
+    form.addEventListener("change", (e) => { if (e.target.name === "metodo_id") poner(); });
+    poner();
+  }
+
   function formularios() {
     $$("form[data-json], form[data-multipart]").forEach((form) => form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const zona = $(".estado-form", form), boton = $("button[type='submit']", form);
+      if (form.dataset.niubiz && form.elements.metodo_id && form.elements.metodo_id.value === "niubiz") {
+        decir(zona, "");
+        boton.disabled = true;
+        try { await pagarConTarjeta(form, zona, boton); } catch (err) { decir(zona, err.message, "error"); boton.disabled = false; }
+        return;
+      }
       if (!form.checkValidity()) {
         const mal = $(":invalid", form);
         mal?.focus();
@@ -244,5 +294,52 @@
     });
   }
 
-  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, comprobante].forEach((f) => f());
+  function empresa() {
+    const form = $("form[data-empresa]");
+    if (!form) return;
+    const filas = $$(".socio-fila:not(.socio-fila--cabeza)", form);
+    const boton = $("button[type='submit']", form), zona = $(".estado-form", form);
+    const sel = $("[data-filtro-sociedad]", form), deuda = $("[data-filtro-deuda]", form), busca = $("[data-buscar-socio]", form);
+    const total = () => {
+      const marcadas = $$("input[name='clave']:checked", form);
+      const suma = marcadas.reduce((a, c) => a + Number(c.dataset.monto || 0), 0);
+      $("[data-cuenta]", form).textContent = String(marcadas.length);
+      $("[data-total]", form).textContent = "S/ " + suma.toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      boton.disabled = marcadas.length === 0;
+    };
+    const filtrar = () => {
+      const s = sel ? sel.value : "", d = deuda.value, t = (busca.value || "").trim().toLowerCase();
+      let n = 0;
+      filas.forEach((f) => {
+        const ok = (!s || f.dataset.sociedad === s) && (!d || f.dataset.deuda === d) && (!t || f.dataset.texto.includes(t));
+        f.hidden = !ok;
+        if (ok) n++;
+      });
+      $("[data-sin-socios]").hidden = n > 0;
+    };
+    [sel, deuda].forEach((x) => x?.addEventListener("change", filtrar));
+    busca?.addEventListener("input", filtrar);
+    form.addEventListener("change", (e) => { if (e.target.name === "clave") total(); });
+    $("[data-todos]", form)?.addEventListener("change", (e) => {
+      filas.filter((f) => !f.hidden).forEach((f) => $$("input[name='clave']:not(:disabled)", f).forEach((c) => { c.checked = e.target.checked; }));
+      total();
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const claves = $$("input[name='clave']:checked", form).map((c) => c.value);
+      if (!claves.length) return;
+      boton.disabled = true;
+      decir(zona, "");
+      try {
+        const j = await enviar(form.dataset.empresa, { claves, sociedad_id: form.elements.sociedad_id.value });
+        if (j.ir && irA(j.ir)) return;
+      } catch (err) {
+        decir(zona, err.message, "error");
+      }
+      boton.disabled = false;
+    });
+    total();
+  }
+
+  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, comprobante, empresa, medioDePago].forEach((f) => f());
 })();

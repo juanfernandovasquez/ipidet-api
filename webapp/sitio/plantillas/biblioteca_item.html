@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import i, heroe %}
+{% block titulo %}{{ item.titulo }} — Biblioteca IPIDET{% endblock %}
+{% block contenido %}
+{{ heroe('Biblioteca', item.titulo, compacto=true) }}
+<section class="seccion"><div class="contenedor ficha {% if not item.portada %}ficha--sola{% endif %}">
+  {% if item.portada %}<div class="ficha__img"><img src="{{ item.portada }}" alt="Portada de {{ item.titulo }}"></div>{% endif %}
+  <div class="tarjeta">
+    <div class="evento__meta">{% if item.tipo %}<span class="tipo tipo--presentacion">{{ item.tipo }}</span>{% endif %}{% if item.fecha %}<span>{{ i('calendario') }} {{ item.fecha }}</span>{% endif %}{% if item.autores %}<span>{{ i('usuario') }} {{ item.autores }}</span>{% endif %}</div>
+    {% if item.descripcion %}<p class="parrafo espacio-chico">{{ item.descripcion }}</p>{% endif %}
+    {% if item.puede %}
+      {% if item.archivo %}<div class="accion"><a class="btn btn--primario" href="{{ item.archivo }}" target="_blank" rel="noopener noreferrer">{{ i('descargar') }} Ver o descargar</a></div>{% endif %}
+      {% for p in item.parrafos %}{% if p.startswith('## ') %}<h3 class="espacio-chico">{{ p[3:] }}</h3>{% else %}<p class="parrafo">{{ p }}</p>{% endif %}{% endfor %}
+    {% else %}
+      <div class="accion">
+        <p class="aviso">{{ i('candado') }} Disponible para: {{ item.acceso_texto | lower }}.</p>
+        {% if not persona %}<a class="btn btn--primario" href="{{ B }}/ingresar?next={{ B }}/biblioteca/{{ item._id }}">Ingresar {{ i('flecha') }}</a>
+        {% elif not persona.registrada %}<a class="btn btn--primario" href="{{ B }}/completar?next={{ B }}/biblioteca/{{ item._id }}">Completar mi cuenta {{ i('flecha') }}</a>
+        {% else %}<a class="btn btn--borde" href="{{ B }}/tramites">Cómo asociarme {{ i('flecha') }}</a>{% endif %}
+      </div>
+    {% endif %}
+    <p class="espacio-chico"><a class="enlace" href="{{ B }}/biblioteca">{{ i('izquierda') }} Volver a la biblioteca</a></p>
+  </div>
+</div></section>
+{% endblock %}

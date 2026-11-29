@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_buscador_socio.html" import buscador %}
+{% block title %}{{ c.nombre }} — IPIDET{% endblock %}
+{% block heading %}{{ c.nombre }}{% endblock %}
+{% block header_actions %}<a href="/empresas" class="btn-ghost text-sm"><i class="fa-solid fa-arrow-left mr-1"></i> Empresas</a>{% endblock %}
+{% block content %}
+{% include "_aviso_query.html" %}
+
+<section class="bg-white rounded-xl border border-slate-200 p-5 mb-5">
+  <h2 class="text-sm font-semibold text-slate-700 mb-1"><i class="fa-solid fa-sitemap text-slate-400 mr-1.5"></i> Grupo y acceso a la página web</h2>
+  <p class="text-xs text-slate-500 mb-3">Las sociedades con el mismo grupo forman una sola empresa (por ejemplo, todas las de «EY»). Quien tenga su correo aquí entra a la página web con ese correo y ve a los socios de todo el grupo: nombre, DNI, si está al día y su asistencia a eventos, y puede pagar sus cuotas.</p>
+  <form method="post" action="/empresas/{{ c._id }}/grupo" class="space-y-3"
+        data-correos='{{ (c.accesos_web or []) | tojson }}'
+        x-data="{ correos: [] }" x-init="correos = JSON.parse($el.dataset.correos); if (!correos.length) correos.push('')">
+    <div class="max-w-xs"><label class="block text-xs text-slate-600 mb-1">Grupo</label>
+      <input name="grupo" value="{{ c.grupo or '' }}" list="grupos" placeholder="EY, KPMG…" class="input w-full text-sm">
+      <datalist id="grupos">{% for g in grupos %}<option value="{{ g }}">{% endfor %}</datalist></div>
+    <div>
+      <label class="block text-xs text-slate-600 mb-1">Correos con acceso a la página web</label>
+      <div class="space-y-1.5 max-w-md">
+        <template x-for="(e, i) in correos" :key="i">
+          <div class="flex gap-2"><input name="acceso" type="email" x-model="correos[i]" placeholder="pagos@empresa.com" class="input w-full text-sm" :aria-label="'Correo ' + (i + 1)">
+            <button type="button" class="btn-ghost text-xs w-8 justify-center" @click="correos.splice(i, 1); if (!correos.length) correos.push('')" aria-label="Quitar"><i class="fa-solid fa-xmark"></i></button></div>
+        </template>
+      </div>
+      <button type="button" class="text-xs text-blue-700 hover:underline mt-1" @click="correos.push('')"><i class="fa-solid fa-plus mr-1"></i>Agregar otro correo</button>
+    </div>
+    <button class="btn-primary text-sm">Guardar</button>
+  </form>
+</section>
+
+<section class="bg-white rounded-xl border border-slate-200 p-5 mb-5">
+  <h2 class="text-sm font-semibold text-slate-700 mb-3"><i class="fa-solid fa-building text-slate-400 mr-1.5"></i> Sociedades del grupo ({{ grupo | length }})</h2>
+  <ul class="text-sm space-y-1">{% for s in grupo %}<li><a href="/empresas/{{ s._id }}" class="text-blue-700 hover:underline">{{ s.razon_social or s.nombre }}</a> <span class="text-xs text-slate-500 font-mono">{{ s.ruc }}</span>
+    · {{ ligados | selectattr('empresa_id', 'equalto', s._id) | list | length }} socio(s)</li>{% endfor %}</ul>
+  {% if not c.grupo %}<p class="text-xs text-slate-500 mt-2">Para juntar varias sociedades, ponles el mismo grupo.</p>{% endif %}
+</section>
+
+<section class="bg-white rounded-xl border border-slate-200 p-5 mb-5">
+  <h2 class="text-sm font-semibold text-slate-700 mb-3"><i class="fa-solid fa-users text-slate-400 mr-1.5"></i> Socios ligados ({{ ligados | length }})</h2>
+  <form method="post" action="/empresas/{{ c._id }}/socios" class="grid grid-cols-1 md:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_auto] gap-2 items-end mb-4">
+    <div><label class="block text-xs text-slate-600 mb-1">Agregar un socio</label>{{ buscador() }}</div>
+    <div><label class="block text-xs text-slate-600 mb-1">A la sociedad</label>
+      <select name="sociedad_id" class="input w-full text-sm">{% for s in grupo %}<option value="{{ s._id }}" {% if s._id == c._id %}selected{% endif %}>{{ s.razon_social or s.nombre }}</option>{% endfor %}</select></div>
+    <button class="btn-primary text-sm">Ligar</button>
+  </form>
+  {% if ligados %}
+  <form method="post" action="/empresas/{{ c._id }}/socios" x-data="{ n: 0 }" @change="n = $el.querySelectorAll('input[name=member_id]:checked').length">
+    <div class="overflow-x-auto"><table class="w-full text-sm">
+      <thead><tr class="text-left text-xs text-slate-500 border-b border-slate-100"><th class="py-2 w-8"></th><th class="py-2 pr-3 font-medium">Socio</th><th class="py-2 pr-3 font-medium">DNI</th><th class="py-2 pr-3 font-medium">Sociedad</th><th class="py-2 font-medium">Estado</th></tr></thead>
+      <tbody>{% for m in ligados %}<tr class="border-b border-slate-50">
+        <td class="py-1.5"><input type="checkbox" name="member_id" value="{{ m.member_id }}" aria-label="Elegir {{ m.apellidos }}"></td>
+        <td class="py-1.5 pr-3"><a href="/members/{{ m.member_id }}" class="text-blue-700 hover:underline">{{ m.apellidos }}, {{ m.nombres }}</a> <span class="text-xs text-slate-400">{{ m.member_id }}</span></td>
+        <td class="py-1.5 pr-3 font-mono text-xs">{{ m.dni or '—' }}</td>
+        <td class="py-1.5 pr-3 text-xs">{{ (por_id.get(m.empresa_id) or {}).get('razon_social') or (por_id.get(m.empresa_id) or {}).get('nombre') or '—' }}</td>
+        <td class="py-1.5"><span class="badge {{ 'badge-green' if m.estado == 'activo' else 'badge-gray' }}">{{ m.estado }}</span></td>
+      </tr>{% endfor %}</tbody>
+    </table></div>
+    <div class="flex flex-wrap items-center gap-2 mt-3">
+      <span class="text-xs text-slate-500" x-text="n + ' elegido(s)'"></span>
+      <select name="sociedad_id" class="input text-sm w-auto"><option value="">Quitarlos de la empresa</option>{% for s in grupo %}<option value="{{ s._id }}">Mover a {{ s.razon_social or s.nombre }}</option>{% endfor %}</select>
+      <button class="btn-ghost text-sm" :disabled="n === 0">Aplicar</button>
+    </div>
+  </form>
+  {% endif %}
+</section>
+
+{% if sugeridos %}
+<section class="bg-white rounded-xl border border-amber-200 p-5 mb-5">
+  <h2 class="text-sm font-semibold text-slate-700 mb-1"><i class="fa-solid fa-lightbulb text-slate-400 mr-1.5"></i> Posibles socios de esta empresa ({{ sugeridos | length }})</h2>
+  <p class="text-xs text-slate-500 mb-3">Sin empresa todavía, y su centro de trabajo menciona «{{ c.grupo or c.nombre }}» o la empresa les pagó alguna cuota. Revisa antes de ligarlos.</p>
+  <form method="post" action="/empresas/{{ c._id }}/socios" x-data="{ n: 0 }" @change="n = $el.querySelectorAll('input[name=member_id]:checked').length">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-1 text-sm max-h-96 overflow-y-auto">
+      {% for m in sugeridos %}<label class="flex items-start gap-2 py-1"><input type="checkbox" name="member_id" value="{{ m.member_id }}" class="mt-1">
+        <span>{{ m.apellidos }}, {{ m.nombres }} <span class="text-xs text-slate-400">{{ m.member_id }}</span>
+          <span class="block text-xs text-slate-500">{{ m.centro_trabajo or 'sin centro de trabajo' }}{% if m.member_id in pagados %} · la empresa le pagó una cuota{% endif %}</span></span></label>{% endfor %}
+    </div>
+    <div class="flex flex-wrap items-center gap-2 mt-3">
+      <span class="text-xs text-slate-500" x-text="n + ' elegido(s)'"></span>
+      <select name="sociedad_id" class="input text-sm w-auto">{% for s in grupo %}<option value="{{ s._id }}" {% if s._id == c._id %}selected{% endif %}>Ligar a {{ s.razon_social or s.nombre }}</option>{% endfor %}</select>
+      <button class="btn-primary text-sm" :disabled="n === 0">Ligar los elegidos</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

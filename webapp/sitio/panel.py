@@ -203,7 +203,7 @@ def lista_pagos(request: Request, estado: str = "", tipo: str = "", evento: str 
     q: dict = {}
     if estado in ordenes.ESTADOS:
         q["estado"] = estado
-    if tipo in ("evento", "cuota"):
+    if tipo in ("evento", "cuota", "empresa"):
         q["tipo"] = tipo
     if config.id_valido(evento):
         q["evento_id"] = evento

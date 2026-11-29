@@ -188,6 +188,18 @@
           <div class="text-sm font-medium text-slate-400">—</div>
           {% endif %}
         </div>
+        <div class="px-5 py-4 col-span-2">
+          <div class="flex items-center gap-1.5 text-[10px] font-medium text-slate-400 uppercase tracking-wide mb-1.5">
+            <i class="fa-solid fa-sitemap"></i> Empresa (sociedad)
+          </div>
+          <form method="post" action="/members/{{ member.member_id }}/empresa" class="flex gap-2 items-center">
+            <select name="empresa_id" class="input text-sm flex-1 min-w-0" onchange="this.form.submit()" aria-label="Empresa del socio">
+              <option value="">— Sin empresa</option>
+              {% for s in sociedades %}<option value="{{ s._id }}" {% if member.empresa_id == (s._id | string) %}selected{% endif %}>{% if s.grupo %}{{ s.grupo }} · {% endif %}{{ s.razon_social or s.nombre }}</option>{% endfor %}
+            </select>
+            {% if member.empresa_id %}<a href="/empresas/{{ member.empresa_id }}" class="text-xs text-blue-600 hover:underline whitespace-nowrap">Ver empresa</a>{% endif %}
+          </form>
+        </div>
       </div>
     </div>
 

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_macros.html" import i, heroe %}
+{% block titulo %}Biblioteca — IPIDET{% endblock %}
+{% block contenido %}
+{{ heroe('Biblioteca', 'Biblioteca IPIDET', 'Revistas, libros, artículos y documentos del Instituto. Los asociados activos acceden a toda la colección.', 'portada-eventos.jpg') }}
+<section class="seccion"><div class="contenedor">
+  {% if persona and persona.socio %}<p class="aviso aviso--bien">{{ i('check') }} Eres asociado activo: tienes acceso completo.</p>
+  {% elif not persona %}<p class="aviso">{{ i('candado') }} <span><a class="enlace" href="{{ B }}/ingresar?next={{ B }}/biblioteca">Ingresa o crea tu cuenta</a> para ver más publicaciones.</span></p>{% endif %}
+  {% if filas %}
+  <div class="filtros aparece" role="group" aria-label="Filtrar publicaciones">
+    <button class="pastilla" type="button" data-filtro="todos" aria-pressed="true">Todas</button>
+    {% for t in tipos %}<button class="pastilla" type="button" data-filtro="{{ t | lower | replace(' ', '-') }}" aria-pressed="false">{{ t }}</button>{% endfor %}
+    <label class="buscador"><span class="sr">Buscar publicación</span>{{ i('buscar') }}<input type="search" placeholder="Buscar por título o autor…" data-buscar></label>
+  </div>
+  <div class="rejilla rejilla--3" data-filtrable>
+    {% for b in filas %}
+    <a class="cartel" href="{{ B }}/biblioteca/{{ b._id }}" data-clases="{{ b.tipo | lower | replace(' ', '-') }}" data-texto="{{ (b.titulo ~ ' ' ~ b.autores) | lower }}">
+      <div class="cartel__img portada-libro">{% if b.portada %}<img src="{{ b.portada }}" alt="" loading="lazy">{% else %}<span class="portada-libro__marca">{{ i('libro') }}</span>{% endif %}</div>
+      <div class="cartel__cuerpo">
+        <span class="tipo {{ 'tipo--proximo' if b.puede and b.acceso != 'publico' else 'tipo--presentacion' if b.acceso == 'publico' else 'tipo--evento' }}">{{ b.tipo or 'Publicación' }}</span>
+        <h3>{{ b.titulo }}</h3>
+        <div class="evento__meta">{% if b.fecha %}<span>{{ i('calendario') }} {{ b.fecha[:4] }}</span>{% endif %}{% if b.autores %}<span>{{ b.autores }}</span>{% endif %}{% if not b.puede %}<span>{{ i('candado') }} {{ b.acceso_texto }}</span>{% endif %}</div>
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+  <div class="vacio" data-sin-resultados hidden>No hay publicaciones con ese filtro.</div>
+  {% else %}<div class="vacio">Pronto publicaremos la biblioteca.</div>{% endif %}
+</div></section>
+{% endblock %}

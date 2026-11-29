@@ -32,7 +32,6 @@ GRUPOS: list[tuple[str, dict[str, tuple[str, str, int]]]] = [
         "facebook":    ("Facebook (si no está en IPIDET y consejo)", "url", 0),
         "linkedin":    ("LinkedIn (si no está en IPIDET y consejo)", "url", 0),
         "youtube":     ("YouTube (si no está en IPIDET y consejo)", "url", 0),
-        "biblioteca_url": ("Biblioteca de socios", "url", 0),
         "url_base":    ("Dirección de la web (para los enlaces de los correos)", "url", 0),
     }),
     ("Inicio y Nosotros", {

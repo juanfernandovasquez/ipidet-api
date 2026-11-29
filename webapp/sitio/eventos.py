@@ -87,12 +87,12 @@ def filtros_de(filas: list[dict]) -> list[tuple[str, str]]:
     return res + ([("otros", "Otros")] if "otros" in usados else [])
 
 
-def agenda() -> dict:
-    """Eventos publicados de los últimos 18 meses y próximos."""
-    desde = (date.fromisoformat(config.hoy()) - timedelta(days=548)).isoformat()
+def agenda(todos: bool = False) -> dict:
+    """Eventos publicados de los últimos 18 meses y próximos; con `todos`, también los anteriores (archivo)."""
+    desde = "" if todos else (date.fromisoformat(config.hoy()) - timedelta(days=548)).isoformat()
     filas = [e for e in eventos_col.find(
         {"estado": {"$ne": "cancelado"}, "publicar_web": {"$ne": False}, "fecha": {"$gte": desde}},
-        {"zoom_registrants": 0, "email_cuerpo": 0, "agente_faqs": 0, "agente_info": 0},
+        {"zoom_registrants": 0, "email_cuerpo": 0, "agente_faqs": 0, "agente_info": 0, "inscritos": 0, "fotos_ids": 0},
     ).sort("fecha", 1) if publicable(e)]
     hoy = config.hoy()
     for e in filas:

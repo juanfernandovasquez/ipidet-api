@@ -51,7 +51,7 @@ def asegurar_indices() -> None:
         ([("clave", 1)], {"unique": True, "partialFilterExpression": {"activa": True}}),
         ([("cuenta_id", 1)], {}), ([("member_id", 1)], {}), ([("email", 1)], {}),
         ([("evento_id", 1), ("activa", 1)], {}), ([("estado", 1), ("created_at", -1)], {}),
-        ([("comprobante_id", 1)], {}),
+        ([("comprobante_id", 1)], {}), ([("items.clave", 1)], {}),
     ):
         try:
             ordenes_col.create_index(claves, **opciones)
@@ -89,8 +89,13 @@ def de_persona(persona: dict) -> list[dict]:
 def es_de(orden: dict | None, persona: dict | None) -> bool:
     if not orden or not persona or not persona.get("registrada"):
         return False
-    return bool(orden.get("cuenta_id") == persona["id"] or orden.get("email") == persona["email"]
-                or (persona.get("member_id") and orden.get("member_id") == persona["member_id"]))
+    if orden.get("cuenta_id") == persona["id"] or orden.get("email") == persona["email"]             or (persona.get("member_id") and orden.get("member_id") == persona["member_id"]):
+        return True
+    if orden.get("tipo") == "empresa":   # cualquier usuario de la misma empresa
+        from webapp.sitio import empresas
+        acc = empresas.acceso(persona["email"])
+        return bool(acc and (orden.get("empresa") or {}).get("id") in {s["id"] for s in acc["sociedades"]})
+    return False
 
 
 # ── Crear ─────────────────────────────────────────────────────────────────────
@@ -164,10 +169,16 @@ def inscribir(evento_id: str, persona: dict, usuario: str = "", del_equipo: bool
 
 def cuotas_por_pagar(member_id: str) -> list[dict]:
     """Lo que el socio debe, por período y, si fracciona, por cuota."""
+    return cuotas_pendientes([member_id]).get(member_id, [])
+
+
+def cuotas_pendientes(member_ids: list[str]) -> dict[str, list[dict]]:
+    """{member_id: [lo que debe]} de varios socios con una sola consulta (la usan el socio y su empresa)."""
     cache: dict = {}
-    filas = []
-    for p in pdb.payments_col.find({"member_id": member_id,
+    res: dict[str, list[dict]] = {}
+    for p in pdb.payments_col.find({"member_id": {"$in": list(member_ids)},
                                     "estado": {"$in": list(catalogos.ESTADOS_CON_DEUDA)}}).sort("periodo", -1):
+        filas = res.setdefault(p["member_id"], [])
         base = {"payment_id": str(p["_id"]), "periodo": p.get("periodo", ""), "estado": p.get("estado")}
         if p.get("estado") == "fraccionamiento":
             for c in sorted(p.get("cuotas") or [], key=lambda c: c.get("numero", 0)):
@@ -180,7 +191,18 @@ def cuotas_por_pagar(member_id: str) -> list[dict]:
             filas.append({**base, "cuota_numero": None, "monto": saldo, "vence": "",
                           "descripcion": f"Cuota anual {base['periodo']}"
                                          + (" (saldo)" if p.get("estado") == "parcial" else "")})
-    return filas
+    return res
+
+
+def claves_en_curso() -> set[str]:
+    """Cuotas que ya están en una orden activa (del socio o de su empresa): no se pagan dos veces."""
+    claves = set()
+    for o in ordenes_col.find({"activa": True, "estado": {"$in": list(SIN_COBRAR) + ["confirmando"]},
+                               "tipo": {"$in": ["cuota", "empresa"]}}, {"clave": 1, "items.clave": 1}):
+        if (o.get("clave") or "").startswith("cuota:"):
+            claves.add(o["clave"])
+        claves.update(i.get("clave") for i in o.get("items") or [])
+    return claves
 
 
 def pagar_cuota(payment_id: str, cuota_numero, persona: dict) -> tuple[dict, bool]:
@@ -192,12 +214,54 @@ def pagar_cuota(payment_id: str, cuota_numero, persona: dict) -> tuple[dict, boo
         raise Invalido("Esa cuota ya no figura como pendiente.")
     if fila["monto"] <= 0:
         raise Invalido("El monto de esa cuota todavía no está cargado. Escríbenos y te lo confirmamos.")
+    clave = f"cuota:{payment_id}:{fila['cuota_numero'] or 0}"
+    if ordenes_col.find_one({"activa": True, "items.clave": clave}, {"_id": 1}):
+        raise Invalido("Tu empresa ya está pagando esta cuota. Si no es así, escríbenos.")
     return _insertar({
         "tipo": "cuota", "clave": f"cuota:{payment_id}:{fila['cuota_numero'] or 0}",
         "payment_id": payment_id, "cuota_numero": fila["cuota_numero"], "periodo": fila["periodo"],
         "descripcion": fila["descripcion"], "cuenta_id": persona["id"], "email": persona["email"],
         "nombre": persona["nombre_completo"], "member_id": persona["member_id"],
         "monto": fila["monto"], "estado": "por_pagar",
+    }, persona["email"])
+
+
+def pagar_empresa(persona: dict, claves: list[str], sociedad_id: str) -> tuple[dict, bool]:
+    """Una orden con las cuotas que la empresa eligió de sus socios. El monto lo pone el servidor."""
+    import uuid
+    from webapp.sitio import empresas
+    if not persona.get("registrada"):
+        raise Invalido("Completa tu cuenta antes de pagar.")
+    acc = empresas.acceso(persona["email"])
+    if not acc:
+        raise Invalido("Tu correo no administra ninguna empresa.")
+    sociedad = next((x for x in acc["sociedades"] if x["id"] == sociedad_id), None)
+    if not sociedad:
+        raise Invalido("Elige a nombre de qué sociedad va la factura.")
+    claves = list(dict.fromkeys(str(x) for x in claves or []))[:300]
+    if not claves:
+        raise Invalido("Elige al menos una cuota.")
+    pendientes = {p["clave"]: {**p, "member_id": f["member_id"], "socio": f["nombre"]}
+                  for f in empresas.socios(acc) for p in f["pendientes"]}
+    faltan = [k for k in claves if k not in pendientes]
+    if faltan:
+        raise Invalido("Alguna cuota ya no está pendiente. Vuelve a cargar la página.")
+    items = [pendientes[k] for k in claves]
+    if any(i["en_curso"] for i in items):
+        raise Invalido("Alguna de esas cuotas ya está en otra solicitud de pago.")
+    if any(i["monto"] <= 0 for i in items):
+        raise Invalido("Alguna cuota todavía no tiene monto. Escríbenos y te lo confirmamos.")
+    total = round(sum(i["monto"] for i in items), 2)
+    socios = len({i["member_id"] for i in items})
+    return _insertar({
+        "tipo": "empresa", "clave": f"empresa:{uuid.uuid4().hex}",
+        "items": [{"clave": i["clave"], "payment_id": i["payment_id"], "cuota_numero": i["cuota_numero"],
+                   "member_id": i["member_id"], "socio": i["socio"], "periodo": i["periodo"], "monto": i["monto"],
+                   "descripcion": i["descripcion"]} for i in items],
+        "empresa": {**sociedad, "grupo": acc["grupo"]},
+        "descripcion": f"Cuotas de {socios} socio{'s' if socios != 1 else ''} · {sociedad['razon_social']}",
+        "cuenta_id": persona["id"], "email": persona["email"], "nombre": persona["nombre_completo"],
+        "member_id": None, "monto": total, "estado": "por_pagar",
     }, persona["email"])
 
 
@@ -240,7 +304,7 @@ def informar_pago(orden: dict, datos: dict, archivo: bytes, usuario: str) -> dic
     from webapp.web_publica import dato_persona
     if orden.get("estado") not in SIN_COBRAR:
         raise Invalido("Esta solicitud ya no admite cambios.")
-    metodo = next((m for m in pagos.disponibles("cuotas" if orden["tipo"] == "cuota" else "eventos")
+    metodo = next((m for m in pagos.disponibles("eventos" if orden["tipo"] == "evento" else "cuotas")
                    if m.get("id") == datos.get("metodo_id")), None)
     if not metodo:
         raise Invalido("Elige un medio de pago.")
@@ -309,6 +373,19 @@ def confirmar(orden_id: str, usuario: str, monto=None, fecha_pago: str = "", med
             if recibido + 0.009 < orden["monto"]:
                 raise Invalido(f"El evento cuesta {config.soles(orden['monto'])}: con menos no se confirma la inscripción.")
             _inscripcion_confirmada(orden)
+        elif orden["tipo"] == "empresa":
+            if abs(recibido - orden["monto"]) > 0.009:
+                raise Invalido(f"El pago de la empresa es por {config.soles(orden['monto'])}: confírmalo completo. "
+                               "Si pagaron solo algunas cuotas, anula esta solicitud y que elijan de nuevo.")
+            emp = orden.get("empresa") or {}
+            # Primero se revisan todas; recién entonces se aplican (no queda a medias si una ya no es deuda).
+            for it in orden["items"]:
+                _aplicar_cuota({**it, "nombre": emp.get("razon_social", "")}, it["monto"], fecha, medio, solo_validar=True)
+            cambios["pago_aplicado"] = [
+                {**_aplicar_cuota({**it, "nombre": emp.get("razon_social", "")}, it["monto"], fecha, medio,
+                                  empresa=emp.get("nombre") or None), "payment_id": it["payment_id"], "member_id": it["member_id"]}
+                for it in orden["items"]]
+            cambios["activa"] = False
         else:
             cambios["pago_aplicado"] = _aplicar_cuota(orden, recibido, fecha, medio)
             cambios["activa"] = False  # puede volver a pagar el saldo en otra orden
@@ -324,7 +401,9 @@ def confirmar(orden_id: str, usuario: str, monto=None, fecha_pago: str = "", med
     return {**orden, **cambios}
 
 
-def _aplicar_cuota(orden: dict, recibido: float, fecha: str, medio: str) -> dict:
+def _aplicar_cuota(orden: dict, recibido: float, fecha: str, medio: str, solo_validar: bool = False,
+                   empresa: str | None = None) -> dict:
+    """Registra en Cobranzas lo pagado de una cuota (R3). `solo_validar`: revisa sin escribir nada."""
     pid, n = orden["payment_id"], orden.get("cuota_numero")
     pago = pdb.payments_col.find_one({"_id": ObjectId(pid), "member_id": orden["member_id"]})
     if not pago or pago.get("estado") not in catalogos.ESTADOS_CON_DEUDA:
@@ -335,6 +414,8 @@ def _aplicar_cuota(orden: dict, recibido: float, fecha: str, medio: str) -> dict
             raise Invalido("Esa cuota del fraccionamiento ya no está pendiente.")
         if abs(recibido - float(cuota.get("monto") or 0)) > 0.009:
             raise Invalido("El monto no coincide con la cuota: corrige la cuota en Fraccionamientos y vuelve a confirmar.")
+        if solo_validar:
+            return {}
         pdb.update_cuota(pid, n, estado="pagado", fecha_pago=fecha, medio_pago=medio or None)
         return {"tipo_pago": "cuota", "numero": n}
     if pago.get("estado") == "fraccionamiento":
@@ -344,9 +425,12 @@ def _aplicar_cuota(orden: dict, recibido: float, fecha: str, medio: str) -> dict
         raise Invalido("No se puede calcular el saldo: revisa el producto del pago en Cobranzas.")
     if recibido > saldo + 0.009:
         raise Invalido(f"El saldo es {config.soles(saldo)}: no se puede registrar más que eso.")
+    if solo_validar:
+        return {}
     previos = pago.get("pagos_parciales") or []
     if not previos and recibido >= saldo - 0.009:
-        pdb.update_payment(pid, estado="pagado", fecha_pago=fecha, medio=medio or None, pagado_por=orden.get("nombre"))
+        pdb.update_payment(pid, estado="pagado", fecha_pago=fecha, medio=medio or None, pagado_por=orden.get("nombre"),
+                           empresa=empresa)
         return {"tipo_pago": "principal"}
     # Pago a cuenta, o el que cierra un parcial: el estado lo pone _sync_estado_from_parciales (R3).
     ya = sum(p.get("monto") or 0 for p in previos)
@@ -462,6 +546,8 @@ def preparar_comprobante(orden_id: str, usuario: str) -> str:
     item = {"member_id": o.get("member_id") or "", "producto_nombre": o["descripcion"], "monto": monto,
             "orden_id": o["_id"]}
     ap = o.get("pago_aplicado") or {}
+    if o["tipo"] == "empresa":
+        return _comprobante_empresa(o, usuario)
     if o["tipo"] == "evento":
         item["evento_id"] = o["evento_id"]   # nunca se cruza con cuotas
         afect = o.get("tipo_afectacion") or eventos.afectacion(eventos.por_id(o["evento_id"]) or {})
@@ -486,6 +572,41 @@ def preparar_comprobante(orden_id: str, usuario: str) -> str:
         # Sin este vínculo, al completar el borrador el cruce registraría otra vez el mismo parcial.
         pdb.update_pago_parcial(o["payment_id"], ap["numero"], comprobante_id=cid)
     ordenes_col.update_one({"_id": ObjectId(orden_id)}, {
+        "$set": {"comprobante_id": cid, "updated_at": config.ahora()},
+        "$push": {"historial": _hist("borrador de comprobante", usuario)}})
+    return cid
+
+
+def _comprobante_empresa(o: dict, usuario: str) -> str:
+    """Un borrador con una línea por cuota pagada, vinculada a su pago (R8). Factura a la sociedad elegida."""
+    f = o.get("facturacion") or {}
+    emp = o.get("empresa") or {}
+    aplicados = {a.get("payment_id"): a for a in o.get("pago_aplicado") or [] if isinstance(a, dict)}
+    items = []
+    for it in o["items"]:
+        ap = aplicados.get(it["payment_id"], {})
+        linea = {"member_id": it["member_id"], "producto_nombre": f"{it['descripcion']} · {it['socio']}",
+                 "monto": it["monto"], "orden_id": o["_id"], "payment_id": it["payment_id"],
+                 "tipo_pago": ap.get("tipo_pago", "principal")}
+        if ap.get("tipo_pago") == "cuota":
+            linea["cuota_numero"] = ap.get("numero")
+        items.append(linea)
+    monto = round(sum(i["monto"] for i in items), 2)
+    factura = f.get("tipo", "factura") == "factura"
+    cid = pdb.create_comprobante(
+        numero="", tipo="factura" if factura else "boleta", fecha_emision="", monto_total=monto,
+        producto_nombre="Cuotas de asociados", concepto=o["descripcion"],
+        empresa=(f.get("razon_social") or emp.get("razon_social", "")) if factura else "",
+        socios=sorted({i["member_id"] for i in items}), items=items,
+        ruc=(f.get("ruc") or emp.get("ruc", "")) if factura else "", estado="pre_registrado",
+        destinatario_id="", destinatario_nombre="" if factura else f.get("nombre", ""),
+        destinatario_dni="" if factura else f.get("dni", ""),
+        medio_pago=o.get("medio_pago", ""), fecha_pago=o.get("fecha_pago", ""))
+    for it in o["items"]:
+        ap = aplicados.get(it["payment_id"], {})
+        if ap.get("tipo_pago") == "parcial":
+            pdb.update_pago_parcial(it["payment_id"], ap["numero"], comprobante_id=cid)
+    ordenes_col.update_one({"_id": ObjectId(o["_id"])}, {
         "$set": {"comprobante_id": cid, "updated_at": config.ahora()},
         "$push": {"historial": _hist("borrador de comprobante", usuario)}})
     return cid
