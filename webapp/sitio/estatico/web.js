@@ -403,3 +403,12 @@
 
   [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, comprobante, empresa, medioDePago, galeria].forEach((f) => f());
 })();
+
+// Copiar el número de cuenta, el celular del Yape o el CCI (para pagar desde el mismo celular, sin escanear el QR).
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-copiar]");
+  if (!b) return;
+  ev.preventDefault();
+  const listo = () => { const t = b.textContent; b.textContent = "Copiado"; setTimeout(() => { b.textContent = t; }, 1500); };
+  if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copiar).then(listo, () => {});
+});

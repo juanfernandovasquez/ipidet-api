@@ -8,7 +8,10 @@
 <div><label class="block text-xs text-slate-600 mb-1">Número de cuenta o celular</label><input name="numero" maxlength="40" value="{{ m.numero or '' }}" class="input w-full text-sm font-mono" autocomplete="off"></div>
 <div><label class="block text-xs text-slate-600 mb-1">CCI (20 dígitos)</label><input name="cci" maxlength="30" value="{{ m.cci or '' }}" class="input w-full text-sm font-mono" autocomplete="off"></div>
 <div><label class="block text-xs text-slate-600 mb-1">Moneda</label><select name="moneda" class="input w-full text-sm">{% for k, v in monedas.items() %}<option value="{{ k }}" {% if m.moneda == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
-<div class="md:col-span-2"><label class="block text-xs text-slate-600 mb-1">Instrucciones</label><textarea name="instrucciones" rows="2" maxlength="600" class="input w-full text-sm">{{ m.instrucciones or '' }}</textarea></div>
+<div class="md:col-span-2"><label class="block text-xs text-slate-600 mb-1">Instrucciones</label><textarea name="instrucciones" rows="2" maxlength="600" class="input w-full text-sm" placeholder="Ej.: escribe tu nombre en el mensaje del Yape.">{{ m.instrucciones or '' }}</textarea></div>
+<div><label class="block text-xs text-slate-600 mb-1">QR (Yape o Plin)</label>
+  {% if m.qr_id %}<div class="flex items-center gap-2 mb-1"><img src="/web/img/{{ m.qr_id }}.jpg" alt="QR" class="w-14 h-14 rounded border border-slate-200 object-contain bg-white"><label class="text-xs flex items-center gap-1"><input type="checkbox" name="quitar_qr" value="1"> Quitar</label></div>{% endif %}
+  <input name="qr" type="file" accept=".png,.jpg,.jpeg,.webp" class="text-xs"></div>
 <div class="flex flex-wrap items-center gap-4 md:col-span-3 text-sm">
   {% for k, v in para.items() %}<label class="flex items-center gap-1.5"><input type="checkbox" name="para" value="{{ k }}" {% if not m or k in (m.para or []) %}checked{% endif %}> {{ v }}</label>{% endfor %}
   <label class="flex items-center gap-1.5"><input type="checkbox" name="activo" value="1" {% if not m or m.activo %}checked{% endif %}> Visible en la web</label>
@@ -24,15 +27,15 @@
     <span class="text-slate-500">· {{ tipos[m.tipo] }}{% if m.numero %} · <span class="font-mono">{{ m.numero }}</span>{% endif %}</span>
     {% if m.activo %}<span class="badge badge-green ml-1">Activa</span>{% else %}<span class="badge badge-gray ml-1">Oculto</span>{% endif %}
     {% if m.moneda != 'PEN' %}<span class="badge badge-amber ml-1">No se ofrece: la web cobra en soles</span>{% endif %}</summary>
-  <form method="post" action="/sitio/metodos/guardar" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4" data-confirm="¿Guardar? Revisa el número dígito por dígito: ahí depositarán las personas.">{{ campos(m) }}</form>
+  <form method="post" action="/sitio/metodos/guardar" enctype="multipart/form-data" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4" data-confirm="¿Guardar? Revisa el número dígito por dígito: ahí depositarán las personas.">{{ campos(m) }}</form>
   {% if es_admin %}<form method="post" action="/sitio/metodos/{{ m.id }}/eliminar" class="mt-3" data-confirm="¿Eliminar esta cuenta?"><input type="hidden" name="volver" value="{{ volver }}"><button class="btn-danger text-sm">Eliminar</button></form>{% endif %}
 </details>
-{% else %}<p class="text-sm text-slate-400 py-4">Todavía no hay cuentas. Sin ellas, la web pide escribir al equipo para pagar.</p>{% endfor %}
+{% else %}<div class="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-sm text-amber-800"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Todavía no hay cuentas: la página web no ofrece Yape, Plin ni transferencia y pide escribir al equipo para pagar. Agrega aquí la cuenta del BCP, el Yape y el Plin de IPIDET.</div>{% endfor %}
 
 {% if es_admin %}
 <details class="bg-white rounded-xl border border-slate-200 p-4" {% if not metodos %}open{% endif %}>
   <summary class="cursor-pointer text-sm font-medium"><i class="fa-solid fa-plus text-slate-400 mr-1"></i> Agregar cuenta</summary>
-  <form method="post" action="/sitio/metodos/guardar" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4" data-confirm="¿Guardar? Revisa el número dígito por dígito: ahí depositarán las personas.">{{ campos({}) }}</form>
+  <form method="post" action="/sitio/metodos/guardar" enctype="multipart/form-data" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4" data-confirm="¿Guardar? Revisa el número dígito por dígito: ahí depositarán las personas.">{{ campos({}) }}</form>
 </details>
 {% endif %}
 </div>

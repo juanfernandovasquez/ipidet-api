@@ -236,6 +236,11 @@ def _periodo(periodo: str | None) -> str:
     return catalogos.get_periodo_actual() if periodo is None else periodo
 
 
+def _pagos_web_por_verificar() -> int:
+    """Pagos informados en la página web (Yape, Plin, transferencia) que esperan que el equipo vea el abono."""
+    return catalogos._cached("pagos_web_por_verificar", lambda: pdb._db.web_ordenes.count_documents({"estado": "en_revision"}))
+
+
 def _ctx(request: Request, **kwargs):
     try:
         inbox_count = catalogos.get_correos_por_atender()
@@ -267,6 +272,7 @@ def _ctx(request: Request, **kwargs):
         "alianzas_por_revisar": catalogos.get_alianzas_por_revisar(),
         "ponentes_por_revisar": catalogos.get_ponentes_por_revisar(),
         "postulantes_por_atender": catalogos.get_postulantes_por_atender(),
+        "pagos_web_por_verificar": _pagos_web_por_verificar(),
         **kwargs,
     }
 
@@ -2560,6 +2566,11 @@ async def comprobante_add(request: Request):
 
     # Without a number → save as pre-registered draft
     estado = "emitido" if numero else "pre_registrado"
+    otro = pdb.numero_ocupado(data.get("tipo", "boleta"), numero)
+    if otro:
+        return JSONResponse({"ok": False, "error": f"El número {numero} ya lo tiene otro comprobante "
+                                                   f"({otro.get('empresa') or otro.get('destinatario_nombre') or 'sin nombre'}, "
+                                                   f"{otro.get('fecha_emision', '')}). Revisa el número."}, status_code=409)
 
     cuotas_credito, errores_credito = _cuotas_del_formulario(data, data.get("tipo", "boleta"),
                                                              data.get("fecha_emision", ""), monto_total)
@@ -2962,6 +2973,11 @@ async def comprobante_update(comprobante_id: str, request: Request):
                             status_code=400)
     data  = await request.json()
     items = data.get("items", [])
+    otro = pdb.numero_ocupado(data.get("tipo") or actual.get("tipo", ""), data.get("numero", ""), excluir_id=comprobante_id)
+    if otro:
+        return JSONResponse({"ok": False, "error": f"El número {data.get('numero')} ya lo tiene otro comprobante "
+                                                   f"({otro.get('empresa') or otro.get('destinatario_nombre') or 'sin nombre'}, "
+                                                   f"{otro.get('fecha_emision', '')}). Revisa el número."}, status_code=409)
     # Las líneas que una nota de crédito ya anuló o corrigió conservan su marca al editar.
     previos = actual.get("items") or []
     actual_completo = pdb.comprobantes_col.find_one({"_id": _oid(comprobante_id)},

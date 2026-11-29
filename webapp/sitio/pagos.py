@@ -17,14 +17,17 @@ from config import catalogos
 from config.mongo_client import db
 
 TIPOS = {
-    "deposito":   "Depósito o transferencia",
-    "billetera":  "Billetera digital (Yape, Plin…)",
+    "deposito":   "Transferencia o depósito bancario",
+    "yape":       "Yape",
+    "plin":       "Plin",
+    "billetera":  "Otra billetera digital",
     "presencial": "Pago presencial",
     "otro":       "Otro medio manual",
 }
 PASARELAS = {
     "niubiz": {"nombre": "Niubiz (tarjetas)", "disponible": False, "nota": "Estructura lista. Falta la integración."},
 }
+BILLETERAS = ("yape", "plin", "billetera")   # se pagan a un celular, con QR opcional
 MONEDAS = {"PEN": "Soles", "USD": "Dólares"}
 PARA = {"eventos": "Eventos", "cuotas": "Cuotas de socios"}
 _ID = "sitio_metodos_pago"
@@ -53,6 +56,7 @@ def validar(datos: dict) -> dict:
         "instrucciones": str(datos.get("instrucciones") or "").strip()[:600],
         "para": [p for p in datos.get("para") or [] if p in PARA],
         "activo": bool(datos.get("activo")),
+        "qr_id": str(datos.get("qr_id") or "") if re.fullmatch(r"[0-9a-f]{24}", str(datos.get("qr_id") or "")) else "",
     }
     if m["tipo"] not in TIPOS:
         raise ValueError("Elige un tipo de medio de pago disponible.")
@@ -66,8 +70,8 @@ def validar(datos: dict) -> dict:
         raise ValueError("El CCI debe tener 20 dígitos.")
     if m["tipo"] == "deposito" and not ((m["numero"] or m["cci"]) and m["banco"] and m["titular"]):
         raise ValueError("Un depósito necesita banco, titular y número de cuenta o CCI.")
-    if m["tipo"] == "billetera" and not (m["numero"] and m["titular"]):
-        raise ValueError("Una billetera necesita número y titular.")
+    if m["tipo"] in BILLETERAS and not (m["numero"] and m["titular"]):
+        raise ValueError(f"{TIPOS[m['tipo']]} necesita el celular y el nombre del titular que verá quien paga.")
     if not m["para"]:
         raise ValueError("Marca si sirve para eventos, para cuotas o para ambos.")
     return m
@@ -99,7 +103,7 @@ def texto_cuentas(solo_activas: bool = True) -> list[str]:
         if m.get("banco") and m["banco"].lower() not in partes[0].lower():
             partes.append(m["banco"])
         if m.get("numero"):
-            partes.append(("Celular " if m.get("tipo") == "billetera" else "N.º ") + m["numero"])
+            partes.append(("Celular " if m.get("tipo") in BILLETERAS else "N.º ") + m["numero"])
         if m.get("cci"):
             partes.append("CCI " + m["cci"])
         if m.get("titular"):

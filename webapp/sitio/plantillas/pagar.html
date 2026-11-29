@@ -45,9 +45,10 @@
             <strong>{{ m.nombre }}</strong>
             {% if m.banco %}<small>{{ m.banco }}</small>{% endif %}
             {% if m.titular %}<small>Titular: {{ m.titular }}</small>{% endif %}
-            {% if m.numero %}<small>Número: <b class="num">{{ m.numero }}</b></small>{% endif %}
-            {% if m.cci %}<small>CCI: <b class="num">{{ m.cci }}</b></small>{% endif %}
+            {% if m.numero %}<small>{{ 'Celular' if m.tipo in ('yape', 'plin', 'billetera') else 'Número de cuenta' }}: <b class="num">{{ m.numero }}</b> <button class="copiar" type="button" data-copiar="{{ m.numero | replace(' ', '') }}">Copiar</button></small>{% endif %}
+            {% if m.cci %}<small>CCI: <b class="num">{{ m.cci }}</b> <button class="copiar" type="button" data-copiar="{{ m.cci }}">Copiar</button></small>{% endif %}
             {% if m.instrucciones %}<small class="parrafo">{{ m.instrucciones }}</small>{% endif %}
+            {% if m.qr_id %}<img class="medio__qr" src="{{ B }}/img/{{ m.qr_id }}.jpg" alt="Código QR para pagar con {{ m.nombre }}" loading="lazy">{% endif %}
           </span>
         </label>
         {% endfor %}
@@ -58,7 +59,7 @@
       <div class="formulario">
         <div><label for="o-fecha">Fecha del pago</label><input class="campo" id="o-fecha" type="date" name="fecha_pago" max="{{ hoy }}" value="{{ orden.fecha_pago or hoy }}" required></div>
         <div><label for="o-op">Número de operación</label><input class="campo" id="o-op" name="operacion" maxlength="40" value="{{ orden.operacion or '' }}"></div>
-        <div class="ancho"><label for="o-archivo">Constancia <span class="ayuda">(JPG, PNG o PDF, hasta 4 MB)</span></label><input class="campo" id="o-archivo" type="file" name="archivo" accept=".jpg,.jpeg,.png,.pdf">{% if orden.voucher_id %}<span class="ayuda">Ya tenemos una constancia: adjunta otra solo para reemplazarla.</span>{% endif %}</div>
+        <div class="ancho"><label for="o-archivo">Constancia <span class="ayuda">(captura del Yape o Plin, o voucher de la transferencia: JPG, PNG o PDF, hasta 4 MB)</span></label><input class="campo" id="o-archivo" type="file" name="archivo" accept=".jpg,.jpeg,.png,.pdf">{% if orden.voucher_id %}<span class="ayuda">Ya tenemos una constancia: adjunta otra solo para reemplazarla.</span>{% endif %}</div>
       </div>
       </div>
 

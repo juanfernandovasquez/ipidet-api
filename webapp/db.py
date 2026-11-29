@@ -3781,42 +3781,7 @@ def toggle_ia_tarea_stand_by(tarea_id: str) -> None:
         update_ia_tarea(tarea_id, stand_by=not bool(doc.get("stand_by")))
 
 
-# ── Constancias de asociado ───────────────────────────────────────────────────
-
-constancias_col = _db.constancias
-
-
-def get_next_constancia_number(year: int) -> str:
-    """Devuelve el siguiente número correlativo en formato NNN-YYYY."""
-    suffix = f"-{year}"
-    last = constancias_col.find_one(
-        {"numero": {"$regex": f"{suffix}$"}},
-        sort=[("numero", -1)],
-    )
-    if last:
-        try:
-            n = int(last["numero"].split("-")[0]) + 1
-        except (ValueError, IndexError):
-            n = 1
-    else:
-        n = 1
-    return f"{n:03d}-{year}"
-
-
-def save_constancia(
-    member_id: str,
-    fecha_emision: str,
-    email_destino: str,
-    tratamiento: str,
-) -> str:
-    doc = {
-        "member_id":     member_id,
-        "fecha_emision": fecha_emision,
-        "email_destino": email_destino,
-        "tratamiento":   tratamiento,
-        "created_at":    datetime.now(timezone.utc),
-    }
-    return str(constancias_col.insert_one(doc).inserted_id)
+# Constancias de asociado: se generan en el momento y no se guardan (constancia.generar_de_socio).
 
 
 def delete_ia_tarea(tarea_id: str) -> None:
@@ -4684,6 +4649,19 @@ def cobrar_cuota_credito(comprobante_id: str, numero: int | None, fecha: str) ->
     return {"cuotas": cuotas, "cobrado": todas}
 
 
+def numero_ocupado(tipo: str, numero: str, excluir_id: str | None = None) -> dict | None:
+    """El comprobante vigente que ya usa ese tipo y número (sin contar anulados ni borradores), o None.
+    Una nota de crédito y una factura de la serie E001 pueden compartir número: se compara por tipo."""
+    numero = (numero or "").strip()
+    if not numero:
+        return None
+    q: dict = {"numero": {"$regex": f"^{_re.escape(numero)}$", "$options": "i"},
+               "tipo": tipo, "estado": {"$nin": ["anulado", "pre_registrado"]}}
+    if excluir_id and ObjectId.is_valid(excluir_id):
+        q["_id"] = {"$ne": ObjectId(excluir_id)}
+    return comprobantes_col.find_one(q, {"numero": 1, "empresa": 1, "fecha_emision": 1, "destinatario_nombre": 1})
+
+
 def get_comprobante_by_id(comprobante_id: str) -> dict | None:
     doc = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)})
     if doc:
@@ -4697,8 +4675,11 @@ def get_ultimo_correlativo_info(serie: str, notas_credito: bool = False) -> dict
     Las notas de crédito llevan su propia numeración: `notas_credito=True` cuenta solo esas."""
     import re as _re
     pattern = f"^{_re.escape(serie)}-\\d+$"
+    # Cuenta TODO número usado en la serie (emitido por la plataforma o registrado a mano tras emitirlo en SOL),
+    # salvo borradores y anulados: contando solo los de APISPERU se repitió F001-00001 (2026-11-23).
     docs = list(comprobantes_col.find(
-        {"sunat_estado": "emitido", "numero": {"$regex": pattern},
+        {"$or": [{"sunat_estado": "emitido"}, {"estado": {"$nin": ["anulado", "pre_registrado"]}}],
+         "numero": {"$regex": pattern},
          "tipo": "nota_credito" if notas_credito else {"$ne": "nota_credito"}},
         {"numero": 1, "sunat_ambiente": 1},
     ))

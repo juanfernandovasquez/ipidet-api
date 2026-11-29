@@ -168,7 +168,17 @@ async def metodo_guardar(request: Request, tareas: BackgroundTasks):
     datos = {k: v for k, v in form.items() if isinstance(v, str)}
     datos["para"] = form.getlist("para")
     datos["activo"] = form.get("activo") == "1"
+    previo = pagos.por_id(datos.get("id", "")) or {}
+    datos["qr_id"] = "" if datos.get("quitar_qr") == "1" else previo.get("qr_id", "")
+    qr = form.get("qr")
     try:
+        if qr is not None and getattr(qr, "filename", ""):
+            # El QR de Yape o Plin: se guarda como imagen de la web (sin metadatos) y se muestra al pagar.
+            from webapp.sitio import imagenes
+            try:
+                datos["qr_id"] = imagenes.guardar(await qr.read(imagenes.MAX_ORIGINAL + 1), "qr de pago", lado=800)
+            except OSError:
+                raise ValueError("El QR debe ser una imagen JPG, PNG o WEBP.")
         m = pagos.guardar(datos, datos.get("id", ""))
     except ValueError as e:
         return _volver(_destino(datos.get("volver")), error=str(e))

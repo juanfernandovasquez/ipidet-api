@@ -205,7 +205,7 @@ def _ctx_comun() -> dict:
             "tipos_doc": catalogos.get_catalogo("tipos_comprobante_egreso"),
             "proveedores": list(proveedores_col.find({}, {"nombre": 1, "ruc": 1}).sort("nombre", 1)),
             "cuentas": [m for m in (db.config.find_one({"_id": "sitio_metodos_pago"}) or {}).get("valores") or []
-                        if m.get("tipo") in ("deposito", "billetera")],
+                        if m.get("tipo") in ("deposito", "yape", "plin", "billetera")],
             "medios": catalogos.get_catalogo("medios_pago")}
 
 

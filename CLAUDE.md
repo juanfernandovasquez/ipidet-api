@@ -1795,7 +1795,7 @@ create_cronograma_item(plataforma, titulo, descripcion, ...) → str
 
 ### Correlativo automático
 
-`get_ultimo_correlativo_info(serie)` / `get_ultimo_correlativo_emitido(serie)` — busca el último número emitido para una serie (B001, F001, etc.) en la colección `comprobantes`. `GET /api/sunat/siguiente-correlativo` devuelve el siguiente disponible. Las notas de crédito llevan numeración aparte (`get_ultimo_correlativo_emitido_nc`, series BC01 / FC01).
+`get_ultimo_correlativo_info(serie)` / `get_ultimo_correlativo_emitido(serie)` — busca el último número usado en una serie (B001, F001, etc.): los emitidos por APISPERU **y** los registrados a mano (sin anulados ni borradores; contando solo los de APISPERU se repitió F001-00001). `db.numero_ocupado(tipo, numero)` impide registrar o editar un comprobante con un número que ya tiene otro vigente del mismo tipo (409). `GET /api/sunat/siguiente-correlativo` devuelve el siguiente disponible. Las notas de crédito llevan numeración aparte (`get_ultimo_correlativo_emitido_nc`, series BC01 / FC01).
 
 ### Notas de crédito
 
@@ -1899,8 +1899,6 @@ Un solo lugar para las `{{variables}}` del envío directo, las campañas por lot
 
 - `POST /members/{id}/constancia/enviar` — genera el PDF y lo envía por email al socio.
 - **Un solo camino:** `constancia.generar_de_socio(member_id, tratamiento)` arma el PDF con la fecha de hoy; lo usan el panel (para enviarlo) y la página web (Mi cuenta → Constancias: `POST /web/api/constancia` → `/web/constancia/{senor|senora}.pdf`, solo socios activos). **No hay historial de constancias** (decisión del usuario, 2026-11-29): no se guardan ni se listan.
-- `get_next_constancia_number(year)` — correlativo anual.
-- `save_constancia(member_id, numero, ...)` — registra la constancia emitida en BD.
 
 ---
 
@@ -2024,6 +2022,8 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 **Cuentas de empresa** (`sitio/empresas.py`, decisión del usuario, 2026-11-28): una empresa es un grupo de sociedades (`companies.grupo`); cada socio se liga a una sociedad con `members.empresa_id` (ficha de la empresa `/empresas/{id}` o ficha del socio; nunca se deduce: las sugerencias por centro de trabajo o pagos se confirman a mano). Quien tiene su correo en `companies.accesos_web` entra a `/web/empresa` y ve de los socios del grupo: nombre, DNI, N.º, sociedad, si está al día, lo que debe y su asistencia a eventos (24 meses); nada más. Elige qué cuotas pagar: `ordenes.pagar_empresa` crea UNA orden `tipo: "empresa"` con `items` [{clave, payment_id, cuota_numero, member_id, socio, monto}], factura a la sociedad elegida. Ninguna cuota está en dos órdenes activas (`claves_en_curso`, índice `items.clave`; el socio tampoco puede pagar lo que paga su empresa). `confirmar` exige el monto completo, revisa todas las cuotas y recién las aplica (R3), con `empresa_pagadora`. El borrador tiene una línea por cuota con su `payment_id` (R8). Cualquier usuario de la empresa ve sus solicitudes.
 
 **Niubiz** (`sitio/niubiz.py`): formulario de pago web, mismo comercio que WordPress; direcciones del complemento oficial. En la página de pago es un medio más («Tarjeta»): el navegador pide la sesión (`/api/ordenes/{id}/niubiz`, con los datos del comprobante), abre la ventana de Niubiz y manda el `transactionToken` a `/api/ordenes/{id}/niubiz/autorizar`; Niubiz también puede avisar por formulario a `/web/pagos/niubiz/{id}/{compra}` (la única ruta POST de la web que acepta otro origen: solo confirma si nuestro servidor obtiene la autorización). Aprobado = `STATUS: "Authorized"` en `dataMap`; entonces `ordenes.confirmar`. Una autorización por compra (`pasarela.estado` iniciada → autorizando). Números de compra desde 9 000 000 (`config.niubiz_compras`). Solo la página de pago lleva la CSP con los dominios de Niubiz (`x-csp-niubiz`). Nunca se ve ni guarda la tarjeta: solo la enmascarada. Credenciales solo en Render; probar primero con `NIUBIZ_AMBIENTE=sandbox` y credenciales de prueba de Niubiz.
+
+**Yape, Plin y transferencia** (`sitio/pagos.py`, tipos `yape`, `plin`, `deposito`, `billetera`): las cuentas se cargan en IPIDET y consejo o en Sitio web → Medios de pago (solo un admin), con QR opcional (`qr_id`, imagen en `web_imagenes`). Sin ninguna cuenta activa la página de pago pide escribir al equipo. Quien paga ve número, CCI y QR con botón «Copiar», paga fuera de la web e informa fecha, operación y constancia (`ordenes.informar_pago`, firma de bytes, 4 MB) → `en_revision` y aviso al equipo. El menú del panel tiene «Pagos web» con el contador de pagos por verificar; se confirma solo marcando «Vi el abono en el banco» (`ordenes.confirmar`, R3). Al abrir Mi cuenta, `ordenes.cerrar_cuotas_ya_pagadas` cierra las solicitudes de cuotas por pagar que el equipo ya registró como pagadas por otro lado; Mi cuenta → Cuotas muestra el comprobante de cada período (`db.detalle_comprobantes_de_pagos`).
 
 **Cuotas desde la web:** el monto lo pone el servidor. `ordenes.confirmar()` usa `update_payment`, `update_cuota` y `add_pago_parcial` (R3).
 

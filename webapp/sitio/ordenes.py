@@ -331,7 +331,7 @@ def informar_pago(orden: dict, datos: dict, archivo: bytes, usuario: str) -> dic
         "operacion": dato_persona(datos.get("operacion"), 40),
         "facturacion": _facturacion(datos, orden["monto"]),
         # Copia del medio tal como lo vio la persona, aunque luego se edite.
-        "metodo": {k: metodo.get(k) for k in ("id", "tipo", "nombre", "banco", "numero", "cci", "titular")},
+        "metodo": {k: metodo.get(k) for k in ("id", "tipo", "nombre", "banco", "numero", "cci", "titular", "qr_id")},
         "estado": "en_revision", "observacion": "", "updated_at": config.ahora(),
     }
     tipo_archivo = None
