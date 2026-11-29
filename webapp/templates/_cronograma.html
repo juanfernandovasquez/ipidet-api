@@ -1,0 +1,34 @@
+{# Línea de tiempo de una convocatoria de admisión. `e` = convocatorias.estado(conv). #}
+{% macro linea(e, compacta=False) %}
+<ol class="grid gap-2 {{ 'grid-cols-1 sm:grid-cols-3 lg:grid-cols-' ~ [e.hitos | length, 6] | min if not compacta else 'grid-cols-1' }}">
+  {% for h in e.hitos %}
+  {% set pasada, curso = h.situacion == 'pasada', h.situacion == 'en_curso' %}
+  <li class="relative rounded-xl border px-3 py-2.5 {{ 'bg-brand-50 border-brand-300' if curso else 'bg-slate-50 border-slate-200' if pasada else 'bg-white border-slate-200' }}">
+    <div class="flex items-center gap-2">
+      <span class="flex-none w-5 h-5 rounded-full flex items-center justify-center text-[10px]
+                   {{ 'bg-brand-700 text-white' if curso else 'bg-slate-300 text-white' if pasada else 'border-2 border-slate-300 text-slate-400' }}" aria-hidden="true">
+        {% if pasada %}<i class="fa-solid fa-check"></i>{% elif curso %}<i class="fa-solid fa-circle text-[6px]"></i>{% else %}{{ loop.index }}{% endif %}
+      </span>
+      <span class="text-xs font-semibold {{ 'text-slate-400' if pasada else 'text-slate-800' }} leading-tight">{{ h.nombre }}</span>
+    </div>
+    <div class="text-[11px] mt-1 ml-7 {{ 'text-slate-400' if pasada else 'text-slate-600' }}">{{ h.texto }}</div>
+    {% if curso %}<div class="text-[11px] mt-0.5 ml-7 font-medium text-brand-700">En curso</div>
+    {% elif h.situacion == 'proxima' %}<div class="text-[11px] mt-0.5 ml-7 {{ 'text-amber-700 font-medium' if h.dias <= 7 else 'text-slate-400' }}">{{ 'Mañana' if h.dias == 1 else 'En ' ~ h.dias ~ ' días' }}</div>{% endif %}
+    {% if h.nota %}<div class="text-[11px] mt-0.5 ml-7 text-slate-500">{{ h.nota }}</div>{% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% endmacro %}
+
+{% macro alertas(lista) %}
+{% if lista %}
+<ul class="mt-3 space-y-1.5">
+  {% for a in lista %}
+  <li><a href="{{ a.enlace }}" class="flex items-start gap-2 text-sm rounded-lg px-3 py-2 border hover:shadow-sm
+       {{ 'bg-red-50 border-red-200 text-red-800' if a.nivel == 'red' else 'bg-amber-50 border-amber-200 text-amber-800' }}">
+    <i class="fa-solid {{ 'fa-circle-exclamation' if a.nivel == 'red' else 'fa-triangle-exclamation' }} mt-0.5" aria-hidden="true"></i>
+    <span class="flex-1">{{ a.texto }}</span><i class="fa-solid fa-arrow-right text-xs mt-1 opacity-60" aria-hidden="true"></i></a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endmacro %}

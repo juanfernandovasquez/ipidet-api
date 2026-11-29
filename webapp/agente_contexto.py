@@ -123,6 +123,11 @@ def fuentes_autorizadas() -> dict[str, dict]:
     for e in db.eventos_ipidet.find({"usar_en_agente": True, "estado": {"$ne": "cancelado"},
                                      "fecha": {"$gte": hace_90}}).sort("fecha", 1):
         fuentes[f"evento:{e['_id']}"] = {"titulo": e.get("titulo", ""), "datos": _evento_como_fuente(e, hoy)}
+    # Cronograma de admisión publicado (lo cargó y publicó el equipo en Postulantes → Cronograma)
+    from webapp import convocatorias
+    conv = convocatorias.como_fuente(hoy)
+    if conv:
+        fuentes[conv["id"]] = {"titulo": conv["titulo"], "datos": conv["datos"]}
     return fuentes
 
 

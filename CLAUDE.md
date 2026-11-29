@@ -76,6 +76,9 @@ python migrate_correos_cuentas.py
 # Abre postulaciones de lo que ya había en Público y registra consultas pasadas (idempotente; --probar solo cuenta)
 python migrate_postulantes.py --probar
 
+# Carga la Convocatoria 2026 de admisión, los requisitos (si no hay) y asigna las postulaciones abiertas (idempotente)
+python migrate_convocatorias.py --probar
+
 # Carga las plantillas de cobranza de Comunicaciones (idempotente; no pisa las editadas; ver sección 22)
 python migrate_plantillas_cobranza.py --probar
 
@@ -1970,6 +1973,7 @@ Colección `ponentes`: `nombre`, `clave` (única), `cargo`, `institucion`, `pais
 
 - **Etapas** (`catalogos.ETAPAS_POSTULANTE`, lógica): consulta → documentos → evaluación → aprobado → socio; cierres: desistió y no admitido (piden motivo). «socio» nunca se elige a mano. Una persona tiene como máximo una postulación abierta; si vuelve tras cerrarse, se abre otra.
 - **Requisitos:** catálogo editable `requisitos_admision` en `/configuracion` (R10); en cada ficha se marcan (`requisitos.{id}`).
+- **Cronograma (convocatorias, `webapp/convocatorias.py`, decisión del usuario 2026-11-29: «siempre será así»):** cada año hay una convocatoria (colección `convocatorias`: `nombre`, `anio`, `hitos[{tipo, nombre, desde, hasta, nota}]`, `publicada`, `correo_envio`, `nota_web`). Los tipos de fase son lógica (`TIPOS_HITO`: recepcion —su última fecha es la fecha límite—, entrevistas, asamblea, resultados, ceremonia, otro); nombres y fechas se editan en `/postulantes/convocatorias`, y «Crear la del año siguiente» copia la anterior un año después, sin publicar. Cada postulación guarda `convocatoria_id` (al abrirse, `para_nueva_postulacion`: la que recibe postulaciones o, fuera de plazo, la siguiente que exista; si no hay, vacío) y `entrevista_fecha` / `entrevista_hora`. `alertas()` cruza fechas y etapas (fecha límite cerca, pasó el límite y siguen reuniendo requisitos, entrevistas sin hora, Asamblea sin decisión, admitidos sin alta) y se muestran arriba de `/postulantes`. Nunca toca pagos. La publicada (una por año) sale en Admisión de la página web y es fuente autorizada del agente (`convocatoria:<id>`, `como_fuente`).
 - **Seguimiento:** responsable, próximo paso y fecha. El menú muestra cuántas están sin responsable o con el seguimiento vencido (`catalogos.get_postulantes_por_atender`).
 - **Entradas:** correo de admisión (automático, `agente_correo.matricular`), «Pasar a Postulantes» en la cola o en Público, estado «postulante» en Público o en el Excel de importación, y «Nuevo postulante».
 - **Público refleja la postulación** (`_sync_estado_publico`): abierta → «postulante»; alta → «convertido»; cerrada → «interesado». El antiguo campo `publico.postulacion` ya no se usa (`migrate_postulantes.py` lo pasa a la colección).

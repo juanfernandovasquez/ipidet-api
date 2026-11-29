@@ -149,6 +149,15 @@
       <a href="/publico/{{ pos.prospecto_id }}" class="inline-block mt-3 text-xs text-blue-600 hover:underline">Editar sus datos en Público</a>
     </section>
 
+    {% if conv_estado %}
+    {% import "_cronograma.html" as crono %}
+    <section class="bg-white rounded-2xl border border-slate-200 p-5">
+      <h2 class="font-semibold text-slate-800 text-sm mb-1">Cronograma</h2>
+      <p class="text-xs text-slate-500 mb-3">{{ conv_estado.fase }}</p>
+      {{ crono.linea(conv_estado, compacta=True) }}
+    </section>
+    {% endif %}
+
     <!-- Seguimiento -->
     {% if pos.etapa != 'socio' %}
     <section class="bg-white rounded-2xl border border-slate-200 p-5"
@@ -167,6 +176,18 @@
                  class="input w-full mt-1 text-sm font-normal" placeholder="Ej.: no completó documentos en 3 meses"
                  :required="cierre.includes(etapa)">
         </label>
+        <label class="block text-xs font-medium text-slate-600">Convocatoria
+          <select name="convocatoria_id" class="input w-full mt-1 text-sm font-normal">
+            <option value="">Sin convocatoria</option>
+            {% for c in convocatorias %}<option value="{{ c._id }}" {% if pos.convocatoria_id == c._id %}selected{% endif %}>{{ c.nombre }}</option>{% endfor %}
+          </select>
+        </label>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="block text-xs font-medium text-slate-600">Entrevista
+            <input type="date" name="entrevista_fecha" value="{{ pos.entrevista_fecha or '' }}" class="input w-full mt-1 text-sm font-normal"></label>
+          <label class="block text-xs font-medium text-slate-600">Hora
+            <input type="time" name="entrevista_hora" value="{{ pos.entrevista_hora or '' }}" class="input w-full mt-1 text-sm font-normal"></label>
+        </div>
         <label class="block text-xs font-medium text-slate-600">Tipo de socio
           <select name="tipo_socio" class="input w-full mt-1 text-sm font-normal">
             <option value="">Por definir</option>

@@ -6087,8 +6087,13 @@ def crear_postulacion(prospecto_id: str, origen: str = "manual", usuario: str = 
         return str(abierta["_id"]), False
     ahora = datetime.now(timezone.utc)
     tipos_validos = {t.get("valor") for t in catalogos.get_catalogo("tipos_socio")}
+    from webapp import convocatorias
+    conv = convocatorias.para_nueva_postulacion()   # la que recibe postulaciones o, fuera de plazo, la siguiente
     doc = {
         "prospecto_id":      prospecto_id,
+        "convocatoria_id":   conv["_id"] if conv else "",
+        "entrevista_fecha":  "",
+        "entrevista_hora":   "",
         "etapa":             "consulta",
         "etapa_desde":       ahora,
         "tipo_socio":        tipo_socio if tipo_socio in tipos_validos else "",
@@ -6140,7 +6145,7 @@ def _enriquecer_postulante(d: dict, persona: dict | None, requisitos: list, hoy:
 
 def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
                     responsable: str = "", seguimiento: str = "", origen: str = "",
-                    page: int = 1, per_page: int = 50) -> tuple[list, int, dict]:
+                    page: int = 1, per_page: int = 50, convocatoria: str = "", entrevista: str = "") -> tuple[list, int, dict]:
     """Lista paginada. etapa: «abiertas» (por defecto), «todas» o una clave de ETAPAS_POSTULANTE.
     Devuelve (docs, total, conteo por etapa)."""
     hoy = _date.today().isoformat()
@@ -6153,6 +6158,14 @@ def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str =
         q["tipo_socio"] = tipo_socio
     if origen:
         q["origen"] = origen
+    if convocatoria == "sin":
+        q["convocatoria_id"] = {"$in": [None, ""]}
+    elif ObjectId.is_valid(convocatoria or ""):
+        q["convocatoria_id"] = convocatoria
+    if entrevista == "sin":
+        q["entrevista_fecha"] = {"$in": [None, ""]}
+    elif entrevista == "con":
+        q["entrevista_fecha"] = {"$nin": [None, ""]}
     if responsable == "sin":
         q["responsable"] = {"$in": [None, ""]}
     elif responsable:
@@ -6246,15 +6259,27 @@ def actualizar_postulante(postulante_id: str, campos: dict, usuario: str) -> Non
         if (campos["tipo_socio"] in tipos or campos["tipo_socio"] == "") and campos["tipo_socio"] != d.get("tipo_socio"):
             cambios["tipo_socio"] = campos["tipo_socio"]
             eventos.append(_hist("tipo de socio", usuario, tipos.get(campos["tipo_socio"]) or "por definir"))
+    if "convocatoria_id" in campos:
+        from webapp import convocatorias
+        cid = (campos["convocatoria_id"] or "").strip()
+        conv = convocatorias.por_id(cid) if cid else None
+        if cid and not conv:
+            raise ValueError("Esa convocatoria no existe")
+        if cid != (d.get("convocatoria_id") or ""):
+            cambios["convocatoria_id"] = cid
+            eventos.append(_hist("convocatoria", usuario, conv["nombre"] if conv else "sin convocatoria"))
     for k, etiqueta in (("responsable", "responsable"), ("proxima_accion", "próxima acción"),
-                        ("fecha_seguimiento", "seguimiento")):
+                        ("fecha_seguimiento", "seguimiento"), ("entrevista_fecha", "entrevista"),
+                        ("entrevista_hora", "hora de entrevista")):
         if k in campos:
             v = (campos[k] or "").strip()[:300]
-            if k == "fecha_seguimiento" and v and not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
-                raise ValueError("Fecha de seguimiento no válida")
+            if k in ("fecha_seguimiento", "entrevista_fecha") and v and not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+                raise ValueError("Fecha no válida")
+            if k == "entrevista_hora" and v and not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v):
+                raise ValueError("Hora de entrevista no válida")
             if v != (d.get(k) or ""):
                 cambios[k] = v
-                visible = "/".join(reversed(v.split("-"))) if k == "fecha_seguimiento" and v else v
+                visible = "/".join(reversed(v.split("-"))) if k in ("fecha_seguimiento", "entrevista_fecha") and v else v
                 eventos.append(_hist(etiqueta, usuario, visible or "—"))
     if not cambios:
         return
@@ -6596,6 +6621,8 @@ def _ensure_indexes() -> None:
         (publico_col, [("zoom_eventos.evento_id", A)], {}),            # segmentos por evento
         (postulantes_col, [("prospecto_id", A)], {}),
         (postulantes_col, [("etapa", A)], {}),
+        (postulantes_col, [("convocatoria_id", A), ("etapa", A)], {}),
+        (_db.convocatorias, [("anio", A)], {}),
         (redes_metricas_col, [("cuenta_id", A), ("fecha", A)], {"unique": True}),
         (redes_posts_col, [("plataforma", A)], {}),
         (redes_posts_col, [("fecha_publicacion", D)], {}),

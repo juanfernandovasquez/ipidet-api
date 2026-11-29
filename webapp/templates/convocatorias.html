@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% import "_cronograma.html" as crono %}
+{% block title %}Cronograma de admisión — IPIDET{% endblock %}
+{% block heading %}Cronograma de admisión{% endblock %}
+{% block header_actions %}
+<a href="/postulantes" class="btn-ghost text-sm"><i class="fa-solid fa-arrow-left mr-1" aria-hidden="true"></i> Postulantes</a>
+{% endblock %}
+
+{% macro formulario(c, nuevo=False) %}
+{# Una fila por fase: tipo, nombre, desde, hasta y nota. La recepción es obligatoria: su última fecha es la fecha límite. #}
+{% set filas = c.hitos if c and c.hitos else [] %}
+<form method="post" action="/postulantes/convocatorias/guardar" class="space-y-4"
+      data-filas='{{ filas | tojson }}' data-tipos='{{ tipos_hito.keys() | list | tojson }}'
+      x-data="{ filas: JSON.parse($el.dataset.filas), agregar() { this.filas.push({tipo: 'otro', nombre: '', desde: '', hasta: '', nota: ''}) } }">
+  <input type="hidden" name="id" value="{{ c._id if c else '' }}">
+  <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+    <label class="text-xs font-medium text-slate-600 md:col-span-2">Nombre
+      <input name="nombre" required maxlength="120" value="{{ c.nombre or ('Convocatoria ' ~ anio_sugerido) }}" class="input w-full mt-1 text-sm font-normal"></label>
+    <label class="text-xs font-medium text-slate-600">Año
+      <input name="anio" required inputmode="numeric" maxlength="4" value="{{ c.anio or anio_sugerido }}" class="input w-full mt-1 text-sm font-normal"></label>
+    <label class="text-xs font-medium text-slate-600">Recibe la documentación
+      <input name="correo_envio" type="email" maxlength="120" value="{{ c.correo_envio or '' }}" placeholder="{{ org_email }}" class="input w-full mt-1 text-sm font-normal"></label>
+  </div>
+
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="text-xs text-slate-500"><tr>
+        <th class="text-left font-medium pb-1 pr-2">Fase</th><th class="text-left font-medium pb-1 pr-2">Nombre que se muestra</th>
+        <th class="text-left font-medium pb-1 pr-2">Desde</th><th class="text-left font-medium pb-1 pr-2">Hasta <span class="font-normal text-slate-400">(vacío = un solo día)</span></th>
+        <th class="text-left font-medium pb-1 pr-2">Nota</th><th></th></tr></thead>
+      <tbody>
+        <template x-for="(h, n) in filas" :key="n">
+          <tr>
+            <td class="pr-2 py-1"><select name="h_tipo" x-model="h.tipo" class="input text-sm">
+              {% for k, v in tipos_hito.items() %}<option value="{{ k }}">{{ v[0] }}</option>{% endfor %}</select></td>
+            <td class="pr-2 py-1"><input name="h_nombre" x-model="h.nombre" maxlength="160" class="input w-full text-sm min-w-56" placeholder="Igual que la fase"></td>
+            <td class="pr-2 py-1"><input name="h_desde" type="date" x-model="h.desde" class="input text-sm" required></td>
+            <td class="pr-2 py-1"><input name="h_hasta" type="date" x-model="h.hasta" :min="h.desde" class="input text-sm"></td>
+            <td class="pr-2 py-1"><input name="h_nota" x-model="h.nota" maxlength="200" class="input w-full text-sm min-w-40" placeholder="Ej.: se comunica el horario a cada postulante"></td>
+            <td class="py-1"><button type="button" class="btn-ghost text-xs" @click="filas.splice(n, 1)" aria-label="Quitar fase">✕</button></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+  <button type="button" class="btn-ghost text-sm" @click="agregar()"><i class="fa-solid fa-plus mr-1" aria-hidden="true"></i> Agregar fecha</button>
+
+  <label class="block text-xs font-medium text-slate-600">Nota para la página web <span class="font-normal text-slate-400">(opcional)</span>
+    <textarea name="nota_web" rows="2" maxlength="600" class="input w-full mt-1 text-sm font-normal" placeholder="Ej.: las cuotas se pagan solo si eres admitido.">{{ c.nota_web or '' }}</textarea></label>
+  <div class="flex flex-wrap items-center gap-4">
+    <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="publicada" value="1" {% if c and c.publicada %}checked{% endif %}>
+      Publicada: se muestra en Admisión de la página web y el agente de correos la usa para responder fechas</label>
+    <button class="btn-primary text-sm ml-auto">{{ 'Crear convocatoria' if nuevo else 'Guardar cronograma' }}</button>
+  </div>
+</form>
+{% endmacro %}
+
+{% block content %}
+<p class="text-sm text-slate-500 mb-5 max-w-3xl">
+  Cada año la admisión sigue las mismas fases: recepción de postulaciones (hasta la fecha límite), entrevistas ante el Comité Calificador,
+  Asamblea General, comunicación de resultados y pago de cuotas, y ceremonia de incorporación. Aquí van sus fechas.
+  Con ellas, Postulantes avisa qué toca resolver en cada momento y cada postulación queda en su convocatoria.
+</p>
+{% if sin_conv %}<p class="mb-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5"><a class="underline" href="/postulantes?convocatoria=sin">{{ sin_conv }} postulación(es) abiertas sin convocatoria</a>: asígnalas desde su ficha.</p>{% endif %}
+
+<div class="space-y-4">
+{% for fila in filas %}{% set c = fila.c %}
+<section class="bg-white rounded-2xl border border-slate-200 p-5">
+  <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-3">
+    <h2 class="font-semibold text-slate-800">{{ c.nombre }}</h2>
+    {% if c.publicada %}<span class="badge badge-green">Publicada</span>{% else %}<span class="badge badge-gray">Sin publicar</span>{% endif %}
+    <span class="text-sm text-slate-500">{{ fila.estado.fase }}</span>
+    <span class="ml-auto text-sm text-slate-500">
+      <a class="text-blue-700 hover:underline" href="/postulantes?convocatoria={{ c._id }}">{{ fila.n.abiertas }} en proceso</a> ·
+      <a class="text-blue-700 hover:underline" href="/postulantes?convocatoria={{ c._id }}&etapa=socio">{{ fila.n.socios }} socios nuevos</a> ·
+      <a class="text-blue-700 hover:underline" href="/postulantes?convocatoria={{ c._id }}&etapa=todas">{{ fila.n.cerradas }} cerradas</a>
+    </span>
+  </div>
+  {{ crono.linea(fila.estado) }}
+  <details class="mt-4" {% if editar == c._id %}open{% endif %}>
+    <summary class="text-sm text-blue-700 cursor-pointer">Editar fechas</summary>
+    <div class="mt-3">{{ formulario(c) }}</div>
+  </details>
+  <div class="flex flex-wrap gap-2 mt-3">
+    <form method="post" action="/postulantes/convocatorias/{{ c._id }}/siguiente" data-confirm="¿Crear la convocatoria {{ (c.anio | int) + 1 }} con las mismas fases y las fechas un año después? Quedará sin publicar para que ajustes los días.">
+      <button class="btn-ghost text-sm"><i class="fa-solid fa-copy mr-1" aria-hidden="true"></i> Crear la del año siguiente</button></form>
+    {% if current_user_role == 'admin' and not (fila.n.abiertas or fila.n.socios or fila.n.cerradas) %}
+    <form method="post" action="/postulantes/convocatorias/{{ c._id }}/eliminar" data-confirm="¿Eliminar {{ c.nombre }}?"><button class="btn-danger text-sm">Eliminar</button></form>
+    {% endif %}
+  </div>
+</section>
+{% endfor %}
+
+<details class="bg-white rounded-2xl border border-slate-200 p-5" {% if not filas %}open{% endif %}>
+  <summary class="cursor-pointer text-sm font-medium"><i class="fa-solid fa-plus text-slate-400 mr-1" aria-hidden="true"></i> Nueva convocatoria</summary>
+  <div class="mt-4">{{ formulario({'hitos': [
+      {'tipo': 'recepcion', 'nombre': '', 'desde': '', 'hasta': '', 'nota': ''},
+      {'tipo': 'entrevistas', 'nombre': '', 'desde': '', 'hasta': '', 'nota': ''},
+      {'tipo': 'asamblea', 'nombre': '', 'desde': '', 'hasta': '', 'nota': ''},
+      {'tipo': 'resultados', 'nombre': '', 'desde': '', 'hasta': '', 'nota': ''},
+      {'tipo': 'ceremonia', 'nombre': '', 'desde': '', 'hasta': '', 'nota': ''}]}, nuevo=True) }}</div>
+</details>
+</div>
+{% endblock %}

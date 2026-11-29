@@ -118,3 +118,23 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .medio__qr { display: block; width: 150px; height: 150px; object-fit: contain; background: #fff; border: 1px solid #e5e7eb; border-radius: .5rem; margin-top: .5rem; }
 .copiar { margin-left: 6px; font: inherit; font-size: .75rem; padding: 1px 8px; border: 1px solid var(--linea); border-radius: 999px; background: #fff; color: var(--verde-700); cursor: pointer; }
 .copiar:hover { border-color: var(--verde-700); }
+
+/* Admisión: cronograma de la convocatoria */
+.cronograma { list-style: none; margin: 1.5rem 0 0; padding: 0; display: grid; gap: 0; }
+.cronograma__hito { position: relative; display: flex; gap: 1rem; padding: 0 0 1.4rem 0; }
+.cronograma__hito:not(:last-child)::before { content: ""; position: absolute; left: 11px; top: 26px; bottom: 0; width: 2px; background: var(--linea); }
+.cronograma__hito--pasada:not(:last-child)::before { background: var(--verde-700); opacity: .35; }
+.cronograma__punto { flex: none; width: 24px; height: 24px; border-radius: 999px; border: 2px solid var(--linea); background: #fff; display: grid; place-items: center; margin-top: 2px; }
+.cronograma__punto svg { width: 13px; height: 13px; }
+.cronograma__hito--pasada .cronograma__punto { background: var(--verde-700); border-color: var(--verde-700); color: #fff; }
+.cronograma__hito--en_curso .cronograma__punto { border-color: var(--verde-700); box-shadow: 0 0 0 5px var(--verde-50); background: var(--verde-700); }
+.cronograma__hito strong { display: block; }
+.cronograma__hito--pasada strong, .cronograma__hito--pasada .cronograma__fecha { color: var(--gris); }
+.cronograma__fecha { display: block; color: #334155; font-size: .95rem; }
+.cronograma__hito small { display: block; color: var(--gris); }
+.cronograma__hito .chip { margin-top: .35rem; display: inline-block; }
+@media (min-width: 900px) {
+  .cronograma { grid-auto-flow: column; grid-auto-columns: 1fr; gap: 1rem; }
+  .cronograma__hito { flex-direction: column; gap: .6rem; padding: 0; }
+  .cronograma__hito:not(:last-child)::before { left: 26px; right: -1rem; top: 12px; bottom: auto; width: auto; height: 2px; }
+}

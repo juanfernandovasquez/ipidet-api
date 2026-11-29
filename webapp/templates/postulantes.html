@@ -3,6 +3,9 @@
 {% block heading %}Postulantes{% endblock %}
 
 {% block header_actions %}
+<a href="/postulantes/convocatorias" class="btn-ghost flex items-center gap-2 text-sm" title="Fechas de cada convocatoria de admisión">
+  <i class="fa-solid fa-calendar-days" aria-hidden="true"></i> Cronograma
+</a>
 {# La cabecera está fuera de todo x-data: los botones usan onclick, no @click. #}
 <a href="/postulantes/export?{{ request.url.query }}" download class="btn-ghost flex items-center gap-2 text-sm"
    title="Descarga en Excel la lista con los filtros actuales">
@@ -16,9 +19,10 @@
 
 
 {% block content %}
+{% import "_cronograma.html" as crono %}
 {% macro qs(cambios) -%}
 {%- set base = {"search": f.search, "etapa": f.etapa, "tipo_socio": f.tipo_socio, "responsable": f.responsable,
-                "seguimiento": f.seguimiento, "origen": f.origen} -%}
+                "seguimiento": f.seguimiento, "origen": f.origen, "convocatoria": f.convocatoria, "entrevista": f.entrevista} -%}
 {%- set _ = base.update(cambios) -%}
 ?{% for k, v in base.items() if v %}{{ k }}={{ v | urlencode }}&{% endfor %}
 {%- endmacro %}
@@ -29,6 +33,28 @@
     Personas que quieren asociarse a IPIDET. No son socios: entran al padrón solo cuando se las da de alta desde su ficha.
     Las consultas de admisión que llegan por correo se registran aquí solas.
   </p>
+
+  {% if cronograma %}
+  <section class="bg-white rounded-2xl border border-slate-200 p-4 mb-5">
+    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-3">
+      <h2 class="font-semibold text-slate-800">{{ cronograma.conv.nombre }}</h2>
+      <span class="text-sm {{ 'text-brand-700 font-medium' if cronograma.estado.en_curso else 'text-slate-500' }}">{{ cronograma.estado.fase }}</span>
+      {% if not cronograma.conv.publicada %}<span class="badge badge-amber">Sin publicar en la página web</span>{% endif %}
+      <span class="ml-auto flex gap-3 text-sm">
+        <a href="/postulantes?convocatoria={{ cronograma.conv._id }}&etapa=todas" class="text-blue-700 hover:underline">Ver sus postulaciones</a>
+        <a href="/postulantes/convocatorias?editar={{ cronograma.conv._id }}" class="text-blue-700 hover:underline">Editar fechas</a>
+      </span>
+    </div>
+    {{ crono.linea(cronograma.estado) }}
+    {{ crono.alertas(cronograma.alertas) }}
+    {% if sin_conv %}<p class="mt-2 text-xs text-slate-500"><a href="/postulantes?convocatoria=sin" class="underline">{{ sin_conv }} postulación(es) abiertas sin convocatoria</a>: asígnales una en su ficha.</p>{% endif %}
+  </section>
+  {% else %}
+  <div class="mb-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
+    <i class="fa-solid fa-calendar-days mr-1.5" aria-hidden="true"></i>
+    No hay ninguna convocatoria con fechas. <a href="/postulantes/convocatorias" class="underline font-medium">Carga el cronograma</a> para que la plataforma avise qué toca en cada fecha.
+  </div>
+  {% endif %}
 
   {% if not tiene_requisitos %}
   <div class="mb-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
@@ -88,6 +114,20 @@
              @input="clearTimeout(window._t); window._t = setTimeout(() => $refs.filtros.submit(), 450)"
              x-init="if ($el.value) { $el.focus(); $el.setSelectionRange($el.value.length, $el.value.length) }">
     </label>
+    <label class="text-xs font-medium text-slate-600">Convocatoria
+      <select name="convocatoria" class="input mt-1 text-sm font-normal" @change="$refs.filtros.submit()">
+        <option value="">Todas</option>
+        {% for c in convocatorias %}<option value="{{ c._id }}" {% if f.convocatoria == c._id %}selected{% endif %}>{{ c.nombre }}</option>{% endfor %}
+        <option value="sin" {% if f.convocatoria == 'sin' %}selected{% endif %}>Sin convocatoria</option>
+      </select>
+    </label>
+    <label class="text-xs font-medium text-slate-600">Entrevista
+      <select name="entrevista" class="input mt-1 text-sm font-normal" @change="$refs.filtros.submit()">
+        <option value="">Todas</option>
+        <option value="sin" {% if f.entrevista == 'sin' %}selected{% endif %}>Sin fecha</option>
+        <option value="con" {% if f.entrevista == 'con' %}selected{% endif %}>Con fecha</option>
+      </select>
+    </label>
     <label class="text-xs font-medium text-slate-600">Tipo de socio
       <select name="tipo_socio" class="input mt-1 text-sm font-normal" @change="$refs.filtros.submit()">
         <option value="">Todos</option>
@@ -116,7 +156,7 @@
         {% for v, l in origenes.items() %}<option value="{{ v }}" {% if f.origen == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
       </select>
     </label>
-    {% if f.search or f.tipo_socio or f.responsable or f.seguimiento or f.origen %}
+    {% if f.search or f.tipo_socio or f.responsable or f.seguimiento or f.origen or f.convocatoria or f.entrevista %}
     <a href="/postulantes?etapa={{ f.etapa }}" class="btn-ghost text-sm">Limpiar</a>
     {% endif %}
   </form>
@@ -147,6 +187,7 @@
           </td>
           <td class="px-3 py-3 whitespace-nowrap">
             <span class="badge badge-{{ et[1] }}" title="{{ et[2] }}">{{ et[0] }}</span>
+            {% if p.convocatoria_id and nombre_conv.get(p.convocatoria_id) %}<div class="text-[11px] text-slate-400">{{ nombre_conv[p.convocatoria_id] }}</div>{% endif %}
             {% if p.dias_en_etapa is not none and p.abierta %}
             <div class="text-[11px] mt-0.5 {{ 'text-amber-700' if p.dias_en_etapa > 30 else 'text-slate-400' }}">hace {{ p.dias_en_etapa }} día{{ '' if p.dias_en_etapa == 1 else 's' }}</div>
             {% endif %}
@@ -163,6 +204,7 @@
             {% else %}<span class="text-slate-300">—</span>{% endif %}
           </td>
           <td class="px-3 py-3 max-w-64">
+            {% if p.entrevista_fecha %}<div class="text-xs text-violet-700"><i class="fa-solid fa-comments mr-1" aria-hidden="true"></i>Entrevista {{ p.entrevista_fecha | format_fecha }}{% if p.entrevista_hora %} · {{ p.entrevista_hora }}{% endif %}</div>{% endif %}
             {% if p.proxima_accion %}<div class="text-slate-700 truncate" title="{{ p.proxima_accion }}">{{ p.proxima_accion }}</div>{% endif %}
             {% if p.fecha_seguimiento %}
             <div class="text-xs {{ 'text-red-700 font-medium' if p.seguimiento_estado == 'vencido' else 'text-amber-700 font-medium' if p.seguimiento_estado == 'hoy' else 'text-slate-500' }}">

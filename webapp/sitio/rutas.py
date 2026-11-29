@@ -228,7 +228,8 @@ def foto_consejo(member_id: str):
 def tramites(request: Request):
     valores = config.marcadores()
     cfg = config.cargar()
-    return _pagina(request, "tramites.html", "tramites", cuotas=config.cuotas(),
+    from webapp import convocatorias
+    return _pagina(request, "tramites.html", "tramites", cuotas=config.cuotas(), convocatoria=convocatorias.para_la_web(),
                    preguntas=[(q, config.rellenar(r, valores)) for q, r in cfg.get("preguntas") or []])
 
 
@@ -832,8 +833,15 @@ def api_postular(request: Request, tareas: BackgroundTasks):
         return _error("Tu correo ya figura en nuestro padrón. Escríbenos y revisamos tu situación.")
     if creada:
         tareas.add_task(avisos.equipo, f"📝 Quiere asociarse (web)\n{p['nombre_completo']} <{p['email']}>")
-    return JSONResponse({"ok": True, "mensaje": "Recibimos tu pedido. El equipo te escribirá con los siguientes pasos."},
-                        background=tareas)
+    from webapp import convocatorias
+    w = convocatorias.para_la_web()
+    if w and not w["estado"]["abierta"] and w["estado"]["fecha_limite"] < config.hoy():
+        # Fuera de plazo: queda registrado para la próxima convocatoria.
+        mensaje = (f"Recibimos tu pedido. La recepción de la {w['conv']['nombre']} cerró el "
+                   f"{convocatorias.fecha_larga(w['estado']['fecha_limite'], False)}: te escribiremos cuando abra la siguiente.")
+    else:
+        mensaje = "Recibimos tu pedido. El equipo te escribirá con los siguientes pasos."
+    return JSONResponse({"ok": True, "mensaje": mensaje}, background=tareas)
 
 
 @router.post("/api/constancia")

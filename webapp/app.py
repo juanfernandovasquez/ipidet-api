@@ -118,6 +118,8 @@ from webapp.sitio import empresas as _sitio_empresas  # ficha de empresa: grupo,
 app.include_router(_sitio_empresas.router)
 from webapp import egresos as _egresos  # Finanzas → Egresos
 app.include_router(_egresos.router)
+from webapp import convocatorias as _convocatorias  # cronograma de admisión (antes de /postulantes/{id})
+app.include_router(_convocatorias.router)
 app.mount("/web/estatico", _StaticFiles(directory=str(_sitio_rutas.AQUI / "estatico")), name="sitio_estatico")
 app.include_router(_sitio_rutas.router)
 
@@ -6233,16 +6235,21 @@ def _filtros_postulantes(search, etapa, tipo_socio, responsable, seguimiento, or
 
 @app.get("/postulantes", response_class=HTMLResponse)
 async def postulantes_list(request: Request, search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
-                           responsable: str = "", seguimiento: str = "", origen: str = "", page: int = 1):
+                           responsable: str = "", seguimiento: str = "", origen: str = "", page: int = 1,
+                           convocatoria: str = "", entrevista: str = ""):
     docs, total, conteo = pdb.get_postulantes(search=search, etapa=etapa, tipo_socio=tipo_socio,
                                               responsable=responsable, seguimiento=seguimiento,
-                                              origen=origen, page=page)
+                                              origen=origen, page=page, convocatoria=convocatoria, entrevista=entrevista)
+    convs = _convocatorias.listar()
     return templates.TemplateResponse(request, "postulantes.html", _ctx(request,
         postulantes=docs, total=total, conteo=conteo, page=page, pages=max(1, (total + 49) // 50),
         stats=pdb.get_postulantes_stats(), etapas=catalogos.ETAPAS_POSTULANTE,
         abiertas=catalogos.ETAPAS_POSTULANTE_ABIERTAS, origenes=catalogos.ORIGENES_POSTULANTE,
         usuarios=_usuarios_equipo(), tiene_requisitos=bool(catalogos.get_catalogo("requisitos_admision")),
-        f=_filtros_postulantes(search, etapa, tipo_socio, responsable, seguimiento, origen),
+        f={**_filtros_postulantes(search, etapa, tipo_socio, responsable, seguimiento, origen),
+           "convocatoria": convocatoria, "entrevista": entrevista},
+        cronograma=_convocatorias.resumen(), convocatorias=convs, nombre_conv={c["_id"]: c["nombre"] for c in convs},
+        sin_conv=_convocatorias.sin_convocatoria(),
     ))
 
 
@@ -6329,6 +6336,8 @@ async def postulante_detalle(request: Request, postulante_id: str):
         origenes=catalogos.ORIGENES_POSTULANTE, requisitos=catalogos.get_catalogo("requisitos_admision"),
         usuarios=_usuarios_equipo(), categorias_correo=catalogos.CATEGORIAS_CORREO,
         estados_correo=catalogos.ESTADOS_CORREO, hoy=_date_cls.today().isoformat(),
+        convocatorias=_convocatorias.listar(),
+        conv_estado=(lambda c: _convocatorias.estado(c) if c else None)(_convocatorias.por_id(d.get("convocatoria_id") or "")),
     ))
 
 
@@ -6336,7 +6345,8 @@ async def postulante_detalle(request: Request, postulante_id: str):
 async def postulante_actualizar(request: Request, postulante_id: str):
     form = await request.form()
     campos = {k: str(form.get(k)) for k in ("etapa", "motivo_cierre", "tipo_socio", "responsable",
-                                            "proxima_accion", "fecha_seguimiento") if k in form}
+                                            "proxima_accion", "fecha_seguimiento", "convocatoria_id",
+                                            "entrevista_fecha", "entrevista_hora") if k in form}
     try:
         pdb.actualizar_postulante(postulante_id, campos, _usuario(request))
     except ValueError as e:
