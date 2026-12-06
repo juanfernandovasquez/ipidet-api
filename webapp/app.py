@@ -2492,13 +2492,49 @@ async def comprobantes_list(
     ))
 
 
+_CAMPOS_TOTAL_RV = ("gravadas", "igv", "exoneradas", "inafectas", "total")
+
+
 @app.get("/comprobantes/numeracion", response_class=HTMLResponse)
-async def comprobantes_numeracion(request: Request):
-    """Control de numeración por serie (huecos y repetidos) y descarga del registro de ventas."""
+async def comprobantes_numeracion(
+    request: Request, vista: str = "registro", desde: str = "", hasta: str = "",
+    tipo: str = "", origen: str = "", estado: str = "",
+):
+    """Registro de ventas en tabla (con filtros y totales) y control de numeración por serie."""
+    import re as _re_rv
     hoy = _date_cls.today()
+    if not _re_rv.fullmatch(r"\d{4}-\d{2}-\d{2}", desde or ""):
+        desde = hoy.replace(day=1).isoformat()
+    if not _re_rv.fullmatch(r"\d{4}-\d{2}-\d{2}", hasta or ""):
+        hasta = hoy.isoformat()
+    if desde > hasta:
+        desde, hasta = hasta, desde
+    vista = "series" if vista == "series" else "registro"
+    tipo = tipo if tipo in ("boleta", "factura", "nota_credito") else ""
+    origen = origen if origen in catalogos.ORIGENES_EMISION else ""
+    estado = estado if estado in ("vigentes", "anulados") else ""
+    filas, totales, series = [], {}, []
+    if vista == "registro":
+        filas = pdb.registro_ventas(desde, hasta)
+        if tipo:
+            filas = [f for f in filas if f["clase"] == tipo]
+        if origen:
+            filas = [f for f in filas if f["origen_clave"] == origen]
+        if estado == "vigentes":
+            filas = [f for f in filas if f["estado"] == "Vigente"]
+        elif estado == "anulados":
+            filas = [f for f in filas if f["estado"] != "Vigente"]
+        totales = {k: round(sum(f[k] for f in filas), 2) for k in _CAMPOS_TOTAL_RV}
+    else:
+        series = pdb.numeracion_por_serie()
+    mes_ant_fin = hoy.replace(day=1) - _timedelta(days=1)
+    rangos = [("Este mes", hoy.replace(day=1).isoformat(), hoy.isoformat()),
+              ("Mes anterior", mes_ant_fin.replace(day=1).isoformat(), mes_ant_fin.isoformat()),
+              ("Este año", hoy.replace(month=1, day=1).isoformat(), hoy.isoformat())]
     return templates.TemplateResponse(request, "comprobantes_numeracion.html", _ctx(
-        request, series=pdb.numeracion_por_serie(), origenes=catalogos.ORIGENES_EMISION,
-        desde=hoy.replace(day=1).isoformat(), hasta=hoy.isoformat(),
+        request, vista=vista, series=series, origenes=catalogos.ORIGENES_EMISION,
+        desde=desde, hasta=hasta, tipo=tipo, origen=origen, estado=estado,
+        filas=filas, totales=totales, rangos=rangos,
     ))
 
 
@@ -2531,7 +2567,7 @@ async def comprobantes_registro_ventas(desde: str = "", hasta: str = ""):
             ("Número", "numero"), ("Tipo doc. cliente", "tipo_doc_cliente"), ("N.º doc. cliente", "doc_cliente"),
             ("Cliente", "cliente"), ("Base gravada", "gravadas"), ("IGV", "igv"), ("Exonerado", "exoneradas"),
             ("Inafecto", "inafectas"), ("Total", "total"), ("Estado", "estado"), ("Emitido en", "origen"),
-            ("Modifica a", "referencia"), ("Fecha de pago", "fecha_pago")]
+            ("Modifica a", "referencia"), ("Fecha de pago", "fecha_pago"), ("Observación", "observacion")]
     for ci, (titulo, _) in enumerate(cols, 1):
         celda = ws.cell(row=1, column=ci, value=titulo)
         celda.font = Font(bold=True, color="FFFFFF")
@@ -2548,7 +2584,7 @@ async def comprobantes_registro_ventas(desde: str = "", hasta: str = ""):
     for ci in range(9, 14):
         for fila in ws.iter_rows(min_row=2, min_col=ci, max_col=ci):
             fila[0].number_format = "#,##0.00"
-    anchos = [12, 8, 14, 8, 10, 10, 14, 36, 12, 10, 12, 10, 12, 22, 12, 14, 12]
+    anchos = [12, 8, 14, 8, 10, 10, 14, 36, 12, 10, 12, 10, 12, 22, 12, 14, 12, 50]
     for ci, ancho in enumerate(anchos, 1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(ci)].width = ancho
     ws.freeze_panes = "A2"

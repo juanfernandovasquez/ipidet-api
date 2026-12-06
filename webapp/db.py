@@ -5018,6 +5018,8 @@ def registro_ventas(desde: str, hasta: str) -> list[dict]:
             estado = "Vigente"
         vale = 0 if c.get("estado") == "anulado" else signo
         filas.append({
+            "id": str(c["_id"]), "numero_completo": c.get("numero") or "", "clase": c["tipo"],
+            "origen_clave": c.get("origen_emision") or "",
             "fecha_emision": c.get("fecha_emision", ""),
             "tipo_cp": {"factura": "01", "boleta": "03", "nota_credito": "07"}[c["tipo"]],
             "tipo": {"factura": "Factura", "boleta": "Boleta", "nota_credito": "Nota de crédito"}[c["tipo"]],
@@ -5032,6 +5034,10 @@ def registro_ventas(desde: str, hasta: str) -> list[dict]:
             "origen": catalogos.ORIGENES_EMISION.get(c.get("origen_emision") or "", ("", ""))[0],
             "referencia": c.get("doc_ref_numero", "") if c.get("tipo") == "nota_credito" else "",
             "fecha_pago": c.get("fecha_pago", ""),
+            # Las líneas no suman el total (registros antiguos): el desglose de impuestos está incompleto.
+            "descuadre": round(float(imp.get("descuadre") or 0), 2) if c.get("estado") != "anulado" else 0,
+            "observacion": (f"Las líneas no suman el total (faltan S/ {float(imp.get('descuadre') or 0):,.2f} por desglosar)"
+                            if c.get("estado") != "anulado" and abs(float(imp.get("descuadre") or 0)) >= 0.01 else ""),
         })
     return filas
 

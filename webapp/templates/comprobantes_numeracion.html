@@ -1,27 +1,146 @@
 {% extends "base.html" %}
-{% block title %}Numeración de comprobantes — IPIDET{% endblock %}
-{% block heading %}Numeración y registro de ventas{% endblock %}
+{% block title %}Registro de ventas — IPIDET{% endblock %}
+{% block heading %}Registro de ventas y numeración{% endblock %}
 
 {% block header_actions %}
 <a href="/comprobantes" class="btn-ghost"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Comprobantes</a>
 {% endblock %}
 
 {% block content %}
-<div class="bg-white rounded-xl border border-slate-200 p-5 mb-5">
-  <h2 class="text-sm font-semibold text-slate-800 mb-1">Registro de ventas</h2>
-  <p class="text-xs text-slate-500 mb-3">Excel para el contador: boletas, facturas y notas de crédito por fecha de emisión, con base, IGV, exonerado y total. Las notas restan; lo anulado va en cero.</p>
-  <form method="get" action="/comprobantes/registro-ventas" class="flex flex-wrap items-end gap-3">
-    <label class="text-xs font-medium text-slate-600">Desde
-      <input type="date" name="desde" value="{{ desde }}" class="input text-sm mt-1 block" required>
-    </label>
-    <label class="text-xs font-medium text-slate-600">Hasta
-      <input type="date" name="hasta" value="{{ hasta }}" class="input text-sm mt-1 block" required>
-    </label>
-    <button class="btn-primary text-sm"><i class="fa-solid fa-file-excel" aria-hidden="true"></i> Descargar Excel</button>
-  </form>
-  <p class="text-[11px] text-slate-400 mt-2">Solo incluye lo registrado en la plataforma. Lo emitido en el portal SOL que no se registró aquí no aparece: para el registro completo, compáralo con la propuesta del SIRE.</p>
+{% include "_aviso_query.html" %}
+{% set q_fechas = 'desde=' ~ desde ~ '&hasta=' ~ hasta %}
+<div class="flex gap-1 border-b border-slate-200 mb-5 text-sm">
+  <a href="/comprobantes/numeracion?{{ q_fechas }}" class="px-4 py-2 -mb-px border-b-2 {{ 'border-brand-700 text-slate-900 font-medium' if vista == 'registro' else 'border-transparent text-slate-500 hover:text-slate-700' }}">
+    <i class="fa-solid fa-table-list mr-1.5 text-slate-400" aria-hidden="true"></i>Registro de ventas</a>
+  <a href="/comprobantes/numeracion?vista=series&{{ q_fechas }}" class="px-4 py-2 -mb-px border-b-2 {{ 'border-brand-700 text-slate-900 font-medium' if vista == 'series' else 'border-transparent text-slate-500 hover:text-slate-700' }}">
+    <i class="fa-solid fa-list-ol mr-1.5 text-slate-400" aria-hidden="true"></i>Numeración por serie</a>
 </div>
 
+{% if vista == 'registro' %}
+<form method="get" x-data x-ref="filterForm" class="bg-white rounded-xl border border-slate-200 p-4 mb-4">
+  <input type="hidden" name="vista" value="registro">
+  <div class="flex flex-wrap items-end gap-3">
+    <label class="text-xs font-medium text-slate-600">Desde
+      <input type="date" name="desde" value="{{ desde }}" class="input text-sm mt-1 block" @change="$refs.filterForm.submit()">
+    </label>
+    <label class="text-xs font-medium text-slate-600">Hasta
+      <input type="date" name="hasta" value="{{ hasta }}" class="input text-sm mt-1 block" @change="$refs.filterForm.submit()">
+    </label>
+    <label class="text-xs font-medium text-slate-600">Tipo
+      <select name="tipo" class="input text-sm mt-1 block" @change="$refs.filterForm.submit()">
+        <option value="">Todos</option>
+        <option value="factura" {% if tipo == 'factura' %}selected{% endif %}>Facturas</option>
+        <option value="boleta" {% if tipo == 'boleta' %}selected{% endif %}>Boletas</option>
+        <option value="nota_credito" {% if tipo == 'nota_credito' %}selected{% endif %}>Notas de crédito</option>
+      </select>
+    </label>
+    <label class="text-xs font-medium text-slate-600">Emitido en
+      <select name="origen" class="input text-sm mt-1 block" @change="$refs.filterForm.submit()">
+        <option value="">Todos</option>
+        {% for k, v in origenes.items() %}<option value="{{ k }}" {% if origen == k %}selected{% endif %}>{{ v[0] }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="text-xs font-medium text-slate-600">Estado
+      <select name="estado" class="input text-sm mt-1 block" @change="$refs.filterForm.submit()">
+        <option value="">Todos</option>
+        <option value="vigentes" {% if estado == 'vigentes' %}selected{% endif %}>Vigentes</option>
+        <option value="anulados" {% if estado == 'anulados' %}selected{% endif %}>Anulados</option>
+      </select>
+    </label>
+    <a href="/comprobantes/registro-ventas?{{ q_fechas }}" class="btn-ghost text-sm ml-auto" title="El Excel trae todo el período, sin los demás filtros">
+      <i class="fa-solid fa-file-excel" aria-hidden="true"></i> Descargar Excel</a>
+  </div>
+  <div class="flex flex-wrap items-center gap-3 mt-3 text-xs">
+    {% for nombre, d1, d2 in rangos %}
+    <a href="/comprobantes/numeracion?desde={{ d1 }}&hasta={{ d2 }}&tipo={{ tipo }}&origen={{ origen }}&estado={{ estado }}"
+       class="{{ 'font-semibold text-slate-800' if desde == d1 and hasta == d2 else 'text-blue-700 hover:underline' }}">{{ nombre }}</a>
+    {% endfor %}
+  </div>
+</form>
+
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+  <div class="bg-white rounded-xl border border-slate-200 px-4 py-3">
+    <div class="text-xs text-slate-500">Comprobantes</div>
+    <div class="text-lg font-semibold text-slate-800">{{ filas | length }}</div>
+  </div>
+  <div class="bg-white rounded-xl border border-slate-200 px-4 py-3">
+    <div class="text-xs text-slate-500">Total</div>
+    <div class="text-lg font-semibold text-slate-800">{{ totales.total | soles }}</div>
+  </div>
+  <div class="bg-white rounded-xl border border-slate-200 px-4 py-3">
+    <div class="text-xs text-slate-500">Exonerado</div>
+    <div class="text-lg font-semibold text-slate-800">{{ totales.exoneradas | soles }}</div>
+  </div>
+  <div class="bg-white rounded-xl border border-slate-200 px-4 py-3">
+    <div class="text-xs text-slate-500">Base gravada + IGV</div>
+    <div class="text-lg font-semibold text-slate-800">{{ totales.gravadas | soles }} <span class="text-xs font-normal text-slate-500">+ {{ totales.igv | soles }}</span></div>
+  </div>
+</div>
+
+{% set con_descuadre = filas | selectattr('observacion') | list %}
+{% if con_descuadre %}
+<div class="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-4 text-sm text-amber-900">
+  <i class="fa-solid fa-triangle-exclamation mr-1.5" aria-hidden="true"></i>
+  <strong>{{ con_descuadre | length }} comprobante(s)</strong> tienen líneas que no suman el total, así que su base, IGV y exonerado están incompletos
+  (marcados con <i class="fa-solid fa-triangle-exclamation text-amber-600" aria-hidden="true"></i>). Revisa su detalle en Comprobantes: el total sí es el del documento.
+</div>
+{% endif %}
+
+<div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+  {% if filas %}
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-xs text-slate-500">
+      <tr>
+        <th class="text-left px-3 py-2 font-medium">Emisión</th>
+        <th class="text-left px-3 py-2 font-medium">Comprobante</th>
+        <th class="text-left px-3 py-2 font-medium">Cliente</th>
+        <th class="text-right px-3 py-2 font-medium">Base gravada</th>
+        <th class="text-right px-3 py-2 font-medium">IGV</th>
+        <th class="text-right px-3 py-2 font-medium">Exonerado</th>
+        <th class="text-right px-3 py-2 font-medium">Inafecto</th>
+        <th class="text-right px-3 py-2 font-medium">Total</th>
+        <th class="text-left px-3 py-2 font-medium">Estado</th>
+        <th class="text-left px-3 py-2 font-medium">Emitido en</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in filas %}
+      <tr class="border-t border-slate-100 hover:bg-slate-50 align-top {{ 'text-slate-400' if f.estado in ['Anulado', 'Dado de baja en SUNAT'] }}">
+        <td class="px-3 py-2 whitespace-nowrap">{{ f.fecha_emision | format_fecha }}</td>
+        <td class="px-3 py-2 whitespace-nowrap">
+          <a href="/comprobantes?search={{ f.numero_completo | urlencode }}&estado=" class="font-mono text-blue-700 hover:underline">{{ f.numero_completo }}</a>
+          <div class="text-[11px] text-slate-500">{{ f.tipo }}{% if f.referencia %} · modifica {{ f.referencia }}{% endif %}</div>
+          {% if f.observacion %}<div class="text-[11px] text-amber-700 whitespace-normal max-w-[14rem]"><i class="fa-solid fa-triangle-exclamation mr-1" aria-hidden="true"></i>{{ f.observacion }}</div>{% endif %}
+        </td>
+        <td class="px-3 py-2 min-w-[14rem]">
+          {{ f.cliente or '—' }}
+          {% if f.doc_cliente %}<div class="text-[11px] text-slate-500 font-mono">{{ 'RUC' if f.tipo_doc_cliente == '6' else ('DNI' if f.tipo_doc_cliente == '1' else 'Doc.') }} {{ f.doc_cliente }}</div>{% endif %}
+        </td>
+        {% for k in ['gravadas', 'igv', 'exoneradas', 'inafectas', 'total'] %}
+        <td class="px-3 py-2 text-right whitespace-nowrap {{ 'font-medium' if k == 'total' }} {{ 'text-red-700' if f[k] < 0 }}">{% if f[k] %}{{ f[k] | soles }}{% else %}<span class="text-slate-300">—</span>{% endif %}</td>
+        {% endfor %}
+        <td class="px-3 py-2"><span class="badge {{ 'badge-green' if f.estado == 'Vigente' else 'badge-red' }} whitespace-nowrap">{{ f.estado }}</span></td>
+        <td class="px-3 py-2">{% if f.origen_clave == 'plataforma' %}<span class="badge badge-green">{{ f.origen }}</span>{% elif f.origen %}<span class="badge badge-gray">{{ f.origen }}</span>{% else %}<span class="text-slate-300">—</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot class="bg-slate-50 text-sm font-semibold text-slate-800 border-t border-slate-200">
+      <tr>
+        <td class="px-3 py-2" colspan="3">Totales</td>
+        {% for k in ['gravadas', 'igv', 'exoneradas', 'inafectas', 'total'] %}
+        <td class="px-3 py-2 text-right whitespace-nowrap">{{ totales[k] | soles }}</td>
+        {% endfor %}
+        <td colspan="2"></td>
+      </tr>
+    </tfoot>
+  </table>
+  {% else %}
+  <p class="p-5 text-sm text-slate-500">No hay comprobantes emitidos entre el {{ desde | format_fecha }} y el {{ hasta | format_fecha }} con estos filtros.</p>
+  {% endif %}
+</div>
+<p class="text-[11px] text-slate-400 mt-2">Por fecha de emisión. Las notas de crédito restan y lo anulado va en cero. Solo incluye lo registrado en la plataforma: lo emitido en el portal SOL que no se registró aquí no aparece (compáralo con la propuesta del SIRE).</p>
+
+{% else %}
 <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
   <div class="px-5 pt-5 pb-3">
     <h2 class="text-sm font-semibold text-slate-800 mb-1">Numeración por serie</h2>
@@ -85,4 +204,5 @@
   <p class="px-5 pb-5 text-sm text-slate-500">Aún no hay comprobantes con número.</p>
   {% endif %}
 </div>
+{% endif %}
 {% endblock %}

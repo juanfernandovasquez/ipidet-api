@@ -1062,9 +1062,9 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `POST` | `/comprobantes/add` | Crear comprobante nuevo |
 | `POST` | `/comprobantes/{id}/update` | Editar comprobante |
 | `POST` | `/comprobantes/{id}/delete` | Anular en la plataforma (estado="anulado"); JSON `{motivo, efecto}` salvo borradores. Lo aceptado por SUNAT → 409 |
-| `GET` | `/comprobantes/numeracion` | Huecos y repetidos por serie; descarga del registro de ventas |
+| `GET` | `/comprobantes/numeracion` | Registro de ventas en tabla (`desde`, `hasta`, `tipo`, `origen`, `estado`; totales y aviso de líneas que no suman el total) y, con `vista=series`, huecos y repetidos por serie |
 | `GET` | `/comprobantes/numeracion/serie` | Una serie número por número (`serie`, `clase`; `ver=problemas` = solo faltantes, anulados y alertas) |
-| `GET` | `/comprobantes/registro-ventas` | Excel para el contador; `desde`, `hasta` (fecha de emisión) |
+| `GET` | `/comprobantes/registro-ventas` | Excel para el contador; `desde`, `hasta` (fecha de emisión); columna «Observación» si las líneas no suman el total |
 | `POST` | `/comprobantes/{id}/sunat/verificar` | Pregunta a SUNAT si existe (solo lectura) |
 | `POST` | `/comprobantes/{id}/sunat/baja/consultar` | Estado del ticket de la baja |
 | `GET` | `/api/comprobantes/search` | Búsqueda para el modal picker; params: q, fecha |
