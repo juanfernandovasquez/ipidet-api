@@ -3987,7 +3987,7 @@ def get_comprobantes_unified(
     search: str = "", tipo: str = "", empresa: str = "",
     fecha: str = "", sunat: str = "", origen: str = "",
     sort_by: str = "fecha_emision", sort_dir: str = "desc",
-    page: int = 1, per_page: int = 50,
+    page: int = 1, per_page: int = 50, estado_doc: str = "",
 ) -> tuple:
     """Lista unificada de comprobantes (boletas/facturas) + facturas_credito."""
     include_comp = tipo in ("", "boleta", "factura", "recibo", "nota_credito")
@@ -4017,8 +4017,17 @@ def get_comprobantes_unified(
     if sunat or origen:
         include_cred = False
 
+    if estado_doc == "anulados":
+        include_cred = False
     if include_comp:
-        q: dict = {"estado": {"$ne": "anulado"}}
+        # Lo anulado con número se conserva como registro (baja, nota de crédito o registro equivocado);
+        # un borrador descartado no tiene número y no se lista.
+        q: dict = {"$nor": [{"estado": "anulado", "numero": {"$in": ["", None]}}]}
+        if estado_doc == "vigentes":
+            q["estado"] = {"$ne": "anulado"}
+            q["anulado_por_nc"] = {"$ne": True}
+        elif estado_doc == "anulados":
+            q["$and"] = [{"$or": [{"estado": "anulado"}, {"anulado_por_nc": True}]}]
         if tipo and tipo not in ("credito",):
             q["tipo"] = tipo
         if empresa:
@@ -4312,7 +4321,11 @@ def borradores_ya_emitidos() -> list[dict]:
                 "monto_total": b.get("monto_total")}
         if b.get("created_at"):
             base["created_at"] = {"$gte": b["created_at"]}
-        otro = comprobantes_col.find_one({**base, "$or": ors}, {"numero": 1}) if ors else None
+        # Primero por FK: el pago de este borrador ya tiene un comprobante emitido (dato exacto).
+        ya = [c for c in pagos_ya_facturados(b.get("items") or [], excluir_id=str(b["_id"])) if not c["borrador"]]
+        otro = {"_id": ya[0]["comprobante_id"], "numero": ya[0]["numero"]} if ya else None
+        if not otro and ors:
+            otro = comprobantes_col.find_one({**base, "$or": ors}, {"numero": 1})
         if not otro and b.get("destinatario_nombre"):
             clave = _nombre_clave(b["destinatario_nombre"])
             otro = next((c for c in comprobantes_col.find(base, {"numero": 1, "xml_raw": 1}).limit(200)
@@ -4745,6 +4758,51 @@ def numero_ocupado(tipo: str, numero: str, excluir_id: str | None = None) -> dic
     return comprobantes_col.find_one(q, {"numero": 1, "empresa": 1, "fecha_emision": 1, "destinatario_nombre": 1})
 
 
+def pagos_ya_facturados(items: list, excluir_id: str | None = None) -> list[dict]:
+    """Líneas que cobran un pago (o una cuota) que ya tiene otro comprobante o un borrador: hacer otro sería
+    facturar dos veces lo mismo. Solo por FK (R8): `payment_id` + `tipo_pago` (+ `cuota_numero`). Una línea que
+    una nota de crédito ya resolvió (`nc_id`) no cuenta. Devuelve [{member_id, periodo, numero, comprobante_id,
+    borrador, creado}] — `borrador` = el otro aún no tiene número."""
+    res: list[dict] = []
+    vistos: set = set()
+    excluir = ObjectId(excluir_id) if excluir_id and ObjectId.is_valid(str(excluir_id)) else None
+    for it in items or []:
+        pid, tipo = str(it.get("payment_id") or ""), it.get("tipo_pago")
+        if not pid or tipo not in ("principal", "cuota") or not ObjectId.is_valid(pid):
+            continue
+        if tipo == "cuota" and it.get("cuota_numero") is None:
+            continue
+        clave = (pid, tipo, it.get("cuota_numero"))
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        linea = {"payment_id": pid, "tipo_pago": tipo, "nc_id": None}
+        if tipo == "cuota":
+            linea["cuota_numero"] = it.get("cuota_numero")
+        q: dict = {"items": {"$elemMatch": linea}, "estado": {"$ne": "anulado"},
+                   "tipo": {"$in": ["boleta", "factura", "recibo"]}}
+        if excluir:
+            q["_id"] = {"$ne": excluir}
+        otro = comprobantes_col.find_one(q, {"numero": 1, "estado": 1, "created_at": 1})
+        pago = payments_col.find_one({"_id": ObjectId(pid)}, {"member_id": 1, "periodo": 1, "comprobante_id": 1,
+                                                             "cuotas": 1})
+        if not otro and pago:
+            # El pago apunta a un comprobante aunque sus líneas no lo digan (registros anteriores).
+            ref = pago.get("comprobante_id") if tipo == "principal" else next(
+                (c.get("comprobante_id") for c in pago.get("cuotas") or [] if c.get("numero") == it.get("cuota_numero")),
+                None)
+            if ref and ObjectId.is_valid(str(ref)) and ObjectId(str(ref)) != excluir:
+                otro = comprobantes_col.find_one({"_id": ObjectId(str(ref)), "estado": {"$ne": "anulado"},
+                                                  "tipo": {"$in": ["boleta", "factura", "recibo"]}},
+                                                 {"numero": 1, "estado": 1, "created_at": 1})
+        if otro:
+            res.append({"member_id": (pago or {}).get("member_id") or it.get("member_id") or "",
+                        "periodo": (pago or {}).get("periodo") or "", "numero": otro.get("numero") or "",
+                        "comprobante_id": str(otro["_id"]), "borrador": otro.get("estado") == "pre_registrado",
+                        "creado": otro.get("created_at")})
+    return res
+
+
 def get_comprobante_by_id(comprobante_id: str) -> dict | None:
     doc = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)})
     if doc:
@@ -4826,30 +4884,107 @@ def numeracion_por_serie() -> list[dict]:
     from webapp.sunat_client import es_serie_plataforma
     grupos: dict = {}
     for d in comprobantes_col.find({"estado": {"$ne": "pre_registrado"}, "tipo": {"$in": ["boleta", "factura", "nota_credito"]}},
-                                   {"numero": 1, "tipo": 1, "estado": 1, "sunat_estado": 1, "origen_emision": 1}):
+                                   {"numero": 1, "tipo": 1, "estado": 1, "sunat_estado": 1, "origen_emision": 1,
+                                    "sunat_ambiente": 1, "empresa": 1, "destinatario_nombre": 1}):
         m = _NUMERO_SERIE.match((d.get("numero") or "").strip().upper())
         if not m:
             continue
         clase = "nota_credito" if d.get("tipo") == "nota_credito" else d.get("tipo")
-        g = grupos.setdefault((m.group(1), clase), {"numeros": {}, "anulados": 0})
+        g = grupos.setdefault((m.group(1), clase), {"numeros": {}, "anulados": 0, "manuales": [], "prueba": []})
+        if es_serie_plataforma(m.group(1) + "-1") and not d.get("sunat_estado") and d.get("origen_emision") != "plataforma":
+            # Registrado a mano con un número de la plataforma: no salió por aquí, no ocupa ese número en SUNAT.
+            g["manuales"].append({"numero": d.get("numero"), "estado": d.get("estado"),
+                                  "cliente": d.get("empresa") or d.get("destinatario_nombre") or ""})
+            continue
+        if d.get("sunat_ambiente") in ("beta", "homologacion"):
+            g["prueba"].append(d.get("numero"))
         g["numeros"].setdefault(int(m.group(2)), []).append(d)
         g["anulados"] += d.get("estado") == "anulado"
     res = []
     for (serie, clase), g in grupos.items():
         nums = sorted(g["numeros"])
         plataforma = es_serie_plataforma(serie + "-1")
-        desde = 1 if plataforma else nums[0]
-        faltan = [n for n in range(desde, nums[-1] + 1) if n not in g["numeros"]]
+        faltan = []
+        if nums:
+            desde = 1 if plataforma else nums[0]
+            faltan = [n for n in range(desde, nums[-1] + 1) if n not in g["numeros"]]
         repetidos = [n for n, docs in g["numeros"].items() if sum(x.get("estado") != "anulado" for x in docs) > 1]
         res.append({
             "serie": serie, "clase": clase, "origen": "plataforma" if plataforma else "sol",
-            "cantidad": len(nums), "anulados": g["anulados"], "primero": nums[0], "ultimo": nums[-1],
+            "cantidad": len(nums), "anulados": g["anulados"], "primero": nums[0] if nums else None,
+            "ultimo": nums[-1] if nums else None, "manuales": g["manuales"], "prueba": g["prueba"],
             "faltan": faltan[:300], "n_faltan": len(faltan), "repetidos": sorted(repetidos),
             "por_verificar": sum(1 for docs in g["numeros"].values() for x in docs
                                  if x.get("sunat_estado") in ("error", "por_verificar")),
         })
     res.sort(key=lambda r: (r["origen"] != "plataforma", r["clase"] == "nota_credito", r["serie"]))
     return res
+
+
+def _estado_en_correlativo(d: dict) -> tuple[str, str]:
+    """(texto, color de badge) del estado de un comprobante en la vista por correlativo."""
+    if d.get("sunat_ambiente") in ("beta", "homologacion"):
+        return "De prueba (no existe en SUNAT)", "gray"
+    if d.get("estado") == "anulado":
+        if d.get("sunat_estado") == "anulado_sunat":
+            return "Dado de baja en SUNAT", "red"
+        motivo = (d.get("anulacion") or {}).get("motivo") or ""
+        return "Anulado" + (f" · {catalogos.MOTIVOS_ANULAR_REGISTRO.get(motivo, motivo)}" if motivo else ""), "red"
+    notas = ", ".join(n.get("numero") or "" for n in d.get("notas_credito") or [])
+    if d.get("anulado_por_nc"):
+        return f"Anulado con nota de crédito {notas}".strip(), "red"
+    if d.get("sunat_estado") in ("por_verificar", "enviando"):
+        return "Por verificar en SUNAT", "amber"
+    if d.get("sunat_estado") == "error":
+        return "Error al emitir", "amber"
+    if notas:
+        return f"Vigente · nota de crédito {notas}", "amber"
+    return "Vigente", "green"
+
+
+def correlativo_de_serie(serie: str, clase: str) -> dict | None:
+    """Todos los números de una serie, en orden, con lo registrado en cada uno y los que faltan. Mismas reglas que
+    `numeracion_por_serie`: en las series de la plataforma se revisa desde el 1 y lo registrado a mano con ese número
+    va aparte; en las del portal SOL, desde el primero registrado."""
+    from webapp.sunat_client import es_serie_plataforma
+    serie = (serie or "").strip().upper()
+    if not _re.fullmatch(r"[A-Z0-9]{4}", serie) or clase not in ("boleta", "factura", "nota_credito"):
+        return None
+    plataforma = es_serie_plataforma(serie + "-1")
+    q = {"numero": {"$regex": f"^{serie}-\\d+$", "$options": "i"}, "estado": {"$ne": "pre_registrado"},
+         "tipo": "nota_credito" if clase == "nota_credito" else clase}
+    por_numero: dict = {}
+    manuales = []
+    for d in comprobantes_col.find(q, {"xml_raw": 0, "sunat_xml": 0}):
+        m = _NUMERO_SERIE.match((d.get("numero") or "").strip().upper())
+        if not m:
+            continue
+        texto, color = _estado_en_correlativo(d)
+        fila = {"id": str(d["_id"]), "numero": d.get("numero"), "fecha": d.get("fecha_emision") or "",
+                "cliente": d.get("empresa") or d.get("destinatario_nombre") or "", "monto": d.get("monto_total") or 0,
+                "estado": texto, "color": color, "origen": d.get("origen_emision") or "",
+                "ref": d.get("doc_ref_numero") or ""}
+        if plataforma and not d.get("sunat_estado") and d.get("origen_emision") != "plataforma":
+            manuales.append(fila)
+            continue
+        por_numero.setdefault(int(m.group(2)), []).append(fila)
+    filas = []
+    if por_numero:
+        nums = sorted(por_numero)
+        for n in range(1 if plataforma else nums[0], nums[-1] + 1):
+            docs = por_numero.get(n)
+            if not docs:
+                filas.append({"n": n, "numero": f"{serie}-{n:05d}" if plataforma else f"{serie}-{n}", "falta": True})
+                continue
+            vigentes = sum(1 for x in docs if x["color"] != "red" and x["color"] != "gray")
+            for x in docs:
+                filas.append({**x, "n": n, "repetido": vigentes > 1 and x["color"] not in ("red", "gray")})
+    resumen = {"vigentes": sum(1 for f in filas if not f.get("falta") and f["color"] in ("green", "amber")),
+               "anulados": sum(1 for f in filas if not f.get("falta") and f["color"] == "red"),
+               "faltan": sum(1 for f in filas if f.get("falta")),
+               "repetidos": len({f["n"] for f in filas if f.get("repetido")})}
+    return {"serie": serie, "clase": clase, "origen": "plataforma" if plataforma else "sol",
+            "filas": filas, "manuales": sorted(manuales, key=lambda f: f["numero"] or ""), "resumen": resumen}
 
 
 def registro_ventas(desde: str, hasta: str) -> list[dict]:

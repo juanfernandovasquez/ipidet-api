@@ -356,7 +356,8 @@ def consultar_estado(comprobante: dict) -> dict:
         serie, correlativo = _parse_numero(comprobante.get("numero", ""))
     except ValueError as e:
         return {**base, "mensaje": str(e)}
-    params = {"tipo": tipo_doc, "serie": serie,
+    # Sin `ruc` APISPERU responde 404 «Empresa no encontrada»: la consulta es por empresa.
+    params = {"tipo": tipo_doc, "serie": serie, "ruc": IPIDET_RUC,
               "numero": str(int(correlativo)) if correlativo.isdigit() else correlativo}
     try:
         with httpx.Client(timeout=30) as http:
@@ -376,6 +377,9 @@ def consultar_estado(comprobante: dict) -> dict:
     if code.isdigit():
         res.update(existe=True, cdr_code=code, cdr_description=cdr.get("description", ""),
                    accepted=int(code) == 0 or int(code) >= 4000)
+    elif res["codigo"] == "0127":
+        # Respuesta explícita de SUNAT (probado 2026-12-06: números que no existen y uno emitido en homologación).
+        res.update(existe=False, mensaje="SUNAT no tiene este comprobante.")
     return res
 
 
@@ -530,7 +534,8 @@ def consultar_baja(ticket: str) -> dict:
         return {"ok": False, "estado": "", "mensaje": "Integración SUNAT no configurada."}
     try:
         with httpx.Client(timeout=30) as http:
-            r = http.get(f"{_BASE}/voided/status", params={"ticket": ticket}, headers=_headers())
+            r = http.get(f"{_BASE}/voided/status", params={"ticket": ticket, "ruc": IPIDET_RUC},
+                         headers=_headers())
         data = r.json()
     except Exception as e:
         return {"ok": False, "estado": "", "mensaje": f"No se pudo consultar a SUNAT: {e}"}

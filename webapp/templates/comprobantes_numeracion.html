@@ -25,7 +25,7 @@
 <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
   <div class="px-5 pt-5 pb-3">
     <h2 class="text-sm font-semibold text-slate-800 mb-1">Numeración por serie</h2>
-    <p class="text-xs text-slate-500">Las series de la <strong>plataforma</strong> deben estar completas desde el 1: un número que falta es un comprobante que no está registrado o que hay que verificar en SUNAT. En las del <strong>portal SOL</strong> faltan los que nadie registró aquí; sirven para saber cuáles buscar.</p>
+    <p class="text-xs text-slate-500">Toca una serie para verla número por número. Las series de la <strong>plataforma</strong> deben estar completas desde el 1: un número que falta es un comprobante que no está registrado o que hay que verificar en SUNAT. En las del <strong>portal SOL</strong> faltan los que nadie registró aquí; sirven para saber cuáles buscar.</p>
   </div>
   {% if series %}
   <table class="w-full text-sm">
@@ -43,7 +43,7 @@
       {% for s in series %}
       <tr class="border-t border-slate-100 align-top">
         <td class="px-4 py-3">
-          <span class="font-mono font-semibold text-slate-800">{{ s.serie }}</span>
+          <a href="/comprobantes/numeracion/serie?serie={{ s.serie }}&clase={{ s.clase }}" class="font-mono font-semibold text-blue-700 hover:underline">{{ s.serie }}</a>
           <div class="text-[11px] text-slate-500">{{ {'boleta': 'Boletas', 'factura': 'Facturas', 'nota_credito': 'Notas de crédito'}[s.clase] }}</div>
         </td>
         <td class="px-4 py-3">
@@ -51,9 +51,10 @@
           {% else %}<span class="badge badge-gray">{{ origenes.sol[0] }}</span>{% endif %}
         </td>
         <td class="px-4 py-3 text-right">{{ s.cantidad }}{% if s.anulados %}<div class="text-[11px] text-slate-400">{{ s.anulados }} anulado(s)</div>{% endif %}</td>
-        <td class="px-4 py-3 font-mono text-xs text-slate-600">{{ s.primero }} – {{ s.ultimo }}</td>
+        <td class="px-4 py-3 font-mono text-xs text-slate-600">{% if s.cantidad %}{{ s.primero }} – {{ s.ultimo }}{% else %}—{% endif %}</td>
         <td class="px-4 py-3 text-xs">
-          {% if s.n_faltan %}
+          {% if not s.cantidad %}<span class="text-slate-300">—</span>
+          {% elif s.n_faltan %}
           <details>
             <summary class="cursor-pointer {{ 'text-red-700 font-medium' if s.origen == 'plataforma' else 'text-slate-600' }}">{{ s.n_faltan }} número(s)</summary>
             <p class="font-mono text-slate-600 mt-1 leading-relaxed break-words max-w-md">{{ s.faltan | join(', ') }}{% if s.n_faltan > s.faltan | length %} …{% endif %}</p>
@@ -64,7 +65,17 @@
           {% if s.repetidos %}<div class="text-red-700"><i class="fa-solid fa-copy mr-1" aria-hidden="true"></i>Repetidos: <span class="font-mono">{{ s.repetidos | join(', ') }}</span></div>{% endif %}
           {% if s.por_verificar %}<div class="text-amber-700"><i class="fa-solid fa-circle-question mr-1" aria-hidden="true"></i>{{ s.por_verificar }} por verificar en SUNAT</div>{% endif %}
           {% if s.origen == 'plataforma' and s.n_faltan %}<div class="text-red-700">Faltan comprobantes de la plataforma</div>{% endif %}
-          {% if not s.repetidos and not s.por_verificar and not (s.origen == 'plataforma' and s.n_faltan) %}<span class="text-slate-300">—</span>{% endif %}
+          {% if s.prueba %}<div class="text-slate-500"><i class="fa-solid fa-flask mr-1" aria-hidden="true"></i>De prueba (no existe en SUNAT): <span class="font-mono">{{ s.prueba | join(', ') }}</span></div>{% endif %}
+          {% if s.manuales %}
+          <details class="text-amber-700">
+            <summary class="cursor-pointer"><i class="fa-solid fa-hand mr-1" aria-hidden="true"></i>{{ s.manuales | length }} registrado(s) a mano con número de la plataforma</summary>
+            <p class="text-slate-600 mt-1">No salieron por la plataforma, así que no cuentan en esta serie. Si se emitieron en SOL, corrige su número (E001/EB01).</p>
+            <ul class="mt-1 space-y-0.5 text-slate-600">
+              {% for x in s.manuales %}<li><span class="font-mono">{{ x.numero }}</span> · {{ x.cliente or 'sin cliente' }}{% if x.estado == 'anulado' %} · anulado{% endif %}</li>{% endfor %}
+            </ul>
+          </details>
+          {% endif %}
+          {% if not s.repetidos and not s.por_verificar and not (s.origen == 'plataforma' and s.n_faltan) and not s.prueba and not s.manuales %}<span class="text-slate-300">—</span>{% endif %}
         </td>
       </tr>
       {% endfor %}

@@ -1058,11 +1058,12 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/comprobantes` | Lista paginada; filtros: search, tipo, empresa, fecha |
+| `GET` | `/comprobantes` | Lista paginada; filtros: search, tipo, empresa, fecha, sunat, origen, `estado` (vigentes \| anulados; por defecto todos: lo anulado con número se conserva como registro) |
 | `POST` | `/comprobantes/add` | Crear comprobante nuevo |
 | `POST` | `/comprobantes/{id}/update` | Editar comprobante |
 | `POST` | `/comprobantes/{id}/delete` | Anular en la plataforma (estado="anulado"); JSON `{motivo, efecto}` salvo borradores. Lo aceptado por SUNAT → 409 |
 | `GET` | `/comprobantes/numeracion` | Huecos y repetidos por serie; descarga del registro de ventas |
+| `GET` | `/comprobantes/numeracion/serie` | Una serie número por número (`serie`, `clase`; `ver=problemas` = solo faltantes, anulados y alertas) |
 | `GET` | `/comprobantes/registro-ventas` | Excel para el contador; `desde`, `hasta` (fecha de emisión) |
 | `POST` | `/comprobantes/{id}/sunat/verificar` | Pregunta a SUNAT si existe (solo lectura) |
 | `POST` | `/comprobantes/{id}/sunat/baja/consultar` | Estado del ticket de la baja |
@@ -1825,7 +1826,11 @@ Un XML importado es SOL salvo que su serie sea de la plataforma. Solo se importa
 
 **Baja de factura** (`/comprobantes/{id}/sunat/anular`, JSON `{motivo, efecto}`): `fecGeneracion` = fecha de emisión de la factura, `fecComunicacion` = hoy, correlativo del día automático (RA-AAAAMMDD-N). SUNAT responde con un ticket (`sunat_baja`); la factura sigue vigente hasta que la consulta del ticket (en el acto y con «Consultar baja») dice aceptada. Rechazada → sigue vigente y se usa nota de crédito. Fuera de 7 días (`sunat_client.plazo_baja`) no se envía.
 
-**Control:** `/comprobantes/numeracion` (`db.numeracion_por_serie`) muestra por serie los números que faltan y los repetidos; las de la plataforma desde el 1. El registro de ventas (`db.registro_ventas`) sale de `tributos.resumen` (R14): las notas restan y lo anulado va en cero.
+**Control:** `/comprobantes/numeracion` (`db.numeracion_por_serie`) muestra por serie los números que faltan y los repetidos; las de la plataforma desde el 1. En una serie de la plataforma solo cuenta lo que salió por la plataforma: lo registrado a mano con ese número va aparte («registrados a mano») y lo emitido en homologación se marca «de prueba». `/comprobantes/numeracion/serie` (`db.correlativo_de_serie`) lista cada número con su estado (vigente, anulado, dado de baja, con nota de crédito) y los que faltan.
+
+**Un pago, un comprobante:** `db.pagos_ya_facturados(items)` (por FK, R8) impide crear o emitir un comprobante para un pago o cuota que ya tiene otro comprobante o un borrador (`/comprobantes/add` → 409; emitir y preflight lo bloquean). Al importar un XML ya registrado, el borrador de ese mismo documento (sus pagos ya los cobra ese comprobante) se descarta solo (`_unir_borrador_de_duplicado`); si solo se parece, se avisa. `borradores_ya_emitidos` detecta primero por FK.
+
+**Consulta a SUNAT:** `/invoice/status` y `/voided/status` piden `ruc` (sin él APISPERU responde 404 «Empresa no encontrada»). Código `0127` = SUNAT no tiene ese comprobante (`existe: False`); no cambia el estado de uno por verificar. El registro de ventas (`db.registro_ventas`) sale de `tributos.resumen` (R14): las notas restan y lo anulado va en cero.
 
 ### Pre-comprobantes (importación XML)
 

@@ -2440,13 +2440,15 @@ async def comprobantes_list(
     empresa:  str = "",
     sunat:    str = "",
     origen:   str = "",
+    estado:   str = "",
     sort_by:  str = "fecha_emision",
     sort_dir: str = "desc",
     page:     int = 1,
 ):
+    estado = estado if estado in ("vigentes", "anulados") else ""
     docs, total = pdb.get_comprobantes_unified(
         search=search, tipo=tipo, empresa=empresa, sunat=sunat, origen=origen,
-        sort_by=sort_by, sort_dir=sort_dir, page=page,
+        sort_by=sort_by, sort_dir=sort_dir, page=page, estado_doc=estado,
     )
     for d in docs:
         d["impuestos"] = tributos.resumen(d) if d.get("tipo") in ("boleta", "factura", "nota_credito") else None
@@ -2475,6 +2477,7 @@ async def comprobantes_list(
         empresa        = empresa,
         sunat          = sunat,
         origen         = origen,
+        estado         = estado,
         origenes       = catalogos.ORIGENES_EMISION,
         motivos_anular = catalogos.MOTIVOS_ANULAR_REGISTRO,
         series_plataforma = list(_series_plataforma().values()),
@@ -2496,6 +2499,21 @@ async def comprobantes_numeracion(request: Request):
     return templates.TemplateResponse(request, "comprobantes_numeracion.html", _ctx(
         request, series=pdb.numeracion_por_serie(), origenes=catalogos.ORIGENES_EMISION,
         desde=hoy.replace(day=1).isoformat(), hasta=hoy.isoformat(),
+    ))
+
+
+@app.get("/comprobantes/numeracion/serie", response_class=HTMLResponse)
+async def comprobantes_correlativo(request: Request, serie: str = "", clase: str = "factura", ver: str = ""):
+    """Una serie número por número: qué hay en cada uno (vigente, anulado, con nota de crédito) y cuáles faltan."""
+    datos = pdb.correlativo_de_serie(serie, clase)
+    if not datos:
+        return RedirectResponse("/comprobantes/numeracion?error=" + _quote("Serie no válida."), status_code=303)
+    filas = datos["filas"]
+    if ver == "problemas":
+        filas = [f for f in filas if f.get("falta") or f.get("repetido") or f.get("color") in ("red", "amber")]
+    return templates.TemplateResponse(request, "comprobantes_correlativo.html", _ctx(
+        request, d=datos, filas=filas, ver=ver, origenes=catalogos.ORIGENES_EMISION,
+        series=[(s["serie"], s["clase"]) for s in pdb.numeracion_por_serie()],
     ))
 
 
@@ -2674,6 +2692,9 @@ async def comprobante_add(request: Request):
         return JSONResponse({"ok": False, "error": error_serie}, status_code=422)
 
     _resolve_payment_ids(items)
+    ya = pdb.pagos_ya_facturados(items)
+    if ya:
+        return JSONResponse({"ok": False, "error": _texto_ya_facturado(ya)}, status_code=409)
 
     # Derive socios and a summary product name from line items
     socios = list({it["member_id"] for it in items if it.get("member_id")})
@@ -2744,6 +2765,23 @@ async def comprobante_add(request: Request):
     return {"ok": True, "id": comp_id, "estado": estado,
             "pre_registrado": estado == "pre_registrado",
             "cruce_ok": cruce_ok, "cruce_alerts": cruce_alerts, "cruce_items": cruce}
+
+
+def _texto_ya_facturado(ya: list[dict]) -> str:
+    """Mensaje para quien intenta facturar un pago que ya tiene comprobante o borrador."""
+    partes = []
+    for c in ya:
+        quien = " ".join(x for x in (c.get("member_id"), c.get("periodo")) if x)
+        if c.get("borrador"):
+            creado = c.get("creado")
+            fecha = f" del {creado:%d/%m/%Y}" if hasattr(creado, "strftime") else ""
+            partes.append(f"el pago {quien} ya está en un borrador{fecha}: complétalo, emítelo o descártalo "
+                          "en Comprobantes")
+        else:
+            partes.append(f"el pago {quien} ya tiene el comprobante {c.get('numero') or '(sin número)'}: si hay que "
+                          "cambiarlo, usa una nota de crédito")
+    texto = "; ".join(partes)
+    return texto[:1].upper() + texto[1:] + "."
 
 
 @app.get("/api/comprobantes/pre-registrados")
@@ -2882,8 +2920,29 @@ def _importar_nota_credito_xml(fname: str, data: dict, content: bytes) -> dict:
     return {**base, "status": "nota_credito", "id": nc_id, "sin_vincular": True}
 
 
+def _unir_borrador_de_duplicado(data: dict, existente: dict, usuario: str) -> dict:
+    """El XML ya está registrado. Si hay un borrador de «Preparar» de ese mismo documento (sus pagos ya los
+    cobra el comprobante registrado, por FK), el borrador sobra: se descarta. Si solo se parece, se avisa."""
+    b = pdb.buscar_borrador_para_xml(data)
+    if not b or existente.get("estado") == "anulado":
+        return {}
+    cliente = b.get("destinatario_nombre") or b.get("empresa") or "este cliente"
+    lineas = {(str(i.get("payment_id")), i.get("tipo_pago"), i.get("cuota_numero") if i.get("tipo_pago") == "cuota" else None)
+              for i in b.get("items") or [] if i.get("payment_id") and i.get("tipo_pago") in ("principal", "cuota")}
+    ya = pdb.pagos_ya_facturados(b.get("items") or [], excluir_id=str(b["_id"]))
+    cubiertas = {c["comprobante_id"] for c in ya}
+    if lineas and len(ya) == len(lineas) and cubiertas == {str(existente["_id"])}:
+        pdb.delete_comprobante(str(b["_id"]), registro={
+            "motivo": "duplicado_xml", "usuario": usuario,
+            "nota": f"Era {data.get('numero')}, que ya estaba registrado (se importó su XML)."})
+        return {"borrador_descartado": str(b["_id"]),
+                "msg": f"Ya estaba registrado. El borrador de {cliente} era este mismo comprobante: se descartó."}
+    return {"msg": f"Ya estaba registrado. Hay un borrador de {cliente} sin completar: revísalo en Comprobantes."}
+
+
 @app.post("/comprobantes/import-xml")
 async def comprobantes_import_xml(
+    request: Request,
     files: List[UploadFile] = File(...),
     items_map: str = Form("{}"),
 ):
@@ -2935,10 +2994,13 @@ async def comprobantes_import_xml(
             continue
 
         # Deduplicar por número y tipo: una nota de crédito puede compartir serie y número con una factura.
-        if pdb.comprobantes_col.find_one({"numero": numero, "tipo": {"$ne": "nota_credito"},
-                                          "estado": {"$ne": "pre_registrado"}}):
-            results.append({"filename": fname, "numero": numero, "status": "duplicado",
-                            "tipo": data["tipo"], "empresa": data["razon_social"], "monto": data["monto_total"]})
+        existente = pdb.comprobantes_col.find_one({"numero": numero, "tipo": {"$ne": "nota_credito"},
+                                                   "estado": {"$ne": "pre_registrado"}}, {"estado": 1})
+        if existente:
+            fila = {"filename": fname, "numero": numero, "status": "duplicado",
+                    "tipo": data["tipo"], "empresa": data["razon_social"], "monto": data["monto_total"]}
+            fila.update(_unir_borrador_de_duplicado(data, existente, _usuario(request)))
+            results.append(fila)
             continue
 
         xml_ruc  = data["ruc_empresa"]
@@ -3363,11 +3425,16 @@ async def sunat_preflight(comp_id: str, request: Request):
     except Exception:
         pass
 
-    return validate_comprobante(
+    res = validate_comprobante(
         comp, member, empresa,
         ultimo_info["numero"] if ultimo_info else None,
         ultimo_info["ambiente"] if ultimo_info else None,
     )
+    ya = [c for c in pdb.pagos_ya_facturados(comp.get("items") or [], excluir_id=comp_id) if not c["borrador"]]
+    if ya and comp.get("sunat_estado") not in ("error", "por_verificar", "enviando"):
+        res.setdefault("errores", []).insert(0, _texto_ya_facturado(ya))
+        res["puede_emitir"] = False
+    return res
 
 
 @app.get("/api/sunat/siguiente-correlativo")
@@ -3421,6 +3488,11 @@ async def sunat_emitir(comp_id: str, request: Request):
         from webapp.sunat_client import es_serie_plataforma
         if not es_serie_plataforma(numero):
             return {"ok": False, "error": "Este comprobante tiene número del portal SOL: ya está emitido allá."}
+
+    if comp.get("sunat_estado") not in ("error", "por_verificar", "enviando"):
+        ya = [c for c in pdb.pagos_ya_facturados(comp.get("items") or [], excluir_id=comp_id) if not c["borrador"]]
+        if ya:
+            return {"ok": False, "error": _texto_ya_facturado(ya)}
 
     # Se envió antes y no sabemos si llegó: primero se pregunta a SUNAT, para no emitirlo dos veces.
     if numero and comp.get("sunat_estado") in ("error", "por_verificar", "enviando"):
@@ -3533,7 +3605,7 @@ def _verificar_en_sunat(comp: dict, usuario: str) -> dict:
                                 cdr_desc=r.get("cdr_description", ""), accepted=True)
         _al_quedar_emitido(comp_id)
         r["emitido"] = True
-    elif r.get("existe") is not None and not r.get("accepted") and comp.get("sunat_estado") in ("por_verificar", "enviando"):
+    elif r.get("existe") is True and not r.get("accepted") and comp.get("sunat_estado") in ("por_verificar", "enviando"):
         pdb.update_sunat_estado(comp_id, estado="error", error=r.get("cdr_description") or "Rechazado por SUNAT")
     return r
 
@@ -3555,6 +3627,8 @@ async def sunat_verificar(comp_id: str, request: Request):
                  + (f" (código {r['cdr_code']})" if r.get("cdr_code") else "") + ".")
         if r.get("emitido"):
             texto += " Quedó registrado como emitido."
+    elif r.get("existe") is False:
+        texto = f"SUNAT no tiene {comp['numero']}: no está emitido en producción."
     else:
         texto = f"SUNAT no devolvió constancia de {comp['numero']}. " + (r.get("mensaje") or "")
     return {"ok": True, "existe": r.get("existe"), "aceptado": r.get("accepted"), "mensaje": texto.strip()}
