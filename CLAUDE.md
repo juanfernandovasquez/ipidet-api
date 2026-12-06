@@ -85,6 +85,9 @@ python migrate_cuota_ingreso.py --probar
 # Carga las plantillas de cobranza de Comunicaciones (idempotente; no pisa las editadas; ver sección 22)
 python migrate_plantillas_cobranza.py --probar
 
+# Marca dónde se emitió cada comprobante (plataforma | portal SOL) y lista los que hay que revisar (idempotente)
+python migrate_origen_emision.py --probar
+
 # Búsqueda de ponentes y alianzas: se hace en Claude Code con /buscar-ponentes y /buscar-alianzas
 python investigacion.py contexto ponentes "Pilar 2"      # lo que usa el comando; ver sección 25
 ```
@@ -699,7 +702,12 @@ tributos            {gravadas, exoneradas, inafectas, igv, valor_venta, total, t
 notas_credito       [{id, numero, monto, fecha, motivo_codigo}]   notas vigentes que lo modifican
 monto_acreditado    float     suma de esas notas;  anulado_por_nc bool  si cubren todo el monto
 estado              string    "emitido" | "anulado" | "pre_registrado"
-                              "pre_registrado" = borrador sin número SUNAT (se completa al importar XML)
+                              "pre_registrado" = borrador: sin número, se completa al importar el XML (SOL) o al emitir
+origen_emision      string    "plataforma" | "sol" | "" (ver «Dos caminos» en la sección 19)
+sunat_estado        string    "enviando" | "emitido" | "error" | "por_verificar" | "anulado_sunat"
+sunat_verificacion  {fecha, usuario, existe, aceptado, cdr_code, mensaje}   última consulta a SUNAT
+sunat_baja          {ticket, correlativo, fecha_comunicacion, motivo, efecto, estado: en_proceso|aceptada|rechazada, ...}
+anulacion           {motivo, efecto, usuario, nota, fecha}   por qué y cómo se anuló en la plataforma
 destinatario_id     string    member_id del receptor (solo boleta, para pre-registro con DNI)
 destinatario_nombre string    nombre del receptor persona natural
 destinatario_dni    string    DNI del receptor (para matching XML → pre-comprobante)
@@ -1053,7 +1061,11 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `GET` | `/comprobantes` | Lista paginada; filtros: search, tipo, empresa, fecha |
 | `POST` | `/comprobantes/add` | Crear comprobante nuevo |
 | `POST` | `/comprobantes/{id}/update` | Editar comprobante |
-| `POST` | `/comprobantes/{id}/delete` | Anular (soft delete: estado="anulado") |
+| `POST` | `/comprobantes/{id}/delete` | Anular en la plataforma (estado="anulado"); JSON `{motivo, efecto}` salvo borradores. Lo aceptado por SUNAT → 409 |
+| `GET` | `/comprobantes/numeracion` | Huecos y repetidos por serie; descarga del registro de ventas |
+| `GET` | `/comprobantes/registro-ventas` | Excel para el contador; `desde`, `hasta` (fecha de emisión) |
+| `POST` | `/comprobantes/{id}/sunat/verificar` | Pregunta a SUNAT si existe (solo lectura) |
+| `POST` | `/comprobantes/{id}/sunat/baja/consultar` | Estado del ticket de la baja |
 | `GET` | `/api/comprobantes/search` | Búsqueda para el modal picker; params: q, fecha |
 
 #### Crédito empresa
@@ -1786,13 +1798,34 @@ create_cronograma_item(plataforma, titulo, descripcion, ...) → str
 
 `webapp/sunat_client.py` — cliente APISPERU para emitir boletas/facturas electrónicas (UBL 2.1) directamente a SUNAT.
 
-### Flujo de emisión
+### Dos caminos que conviven: plataforma y portal SOL
 
-1. Crear comprobante en BD con `create_comprobante(...)` → estado `"pre_registrado"` si se importa sin número SUNAT, o `"emitido"` directo si se emite desde el sistema.
-2. `GET /api/sunat/preflight/{comp_id}` → valida datos antes de emitir (RUC, correlativo, etc.)
-3. `POST /comprobantes/{id}/sunat/emitir` → llama `sunat_client.emitir_comprobante(...)` → APISPERU → SUNAT → devuelve XML + PDF firmado.
-4. `GET /comprobantes/{id}/pdf` → genera PDF local con `pdf_builder.py` (como respaldo o para boletas sin XML).
-5. `POST /comprobantes/{id}/sunat/anular` → comunicación de baja a SUNAT.
+Decisión del usuario (2026-12-06): se sigue emitiendo por los dos lados, y cada comprobante dice por cuál (`origen_emision`, `catalogos.ORIGENES_EMISION`). Se elige al crearlo («¿Dónde se emite?» en Preparar y en Nuevo comprobante) y se filtra en la lista («Emitido en»).
+
+| | Plataforma (APISPERU) | Portal SOL |
+|---|---|---|
+| Series | `sunat_client.SERIES_PLATAFORMA` (B001, F001) y BC01, FC01 | E001, EB01 (las da SOL) |
+| Número | Lo pone la plataforma al emitir (`_siguiente_numero_plataforma`); nunca se escribe | Se escribe el de SOL o llega con el XML. **Nunca** una serie de la plataforma (`_error_serie`: así se repitió F001-00001) |
+| ¿Están todos? | **Obligatorio**: la numeración no puede tener huecos | No: solo lo que alguien registró |
+| Pagos | Se marcan cuando SUNAT lo acepta (`_al_quedar_emitido`) | Al registrarlo con número o importar el XML |
+| Anular | Nota de crédito, o baja si es factura de ≤ 7 días. «Anular» de la plataforma responde 409 | En SOL; aquí «Anular» pide motivo (`MOTIVOS_ANULAR_REGISTRO`) y efecto en el pago (`reemplazo` = sigue pagado sin comprobante; `devolucion` = vuelve a «debe») |
+| Verificar | «Verificar en SUNAT» (`/sunat/verificar`) | — |
+
+Un XML importado es SOL salvo que su serie sea de la plataforma. Solo se importan XML emitidos por el RUC de IPIDET (`IPIDET_RUC`).
+
+### Flujo de emisión (plataforma)
+
+1. Borrador con `origen_emision: "plataforma"` y sin número (Preparar o Nuevo comprobante → «Plataforma (SUNAT)»; luego se abre solo el envío con `/comprobantes?emitir=<id>`).
+2. `GET /api/sunat/preflight/{comp_id}` → valida con el número que tendrá.
+3. `POST /comprobantes/{id}/sunat/emitir` → asigna el siguiente número de la serie y la fecha de hoy, queda `sunat_estado: "enviando"` y envía. Aceptado (CDR 0 o ≥ 4000) → `emitido`, `estado: "emitido"` y recién ahí marca los pagos.
+4. **Si se corta o SUNAT dice que ya lo tiene (1033):** consulta `/invoice/status` en el acto (`_verificar_en_sunat`). Si SUNAT lo tiene aceptado, queda emitido sin reenviar; si no se sabe, `por_verificar`: el número queda tomado (`get_ultimo_correlativo_info` lo cuenta), no se puede anular ni descartar, y el reintento pregunta a SUNAT antes de enviar. Nunca se concluye «no existe» por una respuesta ambigua.
+5. `GET /comprobantes/{id}/pdf` → PDF local con `pdf_builder.py`.
+
+**Ambiente:** lo decide el token de APISPERU, no `SUNAT_ENVIRONMENT`; ya no se guarda `sunat_ambiente`. `GET /companies` de APISPERU dice el ambiente, pero pide la cuenta (usuario y clave) y devuelve la clave SOL y el certificado: no se usa. Para saber si algo es real se consulta a SUNAT (la consulta siempre va a producción).
+
+**Baja de factura** (`/comprobantes/{id}/sunat/anular`, JSON `{motivo, efecto}`): `fecGeneracion` = fecha de emisión de la factura, `fecComunicacion` = hoy, correlativo del día automático (RA-AAAAMMDD-N). SUNAT responde con un ticket (`sunat_baja`); la factura sigue vigente hasta que la consulta del ticket (en el acto y con «Consultar baja») dice aceptada. Rechazada → sigue vigente y se usa nota de crédito. Fuera de 7 días (`sunat_client.plazo_baja`) no se envía.
+
+**Control:** `/comprobantes/numeracion` (`db.numeracion_por_serie`) muestra por serie los números que faltan y los repetidos; las de la plataforma desde el 1. El registro de ventas (`db.registro_ventas`) sale de `tributos.resumen` (R14): las notas restan y lo anulado va en cero.
 
 ### Pre-comprobantes (importación XML)
 
@@ -1811,7 +1844,7 @@ create_cronograma_item(plataforma, titulo, descripcion, ...) → str
 
 ### Correlativo automático
 
-`get_ultimo_correlativo_info(serie)` / `get_ultimo_correlativo_emitido(serie)` — busca el último número usado en una serie (B001, F001, etc.): los emitidos por APISPERU **y** los registrados a mano (sin anulados ni borradores; contando solo los de APISPERU se repitió F001-00001). `db.numero_ocupado(tipo, numero)` impide registrar o editar un comprobante con un número que ya tiene otro vigente del mismo tipo (409). `GET /api/sunat/siguiente-correlativo` devuelve el siguiente disponible. Las notas de crédito llevan numeración aparte (`get_ultimo_correlativo_emitido_nc`, series BC01 / FC01).
+`get_ultimo_correlativo_info(serie)` / `get_ultimo_correlativo_emitido(serie)` — busca el último número usado en una serie (B001, F001, etc.): los que pasaron por APISPERU (también `enviando`, `error` y `por_verificar`: ese número puede existir en SUNAT) **y** los registrados (sin anulados ni borradores). `db.numero_ocupado(tipo, numero)` impide registrar o editar un comprobante con un número que ya tiene otro vigente del mismo tipo (409). `GET /api/sunat/siguiente-correlativo` devuelve el siguiente disponible. Las notas de crédito llevan numeración aparte (`get_ultimo_correlativo_emitido_nc`, series BC01 / FC01).
 
 ### Notas de crédito
 
@@ -1821,7 +1854,7 @@ Una nota es un comprobante con `tipo: "nota_credito"` y FK `doc_ref_id` al compr
 - **Altas:** `POST /comprobantes/{id}/nota-credito` con `modo` «manual» (emitida en el portal SOL, se registra con su número) o «sunat» (la plataforma la emite por APISPERU; solo si el original salió por aquí). `registrar_nota_credito` valida motivo, monto ≤ saldo y número único.
 - **XML:** `xml_parser` reconoce `CreditNote` (y rechaza `DebitNote`). La nota importada queda con efecto por definir («Definir efecto» → `POST /comprobantes/{id}/nota-credito/efecto`, una sola vez); si su comprobante aún no está, se une sola al importarlo (`vincular_notas_pendientes`). Los duplicados se comparan por número **y** tipo: en la serie E001 una nota y una factura pueden tener el mismo número.
 - **Quitar una nota** (`anular_nota_credito`) recalcula el original pero no restaura pagos: eso se corrige en Cobranzas.
-- **Baja de factura** (`/comprobantes/{id}/sunat/anular`): solo facturas; conserva el XML y devuelve los pagos a «debe». Una boleta se anula con nota de crédito motivo 01.
+- **Baja de factura**: ver «Flujo de emisión». Solo facturas de la plataforma; conserva el XML y aplica a los pagos el efecto elegido cuando SUNAT acepta. Una boleta se anula con nota de crédito motivo 01.
 
 ---
 

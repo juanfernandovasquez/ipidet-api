@@ -72,7 +72,8 @@ def parse_sunat_xml(content: bytes) -> dict:
 
     # Emisor (IPIDET)
     emisor = root.find('cac:AccountingSupplierParty/cac:Party', _NS)
-    emisor_ruc    = _txt(emisor, 'cac:PartyTaxScheme/cbc:CompanyID')
+    emisor_ruc    = (_txt(emisor, 'cac:PartyTaxScheme/cbc:CompanyID')
+                     or _txt(emisor, 'cac:PartyIdentification/cbc:ID'))
     emisor_nombre = _txt(emisor, 'cac:PartyLegalEntity/cbc:RegistrationName')
 
     # Receptor (empresa o persona natural)

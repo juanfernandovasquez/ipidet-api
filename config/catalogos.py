@@ -156,6 +156,20 @@ ORIGENES_POSTULANTE = {"correo": "Correo", "publico": "Desde Público", "manual"
                        "web": "Página web",
                        "excel": "Importación Excel", "migracion": "Postulación anterior"}
 
+# Dónde se emitió un comprobante. Conviven los dos caminos (decisión del usuario, 2026-12-06):
+# «plataforma» = la plataforma lo envió a SUNAT por APISPERU (series B001/F001/BC01/FC01): están todos y su
+# numeración no puede tener huecos. «sol» = se emitió en el portal SOL (series E001/EB01) y se registró aquí a mano
+# o con su XML: puede que no estén todos. Un borrador sin emitir aún puede no tenerlo.
+ORIGENES_EMISION = {
+    "plataforma": ("Plataforma", "Emitido por la plataforma (APISPERU)"),
+    "sol":        ("Portal SOL", "Emitido en el portal SOL y registrado aquí"),
+}
+# Por qué se anula en la plataforma un comprobante emitido en SOL (uno de la plataforma se anula en SUNAT).
+MOTIVOS_ANULAR_REGISTRO = {
+    "error_registro": "Lo registré por error (no existe en SUNAT o está repetido)",
+    "baja_sol":       "Lo di de baja en el portal SOL",
+}
+
 # Notas de crédito. Los motivos son el catálogo 09 de SUNAT (norma tributaria, no dato del negocio).
 MOTIVOS_NOTA_CREDITO = {
     "01": "Anulación de la operación",

@@ -3985,7 +3985,7 @@ def get_comprobante_stats() -> dict:
 
 def get_comprobantes_unified(
     search: str = "", tipo: str = "", empresa: str = "",
-    fecha: str = "", sunat: str = "",
+    fecha: str = "", sunat: str = "", origen: str = "",
     sort_by: str = "fecha_emision", sort_dir: str = "desc",
     page: int = 1, per_page: int = 50,
 ) -> tuple:
@@ -4013,8 +4013,8 @@ def get_comprobantes_unified(
     credito_numeros: set = set()
     credito_comp_ids: set = set()
 
-    # Filtro SUNAT implica excluir crédito (no aplica)
-    if sunat:
+    # Filtro SUNAT u origen implica excluir crédito (no aplica)
+    if sunat or origen:
         include_cred = False
 
     if include_comp:
@@ -4031,7 +4031,12 @@ def get_comprobantes_unified(
             q["tipo"] = {"$in": ["boleta", "factura"]}
             q["sunat_estado"] = {"$not": {"$in": ["emitido", "anulado_sunat"]}}
         elif sunat == "error":
-            q["sunat_estado"] = "error"
+            q["sunat_estado"] = {"$in": ["error", "por_verificar"]}
+        if origen in catalogos.ORIGENES_EMISION:
+            q["origen_emision"] = origen
+        elif origen == "sin_definir":
+            q["origen_emision"] = {"$in": [None, ""]}
+            q["estado"] = {"$nin": ["anulado", "pre_registrado"]}
         if search:
             _srx = _re.escape(search)
             or_c: list = [
@@ -4188,7 +4193,7 @@ def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: 
                         fecha_vencimiento: str = "",
                         estado_credito: str = "",
                         fecha_pago: str = "", tributos_xml: dict | None = None,
-                        cuotas_credito: list | None = None) -> str:
+                        cuotas_credito: list | None = None, origen_emision: str = "") -> str:
     # Derive socios from items if provided
     if items:
         tributos.sellar(items)
@@ -4231,6 +4236,7 @@ def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: 
         "destinatario_id":      destinatario_id.strip() if destinatario_id else "",
         "destinatario_nombre":  destinatario_nombre.strip() if destinatario_nombre else "",
         "destinatario_dni":     destinatario_dni.strip() if destinatario_dni else "",
+        "origen_emision":       origen_emision if origen_emision in catalogos.ORIGENES_EMISION else "",
         "created_at":           datetime.now(timezone.utc),
     }
     if not doc["items"]:
@@ -4324,7 +4330,8 @@ def update_comprobante(comprobante_id: str, fields: dict) -> None:
                "socios", "items", "estado", "medio_pago", "fecha_pago", "xml_raw", "fecha_vencimiento",
                "estado_credito", "fecha_cobro", "cuotas_credito",
                "sunat_estado", "sunat_xml", "sunat_hash", "sunat_cdr_code",
-               "sunat_cdr_desc", "sunat_accepted", "sunat_error", "sunat_emitido_at"}
+               "sunat_cdr_desc", "sunat_accepted", "sunat_error", "sunat_emitido_at",
+               "origen_emision", "sunat_baja", "sunat_verificacion"}
     update = {k: v for k, v in fields.items() if k in allowed}
     if update.get("items"):
         tributos.sellar(update["items"], historico=True)
@@ -4412,20 +4419,27 @@ def _desvincular_pagos(comprobante_id: str, items: list, modo: str) -> list[dict
     return tocados
 
 
-def delete_comprobante(comprobante_id: str) -> None:
+def delete_comprobante(comprobante_id: str, efecto: str = "anular", registro: dict | None = None) -> list[dict]:
+    """Anula el comprobante en la plataforma (estado «anulado»). `efecto` decide los pagos vinculados:
+    «anular» o «devolucion» → vuelven a «debe»; «reemplazo» → siguen pagados, sin comprobante.
+    `registro` = {motivo, usuario, ...} queda en `anulacion`. Quién puede anular qué lo decide la ruta."""
     comp = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)}, {"items": 1, "tipo": 1})
     if comp and comp.get("tipo") == "nota_credito":
         anular_nota_credito(comprobante_id)
-        return
-    comprobantes_col.update_one({"_id": ObjectId(comprobante_id)}, {"$set": {"estado": "anulado"}})
+        return []
+    cambios: dict = {"estado": "anulado"}
+    if registro:
+        cambios["anulacion"] = {**registro, "efecto": efecto, "fecha": datetime.now(timezone.utc)}
+    comprobantes_col.update_one({"_id": ObjectId(comprobante_id)}, {"$set": cambios})
     if not comp:
-        return
-    _desvincular_pagos(comprobante_id, comp.get("items") or [], "anular")
+        return []
+    tocados = _desvincular_pagos(comprobante_id, comp.get("items") or [], efecto)
     # Pagos que apuntan al comprobante sin estar en sus líneas
-    payments_col.update_many(
-        {"comprobante_id": comprobante_id},
-        {"$set": {**_SIN_COMPROBANTE, "estado": "debe"}},
-    )
+    resto = dict(_SIN_COMPROBANTE)
+    if efecto != "reemplazo":
+        resto["estado"] = "debe"
+    payments_col.update_many({"comprobante_id": comprobante_id}, {"$set": resto})
+    return tocados
 
 
 # ── Notas de crédito ──────────────────────────────────────────────────────────
@@ -4747,7 +4761,8 @@ def get_ultimo_correlativo_info(serie: str, notas_credito: bool = False) -> dict
     # Cuenta TODO número usado en la serie (emitido por la plataforma o registrado a mano tras emitirlo en SOL),
     # salvo borradores y anulados: contando solo los de APISPERU se repitió F001-00001 (2026-11-23).
     docs = list(comprobantes_col.find(
-        {"$or": [{"sunat_estado": "emitido"}, {"estado": {"$nin": ["anulado", "pre_registrado"]}}],
+        {"$or": [{"sunat_estado": {"$in": ["emitido", "anulado_sunat", "error", "por_verificar", "enviando"]}},
+                 {"estado": {"$nin": ["anulado", "pre_registrado"]}}],
          "numero": {"$regex": pattern},
          "tipo": "nota_credito" if notas_credito else {"$ne": "nota_credito"}},
         {"numero": 1, "sunat_ambiente": 1},
@@ -4775,10 +4790,115 @@ def get_ultimo_correlativo_emitido(serie: str) -> int | None:
     return info["numero"] if info else None
 
 
+def get_ultimo_correlativo_emitido_excepto(numero: str, comprobante_id: str) -> int | None:
+    """Último correlativo usado en la serie de `numero` sin contar este comprobante (que ya tiene su número
+    reservado al emitir)."""
+    serie = (numero or "").split("-", 1)[0]
+    pattern = f"^{_re.escape(serie)}-\\d+$"
+    mejor = None
+    for d in comprobantes_col.find({"$or": [{"sunat_estado": {"$in": ["emitido", "anulado_sunat", "error", "por_verificar",
+                                                                       "enviando"]}},
+                                            {"estado": {"$nin": ["anulado", "pre_registrado"]}}],
+                                    "numero": {"$regex": pattern}, "tipo": {"$ne": "nota_credito"},
+                                    "_id": {"$ne": ObjectId(comprobante_id)}}, {"numero": 1}):
+        try:
+            n = int(d["numero"].split("-", 1)[1])
+        except (ValueError, IndexError):
+            continue
+        mejor = n if mejor is None or n > mejor else mejor
+    return mejor
+
+
 def get_ultimo_correlativo_emitido_nc(serie: str) -> int | None:
     """Último correlativo de nota de crédito emitido por la plataforma en esa serie (BC01, FC01…)."""
     info = get_ultimo_correlativo_info(serie, notas_credito=True)
     return info["numero"] if info else None
+
+
+_NUMERO_SERIE = _re.compile(r"^([A-Z0-9]{4})-(\d{1,8})$")
+
+
+def numeracion_por_serie() -> list[dict]:
+    """Control de numeración: por serie y clase (comprobantes o notas de crédito), cuántos hay, el primero, el
+    último y los números que faltan en medio. Cuenta también los anulados (el número se usó). Las series de la
+    plataforma se revisan desde el 1 y no deberían tener huecos; las del portal SOL, desde el primero registrado
+    (no se registran todos)."""
+    from webapp.sunat_client import es_serie_plataforma
+    grupos: dict = {}
+    for d in comprobantes_col.find({"estado": {"$ne": "pre_registrado"}, "tipo": {"$in": ["boleta", "factura", "nota_credito"]}},
+                                   {"numero": 1, "tipo": 1, "estado": 1, "sunat_estado": 1, "origen_emision": 1}):
+        m = _NUMERO_SERIE.match((d.get("numero") or "").strip().upper())
+        if not m:
+            continue
+        clase = "nota_credito" if d.get("tipo") == "nota_credito" else d.get("tipo")
+        g = grupos.setdefault((m.group(1), clase), {"numeros": {}, "anulados": 0})
+        g["numeros"].setdefault(int(m.group(2)), []).append(d)
+        g["anulados"] += d.get("estado") == "anulado"
+    res = []
+    for (serie, clase), g in grupos.items():
+        nums = sorted(g["numeros"])
+        plataforma = es_serie_plataforma(serie + "-1")
+        desde = 1 if plataforma else nums[0]
+        faltan = [n for n in range(desde, nums[-1] + 1) if n not in g["numeros"]]
+        repetidos = [n for n, docs in g["numeros"].items() if sum(x.get("estado") != "anulado" for x in docs) > 1]
+        res.append({
+            "serie": serie, "clase": clase, "origen": "plataforma" if plataforma else "sol",
+            "cantidad": len(nums), "anulados": g["anulados"], "primero": nums[0], "ultimo": nums[-1],
+            "faltan": faltan[:300], "n_faltan": len(faltan), "repetidos": sorted(repetidos),
+            "por_verificar": sum(1 for docs in g["numeros"].values() for x in docs
+                                 if x.get("sunat_estado") in ("error", "por_verificar")),
+        })
+    res.sort(key=lambda r: (r["origen"] != "plataforma", r["clase"] == "nota_credito", r["serie"]))
+    return res
+
+
+def registro_ventas(desde: str, hasta: str) -> list[dict]:
+    """Registro de ventas para el contador: comprobantes y notas de crédito emitidos entre dos fechas
+    (YYYY-MM-DD, inclusive), con la base, el IGV y el total de `tributos.resumen` (R14). Las notas restan."""
+    q = {"estado": {"$ne": "pre_registrado"}, "tipo": {"$in": ["boleta", "factura", "nota_credito"]},
+         "fecha_emision": {"$gte": desde, "$lte": hasta}}
+    filas = []
+    socios_cache: dict = {}
+    for c in comprobantes_col.find(q).sort([("fecha_emision", 1), ("numero", 1)]):
+        imp = tributos.resumen(c)
+        signo = -1 if c.get("tipo") == "nota_credito" else 1
+        doc_cli = (c.get("ruc_empresa") or "").strip()
+        nombre = c.get("empresa") or c.get("destinatario_nombre") or ""
+        if not doc_cli:
+            doc_cli = (c.get("destinatario_dni") or "").strip()
+        if (not doc_cli or not nombre) and c.get("socios"):
+            mid = c["socios"][0] if isinstance(c["socios"][0], str) else c["socios"][0].get("member_id")
+            if mid not in socios_cache:
+                socios_cache[mid] = members_col.find_one({"member_id": mid}, {"dni": 1, "apellidos": 1, "nombres": 1}) or {}
+            m = socios_cache[mid]
+            doc_cli = doc_cli or (m.get("dni") or "")
+            nombre = nombre or f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip()
+        tipo_doc_cli = "6" if len(doc_cli) == 11 else ("1" if len(doc_cli) == 8 else "")
+        serie, _, num = (c.get("numero") or "").partition("-")
+        if c.get("estado") == "anulado":
+            estado = "Dado de baja en SUNAT" if c.get("sunat_estado") == "anulado_sunat" else "Anulado"
+        elif c.get("anulado_por_nc"):
+            estado = "Anulado con nota de crédito"
+        else:
+            estado = "Vigente"
+        vale = 0 if c.get("estado") == "anulado" else signo
+        filas.append({
+            "fecha_emision": c.get("fecha_emision", ""),
+            "tipo_cp": {"factura": "01", "boleta": "03", "nota_credito": "07"}[c["tipo"]],
+            "tipo": {"factura": "Factura", "boleta": "Boleta", "nota_credito": "Nota de crédito"}[c["tipo"]],
+            "serie": serie, "numero": num,
+            "tipo_doc_cliente": tipo_doc_cli, "doc_cliente": doc_cli, "cliente": nombre,
+            "gravadas": round(vale * float(imp.get("gravadas") or 0), 2),
+            "igv": round(vale * float(imp.get("igv") or 0), 2),
+            "exoneradas": round(vale * float(imp.get("exoneradas") or 0), 2),
+            "inafectas": round(vale * float(imp.get("inafectas") or 0), 2),
+            "total": round(vale * float(c.get("monto_total") or 0), 2),
+            "estado": estado,
+            "origen": catalogos.ORIGENES_EMISION.get(c.get("origen_emision") or "", ("", ""))[0],
+            "referencia": c.get("doc_ref_numero", "") if c.get("tipo") == "nota_credito" else "",
+            "fecha_pago": c.get("fecha_pago", ""),
+        })
+    return filas
 
 
 def reservar_emision(comprobante_id: str) -> bool:
@@ -4813,7 +4933,7 @@ def update_sunat_estado(
     cdr_desc: str = "",
     accepted: bool = False,
     error: str = "",
-    ambiente: str = "beta",
+    ambiente: str | None = None,
 ) -> None:
     """Persiste el resultado de la emisión SUNAT en el comprobante."""
     update: dict = {
@@ -4825,8 +4945,9 @@ def update_sunat_estado(
         "sunat_accepted":   accepted,
         "sunat_error":      error,
         "sunat_emitido_at": datetime.now(timezone.utc) if estado == "emitido" else None,
-        "sunat_ambiente":   ambiente,
     }
+    if ambiente:
+        update["sunat_ambiente"] = ambiente
     comprobantes_col.update_one({"_id": ObjectId(comprobante_id)}, {"$set": update})
 
 
@@ -5121,12 +5242,14 @@ def complete_pre_comprobante(comp_id: str, numero: str, tipo: str,
                               fecha_emision: str, monto_total: float = None,
                               ruc: str = None, tributos_xml: dict | None = None,
                               items: list | None = None) -> dict:
-    """Completa un pre-comprobante con los datos reales del XML/SUNAT."""
+    """Completa un borrador con los datos reales del XML o del número que dio el portal SOL: queda de origen SOL
+    (lo que emite la plataforma se completa al emitir, en `sunat_emitir`)."""
     update: dict = {
         "numero":       numero,
         "tipo":         tipo,
         "fecha_emision": fecha_emision,
         "estado":       "emitido",
+        "origen_emision": "sol",
     }
     if monto_total is not None:
         update["monto_total"] = monto_total

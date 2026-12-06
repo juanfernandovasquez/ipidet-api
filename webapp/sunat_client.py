@@ -18,6 +18,17 @@ from config.settings import (
 
 _BASE = "https://facturacion.apisperu.com/api/v1"
 
+# Series que usa la plataforma (APISPERU). Las del portal SOL empiezan con E (E001 facturas, EB01 boletas).
+# Un comprobante emitido en SOL nunca lleva estas series: así no se repite un número (pasó con F001-00001).
+SERIES_PLATAFORMA = {"boleta": "B001", "factura": "F001"}
+SERIES_NC_PLATAFORMA = ("BC01", "FC01")
+DIAS_PLAZO_BAJA = 7     # comunicación de baja: hasta 7 días calendario después de la emisión
+
+
+def es_serie_plataforma(numero: str) -> bool:
+    serie = (numero or "").strip().upper().split("-", 1)[0]
+    return serie in SERIES_PLATAFORMA.values() or serie in SERIES_NC_PLATAFORMA
+
 _LIMA = timezone(timedelta(hours=-5))
 
 
@@ -288,10 +299,10 @@ def emitir_boleta(comprobante: dict, member: dict | None) -> dict:
         with httpx.Client(timeout=30) as http:
             r = http.post(f"{_BASE}/invoice/send", json=payload, headers=_headers())
     except httpx.TimeoutException:
-        return {"ok": False, "error": "APISPERU no respondió en 30 s. Puede que SUNAT SÍ lo haya recibido: "
-                                      "consúltalo en el portal SOL antes de volver a enviarlo."}
+        return {"ok": False, "sin_respuesta": True,
+                "error": "APISPERU no respondió en 30 s. Puede que SUNAT SÍ lo haya recibido."}
     except Exception as e:
-        return {"ok": False, "error": f"Error de conexión con APISPERU: {e}"}
+        return {"ok": False, "sin_respuesta": True, "error": f"Error de conexión con APISPERU: {e}"}
 
     return _process_response(r)
 
@@ -322,12 +333,56 @@ def emitir_factura(comprobante: dict, empresa: dict | None) -> dict:
         with httpx.Client(timeout=30) as http:
             r = http.post(f"{_BASE}/invoice/send", json=payload, headers=_headers())
     except httpx.TimeoutException:
-        return {"ok": False, "error": "APISPERU no respondió en 30 s. Puede que SUNAT SÍ lo haya recibido: "
-                                      "consúltalo en el portal SOL antes de volver a enviarlo."}
+        return {"ok": False, "sin_respuesta": True,
+                "error": "APISPERU no respondió en 30 s. Puede que SUNAT SÍ lo haya recibido."}
     except Exception as e:
-        return {"ok": False, "error": f"Error de conexión con APISPERU: {e}"}
+        return {"ok": False, "sin_respuesta": True, "error": f"Error de conexión con APISPERU: {e}"}
 
     return _process_response(r)
+
+
+def consultar_estado(comprobante: dict) -> dict:
+    """Pregunta a SUNAT (vía APISPERU, solo lectura) si el comprobante existe. La consulta va siempre a SUNAT
+    producción: si lo encuentra, es real. Devuelve {ok, existe, accepted, cdr_code, cdr_description, codigo,
+    mensaje}. `existe` es None cuando no se pudo saber; nunca se concluye «no existe» por una respuesta ambigua."""
+    base = {"ok": False, "existe": None, "accepted": False, "cdr_code": "", "cdr_description": "",
+            "codigo": "", "mensaje": ""}
+    if not check_configured():
+        return {**base, "mensaje": "Integración SUNAT no configurada."}
+    tipo_doc = {"factura": "01", "boleta": "03", "nota_credito": "07"}.get(comprobante.get("tipo", ""))
+    if not tipo_doc:
+        return {**base, "mensaje": "Solo boletas, facturas y notas de crédito."}
+    try:
+        serie, correlativo = _parse_numero(comprobante.get("numero", ""))
+    except ValueError as e:
+        return {**base, "mensaje": str(e)}
+    params = {"tipo": tipo_doc, "serie": serie,
+              "numero": str(int(correlativo)) if correlativo.isdigit() else correlativo}
+    try:
+        with httpx.Client(timeout=30) as http:
+            r = http.get(f"{_BASE}/invoice/status", params=params, headers=_headers())
+        data = r.json()
+    except Exception as e:
+        return {**base, "mensaje": f"No se pudo consultar a SUNAT: {e}"}
+    if r.status_code == 401:
+        return {**base, "mensaje": "Token APISPERU inválido o expirado."}
+    if r.status_code not in (200, 201):
+        return {**base, "mensaje": f"APISPERU {r.status_code}: {str(data)[:200]}"}
+    cdr = data.get("cdrResponse") or {}
+    err = data.get("error") or {}
+    res = {**base, "ok": True, "codigo": str(data.get("code") or err.get("code") or ""),
+           "mensaje": err.get("message") or cdr.get("description") or ""}
+    code = str(cdr.get("code") if cdr.get("code") is not None else "").strip()
+    if code.isdigit():
+        res.update(existe=True, cdr_code=code, cdr_description=cdr.get("description", ""),
+                   accepted=int(code) == 0 or int(code) >= 4000)
+    return res
+
+
+def ya_registrado(resultado: dict) -> bool:
+    """SUNAT rechazó el envío porque ese número ya existe (error 1033: «registrado previamente»)."""
+    texto = (resultado.get("error") or "") + " " + (resultado.get("cdr_description") or "")
+    return "1033" in texto or "registrado previamente" in texto.lower()
 
 
 # ── Anulación ──────────────────────────────────────────────────────────────
@@ -401,28 +456,43 @@ def emitir_nota_credito(original: dict, nota: dict, member: dict | None = None,
         with httpx.Client(timeout=30) as http:
             r = http.post(f"{_BASE}/note/send", json=payload, headers=_headers())
     except httpx.TimeoutException:
-        return {"ok": False, "error": "APISPERU no respondió en 30 s. Puede que SUNAT SÍ lo haya recibido: "
-                                      "consúltalo en el portal SOL antes de volver a enviarlo."}
+        return {"ok": False, "sin_respuesta": True,
+                "error": "APISPERU no respondió en 30 s. Puede que SUNAT SÍ lo haya recibido."}
     except Exception as e:
-        return {"ok": False, "error": f"Error de conexión con APISPERU: {e}"}
+        return {"ok": False, "sin_respuesta": True, "error": f"Error de conexión con APISPERU: {e}"}
 
     return _process_response(r)
 
 
+def plazo_baja(comprobante: dict) -> str | None:
+    """Motivo por el que ya no se puede comunicar la baja (o None si se puede)."""
+    try:
+        emision = datetime.strptime((comprobante.get("fecha_emision") or "")[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return "El comprobante no tiene fecha de emisión."
+    dias = (datetime.strptime(hoy_lima(), "%Y-%m-%d").date() - emision).days
+    if dias > DIAS_PLAZO_BAJA:
+        return (f"Pasaron {dias} días desde la emisión y la baja solo se comunica hasta {DIAS_PLAZO_BAJA} días "
+                "después. Anúlala con una nota de crédito (motivo 01).")
+    return None
+
+
 def anular_factura(comprobante: dict, correlativo_baja: str,
                    motivo: str = "ERROR EN EMISION") -> dict:
-    """Anula una factura via Comunicación de Baja."""
+    """Envía la comunicación de baja de una factura. SUNAT no la resuelve en el acto: devuelve un ticket que se
+    consulta con `consultar_baja`. {ok, ticket, error}: ok = SUNAT la recibió (todavía no la aceptó)."""
     if not APISPERU_TOKEN:
         return {"ok": False, "error": "APISPERU_TOKEN no configurado en .env"}
 
     serie, correlativo = _parse_numero(comprobante["numero"])
-    fecha_hoy = hoy_lima()
-    fecha_iso = f"{fecha_hoy}T00:00:00-05:00"
+    # fecGeneracion = fecha de emisión de la factura que se da de baja; fecComunicacion = hoy.
+    fecha_gen = f"{(comprobante.get('fecha_emision') or hoy_lima())[:10]}T00:00:00-05:00"
+    fecha_com = f"{hoy_lima()}T00:00:00-05:00"
 
     payload = {
         "correlativo": str(correlativo_baja),
-        "fecGeneracion": fecha_iso,
-        "fecComunicacion": fecha_iso,
+        "fecGeneracion": fecha_gen,
+        "fecComunicacion": fecha_com,
         "company": _ipidet_company(),
         "details": [{
             "tipoDoc": "01",
@@ -435,13 +505,46 @@ def anular_factura(comprobante: dict, correlativo_baja: str,
     try:
         with httpx.Client(timeout=30) as http:
             r = http.post(f"{_BASE}/voided/send", json=payload, headers=_headers())
+        data = r.json()
     except httpx.TimeoutException:
-        return {"ok": False, "error": "APISPERU no respondió en 30 s. Puede que SUNAT SÍ lo haya recibido: "
-                                      "consúltalo en el portal SOL antes de volver a enviarlo."}
+        return {"ok": False, "error": "APISPERU no respondió en 30 s. Revisa en el portal SOL si la baja llegó "
+                                      "antes de volver a enviarla."}
     except Exception as e:
         return {"ok": False, "error": f"Error de conexión con APISPERU: {e}"}
+    if r.status_code == 401:
+        return {"ok": False, "error": "Token APISPERU inválido o expirado."}
+    if r.status_code not in (200, 201):
+        return {"ok": False, "error": f"APISPERU {r.status_code}: {str(data)[:200]}"}
+    sr = data.get("sunatResponse") or {}
+    ticket = str(sr.get("ticket") or "").strip()
+    if not sr.get("success") or not ticket:
+        e = sr.get("error") or {}
+        return {"ok": False, "error": f"[{e.get('code', '')}] {e.get('message', 'SUNAT no recibió la baja')}"}
+    return {"ok": True, "ticket": ticket}
 
-    return _process_response(r)
+
+def consultar_baja(ticket: str) -> dict:
+    """Estado de una comunicación de baja: {ok, estado: aceptada|rechazada|en_proceso, cdr_code, mensaje}.
+    Mientras SUNAT la procesa responde 98; con el CDR, 0 (o ≥ 4000) = aceptada."""
+    if not check_configured():
+        return {"ok": False, "estado": "", "mensaje": "Integración SUNAT no configurada."}
+    try:
+        with httpx.Client(timeout=30) as http:
+            r = http.get(f"{_BASE}/voided/status", params={"ticket": ticket}, headers=_headers())
+        data = r.json()
+    except Exception as e:
+        return {"ok": False, "estado": "", "mensaje": f"No se pudo consultar a SUNAT: {e}"}
+    if r.status_code not in (200, 201):
+        return {"ok": False, "estado": "", "mensaje": f"APISPERU {r.status_code}: {str(data)[:200]}"}
+    cdr = data.get("cdrResponse") or {}
+    code = str(cdr.get("code") if cdr.get("code") is not None else "").strip()
+    err = data.get("error") or {}
+    if str(data.get("code") or "") == "98" or (not code and not err):
+        return {"ok": True, "estado": "en_proceso", "cdr_code": "", "mensaje": "SUNAT aún la está procesando."}
+    if code.isdigit() and (int(code) == 0 or int(code) >= 4000):
+        return {"ok": True, "estado": "aceptada", "cdr_code": code, "mensaje": cdr.get("description", "")}
+    return {"ok": True, "estado": "rechazada", "cdr_code": code or str(err.get("code") or ""),
+            "mensaje": cdr.get("description") or err.get("message") or "SUNAT rechazó la baja."}
 
 
 def validate_comprobante(

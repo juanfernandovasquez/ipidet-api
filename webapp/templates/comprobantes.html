@@ -4,6 +4,7 @@
 
 {% block header_actions %}
 <span class="text-sm text-slate-500">{{ total }} comprobante{% if total != 1 %}s{% endif %}</span>
+<a href="/comprobantes/numeracion" class="btn-ghost"><i class="fa-solid fa-list-ol" aria-hidden="true"></i> Numeración y registro de ventas</a>
 <button type="button" class="btn-ghost" onclick="document.getElementById('modal-xml').classList.remove('hidden')">
   <i class="fa-solid fa-file-import" aria-hidden="true"></i> Importar XML
 </button>
@@ -125,7 +126,15 @@
         <option value="">Todos</option>
         <option value="emitido"  {% if sunat == 'emitido'  %}selected{% endif %}>Emitido</option>
         <option value="pendiente"{% if sunat == 'pendiente'%}selected{% endif %}>Pendiente</option>
-        <option value="error"    {% if sunat == 'error'    %}selected{% endif %}>Error</option>
+        <option value="error"    {% if sunat == 'error'    %}selected{% endif %}>Error o por verificar</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-medium text-slate-600 mb-1">Emitido en</label>
+      <select name="origen" class="input text-sm">
+        <option value="">Todos</option>
+        {% for k, v in origenes.items() %}<option value="{{ k }}" {% if origen == k %}selected{% endif %}>{{ v[0] }}</option>{% endfor %}
+        <option value="sin_definir" {% if origen == 'sin_definir' %}selected{% endif %}>Sin definir</option>
       </select>
     </div>
     <div class="flex gap-2 self-end">
@@ -236,10 +245,32 @@
           window.dispatchEvent(new CustomEvent('sunat-abrir', {detail: '{{ c._id | string }}'}));
         },
         async eliminar() {
-          if (!await confirmar('¿Anular este comprobante?')) return;
-          const r = await fetch('/comprobantes/{{ c._id }}/delete', { method: 'POST' });
-          if (r.ok) location.reload();
-        }
+          if ({{ 'true' if c.estado == 'pre_registrado' else 'false' }}) {
+            if (!await confirmar('¿Descartar este borrador? No está en SUNAT.')) return;
+            const r = await fetch('/comprobantes/{{ c._id }}/delete', { method: 'POST' });
+            if (r.ok) location.reload(); else avisar((await r.json()).error || 'No se pudo descartar', 'error');
+            return;
+          }
+          const dc = JSON.parse(this.$root.querySelector('tr[data-comp]').dataset.comp);
+          window.dispatchEvent(new CustomEvent('comp-anular', {detail: {id: dc.id, numero: dc.numero, pagos: {{ c.lineas | selectattr('payment_id') | list | length }}}}));
+        },
+        async verificar() {
+          this.verificando = true;
+          const r = await fetch('/comprobantes/{{ c._id }}/sunat/verificar', { method: 'POST' });
+          const d = await r.json();
+          this.verificando = false;
+          avisar(d.mensaje || d.error || 'Sin respuesta', d.ok && d.existe ? 'ok' : 'error');
+          if (d.ok) setTimeout(() => location.reload(), 2500);
+        },
+        async consultarBaja() {
+          this.verificando = true;
+          const r = await fetch('/comprobantes/{{ c._id }}/sunat/baja/consultar', { method: 'POST' });
+          const d = await r.json();
+          this.verificando = false;
+          avisar(d.mensaje || d.error || 'Sin respuesta', d.ok ? 'ok' : 'error');
+          if (d.estado && d.estado !== 'en_proceso') setTimeout(() => location.reload(), 2500);
+        },
+        verificando: false
       }">
       <tr class="border-t border-slate-100 hover:bg-slate-50 cursor-pointer"
           data-comp='{{ comp_data | tojson }}'
@@ -247,7 +278,10 @@
         <td class="px-3 py-3 text-center text-slate-400">
           <i class="fa-solid fa-up-right-from-square text-[10px]"></i>
         </td>
-        <td class="px-3 py-3 font-mono text-slate-800 text-sm font-semibold">{{ c.numero or '—' }}</td>
+        <td class="px-3 py-3 font-mono text-slate-800 text-sm font-semibold">{{ c.numero or '—' }}
+          {% if c.origen_emision %}<div class="font-sans text-[10px] font-normal {{ 'text-emerald-700' if c.origen_emision == 'plataforma' else 'text-slate-400' }}" title="{{ origenes[c.origen_emision][1] }}">{{ origenes[c.origen_emision][0] }}</div>
+          {% elif c.estado == 'pre_registrado' %}<div class="font-sans text-[10px] font-normal text-slate-400">Borrador</div>{% endif %}
+        </td>
         <td class="px-3 py-3">
           {% if c.tipo == 'boleta' %}
           <span class="inline-flex items-center gap-1 text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 px-2 py-0.5 rounded-full">
@@ -326,6 +360,8 @@
           <span class="inline-flex items-center gap-1 text-xs font-medium bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full" title="{{ c.sunat_error or '' }}">
             <i class="fa-solid fa-triangle-exclamation text-[9px]"></i> Error
           </span>
+          {% elif c.sunat_estado in ('por_verificar', 'enviando') %}
+          <span class="badge badge-amber" title="{{ c.sunat_error or 'No sabemos si SUNAT lo recibió' }}"><i class="fa-solid fa-circle-question text-[9px] mr-1"></i>Por verificar</span>
           {% elif c.sunat_estado == 'anulado_sunat' %}
           <span class="inline-flex items-center gap-1 text-xs font-medium bg-slate-100 text-slate-500 border border-slate-200 px-2 py-0.5 rounded-full">
             <i class="fa-solid fa-ban text-[9px]"></i> Anulado
@@ -361,7 +397,12 @@
               <i class="fa-solid fa-file-code"></i>
               <span>XML</span>
             </a>
-            {% if c.tipo == 'factura' and c.estado == 'emitido' and not c.notas_credito %}
+            {% if c.sunat_baja and c.sunat_baja.estado == 'en_proceso' %}
+            <button @click="consultarBaja()" :disabled="verificando" title="SUNAT está procesando la baja: consultar"
+                    class="inline-flex items-center gap-1 text-xs font-medium text-amber-600 hover:text-amber-800 hover:bg-amber-50 px-2 py-1 rounded-lg">
+              <i class="fa-solid" :class="verificando ? 'fa-circle-notch fa-spin' : 'fa-hourglass-half'"></i><span>Consultar baja</span>
+            </button>
+            {% elif c.tipo == 'factura' and c.estado == 'emitido' and not c.notas_credito %}
             <button onclick="window.dispatchEvent(new CustomEvent('sunat-anular',{detail:'{{ c._id | string }}'}));event.stopPropagation()"
                     title="Comunicación de baja en SUNAT (hasta 7 días desde la emisión, si no se entregó al cliente)"
                     class="inline-flex items-center gap-1 text-xs font-medium text-red-400 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded-lg transition-colors">
@@ -369,7 +410,8 @@
               <span>Baja</span>
             </button>
             {% endif %}
-            {% elif c.estado != 'anulado' and c.tipo in ('boleta', 'factura') %}
+            {% elif c.estado != 'anulado' and c.tipo in ('boleta', 'factura') and c.origen_emision != 'sol'
+                   and (c.estado == 'pre_registrado' or c.sunat_estado or (c.numero or '')[:4] in series_plataforma) %}
             <button @click="emitirSunat()" :disabled="emitandoSunat"
                     title="Emitir a SUNAT"
                     class="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 px-2 py-1 rounded-lg transition-colors disabled:opacity-40">
@@ -386,14 +428,23 @@
               <span>NC</span>
             </button>
             {% endif %}
+            {% if c.numero and c.estado != 'pre_registrado' and (c.origen_emision == 'plataforma' or c.sunat_estado) %}
+            <button @click="verificar()" :disabled="verificando" title="Verificar en SUNAT que existe y está aceptado"
+                    class="text-slate-300 hover:text-sky-600 transition-colors p-1 disabled:opacity-40">
+              <i class="fa-solid text-xs" :class="verificando ? 'fa-circle-notch fa-spin' : 'fa-magnifying-glass-chart'"></i>
+            </button>
+            {% endif %}
             <button onclick="window.dispatchEvent(new CustomEvent('comp-enviar', {detail: '{{ c._id }}'}))"
                     title="Enviar por correo"
                     class="text-slate-300 hover:text-emerald-500 transition-colors p-1">
               <i class="fa-solid fa-envelope text-xs"></i>
             </button>
-            <button @click="eliminar()" class="text-slate-300 hover:text-red-500 transition-colors p-1">
+            {% if c.estado != 'anulado' and c.sunat_estado != 'emitido' %}
+            <button @click="eliminar()" class="text-slate-300 hover:text-red-500 transition-colors p-1"
+                    title="{{ 'Descartar borrador' if c.estado == 'pre_registrado' else 'Anular en la plataforma' }}">
               <i class="fa-solid fa-trash-can text-xs"></i>
             </button>
+            {% endif %}
           </div>
         </td>
       </tr>
@@ -507,7 +558,7 @@
            numero: '', tipo: 'boleta', fecha_emision: '', fecha_pago: '', fecha_carga: '',
            empresa: '', concepto: '',
            modalidad: 'contado', fecha_vencimiento: '', periodo: '', cuotas: [],
-           medio_pago: '',
+           medio_pago: '', origen_emision: 'sol',
          },
          empFormSugg: [],
          empFormNueva: false,
@@ -602,7 +653,8 @@
          resetForm() {
            this.editId = null;
            this.form = { numero: '', tipo: 'boleta', fecha_emision: '', fecha_pago: '', fecha_carga: new Date().toISOString().slice(0,10),
-                         empresa: '', concepto: '', modalidad: 'contado', fecha_vencimiento: '', periodo: '', medio_pago: '', cuotas: [] };
+                         empresa: '', concepto: '', modalidad: 'contado', fecha_vencimiento: '', periodo: '', medio_pago: '', cuotas: [],
+                         origen_emision: 'sol' };
            this.items = [];
            this.empFormSugg = [];
            this.empFormNueva = false;
@@ -670,7 +722,13 @@
                                     destinatario_dni: destDni, destinatario_nombre: destNombre, destinatario_id: destId }),
            });
            this.guardando = false;
-           if (r.ok) { location.reload(); return; }
+           if (r.ok) {
+             const d = await r.json().catch(() => ({}));
+             if (!this.editId && this.form.origen_emision === 'plataforma' && this.form.tipo !== 'recibo' && d.id)
+               location.href = '/comprobantes?emitir=' + d.id;
+             else location.reload();
+             return;
+           }
            const d = await r.json().catch(() => ({}));
            avisar(d.error || 'No se pudo guardar el comprobante.', 'error');
          },
@@ -736,10 +794,27 @@
               </button>
             </div>
           </div>
+          <div x-show="!editId && form.tipo !== 'recibo'">
+            <label class="block text-xs font-medium text-slate-600 mb-2">¿Dónde se emite? <span class="text-red-500">*</span></label>
+            <div class="flex rounded-xl border border-slate-200 overflow-hidden text-sm">
+              <button type="button" @click="form.origen_emision = 'sol'"
+                      :class="form.origen_emision === 'sol' ? 'bg-slate-700 text-white font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'"
+                      class="flex-1 px-3 py-2">Portal SOL</button>
+              <button type="button" @click="form.origen_emision = 'plataforma'; form.numero = ''"
+                      :class="form.origen_emision === 'plataforma' ? 'bg-brand-700 text-white font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'"
+                      class="flex-1 px-3 py-2 border-l border-slate-200">Plataforma (SUNAT)</button>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-1" x-show="form.origen_emision === 'sol'">Ya lo emitiste en SOL: escribe su número (E001-… o EB01-…). Sin número queda como borrador hasta importar su XML.</p>
+            <p class="text-[11px] text-slate-500 mt-1" x-show="form.origen_emision === 'plataforma'">Se guarda como borrador; al emitirlo a SUNAT la plataforma le pone el número. Los pagos se marcan cuando SUNAT lo acepta.</p>
+          </div>
           <div class="grid grid-cols-2 gap-3">
-            <div>
+            <div x-show="editId || form.tipo === 'recibo' || form.origen_emision !== 'plataforma'">
               <label class="block text-xs font-medium text-slate-600 mb-1">N° Comprobante</label>
-              <input type="text" x-model="form.numero" placeholder="B001-00001" class="input w-full text-sm">
+              <input type="text" x-model="form.numero" :placeholder="form.tipo === 'recibo' ? 'N.º de recibo' : 'E001-00001'" class="input w-full text-sm">
+            </div>
+            <div x-show="!editId && form.tipo !== 'recibo' && form.origen_emision === 'plataforma'" x-cloak>
+              <label class="block text-xs font-medium text-slate-600 mb-1">N° Comprobante</label>
+              <div class="input w-full text-sm bg-slate-50 text-slate-500">Lo pone la plataforma al emitir</div>
             </div>
             <div>
               <label class="block text-xs font-medium text-slate-600 mb-1">Fecha emisión <span class="text-red-500">*</span></label>
@@ -2517,6 +2592,7 @@ function sendCompModal() {
   reloadPending: false,
 }"
 @sunat-abrir.window="abrir($event.detail)"
+x-init="const e = new URLSearchParams(location.search).get('emitir'); if (e && /^[0-9a-f]{24}$/.test(e)) abrir(e)"
 x-show="abierto"
 x-cloak
 x-effect="$refs.emitBtn && ($refs.emitBtn.disabled = !puedeEmitir || emitiendo || !!(resultado && resultado.ok))"
@@ -2598,20 +2674,7 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
             </div>
           </div>
 
-          <!-- Ambiente actual -->
-          <div class="flex items-center gap-2 text-xs">
-            <span class="text-slate-400">Ambiente SUNAT:</span>
-            <template x-if="preflight.resumen?.ambiente_actual === 'produccion'">
-              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold">
-                <i class="fa-solid fa-circle text-[6px]"></i> Producción
-              </span>
-            </template>
-            <template x-if="preflight.resumen?.ambiente_actual !== 'produccion'">
-              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-semibold">
-                <i class="fa-solid fa-circle text-[6px]"></i> Homologación (beta)
-              </span>
-            </template>
-          </div>
+          <p class="text-[11px] text-slate-500"><i class="fa-solid fa-circle-info mr-1"></i>El número lo pone la plataforma: el siguiente de su serie. Si la conexión se corta, la plataforma pregunta a SUNAT antes de dejar reintentar.</p>
 
           <!-- Secuencia de correlativos -->
           <template x-if="preflight.resumen?.ultimo_emitido !== null && preflight.resumen?.ultimo_emitido !== undefined">
@@ -2619,18 +2682,7 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
               <i class="fa-solid fa-list-ol mt-0.5 flex-shrink-0"></i>
               <span>Último emitido en <span class="font-mono font-semibold" x-text="preflight.resumen.serie"></span>:
               <span class="font-mono font-semibold" x-text="String(preflight.resumen.ultimo_emitido).padStart(5,'0')"></span>
-              <template x-if="preflight.resumen.ultimo_ambiente">
-                <span :class="preflight.resumen.ultimo_ambiente === 'produccion'
-                  ? 'bg-emerald-100 text-emerald-700'
-                  : preflight.resumen.ultimo_ambiente === 'homologacion'
-                    ? 'bg-amber-100 text-amber-700'
-                    : 'bg-slate-100 text-slate-500'"
-                  class="ml-1 px-1.5 py-0.5 rounded font-medium"
-                  x-text="preflight.resumen.ultimo_ambiente === 'produccion' ? 'producción'
-                    : preflight.resumen.ultimo_ambiente === 'homologacion' ? 'beta'
-                    : 'desconocido'">
-                </span>
-              </template>.
+.
               Se esperaba el <span class="font-mono font-semibold" x-text="String(preflight.resumen.siguiente_esperado).padStart(5,'0')"></span>.</span>
             </div>
           </template>
@@ -2717,8 +2769,9 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
            class="rounded-xl bg-emerald-50 border border-emerald-200 p-4 flex items-start gap-3">
         <i class="fa-solid fa-circle-check text-emerald-600 mt-0.5 flex-shrink-0 text-base"></i>
         <div>
-          <p class="text-sm font-semibold text-emerald-800">Comprobante aceptado por SUNAT</p>
-          <p class="text-xs text-emerald-600 mt-1">La página se actualizará en unos segundos…</p>
+          <p class="text-sm font-semibold text-emerald-800">Comprobante aceptado por SUNAT<span x-show="resultado?.numero" x-text="': ' + (resultado?.numero || '')"></span></p>
+          <p class="text-xs text-emerald-700 mt-1" x-show="resultado?.mensaje" x-text="resultado?.mensaje"></p>
+          <p class="text-xs text-emerald-600 mt-1">Cierra para actualizar la lista.</p>
         </div>
       </div>
       <div x-ref="resultadoErr" style="display:none"
@@ -2749,6 +2802,53 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
   </div>
 </div>
 
+<!-- Anular en la plataforma un comprobante del portal SOL: motivo y qué pasa con el pago -->
+<div x-data="{ abierto: false, id: '', numero: '', pagos: 0, motivo: '', efecto: '', nota: '', guardando: false,
+  abrir(d) { Object.assign(this, {id: d.id, numero: d.numero, pagos: d.pagos, motivo: '', efecto: '', nota: '', abierto: true}); },
+  async guardar() {
+    if (!this.motivo || !this.efecto) { avisar('Elige el motivo y qué pasa con el pago.', 'error'); return; }
+    this.guardando = true;
+    const r = await fetch('/comprobantes/' + this.id + '/delete', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({motivo: this.motivo, efecto: this.efecto, nota: this.nota})});
+    const d = await r.json();
+    this.guardando = false;
+    if (d.ok) location.reload(); else avisar(d.error || 'No se pudo anular', 'error');
+  } }"
+  @comp-anular.window="abrir($event.detail)" x-show="abierto" x-cloak
+  class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+  <div @click.outside="abierto = false" class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+    <div class="flex items-center gap-3 px-6 py-4 border-b border-slate-100">
+      <i class="fa-solid fa-ban text-slate-400"></i>
+      <p class="flex-1 font-semibold text-slate-800 text-sm">Anular <span class="font-mono" x-text="numero"></span> en la plataforma</p>
+      <button @click="abierto = false" class="text-slate-400 hover:text-slate-600 p-1" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="px-6 py-5 space-y-4 text-sm">
+      <p class="text-xs text-slate-500">Esto no lo anula en SUNAT. Si sigue vigente allá, anúlalo en el portal SOL (nota de crédito o baja) y registra la nota aquí.</p>
+      <fieldset>
+        <legend class="block text-xs font-medium text-slate-600 mb-1">¿Por qué se anula?</legend>
+        {% for k, v in motivos_anular.items() %}
+        <label class="flex items-start gap-2 py-1"><input type="radio" value="{{ k }}" x-model="motivo" class="mt-1"><span>{{ v }}</span></label>
+        {% endfor %}
+      </fieldset>
+      <fieldset>
+        <legend class="block text-xs font-medium text-slate-600 mb-1">¿Qué pasa con el pago? <span class="text-slate-400 font-normal" x-show="pagos > 0" x-text="'(' + pagos + ' línea(s) con pago)'"></span></legend>
+        <label class="flex items-start gap-2 py-1"><input type="radio" value="reemplazo" x-model="efecto" class="mt-1">
+          <span>Sigue pagado <span class="block text-[11px] text-slate-500">Queda sin comprobante, para vincularle el correcto.</span></span></label>
+        <label class="flex items-start gap-2 py-1"><input type="radio" value="devolucion" x-model="efecto" class="mt-1">
+          <span>No hubo pago o se devolvió <span class="block text-[11px] text-slate-500">Vuelve a «debe».</span></span></label>
+      </fieldset>
+      <label class="block text-xs font-medium text-slate-600">Nota (opcional)
+        <input type="text" x-model="nota" maxlength="300" class="input w-full mt-1 text-sm font-normal" placeholder="Ej.: repetido con E001-1360">
+      </label>
+    </div>
+    <div class="px-6 py-4 border-t border-slate-100 flex justify-end gap-2">
+      <button type="button" class="btn-ghost" @click="abierto = false">Cancelar</button>
+      <button type="button" class="btn-danger" :disabled="guardando" @click="guardar()">
+        <i class="fa-solid" :class="guardando ? 'fa-circle-notch fa-spin' : 'fa-ban'"></i> Anular en la plataforma</button>
+    </div>
+  </div>
+</div>
+
 <!-- ══════════════════════════════════════════════════════════
      MODAL GLOBAL SUNAT — ANULACIÓN
      ══════════════════════════════════════════════════════════ -->
@@ -2756,32 +2856,32 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
   abierto: false,
   compId: '',
   motivo: 'ERROR EN EMISION',
-  correlativo: '1',
+  efecto: '',
   anulando: false,
   resultado: null,
   abrir(id) {
     this.compId = id;
     this.motivo = 'ERROR EN EMISION';
-    this.correlativo = '1';
+    this.efecto = '';
     this.anulando = false;
     this.resultado = null;
     this.abierto = true;
   },
   async confirmar() {
-    if (!await confirmar('¿Enviar la comunicación de baja a SUNAT? Esta acción es irreversible.')) return;
+    if (!this.efecto) { avisar('Elige qué pasa con el pago.', 'error'); return; }
+    if (!await confirmar('¿Enviar la comunicación de baja a SUNAT? Si SUNAT la acepta, no se puede deshacer.')) return;
     this.anulando = true;
     try {
       const r = await fetch('/comprobantes/' + this.compId + '/sunat/anular', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({motivo: this.motivo.toUpperCase(), correlativo: this.correlativo})
+        body: JSON.stringify({motivo: this.motivo.toUpperCase(), efecto: this.efecto})
       });
       this.resultado = await r.json();
     } catch(e) {
       this.resultado = {ok: false, error: 'Error de red: ' + e.message};
     }
     this.anulando = false;
-    if (this.resultado?.ok) setTimeout(() => location.reload(), 2000);
   },
   cerrar() { if (!this.anulando) this.abierto = false; }
 }"
@@ -2818,15 +2918,17 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
                    class="input w-full text-sm"
                    placeholder="ERROR EN EMISION">
           </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">N° correlativo de la comunicación de baja</label>
-            <input type="number" x-model="correlativo" min="1"
-                   class="input w-28 text-sm font-mono">
-            <p class="text-[11px] text-slate-400 mt-1">Solo dentro de los 7 días siguientes a la emisión y si la factura no se entregó al cliente. Si no, usa una nota de crédito.</p>
-          </div>
-          <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700 flex items-start gap-2">
-            <i class="fa-solid fa-triangle-exclamation mt-0.5 flex-shrink-0"></i>
-            <span>La baja se comunicará a SUNAT. La factura quedará anulada y sus pagos volverán a «debe», como al anularla en la plataforma.</span>
+          <fieldset>
+            <legend class="block text-xs font-medium text-slate-600 mb-1">¿Qué pasa con el pago de esta factura?</legend>
+            <label class="flex items-start gap-2 text-sm py-1"><input type="radio" value="reemplazo" x-model="efecto" class="mt-1">
+              <span>Se emitirá otra factura <span class="block text-[11px] text-slate-500">El pago sigue pagado, sin comprobante, para emitirle el correcto.</span></span></label>
+            <label class="flex items-start gap-2 text-sm py-1"><input type="radio" value="devolucion" x-model="efecto" class="mt-1">
+              <span>Se devolvió el dinero o no hubo pago <span class="block text-[11px] text-slate-500">El pago vuelve a «debe».</span></span></label>
+          </fieldset>
+          <p class="text-[11px] text-slate-500">Solo dentro de los 7 días siguientes a la emisión y si la factura no se entregó al cliente; si no, usa una nota de crédito. El número de la comunicación lo pone la plataforma.</p>
+          <div class="rounded-xl bg-sky-50 border border-sky-200 p-3 text-xs text-sky-800 flex items-start gap-2">
+            <i class="fa-solid fa-circle-info mt-0.5 flex-shrink-0"></i>
+            <span>SUNAT no responde en el acto: entrega un ticket. La factura queda anulada recién cuando SUNAT acepta la baja; hasta entonces sigue vigente.</span>
           </div>
         </div>
       </template>
@@ -2836,8 +2938,9 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
           <div class="w-14 h-14 rounded-full bg-emerald-100 flex items-center justify-center">
             <i class="fa-solid fa-circle-check text-emerald-600 text-2xl"></i>
           </div>
-          <p class="font-semibold text-slate-800">Baja enviada a SUNAT</p>
-          <p class="text-xs text-slate-400">Recargando la página…</p>
+          <p class="font-semibold text-slate-800" x-text="resultado.estado === 'aceptada' ? 'SUNAT aceptó la baja' : 'Baja enviada a SUNAT'"></p>
+          <p class="text-xs text-slate-500" x-text="resultado.mensaje"></p>
+          <button type="button" class="btn-ghost text-xs" @click="location.reload()">Actualizar la lista</button>
         </div>
       </template>
 

@@ -476,35 +476,27 @@
       </h2>
       <div class="space-y-3">
         <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1 flex items-center gap-2">
-            N° Comprobante
-            <span x-show="numeroAutoSugerido && form.numero.trim()" x-cloak
-                  class="text-[10px] font-normal text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">
-              <i class="fa-solid fa-wand-magic-sparkles text-[9px]"></i> Sugerido automáticamente
-            </span>
-          </label>
-          <div class="relative">
-            <input type="text" x-model="form.numero"
-                   @input="if ($el.value !== (siguienteInfo?.numero || '')) numeroAutoSugerido = false"
-                   placeholder="B001-00001 (opcional para pre-registro)"
-                   class="input w-full text-sm font-mono">
-            <button x-show="siguienteInfo" x-cloak type="button"
-                    @click="form.numero = siguienteInfo.numero; numeroAutoSugerido = true"
-                    class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-blue-500 hover:text-blue-700 transition-colors"
-                    :title="'Usar ' + (siguienteInfo?.numero || '')">
-              <i class="fa-solid fa-rotate-right"></i>
-            </button>
+          <label class="block text-xs font-medium text-slate-600 mb-2">¿Dónde se emite?</label>
+          <div class="flex rounded-xl border border-slate-200 overflow-hidden text-sm">
+            <button type="button" @click="form.origen = 'sol'"
+                    :class="form.origen === 'sol' ? 'bg-slate-700 text-white font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'"
+                    class="flex-1 px-3 py-2">Portal SOL</button>
+            <button type="button" @click="form.origen = 'plataforma'; form.numero = ''"
+                    :class="form.origen === 'plataforma' ? 'bg-brand-700 text-white font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'"
+                    class="flex-1 px-3 py-2 border-l border-slate-200">Plataforma (SUNAT)</button>
           </div>
-          <p x-show="siguienteInfo && siguienteInfo.ultimo !== null" x-cloak
-             class="text-[11px] text-slate-400 mt-0.5">
-            Último emitido a SUNAT: <span class="font-mono font-medium" x-text="siguienteInfo?.serie + '-' + String(siguienteInfo?.ultimo || 0).padStart(5,'0')"></span>
-            — siguiente: <span class="font-mono font-medium text-slate-600" x-text="siguienteInfo?.numero"></span>
-          </p>
-          <p x-show="!siguienteInfo || siguienteInfo.ultimo === null" x-cloak
-             class="text-[11px] text-emerald-600 mt-0.5">
-            <i class="fa-solid fa-circle-check text-[10px]"></i>
-            Primera emisión en esta serie — se usará el número 00001.
-          </p>
+        </div>
+        <div x-show="form.origen === 'sol'">
+          <label class="block text-xs font-medium text-slate-600 mb-1">N° que dio el portal SOL</label>
+          <input type="text" x-model="form.numero" placeholder="E001-… o EB01-… (vacío = borrador)"
+                 class="input w-full text-sm font-mono uppercase">
+          <p class="text-[11px] text-slate-500 mt-0.5">Copia los datos de arriba en SOL y escribe aquí el número que te dio. Sin número queda como borrador: se completa al importar el XML.</p>
+        </div>
+        <div x-show="form.origen === 'plataforma'" x-cloak
+             class="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-[11px] text-emerald-800">
+          <i class="fa-solid fa-stamp mr-1"></i>La plataforma lo envía a SUNAT y le pone el número
+          <span class="font-mono" x-show="siguienteInfo" x-text="'(sería ' + (siguienteInfo?.numero || '') + ')'"></span>.
+          Los pagos se marcan cuando SUNAT lo acepta.
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-600 mb-1">Medio de pago</label>
@@ -525,19 +517,20 @@
           <input type="text" x-model="form.concepto" placeholder="Descripción adicional"
                  class="input w-full text-sm">
         </div>
-        <!-- Botón principal: depende de si tiene número -->
+        <!-- Botón principal: depende de dónde se emite y de si tiene número -->
         <button @click="registrar()" :disabled="!canGuardar || guardando" type="button"
                 class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all"
                 :class="(canGuardar && !guardando)
-                  ? (form.numero.trim()
+                  ? ((form.numero.trim() || form.origen === 'plataforma')
                       ? 'bg-brand-700 hover:bg-brand-800 text-white shadow-sm'
                       : 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm')
                   : 'bg-slate-200 text-slate-400 cursor-not-allowed'">
           <i class="fa-solid"
-             :class="guardando ? 'fa-circle-notch fa-spin' : (form.numero.trim() ? 'fa-floppy-disk' : 'fa-clock')"></i>
-          <span x-text="guardando ? 'Guardando…' : (form.numero.trim() ? 'Registrar en sistema' : 'Pre-registrar (sin número)')"></span>
+             :class="guardando ? 'fa-circle-notch fa-spin' : (form.origen === 'plataforma' ? 'fa-stamp' : (form.numero.trim() ? 'fa-floppy-disk' : 'fa-clock'))"></i>
+          <span x-text="guardando ? 'Guardando…' : (form.origen === 'plataforma' ? 'Revisar y emitir a SUNAT'
+                         : (form.numero.trim() ? 'Registrar lo emitido en SOL' : 'Guardar borrador (sin número)'))"></span>
         </button>
-        <p x-show="!form.numero.trim()" x-cloak class="text-[11px] text-amber-600 flex items-center gap-1">
+        <p x-show="form.origen === 'sol' && !form.numero.trim()" x-cloak class="text-[11px] text-amber-600 flex items-center gap-1">
           <i class="fa-solid fa-circle-info text-[10px]"></i>
           Quedará como borrador. Complétalo importando el XML de SUNAT.
         </p>
@@ -608,6 +601,7 @@ function preparar() {
       numero: '',
       medio_pago: '',
       concepto: '',
+      origen: 'sol',
     },
     lineas: [],
     guardando: false,
@@ -656,10 +650,7 @@ function preparar() {
         const r = await fetch(`/api/sunat/siguiente-correlativo?tipo=${this.form.tipo}`);
         const d = await r.json();
         this.siguienteInfo = d;
-        if (!this.form.numero.trim()) {
-          this.form.numero = d.numero;
-          this.numeroAutoSugerido = true;
-        }
+        // Solo informativo: el número de la plataforma se pone al emitir; nunca se escribe en uno de SOL.
       } catch (e) {
         this.siguienteInfo = null;
       }
@@ -824,7 +815,8 @@ function preparar() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            numero:              this.form.numero.trim(),
+            numero:              this.form.origen === 'plataforma' ? '' : this.form.numero.trim().toUpperCase(),
+            origen_emision:      this.form.origen,
             tipo:                this.form.tipo,
             fecha_emision:       this.form.fecha,
             empresa:             this.form.empresa || '',
@@ -840,7 +832,8 @@ function preparar() {
           }),
         });
         const d = await r.json();
-        this.resultado = d;
+        if (d.ok && this.form.origen === 'plataforma' && d.id) { location.href = '/comprobantes?emitir=' + d.id; return; }
+        this.resultado = d.ok ? d : { ok: false, detail: d.error || d.detail || 'Error al registrar' };
       } catch(e) {
         this.resultado = { ok: false, detail: 'Error de red: ' + e.message };
       }

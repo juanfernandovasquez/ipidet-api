@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Numeración de comprobantes — IPIDET{% endblock %}
+{% block heading %}Numeración y registro de ventas{% endblock %}
+
+{% block header_actions %}
+<a href="/comprobantes" class="btn-ghost"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Comprobantes</a>
+{% endblock %}
+
+{% block content %}
+<div class="bg-white rounded-xl border border-slate-200 p-5 mb-5">
+  <h2 class="text-sm font-semibold text-slate-800 mb-1">Registro de ventas</h2>
+  <p class="text-xs text-slate-500 mb-3">Excel para el contador: boletas, facturas y notas de crédito por fecha de emisión, con base, IGV, exonerado y total. Las notas restan; lo anulado va en cero.</p>
+  <form method="get" action="/comprobantes/registro-ventas" class="flex flex-wrap items-end gap-3">
+    <label class="text-xs font-medium text-slate-600">Desde
+      <input type="date" name="desde" value="{{ desde }}" class="input text-sm mt-1 block" required>
+    </label>
+    <label class="text-xs font-medium text-slate-600">Hasta
+      <input type="date" name="hasta" value="{{ hasta }}" class="input text-sm mt-1 block" required>
+    </label>
+    <button class="btn-primary text-sm"><i class="fa-solid fa-file-excel" aria-hidden="true"></i> Descargar Excel</button>
+  </form>
+  <p class="text-[11px] text-slate-400 mt-2">Solo incluye lo registrado en la plataforma. Lo emitido en el portal SOL que no se registró aquí no aparece: para el registro completo, compáralo con la propuesta del SIRE.</p>
+</div>
+
+<div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+  <div class="px-5 pt-5 pb-3">
+    <h2 class="text-sm font-semibold text-slate-800 mb-1">Numeración por serie</h2>
+    <p class="text-xs text-slate-500">Las series de la <strong>plataforma</strong> deben estar completas desde el 1: un número que falta es un comprobante que no está registrado o que hay que verificar en SUNAT. En las del <strong>portal SOL</strong> faltan los que nadie registró aquí; sirven para saber cuáles buscar.</p>
+  </div>
+  {% if series %}
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-xs text-slate-500">
+      <tr>
+        <th class="text-left px-4 py-2 font-medium">Serie</th>
+        <th class="text-left px-4 py-2 font-medium">Emitido en</th>
+        <th class="text-right px-4 py-2 font-medium">Registrados</th>
+        <th class="text-left px-4 py-2 font-medium">Del – al</th>
+        <th class="text-left px-4 py-2 font-medium">Faltan</th>
+        <th class="text-left px-4 py-2 font-medium">Alertas</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in series %}
+      <tr class="border-t border-slate-100 align-top">
+        <td class="px-4 py-3">
+          <span class="font-mono font-semibold text-slate-800">{{ s.serie }}</span>
+          <div class="text-[11px] text-slate-500">{{ {'boleta': 'Boletas', 'factura': 'Facturas', 'nota_credito': 'Notas de crédito'}[s.clase] }}</div>
+        </td>
+        <td class="px-4 py-3">
+          {% if s.origen == 'plataforma' %}<span class="badge badge-green">{{ origenes.plataforma[0] }}</span>
+          {% else %}<span class="badge badge-gray">{{ origenes.sol[0] }}</span>{% endif %}
+        </td>
+        <td class="px-4 py-3 text-right">{{ s.cantidad }}{% if s.anulados %}<div class="text-[11px] text-slate-400">{{ s.anulados }} anulado(s)</div>{% endif %}</td>
+        <td class="px-4 py-3 font-mono text-xs text-slate-600">{{ s.primero }} – {{ s.ultimo }}</td>
+        <td class="px-4 py-3 text-xs">
+          {% if s.n_faltan %}
+          <details>
+            <summary class="cursor-pointer {{ 'text-red-700 font-medium' if s.origen == 'plataforma' else 'text-slate-600' }}">{{ s.n_faltan }} número(s)</summary>
+            <p class="font-mono text-slate-600 mt-1 leading-relaxed break-words max-w-md">{{ s.faltan | join(', ') }}{% if s.n_faltan > s.faltan | length %} …{% endif %}</p>
+          </details>
+          {% else %}<span class="text-emerald-700"><i class="fa-solid fa-check mr-1" aria-hidden="true"></i>Completa</span>{% endif %}
+        </td>
+        <td class="px-4 py-3 text-xs space-y-1">
+          {% if s.repetidos %}<div class="text-red-700"><i class="fa-solid fa-copy mr-1" aria-hidden="true"></i>Repetidos: <span class="font-mono">{{ s.repetidos | join(', ') }}</span></div>{% endif %}
+          {% if s.por_verificar %}<div class="text-amber-700"><i class="fa-solid fa-circle-question mr-1" aria-hidden="true"></i>{{ s.por_verificar }} por verificar en SUNAT</div>{% endif %}
+          {% if s.origen == 'plataforma' and s.n_faltan %}<div class="text-red-700">Faltan comprobantes de la plataforma</div>{% endif %}
+          {% if not s.repetidos and not s.por_verificar and not (s.origen == 'plataforma' and s.n_faltan) %}<span class="text-slate-300">—</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="px-5 pb-5 text-sm text-slate-500">Aún no hay comprobantes con número.</p>
+  {% endif %}
+</div>
+{% endblock %}

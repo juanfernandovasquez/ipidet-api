@@ -2439,12 +2439,13 @@ async def comprobantes_list(
     tipo:     str = "",
     empresa:  str = "",
     sunat:    str = "",
+    origen:   str = "",
     sort_by:  str = "fecha_emision",
     sort_dir: str = "desc",
     page:     int = 1,
 ):
     docs, total = pdb.get_comprobantes_unified(
-        search=search, tipo=tipo, empresa=empresa, sunat=sunat,
+        search=search, tipo=tipo, empresa=empresa, sunat=sunat, origen=origen,
         sort_by=sort_by, sort_dir=sort_dir, page=page,
     )
     for d in docs:
@@ -2473,6 +2474,10 @@ async def comprobantes_list(
         tipo           = tipo,
         empresa        = empresa,
         sunat          = sunat,
+        origen         = origen,
+        origenes       = catalogos.ORIGENES_EMISION,
+        motivos_anular = catalogos.MOTIVOS_ANULAR_REGISTRO,
+        series_plataforma = list(_series_plataforma().values()),
         sort_by        = sort_by,
         sort_dir       = sort_dir,
         page           = page,
@@ -2482,6 +2487,58 @@ async def comprobantes_list(
         afectaciones   = tributos.AFECTACIONES,
         tasa_igv       = catalogos.get_facturacion()["tasa_igv"],
     ))
+
+
+@app.get("/comprobantes/numeracion", response_class=HTMLResponse)
+async def comprobantes_numeracion(request: Request):
+    """Control de numeración por serie (huecos y repetidos) y descarga del registro de ventas."""
+    hoy = _date_cls.today()
+    return templates.TemplateResponse(request, "comprobantes_numeracion.html", _ctx(
+        request, series=pdb.numeracion_por_serie(), origenes=catalogos.ORIGENES_EMISION,
+        desde=hoy.replace(day=1).isoformat(), hasta=hoy.isoformat(),
+    ))
+
+
+@app.get("/comprobantes/registro-ventas")
+async def comprobantes_registro_ventas(desde: str = "", hasta: str = ""):
+    """Excel del registro de ventas para el contador (fechas de emisión, inclusive)."""
+    import re as _re_rv
+    if not (_re_rv.fullmatch(r"\d{4}-\d{2}-\d{2}", desde or "") and _re_rv.fullmatch(r"\d{4}-\d{2}-\d{2}", hasta or "")):
+        raise HTTPException(400, "Fechas no válidas")
+    filas = pdb.registro_ventas(desde, hasta)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Registro de ventas"
+    cols = [("Fecha de emisión", "fecha_emision"), ("Tipo CP", "tipo_cp"), ("Comprobante", "tipo"), ("Serie", "serie"),
+            ("Número", "numero"), ("Tipo doc. cliente", "tipo_doc_cliente"), ("N.º doc. cliente", "doc_cliente"),
+            ("Cliente", "cliente"), ("Base gravada", "gravadas"), ("IGV", "igv"), ("Exonerado", "exoneradas"),
+            ("Inafecto", "inafectas"), ("Total", "total"), ("Estado", "estado"), ("Emitido en", "origen"),
+            ("Modifica a", "referencia"), ("Fecha de pago", "fecha_pago")]
+    for ci, (titulo, _) in enumerate(cols, 1):
+        celda = ws.cell(row=1, column=ci, value=titulo)
+        celda.font = Font(bold=True, color="FFFFFF")
+        celda.fill = PatternFill("solid", fgColor="1E3A5F")
+    for ri, f in enumerate(filas, 2):
+        for ci, (_, clave) in enumerate(cols, 1):
+            ws.cell(row=ri, column=ci, value=f.get(clave))
+    if filas:
+        fin = len(filas) + 1
+        ws.cell(row=fin + 1, column=8, value="Totales").font = Font(bold=True)
+        for ci in range(9, 14):
+            letra = openpyxl.utils.get_column_letter(ci)
+            ws.cell(row=fin + 1, column=ci, value=f"=SUM({letra}2:{letra}{fin})").font = Font(bold=True)
+    for ci in range(9, 14):
+        for fila in ws.iter_rows(min_row=2, min_col=ci, max_col=ci):
+            fila[0].number_format = "#,##0.00"
+    anchos = [12, 8, 14, 8, 10, 10, 14, 36, 12, 10, 12, 10, 12, 22, 12, 14, 12]
+    for ci, ancho in enumerate(anchos, 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(ci)].width = ancho
+    ws.freeze_panes = "A2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="registro_ventas_{desde}_{hasta}.xlsx"'})
 
 
 def _resolve_payment_ids(items: list) -> None:
@@ -2583,13 +2640,38 @@ async def api_find_payment(member_id: str = "", producto_id: str = ""):
     return JSONResponse({"payment_id": str(pay["_id"]), "tipo_pago": "principal", "periodo": periodo})
 
 
+def _series_plataforma() -> dict:
+    from webapp.sunat_client import SERIES_PLATAFORMA
+    return SERIES_PLATAFORMA
+
+
+def _error_serie(origen: str, numero: str) -> str | None:
+    """Un comprobante del portal SOL nunca lleva una serie de la plataforma (así se repitió F001-00001); uno de la
+    plataforma no se numera a mano: el número lo pone la plataforma al emitir."""
+    from webapp.sunat_client import es_serie_plataforma
+    if origen == "plataforma" and numero:
+        return "Los comprobantes de la plataforma se numeran solos al emitirlos a SUNAT: deja el número vacío."
+    if origen != "plataforma" and numero and es_serie_plataforma(numero):
+        return (f"{numero.split('-', 1)[0]} es una serie de la plataforma. Un comprobante emitido en el portal SOL "
+                "lleva su número de SOL (E001-… o EB01-…).")
+    return None
+
+
 @app.post("/comprobantes/add")
 async def comprobante_add(request: Request):
     data    = await request.json()
     items   = data.get("items", [])
     empresa = data.get("empresa", "").strip()
-    numero  = data.get("numero", "").strip()
+    numero  = data.get("numero", "").strip().upper()
     monto_total = _safe_float(data.get("monto_total"), 0)
+    tipo_comp = data.get("tipo", "boleta")
+    # Origen: lo elige el equipo. Sin elegir, con número = portal SOL (la plataforma numera al emitir).
+    origen = data.get("origen_emision") or ("sol" if numero else "")
+    if origen not in catalogos.ORIGENES_EMISION or tipo_comp not in ("boleta", "factura"):
+        origen = "" if tipo_comp not in ("boleta", "factura") else origen
+    error_serie = _error_serie(origen, numero) if tipo_comp in ("boleta", "factura") else None
+    if error_serie:
+        return JSONResponse({"ok": False, "error": error_serie}, status_code=422)
 
     _resolve_payment_ids(items)
 
@@ -2635,6 +2717,7 @@ async def comprobante_add(request: Request):
         fecha_vencimiento    = fecha_vencimiento,
         estado_credito       = "pendiente" if es_credito else "",
         cuotas_credito       = cuotas_credito or None,
+        origen_emision       = origen,
     )
 
     # Only sync payments when we have a real numero
@@ -2673,12 +2756,18 @@ async def api_pre_registrados(tipo: str = ""):
 async def comprobante_complete(comp_id: str, request: Request):
     from bson import ObjectId
     data = await request.json()
-    numero = data.get("numero", "").strip()
+    numero = data.get("numero", "").strip().upper()
     if not numero:
         raise HTTPException(400, "numero requerido")
     comp = pdb.comprobantes_col.find_one({"_id": ObjectId(comp_id)})
     if not comp or comp.get("estado") != "pre_registrado":
         raise HTTPException(404, "pre-comprobante no encontrado")
+    if comp.get("origen_emision") == "plataforma":
+        return JSONResponse({"ok": False, "error": "Este borrador se emite desde la plataforma: usa «Emitir a SUNAT»."},
+                            status_code=409)
+    error_serie = _error_serie("sol", numero)
+    if error_serie:
+        return JSONResponse({"ok": False, "error": error_serie}, status_code=422)
     monto_raw = data.get("monto_total")
     pdb.complete_pre_comprobante(
         comp_id       = comp_id,
@@ -2827,6 +2916,16 @@ async def comprobantes_import_xml(
         if not numero:
             results.append({"filename": fname, "status": "error", "msg": "No se encontró número de comprobante"})
             continue
+        # Solo comprobantes que emitió IPIDET: la factura de un proveedor no es una venta.
+        from config.settings import IPIDET_RUC as _RUC_IPIDET
+        emisor = (data.get("emisor_ruc") or "").strip()
+        if _RUC_IPIDET and emisor and emisor != _RUC_IPIDET.strip():
+            results.append({"filename": fname, "numero": numero, "status": "error",
+                            "msg": f"Lo emitió otro RUC ({emisor} · {data.get('emisor_nombre') or 'sin nombre'}): "
+                                   "aquí solo se cargan los comprobantes que emitió IPIDET."})
+            continue
+        from webapp.sunat_client import es_serie_plataforma as _es_plat
+        origen_xml = "plataforma" if _es_plat(numero) else "sol"
         if data["tipo"] == "nota_debito":
             results.append({"filename": fname, "numero": numero, "status": "error",
                             "msg": "Las notas de débito aún no se registran en la plataforma"})
@@ -2869,6 +2968,8 @@ async def comprobantes_import_xml(
                 monto_total   = xml_monto,
                 ruc           = ruc if ruc and len(ruc) == 11 else None,
             )
+            if origen_xml != "sol":
+                pdb.update_comprobante(pre_comp_id, {"origen_emision": origen_xml})
             pdb.vincular_notas_pendientes(pre_comp_id, numero)
             items = list(pre_match.get("items") or data["items"])
             if not items:
@@ -2963,6 +3064,7 @@ async def comprobantes_import_xml(
             ruc             = ruc or "",
             xml_raw         = content.decode("utf-8", errors="replace"),
             tributos_xml    = data.get("tributos"),
+            origen_emision  = origen_xml,
         )
         pdb.vincular_notas_pendientes(comp_id, numero)
 
@@ -3001,7 +3103,8 @@ async def comprobantes_import_xml(
 async def comprobante_update(comprobante_id: str, request: Request):
     actual = pdb.comprobantes_col.find_one({"_id": _oid(comprobante_id)},
                                            {"tipo": 1, "numero": 1, "fecha_emision": 1, "monto_total": 1,
-                                            "items": 1, "sunat_estado": 1})
+                                            "items": 1, "sunat_estado": 1, "origen_emision": 1, "empresa": 1,
+                                            "xml_raw": 1, "estado": 1})
     if not actual:
         raise HTTPException(404, "Comprobante no encontrado")
     if actual.get("tipo") == "nota_credito":
@@ -3020,6 +3123,19 @@ async def comprobante_update(comprobante_id: str, request: Request):
                                                     {"cuotas_credito": 1, "fecha_vencimiento": 1, "monto_total": 1,
                                                      "estado_credito": 1, "fecha_cobro": 1, "tipo": 1})
     emitido = actual.get("sunat_estado") in ("emitido", "anulado_sunat")
+    nuevo_numero = (data.get("numero") or "").strip().upper()
+    if "numero" in data and nuevo_numero != (actual.get("numero") or "").upper():
+        if actual.get("origen_emision") == "plataforma" or actual.get("sunat_estado"):
+            return JSONResponse({"ok": False, "error": "El número de un comprobante de la plataforma lo pone SUNAT al "
+                                                       "emitirlo: no se cambia."}, status_code=409)
+        error_serie = _error_serie(actual.get("origen_emision") or "sol", nuevo_numero)
+        if error_serie and actual.get("estado") != "pre_registrado":
+            return JSONResponse({"ok": False, "error": error_serie}, status_code=422)
+    en_sunat = emitido or bool(actual.get("xml_raw"))
+    if en_sunat and "empresa" in data and (data.get("empresa") or "").strip() != (actual.get("empresa") or "").strip():
+        return JSONResponse({"ok": False, "error": "El cliente de un comprobante que ya está en SUNAT no se cambia: "
+                                                   "se corrige con una nota de crédito (motivo 02 si es el RUC)."},
+                            status_code=409)
     if emitido and _cambia_lo_emitido(actual, data, items):
         return JSONResponse({"ok": False, "error": "Este comprobante ya está en SUNAT: número, fecha, montos e IGV no "
                                                    "se editan. Para corregirlo emite una nota de crédito."},
@@ -3110,17 +3226,54 @@ async def comprobante_update(comprobante_id: str, request: Request):
 async def comprobante_descartar_borrador(comprobante_id: str):
     """Quita un borrador que ya fue emitido con otro registro. Solo actúa sobre borradores: un
     comprobante emitido no se toca por esta vía."""
-    b = pdb.comprobantes_col.find_one({"_id": _oid(comprobante_id)}, {"estado": 1})
-    if not b or b.get("estado") != "pre_registrado":
+    b = pdb.comprobantes_col.find_one({"_id": _oid(comprobante_id)}, {"estado": 1, "sunat_estado": 1})
+    if not b or b.get("estado") != "pre_registrado" or b.get("sunat_estado") in ("por_verificar", "enviando"):
         return RedirectResponse("/comprobantes?error=" + _quote("Solo se pueden descartar borradores."), status_code=303)
     pdb.delete_comprobante(comprobante_id)
     return RedirectResponse("/comprobantes?ok=" + _quote("Borrador descartado."), status_code=303)
 
 
 @app.post("/comprobantes/{comprobante_id}/delete")
-async def comprobante_delete(comprobante_id: str):
-    pdb.delete_comprobante(comprobante_id)
-    return {"ok": True}
+async def comprobante_delete(comprobante_id: str, request: Request):
+    """Anula en la plataforma. Lo aceptado por SUNAT desde la plataforma no se anula aquí: nota de crédito o baja.
+    Lo emitido en el portal SOL pide el motivo (registro equivocado o baja hecha en SOL) y qué pasa con el pago."""
+    comp = pdb.comprobantes_col.find_one({"_id": _oid(comprobante_id)})
+    if not comp:
+        raise HTTPException(404, "Comprobante no encontrado")
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    if comp.get("sunat_estado") in ("por_verificar", "enviando"):
+        return JSONResponse({"ok": False, "error": "No sabemos si SUNAT lo recibió. Usa «Verificar en SUNAT» antes de "
+                                                   "anularlo."}, status_code=409)
+    if comp.get("estado") == "pre_registrado" or comp.get("estado") == "anulado":
+        pdb.delete_comprobante(comprobante_id)
+        return {"ok": True}
+    if comp.get("tipo") == "nota_credito":
+        if comp.get("sunat_estado") == "emitido":
+            return JSONResponse({"ok": False, "error": "Esta nota de crédito está aceptada en SUNAT: no se quita de la "
+                                                       "plataforma."}, status_code=409)
+        pdb.delete_comprobante(comprobante_id)
+        return {"ok": True}
+    estado_sunat = comp.get("sunat_estado") or ""
+    if estado_sunat == "emitido":
+        via = ("una nota de crédito (motivo 01) o, dentro de los 7 días, con la baja"
+               if comp.get("tipo") == "factura" else "una nota de crédito (motivo 01)")
+        return JSONResponse({"ok": False, "error": f"Está aceptado en SUNAT: no se anula en la plataforma. Anúlalo con {via}."},
+                            status_code=409)
+    if estado_sunat in ("error", "por_verificar", "enviando"):
+        return JSONResponse({"ok": False, "error": "No sabemos si SUNAT lo recibió. Usa «Verificar en SUNAT» antes de "
+                                                   "anularlo."}, status_code=409)
+    motivo = data.get("motivo") or ""
+    efecto = data.get("efecto") or ""
+    if motivo not in catalogos.MOTIVOS_ANULAR_REGISTRO:
+        return JSONResponse({"ok": False, "error": "Indica por qué se anula."}, status_code=422)
+    if efecto not in ("reemplazo", "devolucion"):
+        return JSONResponse({"ok": False, "error": "Indica qué pasa con el pago vinculado."}, status_code=422)
+    tocados = pdb.delete_comprobante(comprobante_id, efecto, {"motivo": motivo, "usuario": _usuario(request),
+                                                              "nota": (data.get("nota") or "").strip()[:300]})
+    return {"ok": True, "pagos": len(tocados)}
 
 
 @app.post("/comprobantes/{comprobante_id}/sync")
@@ -3195,6 +3348,13 @@ async def sunat_preflight(comp_id: str, request: Request):
     elif tipo == "factura":
         empresa = pdb.empresa_de_comprobante(comp)
 
+    if comp.get("origen_emision") == "sol":
+        return {"errores": ["Este comprobante se emite en el portal SOL. Cuando lo emitas, importa su XML o "
+                            "regístralo con su número."], "advertencias": [], "puede_emitir": False,
+                "resumen": {"tipo": tipo, "numero": comp.get("numero", "")}}
+    if not (comp.get("numero") or "").strip() and tipo in _series_plataforma():
+        # Borrador: la plataforma le pondrá el siguiente número al emitir. Se valida con ese número.
+        comp = {**comp, "numero": _siguiente_numero_plataforma(tipo)}
     ultimo_info = None
     try:
         serie = (comp.get("numero") or "").split("-", 1)[0]
@@ -3215,19 +3375,22 @@ async def sunat_siguiente_correlativo(tipo: str = "boleta", request: Request = N
     """Devuelve el siguiente número de correlativo disponible para una serie."""
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
-    from config.settings import SUNAT_ENVIRONMENT
-    serie = "B001" if tipo == "boleta" else "F001"
+    serie = _series_plataforma().get(tipo, _series_plataforma()["boleta"])
     ultimo_info = pdb.get_ultimo_correlativo_info(serie)
     ultimo = ultimo_info["numero"] if ultimo_info else None
     siguiente = (ultimo + 1) if ultimo is not None else 1
     return {
         "serie":           serie,
         "ultimo":          ultimo,
-        "ultimo_ambiente": ultimo_info["ambiente"] if ultimo_info else None,
         "siguiente":       siguiente,
         "numero":          f"{serie}-{siguiente:05d}",
-        "ambiente_actual": SUNAT_ENVIRONMENT,
     }
+
+
+def _siguiente_numero_plataforma(tipo: str) -> str:
+    serie = _series_plataforma()[tipo]
+    info = pdb.get_ultimo_correlativo_info(serie)
+    return f"{serie}-{((info['numero'] if info else 0) + 1):05d}"
 
 
 # ── SUNAT / APISPERU ──────────────────────────────────────────────────────────
@@ -3236,8 +3399,7 @@ async def sunat_siguiente_correlativo(tipo: str = "boleta", request: Request = N
 async def sunat_emitir(comp_id: str, request: Request):
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
-    from webapp.sunat_client import emitir_boleta, emitir_factura, check_configured
-    from bson import ObjectId as _OID
+    from webapp.sunat_client import emitir_boleta, emitir_factura, check_configured, validate_comprobante, ya_registrado
 
     if not check_configured():
         return {"ok": False, "error": "Integración SUNAT no configurada. Agrega APISPERU_TOKEN e IPIDET_RUC en .env"}
@@ -3245,77 +3407,157 @@ async def sunat_emitir(comp_id: str, request: Request):
     comp = pdb.get_comprobante_by_id(comp_id)
     if not comp:
         raise HTTPException(404, "Comprobante no encontrado")
+    tipo = comp.get("tipo", "boleta")
+    if tipo not in _series_plataforma():
+        return {"ok": False, "error": f"Tipo '{tipo}' no soportado para emisión electrónica (solo boleta/factura)"}
     if comp.get("estado") == "anulado":
         return {"ok": False, "error": "No se puede emitir un comprobante anulado"}
     if comp.get("sunat_estado") == "emitido":
         return {"ok": False, "error": "Este comprobante ya fue emitido a SUNAT. Si necesitas anularlo, usa el flujo de anulación."}
+    if comp.get("origen_emision") == "sol":
+        return {"ok": False, "error": "Este comprobante se emite en el portal SOL: luego importa su XML."}
+    numero = (comp.get("numero") or "").strip()
+    if numero and comp.get("estado") != "pre_registrado" and not comp.get("origen_emision") and not comp.get("sunat_estado"):
+        from webapp.sunat_client import es_serie_plataforma
+        if not es_serie_plataforma(numero):
+            return {"ok": False, "error": "Este comprobante tiene número del portal SOL: ya está emitido allá."}
 
-    # Server-side pre-emission validation
-    from webapp.sunat_client import validate_comprobante
-    _member_pre = None
-    _empresa_pre = None
-    _tipo_pre = comp.get("tipo", "boleta")
-    if _tipo_pre == "boleta":
-        _socios_pre = comp.get("socios") or []
-        if _socios_pre:
-            _member_pre = pdb.get_member(_socios_pre[0])
-    elif _tipo_pre == "factura":
-        _empresa_pre = pdb.empresa_de_comprobante(comp)
-    _ultimo_pre = None
-    try:
-        _serie_pre = (comp.get("numero") or "").split("-", 1)[0]
-        if _serie_pre:
-            _ultimo_pre = pdb.get_ultimo_correlativo_emitido(_serie_pre)
-    except Exception:
-        pass
-    _val = validate_comprobante(comp, _member_pre, _empresa_pre, _ultimo_pre)
-    if not _val["puede_emitir"]:
-        return {"ok": False, "error": "Validación fallida: " + " | ".join(_val["errores"])}
+    # Se envió antes y no sabemos si llegó: primero se pregunta a SUNAT, para no emitirlo dos veces.
+    if numero and comp.get("sunat_estado") in ("error", "por_verificar", "enviando"):
+        v = await _en_hilo(_verificar_en_sunat, comp, _usuario(request))
+        if v.get("emitido"):
+            return {"ok": True, "verificado": True, "numero": numero,
+                    "mensaje": f"SUNAT ya tenía {numero}: quedó registrado como emitido, sin enviarlo de nuevo."}
+        if v.get("existe") is None and comp.get("sunat_estado") in ("por_verificar", "enviando"):
+            return {"ok": False, "error": "No pudimos confirmar con SUNAT si ya recibió " + numero + ". " +
+                                          (v.get("mensaje") or "") + " Vuelve a intentarlo en unos minutos."}
 
-    tipo = comp.get("tipo", "boleta")
-    resultado: dict
-    _impuestos = {k: v for k, v in tributos.resumen(comp).items() if k not in ("sin_definir", "descuadre")}
     if not pdb.reservar_emision(comp_id):
         return {"ok": False, "error": "Este comprobante ya se está enviando a SUNAT. Espera y vuelve a cargar la página."}
+    try:
+        borrador = comp.get("estado") == "pre_registrado"
+        if not numero:
+            # La plataforma numera al emitir: el siguiente de su serie, nunca escrito a mano.
+            numero = _siguiente_numero_plataforma(tipo)
+            if pdb.numero_ocupado(tipo, numero, excluir_id=comp_id):
+                return {"ok": False, "error": f"{numero} ya está tomado. Vuelve a intentarlo."}
+            from webapp.sunat_client import hoy_lima
+            comp["numero"] = numero
+            comp["fecha_emision"] = hoy_lima()
+            pdb.update_comprobante(comp_id, {"numero": numero, "fecha_emision": comp["fecha_emision"],
+                                             "origen_emision": "plataforma", "sunat_estado": "enviando"})
 
-    if tipo == "boleta":
-        member = None
-        socios = comp.get("socios") or []
-        if socios:
-            member = pdb.get_member(socios[0])
-        resultado = emitir_boleta(comp, member)
+        member_pre = empresa_pre = None
+        if tipo == "boleta":
+            socios = comp.get("socios") or []
+            member_pre = pdb.get_member(socios[0]) if socios else None
+        else:
+            empresa_pre = pdb.empresa_de_comprobante(comp)
+        ultimo = None
+        try:
+            ultimo = pdb.get_ultimo_correlativo_emitido_excepto(numero, comp_id)
+        except Exception:
+            pass
+        val = validate_comprobante(comp, member_pre, empresa_pre, ultimo)
+        if not val["puede_emitir"]:
+            if borrador and comp.get("sunat_estado") != "error":
+                pdb.update_comprobante(comp_id, {"numero": "", "sunat_estado": ""})   # libera el número
+            return {"ok": False, "error": "Validación fallida: " + " | ".join(val["errores"])}
 
-    elif tipo == "factura":
-        empresa = pdb.empresa_de_comprobante(comp)
-        resultado = emitir_factura(comp, empresa)
+        impuestos = {k: v for k, v in tributos.resumen(comp).items() if k not in ("sin_definir", "descuadre")}
+        pdb.update_comprobante(comp_id, {"sunat_estado": "enviando", "origen_emision": "plataforma"})
+        if tipo == "boleta":
+            resultado = await _en_hilo(emitir_boleta, comp, member_pre)
+        else:
+            resultado = await _en_hilo(emitir_factura, comp, empresa_pre)
 
+        if not resultado["ok"] and (resultado.get("sin_respuesta") or ya_registrado(resultado)):
+            # Se cortó o SUNAT dice que ya lo tiene: se le pregunta antes de dejar reintentar.
+            v = await _en_hilo(_verificar_en_sunat, {**comp, "sunat_estado": "por_verificar"}, _usuario(request))
+            if v.get("emitido"):
+                return {"ok": True, "verificado": True, "numero": numero,
+                        "mensaje": f"La conexión falló, pero SUNAT sí recibió {numero}: quedó registrado como emitido."}
+            pdb.update_sunat_estado(comp_id, estado="por_verificar", error=resultado.get("error", ""))
+            return {"ok": False, "por_verificar": True,
+                    "error": f"No sabemos si SUNAT recibió {numero}. {resultado.get('error', '')} "
+                             "No lo emitas en SOL ni con otro número: vuelve a intentarlo y la plataforma consultará "
+                             "a SUNAT primero."}
+        if resultado["ok"]:
+            pdb.update_sunat_estado(
+                comp_id, estado="emitido", xml=resultado.get("xml", ""), hash_=resultado.get("hash", ""),
+                cdr_code=resultado.get("cdr_code", ""), cdr_desc=resultado.get("cdr_description", ""),
+                accepted=resultado.get("accepted", False))
+            pdb.comprobantes_col.update_one({"_id": _oid(comp_id)}, {"$set": {"tributos": impuestos}})
+            _al_quedar_emitido(comp_id)
+            resultado["numero"] = numero
+        else:
+            pdb.update_sunat_estado(comp_id, estado="error", error=resultado.get("error", ""))
+        return resultado
+    finally:
+        pdb.comprobantes_col.update_one({"_id": _oid(comp_id)}, {"$set": {"emitiendo_at": None}})
+
+
+def _al_quedar_emitido(comp_id: str) -> None:
+    """Un comprobante de la plataforma que SUNAT aceptó: deja de ser borrador y recién entonces marca sus pagos."""
+    comp = pdb.comprobantes_col.find_one({"_id": _oid(comp_id)})
+    if not comp:
+        return
+    cambios = {"origen_emision": "plataforma"}
+    era_borrador = comp.get("estado") == "pre_registrado"
+    if era_borrador:
+        cambios["estado"] = "emitido"
+    pdb.comprobantes_col.update_one({"_id": comp["_id"]}, {"$set": cambios})
+    if era_borrador and comp.get("items"):
+        pdb.sync_comprobante_to_payments(
+            items=comp["items"], numero=comp["numero"], tipo=comp["tipo"],
+            fecha_emision=comp.get("fecha_emision", ""), empresa=comp.get("empresa", ""),
+            comprobante_id=comp_id, medio_pago=comp.get("medio_pago", ""), fecha_pago=comp.get("fecha_pago", ""))
+    if era_borrador and forma_pago.cuotas_de(comp):
+        pdb.update_comprobante(comp_id, {"estado_credito": comp.get("estado_credito") or "pendiente"})
+        pdb.sync_comp_credito_to_payments(comp_id, "por_cobrar")
+
+
+def _verificar_en_sunat(comp: dict, usuario: str) -> dict:
+    """Consulta a SUNAT (solo lectura) y guarda lo que respondió. Si lo encuentra aceptado y la plataforma no lo
+    tenía como emitido (envío cortado), lo deja emitido. Nunca concluye «no existe» por una respuesta ambigua."""
+    from webapp.sunat_client import consultar_estado
+    r = consultar_estado(comp)
+    comp_id = str(comp["_id"])
+    pdb.update_comprobante(comp_id, {"sunat_verificacion": {
+        "fecha": datetime.now(timezone.utc), "usuario": usuario, "existe": r.get("existe"),
+        "aceptado": r.get("accepted"), "cdr_code": r.get("cdr_code", ""),
+        "mensaje": (r.get("cdr_description") or r.get("mensaje") or "")[:300]}})
+    r["emitido"] = False
+    if r.get("existe") and r.get("accepted") and comp.get("sunat_estado") in ("error", "por_verificar", "enviando"):
+        pdb.update_sunat_estado(comp_id, estado="emitido", cdr_code=r.get("cdr_code", ""),
+                                cdr_desc=r.get("cdr_description", ""), accepted=True)
+        _al_quedar_emitido(comp_id)
+        r["emitido"] = True
+    elif r.get("existe") is not None and not r.get("accepted") and comp.get("sunat_estado") in ("por_verificar", "enviando"):
+        pdb.update_sunat_estado(comp_id, estado="error", error=r.get("cdr_description") or "Rechazado por SUNAT")
+    return r
+
+
+@app.post("/comprobantes/{comp_id}/sunat/verificar")
+async def sunat_verificar(comp_id: str, request: Request):
+    """«Verificar en SUNAT»: pregunta si el comprobante existe y está aceptado. Solo lectura en SUNAT."""
+    from webapp.sunat_client import check_configured
+    if not check_configured():
+        return {"ok": False, "error": "Integración SUNAT no configurada."}
+    comp = pdb.get_comprobante_by_id(comp_id)
+    if not comp or not (comp.get("numero") or "").strip():
+        return JSONResponse({"ok": False, "error": "El comprobante no tiene número."}, status_code=400)
+    r = await _en_hilo(_verificar_en_sunat, comp, _usuario(request))
+    if not r.get("ok"):
+        return {"ok": False, "error": r.get("mensaje") or "No se pudo consultar a SUNAT."}
+    if r.get("existe"):
+        texto = (f"SUNAT tiene {comp['numero']} y está " + ("aceptado" if r.get("accepted") else "rechazado")
+                 + (f" (código {r['cdr_code']})" if r.get("cdr_code") else "") + ".")
+        if r.get("emitido"):
+            texto += " Quedó registrado como emitido."
     else:
-        return {"ok": False, "error": f"Tipo '{tipo}' no soportado para emisión electrónica (solo boleta/factura)"}
-
-    from config.settings import SUNAT_ENVIRONMENT
-    if resultado["ok"]:
-        pdb.update_sunat_estado(
-            comp_id,
-            estado    = "emitido",
-            xml       = resultado.get("xml", ""),
-            hash_     = resultado.get("hash", ""),
-            cdr_code  = resultado.get("cdr_code", ""),
-            cdr_desc  = resultado.get("cdr_description", ""),
-            accepted  = resultado.get("accepted", False),
-            ambiente  = SUNAT_ENVIRONMENT,
-        )
-    else:
-        pdb.update_sunat_estado(
-            comp_id,
-            estado   = "error",
-            error    = resultado.get("error", ""),
-            ambiente = SUNAT_ENVIRONMENT,
-        )
-    # Foto de lo que aceptó SUNAT; y se libera el envío.
-    pdb.comprobantes_col.update_one({"_id": _OID(comp_id)},
-                                    {"$set": {"emitiendo_at": None, **({"tributos": _impuestos} if resultado["ok"] else {})}})
-
-    return resultado
+        texto = f"SUNAT no devolvió constancia de {comp['numero']}. " + (r.get("mensaje") or "")
+    return {"ok": True, "existe": r.get("existe"), "aceptado": r.get("accepted"), "mensaje": texto.strip()}
 
 
 @app.get("/comprobantes/{comp_id}/pdf")
@@ -3373,31 +3615,76 @@ async def sunat_download_xml(comp_id: str, request: Request):
 
 @app.post("/comprobantes/{comp_id}/sunat/anular")
 async def sunat_anular(comp_id: str, request: Request):
+    """Comunicación de baja de una factura de la plataforma. SUNAT responde con un ticket; la factura queda anulada
+    recién cuando SUNAT acepta la baja (se consulta en el acto y con «Consultar baja»). Una boleta se anula con nota
+    de crédito."""
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
-    """Comunicación de baja de una factura. Una boleta se anula con nota de crédito (ver abajo)."""
-    from webapp.sunat_client import anular_factura, check_configured
+    from webapp.sunat_client import anular_factura, check_configured, plazo_baja
 
     if not check_configured():
         return {"ok": False, "error": "Integración SUNAT no configurada. Agrega APISPERU_TOKEN e IPIDET_RUC en .env"}
-
     comp = pdb.get_comprobante_by_id(comp_id)
     if not comp:
         raise HTTPException(404, "Comprobante no encontrado")
     if comp.get("sunat_estado") != "emitido":
-        return {"ok": False, "error": "Solo se pueden anular comprobantes ya emitidos a SUNAT"}
+        return {"ok": False, "error": "Solo se da de baja una factura que la plataforma emitió y SUNAT aceptó."}
     if comp.get("tipo") != "factura":
         return {"ok": False, "error": "Una boleta se anula con una nota de crédito (motivo 01)."}
-
+    baja = comp.get("sunat_baja") or {}
+    if baja.get("estado") == "en_proceso":
+        return await sunat_consultar_baja(comp_id, request)
+    fuera = plazo_baja(comp)
+    if fuera:
+        return {"ok": False, "error": fuera}
     data = await request.json()
-    motivo = (data.get("motivo") or "ERROR EN EMISION").strip().upper()
-    correlativo_baja = str(data.get("correlativo") or "1")
-    resultado = anular_factura(comp, correlativo_baja, motivo)
-    if resultado["ok"]:
-        # Solo cambia el estado SUNAT: el XML y el CDR de la factura se conservan.
+    motivo = (data.get("motivo") or "ERROR EN EMISION").strip().upper()[:100]
+    efecto = data.get("efecto") or ""
+    if efecto not in ("reemplazo", "devolucion"):
+        return {"ok": False, "error": "Indica qué pasa con el pago: se emitirá otro comprobante o se devolvió el dinero."}
+    from webapp.sunat_client import hoy_lima
+    hoy = hoy_lima()
+    # Número de la comunicación: RA-AAAAMMDD-N, correlativo del día.
+    correlativo = pdb.comprobantes_col.count_documents({"sunat_baja.fecha_comunicacion": hoy}) + 1
+    resultado = await _en_hilo(anular_factura, comp, str(correlativo), motivo)
+    if not resultado["ok"]:
+        return resultado
+    pdb.update_comprobante(comp_id, {"sunat_baja": {
+        "ticket": resultado["ticket"], "correlativo": correlativo, "fecha_comunicacion": hoy, "motivo": motivo,
+        "efecto": efecto, "estado": "en_proceso", "usuario": _usuario(request), "enviada_at": datetime.now(timezone.utc)}})
+    await asyncio.sleep(3)     # SUNAT suele resolverla en segundos
+    return await sunat_consultar_baja(comp_id, request)
+
+
+@app.post("/comprobantes/{comp_id}/sunat/baja/consultar")
+async def sunat_consultar_baja(comp_id: str, request: Request):
+    """Pregunta a SUNAT por el ticket de la baja. Aceptada → la factura queda anulada y se aplica el efecto elegido
+    en los pagos. Rechazada → la factura sigue vigente (corregir con nota de crédito)."""
+    from webapp.sunat_client import consultar_baja
+    comp = pdb.get_comprobante_by_id(comp_id)
+    baja = (comp or {}).get("sunat_baja") or {}
+    if not baja.get("ticket"):
+        return {"ok": False, "error": "Esta factura no tiene una baja enviada."}
+    if baja.get("estado") in ("aceptada", "rechazada"):
+        return {"ok": baja["estado"] == "aceptada", "estado": baja["estado"], "mensaje": baja.get("mensaje", ""),
+                "error": "" if baja["estado"] == "aceptada" else "SUNAT rechazó la baja: " + baja.get("mensaje", "")}
+    r = await _en_hilo(consultar_baja, baja["ticket"])
+    if not r.get("ok"):
+        return {"ok": False, "error": r.get("mensaje") or "No se pudo consultar la baja.", "estado": "en_proceso"}
+    baja.update(estado=r["estado"], cdr_code=r.get("cdr_code", ""), mensaje=r.get("mensaje", ""),
+                consultada_at=datetime.now(timezone.utc))
+    pdb.update_comprobante(comp_id, {"sunat_baja": baja})
+    if r["estado"] == "aceptada":
         pdb.update_comprobante(comp_id, {"sunat_estado": "anulado_sunat"})
-        pdb.delete_comprobante(comp_id)   # estado «anulado» y los pagos vuelven a «debe», como al anular
-    return resultado
+        pdb.delete_comprobante(comp_id, baja.get("efecto") or "reemplazo",
+                               {"motivo": "baja_sunat", "usuario": baja.get("usuario", ""), "nota": baja.get("motivo", "")})
+        return {"ok": True, "estado": "aceptada", "mensaje": "SUNAT aceptó la baja: la factura quedó anulada."}
+    if r["estado"] == "rechazada":
+        return {"ok": False, "estado": "rechazada",
+                "error": "SUNAT rechazó la baja: " + (r.get("mensaje") or "") + " La factura sigue vigente; "
+                         "anúlala con una nota de crédito."}
+    return {"ok": True, "estado": "en_proceso",
+            "mensaje": "SUNAT recibió la baja y la está procesando. Consulta en unos minutos con «Consultar baja»."}
 
 
 # ── Notas de crédito ──────────────────────────────────────────────────────────
