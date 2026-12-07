@@ -77,7 +77,9 @@
         <td class="px-3 py-2 text-right whitespace-nowrap">{{ e.monto | soles }}{% if e.moneda == 'USD' %}<div class="text-xs text-slate-500">US$ {{ '%.2f' | format(e.monto_original) }} × {{ e.tipo_cambio }}</div>{% endif %}</td>
         <td class="px-3 py-2 text-right whitespace-nowrap">{{ e.a_pagar | soles }}{% if e.retencion %}<div class="text-xs text-slate-500">ret. {{ e.retencion | soles }}</div>{% endif %}</td>
         <td class="px-3 py-2"><span class="badge badge-{{ estados[e.estado][1] }}">{{ estados[e.estado][0] }}</span>
-          {% if e.estado == 'pagado' and e.fecha_pago %}<div class="text-xs text-slate-500">{{ e.fecha_pago | format_fecha }}</div>{% endif %}</td>
+          {% if e.estado == 'pagado' and e.fecha_pago %}<div class="text-xs text-slate-500">{{ e.fecha_pago | format_fecha }}</div>{% endif %}
+          {% if e.en_banco %}<a href="/bancos/{{ e.en_banco.estado_id }}" class="block text-[11px] text-brand-700 hover:underline" title="Conciliado con el estado de cuenta {{ e.en_banco.banco }} {{ e.en_banco.cuenta }}"><i class="fa-solid fa-building-columns mr-0.5" aria-hidden="true"></i>En el banco {{ e.en_banco.fecha | format_fecha }}</a>
+          {% elif e.estado == 'pagado' %}<span class="block text-[11px] text-slate-400" title="Aún no se concilió con un estado de cuenta">Sin conciliar</span>{% endif %}</td>
       </tr>
       {% else %}
       <tr><td colspan="8" class="px-3 py-10 text-center text-slate-500">No hay egresos aquí.</td></tr>

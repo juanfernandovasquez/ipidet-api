@@ -326,6 +326,7 @@
         </td>
         <td class="px-3 py-3 text-right font-semibold text-slate-800 whitespace-nowrap">
           {% if c.monto_total %}{{ c.monto_total | soles }}{% else %}—{% endif %}
+          {% if c.en_banco %}<a href="/bancos/{{ c.en_banco.estado_id }}" class="block text-[11px] font-normal text-brand-700 hover:underline" title="Conciliado con el estado de cuenta {{ c.en_banco.banco }} {{ c.en_banco.cuenta }}"><i class="fa-solid fa-building-columns mr-0.5" aria-hidden="true"></i>En el banco {{ c.en_banco.fecha | format_fecha }}</a>{% endif %}
           {% if c.impuestos and c.estado != 'anulado' %}
             {% if c.impuestos.sin_definir %}<div class="mt-0.5"><span class="badge badge-amber">IGV por definir</span></div>
             {% elif c.impuestos.igv %}<div class="text-[11px] font-normal text-slate-500">IGV {{ c.impuestos.igv | soles }}</div>{% endif %}

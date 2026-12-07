@@ -1,0 +1,189 @@
+"""Lector del estado de cuenta corriente del BCP en PDF (el que se descarga mes a mes).
+
+Devuelve los datos tal como vienen, validados: si el resumen del mes, los movimientos y los saldos no cuadran,
+no se acepta (mejor no cargar nada que cargar algo mal). Formato verificado con un estado de cuenta real (oct. 2026);
+los ejemplos de abajo son inventados (el repositorio es público: nunca cuentas, DNI ni montos reales):
+
+- Algunos PDF traen 5 bytes («$BOP$») antes de «%PDF»: se ignoran.
+- Cabecera: período «DEL dd/mm/aaaa AL dd/mm/aaaa», moneda («SOLES»/«DOLARES») y código de cuenta («191-1234567-0-00»).
+- Resumen: A saldo anterior + B abonos efectivo + C otros abonos − D cheques − E otros cargos + F intereses
+  acreedores − G intereses deudores = H saldo final (y el saldo promedio).
+- Movimiento: «dd-mm [dd-mm] DESCRIPCION MED SUC-AGE NUM_OP [HORA ORIGEN] TIPO MONTO[-]»; «-» al final = cargo.
+  Una línea sin fecha que sigue a un movimiento es una referencia adicional (p. ej. «IMP.OP.$ 35.00»).
+- La columna SALDO sale aparte, en el mismo orden: se usa para validar el saldo corrido.
+"""
+import re
+from datetime import date
+
+MEDIOS = ("VEN", "CAJ", "POS", "TLC", "INT", "BPT", "BPI")
+_MOV = re.compile(
+    r"^(?P<fp>\d{2}-\d{2})\s+(?:(?P<fv>\d{2}-\d{2})\s+)?(?P<desc>.+?)\s+(?:[^\x00-\x7F]\s+)?(?P<med>" + "|".join(MEDIOS) + r")\s+"
+    r"(?P<resto>.*?)\s*(?P<monto>\d[\d,]*\.\d{2}|\.\d{2})(?P<signo>-)?\s*$")
+_IMPORTE = re.compile(r"^\s*(-?\d[\d,]*\.\d{2}|\.\d{2})-?\s*$")
+_CUENTA = re.compile(r"\b(\d{3}-\d{7,8}-\d-\d{2})\b")
+_PERIODO = re.compile(r"(\d{2}/\d{2}/\d{4})\s*\n\s*(\d{2}/\d{2}/\d{4})")
+
+
+class ErrorEstado(ValueError):
+    pass
+
+
+def _num(txt: str) -> float:
+    t = txt.strip().replace(",", "")
+    neg = t.endswith("-") or t.startswith("-")
+    t = t.strip("-")
+    v = float(t if not t.startswith(".") else "0" + t)
+    return round(-v if neg else v, 2)
+
+
+def _iso(ddmmyyyy: str) -> str:
+    d, m, y = ddmmyyyy.split("/")
+    return f"{y}-{m}-{d}"
+
+
+def _texto(raw: bytes) -> list[str]:
+    import pymupdf
+    i = raw.find(b"%PDF")
+    if i < 0 or i > 1024:
+        raise ErrorEstado("El archivo no es un PDF.")
+    try:
+        doc = pymupdf.open(stream=raw[i:], filetype="pdf")
+    except Exception:
+        raise ErrorEstado("No se pudo abrir el PDF.")
+    return [p.get_text() for p in doc]
+
+
+def _fecha_mov(ddmm: str, desde: str, hasta: str) -> str:
+    """«05-10» con el año del período; si el período cruza de año (dic → ene), el mes decide cuál."""
+    d, m = int(ddmm[:2]), int(ddmm[3:5])
+    y_desde, y_hasta = int(desde[:4]), int(hasta[:4])
+    anio = y_hasta if (y_desde == y_hasta or m <= int(hasta[5:7])) else y_desde
+    try:
+        return date(anio, m, d).isoformat()
+    except ValueError:
+        raise ErrorEstado(f"Fecha no válida en un movimiento: {ddmm}")
+
+
+def _resto(resto: str) -> dict:
+    """«111-023 257749 19:03 BMO481 1013» → sucursal, operación, hora, origen, tipo (algunos faltan)."""
+    toks = resto.split()
+    r = {"sucursal": "", "operacion": "", "hora": "", "origen": "", "tipo_op": ""}
+    if toks and re.fullmatch(r"\d{4}", toks[-1]):
+        r["tipo_op"] = toks.pop()
+    if toks and (re.fullmatch(r"\d{3}-\d{3}", toks[0]) or toks[0] == "-"):
+        r["sucursal"] = "" if toks[0] == "-" else toks[0]
+        toks.pop(0)
+    if toks:
+        r["operacion"] = toks.pop(0)
+    for t in toks:
+        if re.fullmatch(r"\d{2}:\d{2}", t):
+            r["hora"] = t
+        elif not r["origen"]:
+            r["origen"] = t
+    return r
+
+
+def leer(raw: bytes) -> dict:
+    """{banco, cuenta, moneda, desde, hasta, resumen{...}, movimientos[{fecha, fecha_valor, descripcion, medio,
+    sucursal, operacion, hora, origen, tipo_op, monto (+abono/−cargo), saldo, referencia}]}. Lanza ErrorEstado."""
+    paginas = _texto(raw)
+    todo = "\n".join(paginas)
+    if "ESTADO DE CUENTA" not in todo.upper():
+        raise ErrorEstado("No parece un estado de cuenta del BCP.")
+    m = _PERIODO.search(todo)
+    if not m:
+        raise ErrorEstado("No se encontró el período (DEL … AL …).")
+    desde, hasta = _iso(m.group(1)), _iso(m.group(2))
+    cuenta = _CUENTA.search(todo)
+    if not cuenta:
+        raise ErrorEstado("No se encontró el código de cuenta.")
+    moneda = "USD" if re.search(r"\bD[OÓ]LARES\b", todo.upper()) else "PEN"
+
+    # Resumen (página 1): los nueve importes que siguen a las dos fechas del período repetidas
+    p1 = paginas[0].splitlines()
+    idx = [i for i, l in enumerate(p1) if l.strip() == m.group(1)]
+    resumen_vals = []
+    for i in idx[1:]:
+        vals = []
+        for l in p1[i + 2:i + 2 + 12]:
+            if _IMPORTE.match(l):
+                vals.append(_num(l))
+            elif vals:
+                break
+        if len(vals) >= 8:
+            resumen_vals = vals
+            break
+    if len(resumen_vals) < 8:
+        raise ErrorEstado("No se pudo leer el resumen del mes (saldo anterior, abonos, cargos, saldo final).")
+    a, b, c, d_, e, f, g, h = resumen_vals[:8]
+    resumen = {"saldo_anterior": a, "abonos_efectivo": b, "abonos_otros": c, "cargos_cheques": d_,
+               "cargos_otros": e, "intereses_acreedores": f, "intereses_deudores": g, "saldo_final": h,
+               "saldo_promedio": resumen_vals[8] if len(resumen_vals) > 8 else None}
+
+    # Movimientos y columna de saldos, página por página
+    movimientos, saldos = [], []
+    for pag in paginas:
+        lineas = pag.splitlines()
+        en_saldos = False
+        recien = False   # la línea anterior fue un movimiento: solo entonces puede venir su referencia
+        for l in lineas:
+            mm = _MOV.match(l)
+            if mm:
+                recien = True
+                monto = _num(mm.group("monto") + ("-" if mm.group("signo") else ""))
+                movimientos.append({
+                    "fecha": _fecha_mov(mm.group("fp"), desde, hasta),
+                    "fecha_valor": _fecha_mov(mm.group("fv"), desde, hasta) if mm.group("fv") else "",
+                    "descripcion": re.sub(r"\s+", " ", mm.group("desc")).strip(),
+                    "medio": mm.group("med"), **_resto(mm.group("resto")), "monto": monto, "saldo": None,
+                    "referencia": ""})
+                continue
+            if recien and l.strip() and re.match(r"^\s{6,}\S", l) and not _IMPORTE.match(l) and len(l.strip()) < 80 \
+                    and re.search(r"[A-Z]", l) and not l.strip().startswith("---"):
+                # Referencia adicional del movimiento de la línea anterior (p. ej. «IMP.OP.$ 35.00»)
+                movimientos[-1]["referencia"] = re.sub(r"\s+", " ", l).strip()[:120]
+            if l.strip():
+                recien = False
+            if l.strip() == "REFERENCIAS ADICIONALES":
+                en_saldos = True
+                continue
+            if en_saldos:
+                if l.strip().startswith("---"):
+                    en_saldos = False
+                elif _IMPORTE.match(l):
+                    saldos.append(_num(l))
+    if not movimientos:
+        raise ErrorEstado("El estado de cuenta no tiene movimientos legibles.")
+
+    # Validaciones: el resumen cuadra, los movimientos suman lo del resumen y el saldo corrido es el del banco
+    if round(a + b + c - d_ - e + f - g, 2) != h:
+        raise ErrorEstado("El resumen del estado de cuenta no cuadra (A + B + C − D − E + F − G ≠ H).")
+    abonos = round(sum(x["monto"] for x in movimientos if x["monto"] > 0), 2)
+    cargos = round(-sum(x["monto"] for x in movimientos if x["monto"] < 0), 2)
+    if abonos != round(b + c + f, 2) or cargos != round(d_ + e + g, 2):
+        raise ErrorEstado(f"Los movimientos leídos (abonos {abonos:,.2f}, cargos {cargos:,.2f}) no suman lo del resumen "
+                          f"(abonos {b + c + f:,.2f}, cargos {d_ + e + g:,.2f}). Revisa que el PDF esté completo.")
+    corrido = a
+    for i, x in enumerate(movimientos):
+        corrido = round(corrido + x["monto"], 2)
+        x["saldo"] = corrido
+        if i < len(saldos) and len(saldos) == len(movimientos) and saldos[i] != corrido:
+            raise ErrorEstado(f"El saldo del movimiento del {x['fecha']} ({x['descripcion']}) no coincide con el del banco.")
+    if corrido != h:
+        raise ErrorEstado("El saldo final calculado no coincide con el del banco.")
+    return {"banco": "BCP", "cuenta": cuenta.group(1), "moneda": moneda, "desde": desde, "hasta": hasta,
+            "resumen": resumen, "movimientos": movimientos, "abonos": abonos, "cargos": cargos,
+            "saldos_verificados": len(saldos) == len(movimientos)}
+
+
+# ── Pistas que el propio banco deja en la descripción ────────────────────────
+def dni_depositante(descripcion: str) -> str:
+    """«EFECTIVO00000012345678» → «12345678» (depósito en ventanilla con el DNI de quien depositó)."""
+    m = re.match(r"EFECTIVO0*(\d{8})$", (descripcion or "").replace(" ", ""))
+    return m.group(1) if m else ""
+
+
+def cuenta_destino(descripcion: str) -> list[str]:
+    """«A 191 1234567 0» (pago Telecrédito a una cuenta BCP) → ["191", "1234567"] para buscarla en el proveedor."""
+    m = re.match(r"A\s+(\d{3})\s+(\d{5,10})\s+\d", descripcion or "")
+    return [m.group(1), m.group(2)] if m else []

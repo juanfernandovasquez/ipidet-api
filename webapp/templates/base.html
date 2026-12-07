@@ -119,6 +119,9 @@
       {% if is_admin or 'egresos' in p %}
       {{ nav('/egresos', 'fa-solid fa-money-bill-transfer', 'Egresos', ruta.startswith('/egresos')) }}
       {% endif %}
+      {% if is_admin or 'bancos' in p %}
+      {{ nav('/bancos', 'fa-solid fa-building-columns', 'Bancos', ruta.startswith('/bancos')) }}
+      {% endif %}
       {% if is_admin or 'finanzas' in p %}
       {{ nav('/wc-orders', 'fa-brands fa-wordpress', 'Pedidos WordPress', ruta.startswith('/wc-orders')) }}
       {% endif %}

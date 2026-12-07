@@ -1,0 +1,419 @@
+{% extends "base.html" %}
+{% set e = estado %}
+{% set meses = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','setiembre','octubre','noviembre','diciembre'] %}
+{% set titulo_mes = meses[e.desde[5:7] | int - 1] | capitalize ~ ' ' ~ e.desde[:4] %}
+{% block title %}{{ titulo_mes }} · Bancos — IPIDET{% endblock %}
+{% block heading %}{{ titulo_mes }} <span class="text-slate-400 font-normal text-base font-sans">· {{ e.banco }} {{ e.cuenta }}</span>{% endblock %}
+
+{% block header_actions %}
+<div class="flex items-center gap-1">
+  {% if anterior %}<a href="/bancos/{{ anterior._id }}" class="btn-ghost text-sm" title="Mes anterior" aria-label="Mes anterior"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></a>{% endif %}
+  {% if siguiente %}<a href="/bancos/{{ siguiente._id }}" class="btn-ghost text-sm" title="Mes siguiente" aria-label="Mes siguiente"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></a>{% endif %}
+</div>
+<form method="post" action="/bancos/{{ e._id }}/resugerir">
+  <button class="btn-ghost text-sm flex items-center gap-2" title="Vuelve a aplicar las reglas y a buscar coincidencias seguras (después de registrar algo que faltaba)">
+    <i class="fa-solid fa-rotate" aria-hidden="true"></i> Revisar de nuevo</button>
+</form>
+<a href="/bancos/{{ e._id }}/excel" download class="btn-ghost text-sm flex items-center gap-2"><i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> Excel</a>
+<a href="/bancos" class="btn-ghost text-sm flex items-center gap-2"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Bancos</a>
+{% endblock %}
+
+{% block content %}
+{% include "_aviso_query.html" %}
+{% set r = resumen %}
+<div class="space-y-6 max-w-6xl" x-data="conciliador()">
+
+  {% if e.aviso %}
+  <div class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5"><i class="fa-solid fa-triangle-exclamation mr-1.5" aria-hidden="true"></i>{{ e.aviso }}</div>
+  {% endif %}
+
+  <!-- Cuadre del banco -->
+  <section aria-label="Saldos del mes" class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] uppercase tracking-wide text-slate-500">Saldo al {{ e.desde | format_fecha }}</div>
+      <div class="text-xl font-bold text-slate-800 tabular-nums mt-1">{{ e.resumen.saldo_anterior | soles }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] uppercase tracking-wide text-slate-500 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm" style="background:#33703b" aria-hidden="true"></span> Abonos</div>
+      <div class="text-xl font-bold text-brand-700 tabular-nums mt-1">+ {{ e.abonos | soles }}</div>
+      <div class="text-xs text-slate-500 mt-0.5">{{ (r.abonos_conc / r.abonos * 100) | round | int if r.abonos else 100 }} % conciliado</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] uppercase tracking-wide text-slate-500 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm" style="background:#3d6fc4" aria-hidden="true"></span> Cargos</div>
+      <div class="text-xl font-bold text-blue-700 tabular-nums mt-1">− {{ e.cargos | soles }}</div>
+      <div class="text-xs text-slate-500 mt-0.5">{{ (r.cargos_conc / r.cargos * 100) | round | int if r.cargos else 100 }} % conciliado</div>
+    </div>
+    <div class="bg-slate-900 text-white rounded-2xl p-4">
+      <div class="text-[11px] uppercase tracking-wide text-slate-300">Saldo al {{ e.hasta | format_fecha }}</div>
+      <div class="text-xl font-bold tabular-nums mt-1">{{ e.resumen.saldo_final | soles }}</div>
+      <div class="text-xs text-emerald-300 mt-0.5"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>Cuadra con el banco{% if e.saldos_verificados %}, saldo por saldo{% endif %}</div>
+    </div>
+  </section>
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <!-- Avance -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col">
+      <h2 class="text-sm font-semibold text-slate-700">Conciliación</h2>
+      <div class="flex items-end gap-2 mt-3">
+        <span class="text-5xl font-bold tabular-nums {{ 'text-brand-700' if r.avance == 100 else 'text-slate-900' }}">{{ r.avance }}</span>
+        <span class="text-lg text-slate-500 mb-1.5">%</span>
+      </div>
+      <div class="mt-2 h-2.5 rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-valuenow="{{ r.avance }}" aria-valuemin="0" aria-valuemax="100" aria-label="Avance de la conciliación">
+        <div class="h-full rounded-full bg-brand-600" style="width: {{ r.avance }}%"></div>
+      </div>
+      <p class="text-xs text-slate-500 mt-1">del dinero que movió la cuenta ya está ligado o clasificado</p>
+      <div class="mt-4 space-y-1.5 text-sm">
+        <a href="?ver=pendientes" class="flex items-center justify-between rounded-lg px-3 py-2 {{ 'bg-amber-50 text-amber-800 hover:bg-amber-100' if r.pendientes else 'bg-slate-50 text-slate-500' }}">
+          <span><i class="fa-regular fa-circle mr-1.5" aria-hidden="true"></i>Pendientes</span><b class="tabular-nums">{{ r.pendientes }}</b></a>
+        <a href="?ver=revisar" class="flex items-center justify-between rounded-lg px-3 py-2 {{ 'bg-blue-50 text-blue-800 hover:bg-blue-100' if r.automaticos or r.revisar else 'bg-slate-50 text-slate-500' }}">
+          <span><i class="fa-solid fa-wand-magic-sparkles mr-1.5" aria-hidden="true"></i>Ligados solos, por revisar</span><b class="tabular-nums">{{ r.automaticos }}</b></a>
+        {% if r.revisar %}
+        <a href="?ver=revisar" class="flex items-center justify-between rounded-lg px-3 py-2 bg-red-50 text-red-800 hover:bg-red-100">
+          <span><i class="fa-solid fa-triangle-exclamation mr-1.5" aria-hidden="true"></i>Cambiaron en su módulo</span><b class="tabular-nums">{{ r.revisar }}</b></a>
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- Saldo diario -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-5 lg:col-span-2" x-data="{ tip: null }">
+      {% set g = grafico %}
+      <h2 class="text-sm font-semibold text-slate-700 mb-2">Saldo de la cuenta, día a día</h2>
+      <div class="relative">
+        <svg viewBox="0 0 {{ g.w }} {{ g.h }}" class="w-full h-auto" role="img" aria-label="Saldo diario de {{ titulo_mes }}: de {{ e.resumen.saldo_anterior | soles }} a {{ e.resumen.saldo_final | soles }}">
+          {% for t in g.eje_y %}
+          <line x1="64" x2="{{ g.w - 12 }}" y1="{{ t.y }}" y2="{{ t.y }}" stroke="#e2e8f0" stroke-width="1"></line>
+          <text x="56" y="{{ t.y + 4 }}" text-anchor="end" font-size="11" fill="#64748b">{{ '{:,.0f}'.format(t.valor) }}</text>
+          {% endfor %}
+          <path d="{{ g.area }}" fill="#33703b" fill-opacity="0.08"></path>
+          <path d="{{ g.trazo }}" fill="none" stroke="#33703b" stroke-width="2" stroke-linejoin="round"></path>
+          {% for p in g.puntos if p.n %}
+          <circle cx="{{ p.x }}" cy="{{ p.y }}" r="4" fill="#33703b" stroke="#fff" stroke-width="2"></circle>
+          {% endfor %}
+          {% for p in g.eje_x %}
+          <text x="{{ p.x }}" y="{{ g.h - 8 }}" text-anchor="{{ 'end' if loop.last else 'middle' }}" font-size="11" fill="#475569">{{ p.fecha[8:] }}/{{ p.fecha[5:7] }}</text>
+          {% endfor %}
+          <line x1="64" x2="{{ g.w - 12 }}" y1="{{ g.base }}" y2="{{ g.base }}" stroke="#94a3b8" stroke-width="1"></line>
+          <line x-show="tip" :x1="tip && tip.x" :x2="tip && tip.x" y1="12" y2="{{ g.base }}" stroke="#94a3b8" stroke-dasharray="3 3"></line>
+          {% for p in g.puntos %}
+          <rect x="{{ p.x - p.ancho / 2 }}" y="0" width="{{ p.ancho }}" height="{{ g.base }}" fill="transparent"
+                data-x="{{ p.x }}" data-fecha="{{ p.fecha | format_fecha }}" data-saldo="{{ p.saldo | soles }}"
+                data-abonos="{{ p.abonos | soles if p.abonos else '' }}" data-cargos="{{ p.cargos | soles if p.cargos else '' }}"
+                @mouseenter="tip = { ...$el.dataset, x: +$el.dataset.x }" @mouseleave="tip = null"></rect>
+          {% endfor %}
+        </svg>
+        <div x-show="tip" x-cloak class="absolute top-0 pointer-events-none bg-white border border-slate-200 shadow-lg rounded-lg px-3 py-2 text-xs w-44"
+             :style="tip ? 'left: min(calc(100% - 11rem), max(0px, calc(' + (tip.x / {{ g.w }} * 100) + '% - 5.5rem)))' : ''">
+          <div class="font-semibold text-slate-800" x-text="tip && tip.fecha"></div>
+          <div class="flex justify-between"><span class="text-slate-500">Saldo</span><span class="font-medium tabular-nums" x-text="tip && tip.saldo"></span></div>
+          <div class="flex justify-between" x-show="tip && tip.abonos"><span class="text-slate-500">Abonos</span><span class="tabular-nums text-brand-700" x-text="tip && tip.abonos"></span></div>
+          <div class="flex justify-between" x-show="tip && tip.cargos"><span class="text-slate-500">Cargos</span><span class="tabular-nums text-blue-700" x-text="tip && tip.cargos"></span></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Cuadre por grupo + fuera del banco -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <section class="bg-white rounded-2xl border border-slate-200 p-5">
+      <h2 class="text-sm font-semibold text-slate-700">Cuadre del mes por grupo</h2>
+      <p class="text-xs text-slate-500 mb-4">Lo conciliado: a la derecha lo que entró, a la izquierda lo que salió.</p>
+      {% if r.grupos %}
+      <ul class="space-y-2.5">
+        {% for gr in r.grupos %}
+        <li class="grid grid-cols-12 items-center gap-2 text-sm">
+          <span class="col-span-4 text-slate-700 truncate" title="{{ gr.nombre }}">{{ gr.nombre }}</span>
+          <span class="col-span-5 relative h-5" aria-hidden="true">
+            <span class="absolute inset-y-0 left-1/2 w-px bg-slate-300"></span>
+            {% if gr.monto >= 0 %}
+            <span class="absolute inset-y-0.5 left-1/2 rounded-r" style="width: {{ gr.pct }}%; background:#33703b"></span>
+            {% else %}
+            <span class="absolute inset-y-0.5 right-1/2 rounded-l" style="width: {{ gr.pct }}%; background:#3d6fc4"></span>
+            {% endif %}
+          </span>
+          <span class="col-span-3 text-right tabular-nums font-medium {{ 'text-brand-700' if gr.monto >= 0 else 'text-blue-700' }}">{{ '+' if gr.monto >= 0 else '−' }} {{ gr.monto | abs | soles }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="text-sm text-slate-400">Aún no hay nada conciliado.</p>
+      {% endif %}
+    </section>
+
+    {% set fb = fuera_del_banco %}
+    <section class="bg-white rounded-2xl border border-slate-200 p-5">
+      <h2 class="text-sm font-semibold text-slate-700">En la plataforma, pero no en el banco</h2>
+      <p class="text-xs text-slate-500 mb-3">Registrado entre el {{ e.desde | format_fecha }} y el {{ e.hasta | format_fecha }} y sin conciliar con ningún estado de cuenta cargado: o se pagó por otra cuenta, o tiene un dato distinto (fecha, monto).</p>
+      {% if fb.ingresos or fb.egresos %}
+      <div class="grid grid-cols-2 gap-3 mb-3">
+        <div class="rounded-xl bg-brand-50 p-3"><div class="text-[11px] uppercase tracking-wide text-brand-800">Ingresos</div>
+          <div class="font-bold text-brand-800 tabular-nums">{{ fb.total_ingresos | soles }}</div><div class="text-xs text-brand-700">{{ fb.ingresos | length }} registro(s)</div></div>
+        <div class="rounded-xl bg-blue-50 p-3"><div class="text-[11px] uppercase tracking-wide text-blue-800">Egresos</div>
+          <div class="font-bold text-blue-800 tabular-nums">{{ fb.total_egresos | soles }}</div><div class="text-xs text-blue-700">{{ fb.egresos | length }} registro(s)</div></div>
+      </div>
+      <ul class="divide-y divide-slate-100 max-h-64 overflow-y-auto text-sm">
+        {% for x in fb.ingresos + fb.egresos %}
+        <li class="flex items-center gap-2 py-1.5">
+          <i class="fa-solid {{ 'fa-arrow-down text-brand-600' if x.monto > 0 else 'fa-arrow-up text-blue-600' }} text-xs" aria-hidden="true"></i>
+          <a href="{{ x.url }}" class="flex-1 min-w-0 truncate text-slate-700 hover:text-blue-700" title="{{ x.etiqueta }}">{{ x.etiqueta }}</a>
+          <span class="text-xs text-slate-400 whitespace-nowrap">{{ x.fecha | format_fecha }}</span>
+          <span class="tabular-nums text-slate-800 whitespace-nowrap">{{ x.monto | abs | soles }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="text-sm text-brand-700"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>Todo lo registrado en esas fechas está en el banco.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <!-- Movimientos -->
+  <section class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+    <div class="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-slate-100">
+      <h2 class="font-semibold text-slate-800 mr-2">Movimientos</h2>
+      {% for k, label, n in [('', 'Todos', r.total), ('pendientes', 'Pendientes', r.pendientes), ('revisar', 'Por revisar', r.automaticos + r.revisar), ('conciliados', 'Conciliados', r.conciliados)] %}
+      <a href="?ver={{ k }}&tipo={{ f.tipo }}" aria-current="{{ 'page' if f.ver == k else 'false' }}"
+         class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm border {{ 'bg-slate-800 text-white border-slate-800' if f.ver == k else 'bg-white text-slate-600 border-slate-200 hover:border-slate-300' }}">
+        {{ label }} <span class="text-xs {{ 'text-white/70' if f.ver == k else 'text-slate-400' }}">{{ n }}</span></a>
+      {% endfor %}
+      <span class="flex-1"></span>
+      {% for k, label in [('', 'Abonos y cargos'), ('abonos', 'Abonos'), ('cargos', 'Cargos')] %}
+      <a href="?ver={{ f.ver }}&tipo={{ k }}" class="text-xs px-2 py-1 rounded {{ 'bg-slate-100 text-slate-800 font-medium' if f.tipo == k else 'text-slate-500 hover:text-slate-800' }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+
+    <ul class="divide-y divide-slate-100">
+      {% for m in movimientos %}
+      {% set c = m.conciliacion or {} %}
+      <li class="px-5 py-4 grid grid-cols-1 md:grid-cols-12 gap-3 {{ 'bg-slate-50/50' if m.conciliado and not m.avisos else '' }}"
+          data-id="{{ m._id }}" data-monto="{{ m.monto }}" data-desc="{{ m.descripcion }}" data-fecha="{{ m.fecha | format_fecha }}">
+        <!-- Fecha -->
+        <div class="md:col-span-1 flex md:flex-col items-baseline md:items-start gap-1">
+          <span class="text-2xl font-bold text-slate-800 leading-none tabular-nums">{{ m.fecha[8:] }}</span>
+          <span class="text-xs text-slate-500 uppercase">{{ meses[m.fecha[5:7] | int - 1][:3] }}</span>
+        </div>
+        <!-- Descripción -->
+        <div class="md:col-span-4 min-w-0">
+          <div class="font-medium text-slate-800 font-mono text-sm truncate" title="{{ m.descripcion }}">{{ m.descripcion }}</div>
+          <div class="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-500">
+            {% for p in m.pistas %}<span class="rounded bg-violet-50 text-violet-700 px-1.5 py-0.5">{{ p }}</span>{% endfor %}
+            {% if m.operacion %}<span>Op. {{ m.operacion }}</span>{% endif %}
+            <span>{{ m.medio }}</span>
+            {% if m.hora %}<span>{{ m.hora }}</span>{% endif %}
+            {% if m.referencia %}<span class="italic">{{ m.referencia }}</span>{% endif %}
+          </div>
+        </div>
+        <!-- Monto -->
+        <div class="md:col-span-2 md:text-right">
+          <div class="text-lg font-bold tabular-nums {{ 'text-brand-700' if m.monto > 0 else 'text-blue-700' }}">{{ '+' if m.monto > 0 else '−' }} {{ m.monto | abs | soles }}</div>
+          <div class="text-[11px] text-slate-400 tabular-nums">saldo {{ m.saldo | soles }}</div>
+        </div>
+        <!-- Conciliación -->
+        <div class="md:col-span-5 min-w-0">
+          {% if m.conciliado %}
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="badge badge-green"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>Conciliado</span>
+            {% if c.origen == 'automatico' %}<span class="badge badge-blue" title="{{ c.nota }}"><i class="fa-solid fa-wand-magic-sparkles mr-1" aria-hidden="true"></i>Ligado solo</span>
+            {% elif c.origen == 'regla' %}<span class="badge badge-gray" title="{{ c.nota }}">Regla</span>{% endif %}
+            {% if c.categoria %}<span class="badge badge-gray">{{ c.categoria }}</span>{% endif %}
+          </div>
+          {% for v in c.vinculos or [] %}
+          <a href="{{ v.url or '#' }}" class="mt-1.5 flex items-center gap-2 text-sm text-slate-700 hover:text-blue-700">
+            <i class="fa-solid {{ 'fa-money-bill-transfer' if v.tipo == 'egreso' else 'fa-receipt' if v.tipo == 'comprobante' else 'fa-globe' if v.tipo == 'orden' else 'fa-user' }} text-slate-400 w-4 text-center" aria-hidden="true"></i>
+            <span class="truncate">{{ v.etiqueta }}</span><span class="ml-auto text-xs tabular-nums text-slate-500 whitespace-nowrap">{{ v.monto | abs | soles }}</span></a>
+          {% endfor %}
+          {% if c.diferencia %}<p class="text-xs text-slate-500 mt-1">Diferencia de {{ c.diferencia | abs | soles }}{% if c.categoria %} como «{{ c.categoria }}»{% endif %}.</p>{% endif %}
+          {% for a in m.avisos %}<p class="text-xs text-red-700 mt-1"><i class="fa-solid fa-triangle-exclamation mr-1" aria-hidden="true"></i>{{ a }}</p>{% endfor %}
+          <div class="flex gap-2 mt-2">
+            {% if c.origen == 'automatico' %}<button type="button" class="btn-ghost text-xs" @click="confirmarAuto($el)"><i class="fa-solid fa-check mr-1" aria-hidden="true"></i>Está bien</button>{% endif %}
+            <button type="button" class="text-xs text-slate-500 hover:text-red-700 px-2" @click="quitar($el)">Deshacer</button>
+          </div>
+          {% else %}
+          {% set sug = m.sugerencias or [] %}
+          {% if sug %}
+          {% set s = sug[0] %}
+          <div class="rounded-xl border border-brand-200 bg-brand-50/60 p-3">
+            <div class="text-[11px] uppercase tracking-wide text-brand-800 font-semibold mb-1"><i class="fa-solid fa-lightbulb mr-1" aria-hidden="true"></i>Sugerencia</div>
+            {% for v in s.vinculos %}
+            <div class="flex items-center gap-2 text-sm text-slate-800"><span class="truncate">{{ v.etiqueta }}</span><span class="ml-auto tabular-nums text-xs text-slate-600 whitespace-nowrap">{{ v.monto | abs | soles }}</span></div>
+            {% endfor %}
+            <div class="text-xs text-slate-600 mt-1">{{ s.razones | join(' · ') }}{% if s.diferencia %} · diferencia {{ s.diferencia | abs | soles }} como «{{ s.categoria }}»{% endif %}</div>
+            <div class="flex flex-wrap gap-2 mt-2">
+              <button type="button" class="btn-primary text-xs py-1.5" data-ligar='{{ s.para_ligar | tojson }}' data-categoria="{{ s.categoria }}" @click="ligar($el)">
+                <i class="fa-solid fa-link mr-1" aria-hidden="true"></i>Ligar</button>
+              {% if sug | length > 1 %}
+              <details class="text-xs">
+                <summary class="cursor-pointer text-slate-600 py-1.5">{{ sug | length - 1 }} opción(es) más</summary>
+                {% for s2 in sug[1:] %}
+                <div class="mt-1 flex items-center gap-2">
+                  <span class="truncate">{{ s2.vinculos | map(attribute='etiqueta') | join(' + ') }}</span>
+                  <button type="button" class="btn-ghost text-xs py-1" data-ligar='{{ s2.para_ligar | tojson }}' data-categoria="{{ s2.categoria }}" @click="ligar($el)">Ligar</button>
+                </div>
+                {% endfor %}
+              </details>
+              {% endif %}
+            </div>
+          </div>
+          {% else %}
+          <p class="text-sm text-amber-700"><i class="fa-regular fa-circle mr-1" aria-hidden="true"></i>Sin coincidencia en la plataforma.</p>
+          {% endif %}
+          <div class="flex flex-wrap gap-2 mt-2" x-data="{ clas: false, cat: '', nota: '' }">
+            <button type="button" class="btn-ghost text-xs" @click="abrirBuscar($el)"><i class="fa-solid fa-magnifying-glass mr-1" aria-hidden="true"></i>Buscar registro</button>
+            <button type="button" class="btn-ghost text-xs" @click="clas = !clas" :aria-expanded="clas ? 'true' : 'false'"><i class="fa-solid fa-tag mr-1" aria-hidden="true"></i>Clasificar</button>
+            <div x-show="clas" x-cloak class="w-full flex flex-wrap gap-2 items-center">
+              <select x-model="cat" class="input text-xs py-1" aria-label="Categoría">
+                <option value="">Elige una categoría…</option>
+                {% for k in categorias_mov %}<option value="{{ k }}">{{ k }}</option>{% endfor %}
+              </select>
+              <input type="text" x-model="nota" placeholder="Nota (opcional)" class="input text-xs py-1 flex-1 min-w-32" aria-label="Nota">
+              <button type="button" class="btn-primary text-xs py-1.5" :disabled="!cat" @click="clasificar($el, cat, nota)">Guardar</button>
+            </div>
+          </div>
+          {% endif %}
+        </div>
+      </li>
+      {% else %}
+      <li class="px-5 py-12 text-center text-slate-500">
+        <i class="fa-solid fa-circle-check text-3xl text-brand-300 mb-2" aria-hidden="true"></i>
+        <p>No hay movimientos en esta vista.</p>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <!-- Datos del archivo -->
+  <section class="bg-white rounded-2xl border border-slate-200 p-5 text-sm">
+    <div class="flex flex-wrap gap-x-8 gap-y-2 text-slate-600">
+      <span>Archivo: <b class="text-slate-800">{{ e.nombre_archivo or '—' }}</b></span>
+      <span>Cargado por {{ e.cargado_por }} el {{ e.created_at | format_fecha }}</span>
+      <span>{{ e.n_movimientos }} movimientos</span>
+    </div>
+    <form method="post" action="/bancos/{{ e._id }}/archivo" class="mt-3 flex flex-wrap items-end gap-2">
+      <label class="text-xs font-medium text-slate-600 flex-1 min-w-64">Enlace al PDF en Drive (opcional)
+        <input type="url" name="archivo_url" value="{{ e.archivo_url or '' }}" placeholder="https://drive.google.com/…" class="input w-full mt-1 text-sm font-normal"></label>
+      <button class="btn-ghost text-sm">Guardar enlace</button>
+      {% if e.archivo_url %}<a href="{{ e.archivo_url }}" target="_blank" rel="noopener noreferrer" class="btn-ghost text-sm"><i class="fa-solid fa-up-right-from-square mr-1" aria-hidden="true"></i>Abrir</a>{% endif %}
+    </form>
+    {% if current_user_role == 'admin' %}
+    <form method="post" action="/bancos/{{ e._id }}/eliminar" class="mt-3" data-confirm="¿Eliminar este estado de cuenta con todos sus movimientos y conciliaciones? Se puede volver a subir el PDF.">
+      <button class="text-xs text-slate-400 hover:text-red-700"><i class="fa-solid fa-trash mr-1" aria-hidden="true"></i>Eliminar este estado de cuenta</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <!-- Buscar y ligar a mano -->
+  <div x-show="modal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" @keydown.escape.window="modal = false">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col" @click.outside="modal = false" role="dialog" aria-modal="true" aria-labelledby="titulo-buscar">
+      <div class="flex items-center gap-2 px-6 py-4 border-b border-slate-200">
+        <i class="fa-solid fa-link text-slate-500" aria-hidden="true"></i>
+        <div class="flex-1 min-w-0">
+          <h3 id="titulo-buscar" class="font-semibold text-slate-800">Ligar a registros de la plataforma</h3>
+          <p class="text-xs text-slate-500 truncate"><span x-text="mov.fecha"></span> · <span class="font-mono" x-text="mov.desc"></span> · <b x-text="fmt(Math.abs(mov.monto))"></b></p>
+        </div>
+        <button type="button" @click="modal = false" class="text-slate-400 hover:text-slate-600 p-1" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="px-6 py-4 space-y-3 overflow-y-auto">
+        <label class="block text-xs font-medium text-slate-600" x-text="mov.monto > 0 ? 'Socio, N.º de comprobante, empresa o pedido web' : 'Concepto, proveedor, persona o N.º de egreso'">Buscar</label>
+        <input type="search" x-model="q" @input.debounce.350ms="buscar()" x-ref="q" class="input w-full text-sm" placeholder="Escribe al menos 2 letras…">
+        <ul class="divide-y divide-slate-100 border border-slate-200 rounded-xl max-h-72 overflow-y-auto" x-show="resultados.length">
+          <template x-for="r in resultados" :key="r.tipo + r.id + (r.numero || '')">
+            <li>
+              <label class="flex items-center gap-3 px-3 py-2 text-sm" :class="r.ya_conciliado || !r.valido ? 'opacity-50' : 'hover:bg-slate-50 cursor-pointer'">
+                <input type="checkbox" class="accent-brand-700" :disabled="r.ya_conciliado || !r.valido"
+                       :checked="elegidos.some(x => x.clave === clave(r))" @change="alternar(r)">
+                <span class="flex-1 min-w-0">
+                  <span class="block truncate text-slate-800" x-text="r.etiqueta"></span>
+                  <span class="block text-xs text-slate-500" x-text="(r.fecha ? fechaPe(r.fecha) + ' · ' : '') + (r.ya_conciliado ? 'ya conciliado con otro movimiento' : (r.motivo || r.detalle || ''))"></span>
+                </span>
+                <span class="tabular-nums text-slate-700" x-text="fmt(Math.abs(r.monto))"></span>
+              </label>
+            </li>
+          </template>
+        </ul>
+        <p x-show="q.length >= 2 && !resultados.length && !cargando" class="text-sm text-slate-400">Nada con ese texto.</p>
+        <div class="rounded-xl bg-slate-50 p-3 text-sm space-y-1">
+          <div class="flex justify-between"><span class="text-slate-600">Banco</span><b class="tabular-nums" x-text="fmt(Math.abs(mov.monto))"></b></div>
+          <div class="flex justify-between"><span class="text-slate-600">Elegidos (<span x-text="elegidos.length"></span>)</span><b class="tabular-nums" x-text="fmt(total())"></b></div>
+          <div class="flex justify-between" :class="Math.abs(diferencia()) < 0.005 ? 'text-brand-700' : 'text-amber-700'">
+            <span>Diferencia</span><b class="tabular-nums" x-text="fmt(diferencia())"></b></div>
+        </div>
+        <label x-show="elegidos.length && Math.abs(diferencia()) >= 0.005" class="block text-xs font-medium text-slate-600">La diferencia es…
+          <select x-model="categoria" class="input w-full mt-1 text-sm font-normal">
+            <option value="">Elige una categoría…</option>
+            {% for k in categorias_mov %}<option value="{{ k }}">{{ k }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="block text-xs font-medium text-slate-600">Nota (opcional)
+          <input type="text" x-model="nota" class="input w-full mt-1 text-sm font-normal"></label>
+      </div>
+      <div class="flex justify-end gap-2 px-6 py-4 border-t border-slate-200">
+        <button type="button" class="btn-ghost" @click="modal = false">Cancelar</button>
+        <button type="button" class="btn-primary" :disabled="!elegidos.length || (Math.abs(diferencia()) >= 0.005 && !categoria)" @click="guardarModal()">
+          <i class="fa-solid fa-link mr-1.5" aria-hidden="true"></i>Ligar</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function conciliador() {
+  const fmtSoles = new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' });
+  return {
+    modal: false, mov: { id: '', monto: 0, desc: '', fecha: '' }, q: '', resultados: [], elegidos: [],
+    categoria: '', nota: '', cargando: false,
+    fmt(v) { return fmtSoles.format(v || 0); },
+    fila(el) { const li = el.closest('li[data-id]'); return { id: li.dataset.id, monto: +li.dataset.monto, desc: li.dataset.desc, fecha: li.dataset.fecha }; },
+    clave(r) { return r.tipo + ':' + r.id + (r.numero != null ? ':' + r.numero : ''); },
+    async _post(url, cuerpo) {
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo || {}) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.ok === false) throw new Error(d.error || 'No se pudo guardar');
+      return d;
+    },
+    async _hecho(url, cuerpo, msg) {
+      try { await this._post(url, cuerpo); avisar(msg); setTimeout(() => location.reload(), 350); }
+      catch (e) { avisar(e.message, 'error'); }
+    },
+    ligar(el) {
+      const m = this.fila(el);
+      this._hecho(`/bancos/movimientos/${m.id}/conciliar`, { vinculos: JSON.parse(el.dataset.ligar), categoria: el.dataset.categoria || '' }, 'Conciliado');
+    },
+    clasificar(el, categoria, nota) {
+      this._hecho(`/bancos/movimientos/${this.fila(el).id}/conciliar`, { vinculos: [], categoria, nota }, 'Clasificado');
+    },
+    confirmarAuto(el) { this._hecho(`/bancos/movimientos/${this.fila(el).id}/confirmar`, {}, 'Marcado como revisado'); },
+    async quitar(el) {
+      if (await confirmar('¿Deshacer la conciliación de este movimiento? Vuelve a quedar pendiente.'))
+        this._hecho(`/bancos/movimientos/${this.fila(el).id}/quitar`, {}, 'Vuelve a estar pendiente');
+    },
+    abrirBuscar(el) {
+      this.mov = this.fila(el); this.q = ''; this.resultados = []; this.elegidos = []; this.categoria = ''; this.nota = '';
+      this.modal = true; this.$nextTick(() => this.$refs.q.focus());
+    },
+    async buscar() {
+      if (this.q.trim().length < 2) { this.resultados = []; return; }
+      this.cargando = true;
+      try {
+        const r = await fetch(`/bancos/movimientos/${this.mov.id}/buscar?q=` + encodeURIComponent(this.q));
+        this.resultados = (await r.json()).registros || [];
+      } finally { this.cargando = false; }
+    },
+    alternar(r) {
+      const k = this.clave(r);
+      const i = this.elegidos.findIndex(x => x.clave === k);
+      if (i >= 0) this.elegidos.splice(i, 1); else this.elegidos.push({ ...r, clave: k });
+    },
+    total() { return this.elegidos.reduce((s, r) => s + Math.abs(r.monto), 0); },
+    diferencia() { return Math.round((this.total() - Math.abs(this.mov.monto)) * 100) / 100; },
+    async guardarModal() {
+      const vinculos = this.elegidos.map(r => ({ tipo: r.tipo, id: r.id, numero: r.numero }));
+      try {
+        await this._post(`/bancos/movimientos/${this.mov.id}/conciliar`, { vinculos, categoria: this.categoria, nota: this.nota });
+        this.modal = false; avisar('Conciliado'); setTimeout(() => location.reload(), 350);
+      } catch (e) { avisar(e.message, 'error'); }
+    },
+  };
+}
+</script>
+{% endblock %}

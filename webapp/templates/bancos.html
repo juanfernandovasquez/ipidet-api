@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% block title %}Bancos — IPIDET{% endblock %}
+{% block heading %}Bancos y conciliación{% endblock %}
+
+{% block header_actions %}
+<button type="button" class="btn-primary flex items-center gap-2" onclick="document.getElementById('subir-eecc').scrollIntoView({behavior: 'smooth'}); document.getElementById('archivo-eecc').click()">
+  <i class="fa-solid fa-file-arrow-up" aria-hidden="true"></i> Subir estado de cuenta
+</button>
+{% endblock %}
+
+{% block content %}
+{% include "_aviso_query.html" %}
+<div class="space-y-6 max-w-6xl">
+
+  <p class="text-sm text-slate-500 max-w-3xl">
+    Cada mes sube el estado de cuenta del banco. La plataforma lo valida, liga cada movimiento con los pagos, comprobantes,
+    pedidos web y egresos que ya están registrados, y te muestra qué falta para cuadrar la caja.
+  </p>
+
+  {% for c in cuentas %}
+  {% set u = c.ultimo %}
+  <!-- Cuenta -->
+  <section class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+    <div class="flex flex-wrap items-center gap-3 px-5 py-4 border-b border-slate-100">
+      <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center" aria-hidden="true">
+        <i class="fa-solid fa-building-columns"></i>
+      </div>
+      <div class="flex-1 min-w-0">
+        <h2 class="font-semibold text-slate-800">{{ c.banco }} · Cuenta corriente {{ 'soles' if c.moneda == 'PEN' else 'dólares' }}</h2>
+        <p class="text-xs text-slate-500 font-mono">{{ c.cuenta }}</p>
+      </div>
+      <div class="text-right">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Saldo al {{ u.hasta | format_fecha }}</div>
+        <div class="text-2xl font-bold text-slate-900 tabular-nums">{{ u.resumen.saldo_final | soles }}</div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-0 lg:divide-x divide-slate-100">
+      <!-- Indicadores -->
+      <div class="p-5 space-y-4">
+        <div>
+          <div class="flex items-baseline justify-between text-sm">
+            <span class="text-slate-600">Conciliado</span>
+            <span class="font-semibold text-slate-800 tabular-nums">{{ u.conc.avance }} %</span>
+          </div>
+          <div class="mt-1.5 h-2 rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-valuenow="{{ u.conc.avance }}" aria-valuemin="0" aria-valuemax="100" aria-label="Avance de la conciliación de {{ u.periodo }}">
+            <div class="h-full rounded-full bg-brand-600" style="width: {{ u.conc.avance }}%"></div>
+          </div>
+          <p class="text-xs text-slate-500 mt-1">Último mes cargado: {{ u.desde | format_fecha }} al {{ u.hasta | format_fecha }}</p>
+        </div>
+        <dl class="grid grid-cols-2 gap-3 text-sm">
+          <div class="rounded-xl bg-slate-50 p-3">
+            <dt class="text-[11px] uppercase tracking-wide text-slate-500">Pendientes</dt>
+            <dd class="text-xl font-bold {{ 'text-amber-700' if c.pendientes else 'text-slate-800' }} tabular-nums">{{ c.pendientes }}</dd>
+          </div>
+          <div class="rounded-xl bg-slate-50 p-3">
+            <dt class="text-[11px] uppercase tracking-wide text-slate-500">Por revisar</dt>
+            <dd class="text-xl font-bold {{ 'text-blue-700' if c.revisar else 'text-slate-800' }} tabular-nums">{{ c.revisar }}</dd>
+          </div>
+        </dl>
+        <a href="/bancos/{{ u._id }}" class="btn-primary w-full justify-center flex items-center gap-2">
+          {% set meses = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','setiembre','octubre','noviembre','diciembre'] %}
+          <i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Conciliar {{ meses[u.periodo[5:7] | int - 1] }} {{ u.periodo[:4] }}
+        </a>
+      </div>
+
+      <!-- Gráfico de meses -->
+      <div class="lg:col-span-2 p-5" x-data="{ tip: null }">
+        {% set g = c.grafico %}
+        <div class="flex flex-wrap items-center gap-4 mb-2">
+          <h3 class="text-sm font-semibold text-slate-700 flex-1">Abonos y cargos por mes</h3>
+          <span class="flex items-center gap-1.5 text-xs text-slate-600"><span class="w-3 h-3 rounded-sm" style="background:#33703b" aria-hidden="true"></span> Abonos</span>
+          <span class="flex items-center gap-1.5 text-xs text-slate-600"><span class="w-3 h-3 rounded-sm" style="background:#3d6fc4" aria-hidden="true"></span> Cargos</span>
+        </div>
+        <div class="relative">
+          <svg viewBox="0 0 {{ g.w }} {{ g.h }}" class="w-full h-auto" role="img" aria-label="Abonos y cargos por mes de la cuenta {{ c.cuenta }}">
+            {% for t in g.eje_y %}
+            <line x1="64" x2="{{ g.w - 12 }}" y1="{{ t.y }}" y2="{{ t.y }}" stroke="#e2e8f0" stroke-width="1"></line>
+            <text x="56" y="{{ t.y + 4 }}" text-anchor="end" font-size="11" fill="#64748b">{{ '{:,.0f}'.format(t.valor) }}</text>
+            {% endfor %}
+            {% for col in g.cols %}
+            <rect x="{{ col.xa }}" y="{{ col.ya }}" width="{{ col.barra }}" height="{{ col.ha }}" rx="4" fill="#33703b"></rect>
+            <rect x="{{ col.xc }}" y="{{ col.yc }}" width="{{ col.barra }}" height="{{ col.hc }}" rx="4" fill="#3d6fc4"></rect>
+            <text x="{{ col.cx }}" y="{{ g.h - 8 }}" text-anchor="middle" font-size="11" fill="#475569">{{ col.mes }}</text>
+            <a href="/bancos/{{ col.id }}">
+              <rect x="{{ col.x0 }}" y="0" width="{{ col.gw }}" height="{{ g.base }}" fill="transparent" class="cursor-pointer"
+                    data-mes="{{ col.mes }}" data-abonos="{{ col.abonos | soles }}" data-cargos="{{ col.cargos | soles }}" data-saldo="{{ col.saldo | soles }}" data-x="{{ col.cx }}"
+                    @mouseenter="tip = { ...$el.dataset }" @mouseleave="tip = null"></rect>
+            </a>
+            {% endfor %}
+            <line x1="64" x2="{{ g.w - 12 }}" y1="{{ g.base }}" y2="{{ g.base }}" stroke="#94a3b8" stroke-width="1"></line>
+          </svg>
+          <div x-show="tip" x-cloak class="absolute top-0 pointer-events-none bg-white border border-slate-200 shadow-lg rounded-lg px-3 py-2 text-xs"
+               :style="tip ? 'left: calc(' + (tip.x / {{ g.w }} * 100) + '% - 70px)' : ''">
+            <div class="font-semibold text-slate-800 mb-1" x-text="tip && tip.mes"></div>
+            <div class="flex justify-between gap-4"><span class="text-slate-500">Abonos</span><span class="tabular-nums" x-text="tip && tip.abonos"></span></div>
+            <div class="flex justify-between gap-4"><span class="text-slate-500">Cargos</span><span class="tabular-nums" x-text="tip && tip.cargos"></span></div>
+            <div class="flex justify-between gap-4 border-t border-slate-100 mt-1 pt-1"><span class="text-slate-500">Saldo final</span><span class="font-medium tabular-nums" x-text="tip && tip.saldo"></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  {% endfor %}
+
+  <!-- Estados de cuenta cargados -->
+  {% if estados %}
+  <section class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+    <div class="px-5 py-4 border-b border-slate-100">
+      <h2 class="font-semibold text-slate-800">Estados de cuenta cargados</h2>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm min-w-[820px]">
+        <thead class="text-[11px] text-slate-500 uppercase tracking-wide bg-slate-50">
+          <tr>
+            <th class="text-left px-5 py-2.5 font-semibold">Período</th>
+            <th class="text-left px-3 py-2.5 font-semibold">Cuenta</th>
+            <th class="text-right px-3 py-2.5 font-semibold">Saldo anterior</th>
+            <th class="text-right px-3 py-2.5 font-semibold">Abonos</th>
+            <th class="text-right px-3 py-2.5 font-semibold">Cargos</th>
+            <th class="text-right px-3 py-2.5 font-semibold">Saldo final</th>
+            <th class="text-left px-3 py-2.5 font-semibold w-48">Conciliación</th>
+            <th class="px-5 py-2.5"></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for e in estados %}
+          <tr class="hover:bg-slate-50/60">
+            <td class="px-5 py-3 font-medium text-slate-800 whitespace-nowrap">{{ e.desde | format_fecha }} – {{ e.hasta | format_fecha }}
+              {% if e.aviso %}<i class="fa-solid fa-triangle-exclamation text-amber-600 ml-1" title="{{ e.aviso }}" aria-label="{{ e.aviso }}"></i>{% endif %}</td>
+            <td class="px-3 py-3 text-xs text-slate-600 font-mono">{{ e.banco }} {{ e.cuenta }}</td>
+            <td class="px-3 py-3 text-right tabular-nums text-slate-600">{{ e.resumen.saldo_anterior | soles }}</td>
+            <td class="px-3 py-3 text-right tabular-nums text-brand-700">+ {{ e.abonos | soles }}</td>
+            <td class="px-3 py-3 text-right tabular-nums text-blue-700">− {{ e.cargos | soles }}</td>
+            <td class="px-3 py-3 text-right tabular-nums font-semibold text-slate-800">{{ e.resumen.saldo_final | soles }}</td>
+            <td class="px-3 py-3">
+              <div class="flex items-center gap-2">
+                <div class="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true"><div class="h-full bg-brand-600" style="width: {{ e.conc.avance }}%"></div></div>
+                <span class="text-xs tabular-nums text-slate-600">{{ e.conc.avance }} %</span>
+              </div>
+              <div class="text-[11px] mt-0.5 {{ 'text-amber-700' if e.conc.pendientes else 'text-slate-400' }}">
+                {{ e.conc.pendientes }} pendiente{{ '' if e.conc.pendientes == 1 else 's' }}{% if e.conc.automaticos %} · {{ e.conc.automaticos }} por revisar{% endif %}
+              </div>
+            </td>
+            <td class="px-5 py-3 text-right"><a href="/bancos/{{ e._id }}" class="btn-ghost text-xs">Abrir</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- Subir -->
+  <section id="subir-eecc" class="bg-white rounded-2xl border border-slate-200 p-5 scroll-mt-20"
+           x-data="{ nombre: '', arrastrando: false }">
+    <h2 class="font-semibold text-slate-800 mb-1">Subir el estado de cuenta del mes</h2>
+    <p class="text-xs text-slate-500 mb-4">PDF del BCP tal como lo descargas (cuenta corriente). Se valida que el resumen, los movimientos y los saldos cuadren; si no, no se carga nada.</p>
+    <form method="post" action="/bancos/subir" enctype="multipart/form-data" x-ref="form">
+      <label for="archivo-eecc"
+             class="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-6 py-10 text-center cursor-pointer transition-colors"
+             :class="arrastrando ? 'border-brand-500 bg-brand-50' : 'border-slate-200 hover:border-brand-300 hover:bg-slate-50'"
+             @dragover.prevent="arrastrando = true" @dragleave.prevent="arrastrando = false"
+             @drop.prevent="arrastrando = false; $refs.archivo.files = $event.dataTransfer.files; nombre = $event.dataTransfer.files[0]?.name || ''">
+        <i class="fa-solid fa-file-pdf text-3xl text-slate-300" aria-hidden="true"></i>
+        <span class="text-sm text-slate-700" x-show="!nombre">Arrastra aquí el PDF o <span class="text-blue-700 underline">elígelo</span></span>
+        <span class="text-sm font-medium text-slate-800" x-show="nombre" x-cloak x-text="nombre"></span>
+        <input id="archivo-eecc" x-ref="archivo" type="file" name="archivo" accept="application/pdf,.pdf" required class="sr-only"
+               @change="nombre = $event.target.files[0]?.name || ''">
+      </label>
+      <div class="mt-3 flex justify-end">
+        <button type="submit" class="btn-primary" :disabled="!nombre"><i class="fa-solid fa-upload mr-1.5" aria-hidden="true"></i> Cargar y conciliar</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Reglas -->
+  <details class="bg-white rounded-2xl border border-slate-200 group">
+    <summary class="px-5 py-4 cursor-pointer flex items-center gap-2 text-sm font-semibold text-slate-800">
+      <i class="fa-solid fa-wand-magic-sparkles text-slate-400" aria-hidden="true"></i> Reglas automáticas
+      <span class="text-xs font-normal text-slate-500">— lo que el banco cobra o deposita y no tiene registro en la plataforma</span>
+    </summary>
+    <div class="px-5 pb-5" x-data="reglasEditor()" data-reglas='{{ reglas | tojson }}' data-categorias='{{ categorias_mov | tojson }}'>
+      <p class="text-xs text-slate-500 mb-3">Si la descripción del movimiento contiene el texto, se aplica la regla. Las categorías se editan en
+        <a href="/configuracion#categorias_movimiento_banco" class="text-blue-700 hover:underline">Configuración</a>.</p>
+      <div class="space-y-2">
+        <template x-for="(r, i) in reglas" :key="i">
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+            <input type="text" x-model="r.contiene" class="input text-sm md:col-span-3 font-mono uppercase" aria-label="La descripción contiene">
+            <select x-model="r.categoria" class="input text-sm md:col-span-3" aria-label="Categoría">
+              <template x-for="c in categorias" :key="c"><option :value="c" x-text="c"></option></template>
+            </select>
+            <select x-model="r.accion" class="input text-sm md:col-span-4" aria-label="Qué hacer">
+              {% for k, v in acciones_regla.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+            </select>
+            <input type="text" x-model="r.medio" x-show="r.accion === 'neto'" placeholder="Medio (p. ej. Niubiz)" class="input text-sm md:col-span-1" aria-label="Medio de pago">
+            <button type="button" class="btn-ghost text-xs text-red-600 md:col-span-1" @click="reglas.splice(i, 1)">Quitar</button>
+          </div>
+        </template>
+      </div>
+      <div class="mt-3 flex gap-2">
+        <button type="button" class="btn-ghost text-sm" @click="reglas.push({ contiene: '', categoria: categorias[0] || '', accion: 'categorizar', medio: '' })"><i class="fa-solid fa-plus mr-1" aria-hidden="true"></i> Agregar regla</button>
+        <button type="button" class="btn-primary text-sm" @click="guardar()">Guardar reglas</button>
+      </div>
+    </div>
+  </details>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function reglasEditor() {
+  return {
+    reglas: [], categorias: [],
+    init() {
+      this.reglas = JSON.parse(this.$el.dataset.reglas || '[]');
+      this.categorias = JSON.parse(this.$el.dataset.categorias || '[]');
+    },
+    async guardar() {
+      try {
+        const r = await fetch('/bancos/reglas', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                   body: JSON.stringify({ reglas: this.reglas }) });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.error || 'No se pudo guardar');
+        this.reglas = d.reglas;
+        avisar('Reglas guardadas. Se aplican al subir o al pulsar «Revisar de nuevo» en un mes.');
+      } catch (e) { avisar(e.message, 'error'); }
+    },
+  };
+}
+</script>
+{% endblock %}

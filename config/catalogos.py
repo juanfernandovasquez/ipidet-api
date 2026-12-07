@@ -70,6 +70,13 @@ CATALOGOS: dict[str, dict] = {
                               "ayuda": "Tareas que se marcan en el detalle de cada evento."},
     "tipos_institucion":    {"titulo": "Tipos de institución",     "formato": "valor_label",
                              "ayuda": "Clasificación de las instituciones en Alianzas. La búsqueda semanal solo usa estos tipos."},
+    "categorias_movimiento_banco": {"titulo": "Categorías de movimientos del banco", "formato": "texto",
+                             "ayuda": "Para clasificar en Bancos lo que no es un registro de la plataforma (comisiones, ITF, "
+                                      "transferencias entre cuentas…) o la diferencia de un abono neto (comisión de tarjetas).",
+                             "inicial": ["Comisiones e impuestos bancarios", "Comisión de tarjetas (Niubiz)",
+                                         "Transferencia entre cuentas de IPIDET", "Intereses", "Devolución",
+                                         "Ingreso no registrado en la plataforma", "Gasto no registrado en la plataforma",
+                                         "Otro"]},
     "requisitos_admision":  {"titulo": "Requisitos de admisión",   "formato": "id_label", "corto": True,
                              "ayuda": "Lo que se marca en la ficha de cada postulante (documentos, entrevista, pago de ingreso…). "
                                       "El nombre corto es el título de su columna en la lista de Postulantes."},

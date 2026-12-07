@@ -250,6 +250,8 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
         e["_id"] = str(e["_id"])
         e["a_pagar"] = a_pagar(e)
         e["proveedor"] = provs.get(e.get("proveedor_id") or "", {})
+    from webapp import bancos
+    bancos.marcar_en_banco(filas, "egreso")   # ¿ya aparece en un estado de cuenta conciliado?
     conteos = {k: egresos_col.count_documents(_filtro(k, "", "", "", "")) for k in ("por_aprobar", "por_pagar", "reembolsos", "revisar")}
     # Resumen: por mes y por categoría (pagados y por pagar), de los últimos 12 meses
     resumen_mes = list(egresos_col.aggregate([

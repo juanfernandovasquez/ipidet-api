@@ -118,6 +118,8 @@ from webapp.sitio import empresas as _sitio_empresas  # ficha de empresa: grupo,
 app.include_router(_sitio_empresas.router)
 from webapp import egresos as _egresos  # Finanzas → Egresos
 app.include_router(_egresos.router)
+from webapp import bancos as _bancos  # Finanzas → Bancos y conciliación
+app.include_router(_bancos.router)
 from webapp import convocatorias as _convocatorias  # cronograma de admisión (antes de /postulantes/{id})
 app.include_router(_convocatorias.router)
 app.mount("/web/estatico", _StaticFiles(directory=str(_sitio_rutas.AQUI / "estatico")), name="sitio_estatico")
@@ -327,6 +329,7 @@ async def _startup():
         from webapp.sitio import empresas as _e
         _e.asegurar_indices()
         _egresos.asegurar_indices()
+        _bancos.asegurar_indices()
     asyncio.get_running_loop().run_in_executor(None, _indices_sitio)
 
 
@@ -335,7 +338,7 @@ async def _startup():
 _SECTION_PATHS = [
     ("inbox", "/inbox"), ("members", "/members"), ("publico", "/publico"), ("postulantes", "/postulantes"),
     ("empresas", "/empresas"), ("billing", "/billing"), ("fraccionamientos", "/fraccionamientos"),
-    ("productos", "/productos"), ("egresos", "/egresos"), ("finanzas", "/wc-orders"),
+    ("productos", "/productos"), ("egresos", "/egresos"), ("bancos", "/bancos"), ("finanzas", "/wc-orders"),
     ("comunicaciones", "/comunicaciones"), ("eventos", "/eventos"), ("marketing", "/marketing"), ("faqs", "/faqs"),
     ("redes", "/redes"), ("organizacion", "/organizacion"), ("sitio", "/sitio"), ("alianzas", "/alianzas"),
     ("pendientes", "/pendientes"), ("configuracion", "/configuracion"),
@@ -2547,6 +2550,7 @@ async def comprobantes_list(
     )
     for d in docs:
         d["impuestos"] = tributos.resumen(d) if d.get("tipo") in ("boleta", "factura", "nota_credito") else None
+    _bancos.marcar_en_banco(docs, "comprobante")   # ¿su dinero ya aparece en un estado de cuenta conciliado?
     stats         = pdb.get_comprobante_stats()
     empresas      = pdb.get_all_companies()
     productos_raw = pdb.get_productos_list()

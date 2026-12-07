@@ -20,6 +20,7 @@ SECCIONES = [
     ("fraccionamientos", "Fraccionamientos",    "fa-calendar-days",    "Finanzas"),
     ("productos",        "Productos",           "fa-tags",             "Finanzas"),
     ("egresos",          "Egresos",             "fa-money-bill-transfer", "Finanzas"),
+    ("bancos",           "Bancos y conciliación", "fa-building-columns", "Finanzas"),
     ("finanzas",         "Pedidos WordPress",   "fa-chart-line",       "Finanzas"),
     ("comunicaciones",   "Comunicaciones",      "fa-paper-plane",      "Comunicación"),
     ("eventos",          "Eventos y ponentes",  "fa-calendar-week",    "Comunicación"),
@@ -58,6 +59,7 @@ _PATH_MAP = [
     ("/sitio",            "sitio"),
     ("/organizacion",     "organizacion"),
     ("/egresos",          "egresos"),
+    ("/bancos",           "bancos"),    # estados de cuenta y conciliación (webapp/bancos.py)
     ("/wc-orders",        "finanzas"),
     ("/sync-usuarios",    "finanzas"),
     ("/billing",          "billing"),

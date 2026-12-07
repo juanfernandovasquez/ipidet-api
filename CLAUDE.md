@@ -36,6 +36,7 @@ Proyecto de automatización para la administración de IPIDET (asociación profe
 28. [IPIDET y consejo directivo](#organizacion)
 29. [Sitio público y mockups](#web)
 30. [Egresos](#egresos)
+31. [Bancos y conciliación](#bancos)
 
 ---
 
@@ -2147,5 +2148,20 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 - **Para revisar:** `observaciones` (sin proveedor en factura o recibo, sin número, comprobante repetido del mismo proveedor, dólares que no cuadran). Nunca impiden guardar.
 - Catálogos `categorias_egreso` y `tipos_comprobante_egreso` (Configuración). Excel con los filtros de la lista para el contador.
 - **Importado de la hoja** (`migrate_egresos_hoja.py`): N.º = ID de la hoja; REALIZADO → pagado, PENDIENTE → por pagar, EN REVISIÓN → por aprobar; la diferencia entre monto y pagado en soles es retención; categoría y proveedores recurrentes asignados por palabras del concepto (`categoria_auto`, `proveedor_auto`: se muestran como «auto» para revisar). `archivo_referencia` guarda el nombre del archivo para enlazarlo al Drive.
-- Pendiente: gastos fijos que se crean solos cada mes, conciliación con el estado de cuenta del BCP (PDF con texto; ver memoria del proyecto) y reportes por evento. Telecrédito no (decisión del usuario).
+- Pendiente: gastos fijos que se crean solos cada mes y reportes por evento. Telecrédito no (decisión del usuario). La conciliación con el banco está en la sección 31: la lista muestra «En el banco» o «Sin conciliar» en cada pagado.
 
+---
+
+## 31. Bancos y conciliación {#bancos}
+
+`/bancos` (módulo `webapp/bancos.py`, lector `webapp/bancos_bcp.py`, permiso `bancos`). Decisión del usuario (2026-12-07): cada mes se sube el estado de cuenta del banco (PDF del BCP) y cada movimiento se liga a lo que ya está en la plataforma, para cuadrar la caja. Debe verse bien y ser útil (tarjetas, gráficos, sugerencias de un clic).
+
+- **Carga** (`bancos.cargar`): `bancos_bcp.leer` valida el resumen del mes (A+B+C−D−E+F−G=H), que los movimientos sumen lo del resumen y el saldo corrido saldo por saldo; si algo no cuadra no se carga nada. El mismo PDF dos veces se rechaza (`huella`), un período ya cubierto también, y un movimiento repetido no se duplica (`clave`). Avisa si el saldo anterior no es el final del mes previo cargado. El PDF no se guarda (opcional: enlace a Drive en `archivo_url`).
+- **Colecciones:** `bancos_estados` (cuenta, período, resumen, totales) y `bancos_movimientos` (fecha, descripción, operación, monto ±, saldo, `conciliacion` {estado, origen manual|automatico|regla, vinculos [{tipo, id, numero, monto, etiqueta}], categoria, diferencia, nota}, `claves`).
+- **Conciliar = ligar por FK (R8)** a `pago`, `cuota`, `parcial` (de `payments`), `comprobante`, `orden` (web) o `egreso`; o clasificar con el catálogo `categorias_movimiento_banco` (Configuración). Si lo ligado no suma lo del banco, la diferencia lleva categoría (p. ej. comisión de Niubiz). **Nunca cambia el estado de pagos ni egresos (R3).**
+- **Un registro se concilia una sola vez:** `claves` con índice único disperso; un comprobante o pedido web reserva también las claves de los pagos que salda (no se cuenta dos veces el mismo dinero). Sin vínculos no se guarda `claves`.
+- **Sugerencias** (`sugerencias`, `_puntaje`): mismo monto + pistas del banco: DNI del depósito en efectivo (`EFECTIVO000…<DNI>` → socio), cuenta destino de un pago Telecrédito (`A 191 1234567 0` → CCI/cuenta del proveedor), número de operación, cercanía de fechas; combinaciones de 2–4 registros que suman el monto. Si el pago y su comprobante coinciden, se propone el comprobante. **Se ligan solos** (`auto_conciliar`, origen «automatico», se muestran para revisar con «Está bien») solo: puntaje ≥ 90 sin empate cercano, o monto único en el mes con un solo candidato exacto.
+- **Reglas** (`config.bancos_config.reglas`, editables en Bancos): «la descripción contiene X» → categoría (comisiones, ITF, envío de estado de cuenta, mantenimiento) o «abono neto» (Niubiz: busca pagos con ese medio y deja la diferencia como comisión).
+- **Sincronizado:** al abrir un mes, `_revisar_vinculos` marca «por revisar» lo ligado que luego se anuló, dejó de estar pagado o cambió de monto. Los módulos muestran su estado con `marcar_en_banco` (Egresos y Comprobantes: «En el banco dd/mm»).
+- **Cuadre** (pantalla del mes y Excel): saldos del banco, % conciliado, saldo día a día, cuadre por grupo (ingresos por tipo, egresos, categorías) y «En la plataforma, pero no en el banco» (`fuera_del_banco`: pagos, cuotas, parciales, pedidos web y egresos pagados del período sin conciliar en ningún estado cargado).
+- Colores de los gráficos (validados con el script de dataviz): abonos `#33703b`, cargos `#3d6fc4`. Rojo no: es error o deuda (R11).
