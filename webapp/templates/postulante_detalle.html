@@ -44,6 +44,12 @@
       En esta etapa hace {{ pos.dias_en_etapa }} día{{ '' if pos.dias_en_etapa == 1 else 's' }}
     </li>
     {% endif %}
+    {% if pos.ultima_comunicacion %}
+    <li class="w-full text-xs text-slate-500">
+      Última comunicación: {{ pos.ultima_comunicacion.fecha | format_fecha }}
+      ({{ 'escribió la persona' if pos.ultima_comunicacion.de == 'postulante' else 'escribió IPIDET' }})
+    </li>
+    {% endif %}
   </ol>
   {% endif %}
 </div>
@@ -68,7 +74,11 @@
           <label class="flex items-center gap-3 px-5 py-2.5 cursor-pointer hover:bg-slate-50" {% if not pos.abierta %}title="La postulación está cerrada"{% endif %}>
             <input type="checkbox" class="w-4 h-4" :checked="!!(hechos['{{ r.id }}'] || {}).hecho"
                    @change="marcar('{{ r.id }}', $event.target.checked)" {% if not pos.abierta %}disabled{% endif %}>
-            <span class="flex-1 text-sm" :class="(hechos['{{ r.id }}'] || {}).hecho ? 'text-slate-500 line-through' : 'text-slate-800'">{{ r.label }}</span>
+            <span class="flex-1 text-sm">
+              <span :class="(hechos['{{ r.id }}'] || {}).hecho ? 'text-slate-500 line-through' : 'text-slate-800'">{{ r.label }}</span>
+              <span class="block text-xs text-slate-500" x-show="(hechos['{{ r.id }}'] || {}).nota"
+                    x-text="(hechos['{{ r.id }}'] || {}).nota"></span>
+            </span>
             <span class="text-[11px] text-slate-400" x-show="(hechos['{{ r.id }}'] || {}).hecho"
                   x-text="quien('{{ r.id }}')"></span>
           </label>
@@ -286,7 +296,7 @@ function requisitosPostulante() {
     },
     async marcar(id, hecho) {
       const antes = this.hechos[id];
-      this.hechos[id] = { hecho, fecha: new Date().toISOString(), usuario: 'tú' };
+      this.hechos[id] = { ...(antes || {}), hecho, fecha: new Date().toISOString(), usuario: 'tú' };
       try {
         const r = await fetch('/postulantes/{{ pos._id }}/requisito', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, hecho }),

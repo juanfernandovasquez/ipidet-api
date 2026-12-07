@@ -76,6 +76,10 @@ python migrate_correos_cuentas.py
 # Abre postulaciones de lo que ya había en Público y registra consultas pasadas (idempotente; --probar solo cuenta)
 python migrate_postulantes.py --probar
 
+# Carga en Postulantes lo revisado en los buzones (requisitos con sustento, etapa, nota, última comunicación).
+# El JSON va fuera del repo (datos personales); idempotente: nunca pisa lo que marcó el equipo ni retrocede etapas
+python migrate_postulantes_correos.py ruta/revision.json --probar
+
 # Carga la Convocatoria 2026 de admisión, los requisitos (si no hay) y asigna las postulaciones abiertas (idempotente)
 python migrate_convocatorias.py --probar
 
@@ -2023,7 +2027,8 @@ Colección `ponentes`: `nombre`, `clave` (única), `cargo`, `institucion`, `pais
 `/postulantes` sigue el proceso de admisión de quienes quieren asociarse. **No son socios y no se mezclan con el padrón:** viven en la colección `postulantes`, unidos por `prospecto_id` a su ficha en Público (la única con sus datos personales). `crear_postulacion` rechaza a quien tiene un correo de socio, y el socio solo se crea con «Dar de alta como socio» (`alta_postulante_como_socio`), que exige la etapa «Aprobado».
 
 - **Etapas** (`catalogos.ETAPAS_POSTULANTE`, lógica): consulta → documentos → evaluación → aprobado → socio; cierres: desistió y no admitido (piden motivo). «socio» nunca se elige a mano. Una persona tiene como máximo una postulación abierta; si vuelve tras cerrarse, se abre otra.
-- **Requisitos:** catálogo editable `requisitos_admision` en `/configuracion` (R10); en cada ficha se marcan (`requisitos.{id}`).
+- **Requisitos:** catálogo editable `requisitos_admision` en `/configuracion` (R10); en cada ficha se marcan (`requisitos.{id}` = {hecho, fecha, usuario, nota}). `nota` es el sustento («CV enviado el 04/12», quién firmó la solicitud); marcar sin `nota` la conserva. La lista muestra una viñeta por requisito (✓ cumplido / ○ falta, `req_detalle`) y filtra «Le falta» (`falta` = id o «alguno»). El Excel (`/postulantes/export`, mismos filtros) trae una columna por requisito con su sustento, «Le falta» y la última comunicación.
+- **Última comunicación** (`db._ultima_comunicacion`): la más reciente entre `postulantes.ultima_comunicacion` {fecha, de: postulante|ipidet, asunto} (lo deja la revisión de buzones, `migrate_postulantes_correos.py`) y los correos de esa persona en la cola (`correos.fecha` / `enviado_at`). En la lista se marca en ámbar si pasaron más de 14 días.
 - **Cronograma (convocatorias, `webapp/convocatorias.py`, decisión del usuario 2026-11-29: «siempre será así»):** cada año hay una convocatoria (colección `convocatorias`: `nombre`, `anio`, `hitos[{tipo, nombre, desde, hasta, nota}]`, `publicada`, `correos_envio[]` (hasta 3), `periodo_cuota` (cuota anual que pagan los admitidos), `nota_web`). Los tipos de fase son lógica (`TIPOS_HITO`: recepcion —su última fecha es la fecha límite—, entrevistas, asamblea, resultados, ceremonia, otro); nombres y fechas se editan en `/postulantes/convocatorias`, y «Crear la del año siguiente» copia la anterior un año después, sin publicar. Cada postulación guarda `convocatoria_id` (al abrirse, `para_nueva_postulacion`: la que recibe postulaciones o, fuera de plazo, la siguiente que exista; si no hay, vacío) y `entrevista_fecha` / `entrevista_hora`. `alertas()` cruza fechas y etapas (fecha límite cerca, pasó el límite y siguen reuniendo requisitos, entrevistas sin hora, Asamblea sin decisión, admitidos sin alta) y se muestran arriba de `/postulantes`. Nunca toca pagos. La publicada (una por año) sale en Admisión de la página web y es fuente autorizada del agente (`convocatoria:<id>`, `como_fuente`).
 - **Seguimiento:** responsable, próximo paso y fecha. El menú muestra cuántas están sin responsable o con el seguimiento vencido (`catalogos.get_postulantes_por_atender`).
 - **Entradas:** correo de admisión (automático, `agente_correo.matricular`), «Pasar a Postulantes» en la cola o en Público, estado «postulante» en Público o en el Excel de importación, y «Nuevo postulante».

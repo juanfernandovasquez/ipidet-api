@@ -6589,6 +6589,13 @@ def _enriquecer_postulante(d: dict, persona: dict | None, requisitos: list, hoy:
     hechos = d.get("requisitos") or {}
     d["req_total"] = len(requisitos)
     d["req_hechos"] = sum(1 for r in requisitos if (hechos.get(r["id"]) or {}).get("hecho"))
+    # Un renglón por requisito del catálogo (los viñetas de la lista y las columnas del Excel).
+    d["req_detalle"] = [{"id": r["id"], "label": r.get("label") or r["id"],
+                         "hecho": bool((hechos.get(r["id"]) or {}).get("hecho")),
+                         "nota": (hechos.get(r["id"]) or {}).get("nota") or "",
+                         "usuario": (hechos.get(r["id"]) or {}).get("usuario") or ""} for r in requisitos]
+    notas = d.get("notas") or []
+    d["ultima_nota"] = notas[-1] if notas else None
     fs = d.get("fecha_seguimiento") or ""
     abierta = d.get("etapa") in catalogos.ETAPAS_POSTULANTE_ABIERTAS
     d["abierta"] = abierta
@@ -6603,13 +6610,52 @@ def _enriquecer_postulante(d: dict, persona: dict | None, requisitos: list, hoy:
     return d
 
 
+def _fecha_lima(v) -> str:
+    """datetime (UTC, como lo guarda Mongo) → «AAAA-MM-DD» en hora de Lima."""
+    if not isinstance(v, datetime):
+        return ""
+    v = v if v.tzinfo else v.replace(tzinfo=timezone.utc)
+    return (v - _timedelta(hours=5)).strftime("%Y-%m-%d")
+
+
+def _ultima_comunicacion(docs: list) -> None:
+    """Pone en cada postulación la última comunicación con la persona: la más reciente entre la guardada
+    (`ultima_comunicacion`, de la revisión de buzones) y lo que llegó o salió por la cola de correos."""
+    emails = [d["persona"]["email"] for d in docs if d["persona"].get("email")]
+    vistos: dict = {}
+    if emails:
+        for row in _db["correos"].aggregate([
+            {"$match": {"de_email": {"$in": emails}}},
+            {"$group": {"_id": "$de_email", "recibido": {"$max": "$fecha"}, "enviado": {"$max": "$enviado_at"}}},
+        ]):
+            vistos[row["_id"]] = row
+    for d in docs:
+        actual = d.get("ultima_comunicacion") or {}
+        mejor = {"fecha": actual.get("fecha") or "", "de": actual.get("de") or ""}
+        row = vistos.get(d["persona"].get("email"))
+        if row:
+            for fecha, de in ((_fecha_lima(row.get("recibido")), "postulante"), (_fecha_lima(row.get("enviado")), "ipidet")):
+                if fecha and fecha >= mejor["fecha"]:
+                    mejor = {"fecha": fecha, "de": de}
+        d["ultima_comunicacion"] = mejor if mejor["fecha"] else None
+        d["dias_sin_comunicacion"] = ((_date.today() - _date.fromisoformat(mejor["fecha"])).days
+                                      if mejor["fecha"] else None)
+
+
 def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
                     responsable: str = "", seguimiento: str = "", origen: str = "",
-                    page: int = 1, per_page: int = 50, convocatoria: str = "", entrevista: str = "") -> tuple[list, int, dict]:
+                    page: int = 1, per_page: int = 50, convocatoria: str = "", entrevista: str = "",
+                    falta: str = "") -> tuple[list, int, dict]:
     """Lista paginada. etapa: «abiertas» (por defecto), «todas» o una clave de ETAPAS_POSTULANTE.
+    falta: id de un requisito que aún no cumplen, o «alguno» (les falta al menos uno).
     Devuelve (docs, total, conteo por etapa)."""
     hoy = _date.today().isoformat()
     q: dict = {}
+    ids_req = [r["id"] for r in catalogos.get_catalogo("requisitos_admision") if r.get("id")]
+    if falta == "alguno" and ids_req:
+        q["$or"] = [{f"requisitos.{i}.hecho": {"$ne": True}} for i in ids_req]
+    elif falta in ids_req:
+        q[f"requisitos.{falta}.hecho"] = {"$ne": True}
     if etapa == "abiertas" or not etapa:
         q["etapa"] = {"$in": list(catalogos.ETAPAS_POSTULANTE_ABIERTAS)}
     elif etapa in catalogos.ETAPAS_POSTULANTE:
@@ -6663,7 +6709,9 @@ def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str =
     personas = {str(p["_id"]): p for p in publico_col.find(
         {"_id": {"$in": [ObjectId(d["prospecto_id"]) for d in docs if ObjectId.is_valid(d.get("prospecto_id", ""))]}})}
     requisitos = catalogos.get_catalogo("requisitos_admision")
-    return [_enriquecer_postulante(d, personas.get(d.get("prospecto_id")), requisitos, hoy) for d in docs], total, conteo
+    docs = [_enriquecer_postulante(d, personas.get(d.get("prospecto_id")), requisitos, hoy) for d in docs]
+    _ultima_comunicacion(docs)
+    return docs, total, conteo
 
 
 def get_postulante(postulante_id: str) -> dict | None:
@@ -6675,6 +6723,7 @@ def get_postulante(postulante_id: str) -> dict | None:
         return None
     persona = publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}) if ObjectId.is_valid(d.get("prospecto_id", "")) else None
     d = _enriquecer_postulante(d, persona, catalogos.get_catalogo("requisitos_admision"), _date.today().isoformat())
+    _ultima_comunicacion([d])
     d["requisitos"] = _clean(d.get("requisitos") or {})   # va a la página como JSON
     d["persona"]["zoom_eventos"] = (persona or {}).get("zoom_eventos") or []
     d["otras"] = [_clean(o) for o in postulantes_col.find(
@@ -6754,13 +6803,18 @@ def actualizar_postulante(postulante_id: str, campos: dict, usuario: str) -> Non
         _sync_estado_publico(d["prospecto_id"], cambios["etapa"])
 
 
-def marcar_requisito_postulante(postulante_id: str, req_id: str, hecho: bool, usuario: str) -> None:
+def marcar_requisito_postulante(postulante_id: str, req_id: str, hecho: bool, usuario: str,
+                                nota: str | None = None) -> None:
+    """Marca un requisito. `nota` = de dónde sale (p. ej. «CV adjunto, correo del 20/11»); None la conserva."""
     req = next((r for r in catalogos.get_catalogo("requisitos_admision") if r.get("id") == req_id), None)
     if not req:
         raise ValueError("Requisito desconocido")
+    if nota is None:
+        d = postulantes_col.find_one({"_id": ObjectId(postulante_id)}, {f"requisitos.{req_id}": 1}) or {}
+        nota = ((d.get("requisitos") or {}).get(req_id) or {}).get("nota") or ""
     postulantes_col.update_one({"_id": ObjectId(postulante_id)}, {
         "$set": {f"requisitos.{req_id}": {"hecho": bool(hecho), "fecha": datetime.now(timezone.utc),
-                                          "usuario": usuario or "equipo"},
+                                          "usuario": usuario or "equipo", "nota": (nota or "").strip()[:500]},
                  "updated_at": datetime.now(timezone.utc)},
         "$push": {"historial": _hist("requisito", usuario, f"{'✓' if hecho else '✗'} {req.get('label', req_id)}")},
     })

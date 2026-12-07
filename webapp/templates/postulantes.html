@@ -8,7 +8,7 @@
 </a>
 {# La cabecera está fuera de todo x-data: los botones usan onclick, no @click. #}
 <a href="/postulantes/export?{{ request.url.query }}" download class="btn-ghost flex items-center gap-2 text-sm"
-   title="Descarga en Excel la lista con los filtros actuales">
+   title="Descarga en Excel la lista con los filtros actuales: una columna por requisito con lo que cumple y lo que le falta">
   <i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> Exportar
 </a>
 <button type="button" class="btn-primary flex items-center gap-2"
@@ -22,7 +22,8 @@
 {% import "_cronograma.html" as crono %}
 {% macro qs(cambios) -%}
 {%- set base = {"search": f.search, "etapa": f.etapa, "tipo_socio": f.tipo_socio, "responsable": f.responsable,
-                "seguimiento": f.seguimiento, "origen": f.origen, "convocatoria": f.convocatoria, "entrevista": f.entrevista} -%}
+                "seguimiento": f.seguimiento, "origen": f.origen, "convocatoria": f.convocatoria, "entrevista": f.entrevista,
+                "falta": f.falta} -%}
 {%- set _ = base.update(cambios) -%}
 ?{% for k, v in base.items() if v %}{{ k }}={{ v | urlencode }}&{% endfor %}
 {%- endmacro %}
@@ -128,6 +129,15 @@
         <option value="con" {% if f.entrevista == 'con' %}selected{% endif %}>Con fecha</option>
       </select>
     </label>
+    {% if requisitos %}
+    <label class="text-xs font-medium text-slate-600">Le falta
+      <select name="falta" class="input mt-1 text-sm font-normal max-w-56" @change="$refs.filtros.submit()">
+        <option value="">Todos</option>
+        <option value="alguno" {% if f.falta == 'alguno' %}selected{% endif %}>Algún requisito</option>
+        {% for r in requisitos %}<option value="{{ r.id }}" {% if f.falta == r.id %}selected{% endif %}>{{ r.label }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
     <label class="text-xs font-medium text-slate-600">Tipo de socio
       <select name="tipo_socio" class="input mt-1 text-sm font-normal" @change="$refs.filtros.submit()">
         <option value="">Todos</option>
@@ -156,7 +166,7 @@
         {% for v, l in origenes.items() %}<option value="{{ v }}" {% if f.origen == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
       </select>
     </label>
-    {% if f.search or f.tipo_socio or f.responsable or f.seguimiento or f.origen or f.convocatoria or f.entrevista %}
+    {% if f.search or f.tipo_socio or f.responsable or f.seguimiento or f.origen or f.convocatoria or f.entrevista or f.falta %}
     <a href="/postulantes?etapa={{ f.etapa }}" class="btn-ghost text-sm">Limpiar</a>
     {% endif %}
   </form>
@@ -171,6 +181,7 @@
           <th class="text-left px-3 py-3 font-semibold">Etapa</th>
           <th class="text-left px-3 py-3 font-semibold">Tipo</th>
           <th class="text-left px-3 py-3 font-semibold">Requisitos</th>
+          <th class="text-left px-3 py-3 font-semibold">Última comunicación</th>
           <th class="text-left px-3 py-3 font-semibold">Próximo paso</th>
           <th class="text-left px-3 py-3 font-semibold">Responsable</th>
           <th class="text-left px-3 py-3 font-semibold">Origen</th>
@@ -184,6 +195,7 @@
             <a href="/postulantes/{{ p._id }}" class="font-medium text-slate-800 hover:text-blue-700">{{ p.persona.nombre_completo or p.persona.email }}</a>
             <div class="text-xs text-slate-500 font-mono">{{ p.persona.email }}</div>
             {% if p.persona.empresa or p.persona.titulo %}<div class="text-[11px] text-slate-400">{{ p.persona.titulo }}{% if p.persona.titulo and p.persona.empresa %} · {% endif %}{{ p.persona.empresa }}</div>{% endif %}
+            {% if p.ultima_nota %}<div class="text-[11px] text-slate-500 mt-1 max-w-72 line-clamp-2" title="{{ p.ultima_nota.texto }}"><i class="fa-regular fa-note-sticky mr-1 text-slate-400" aria-hidden="true"></i>{{ p.ultima_nota.texto }}</div>{% endif %}
           </td>
           <td class="px-3 py-3 whitespace-nowrap">
             <span class="badge badge-{{ et[1] }}" title="{{ et[2] }}">{{ et[0] }}</span>
@@ -193,13 +205,33 @@
             {% endif %}
           </td>
           <td class="px-3 py-3 text-slate-600">{{ tipos_map.get(p.tipo_socio, p.tipo_socio) or '—' }}</td>
-          <td class="px-3 py-3">
+          <td class="px-3 py-3 align-top">
             {% if p.req_total %}
-            <div class="flex items-center gap-2 min-w-24">
-              <div class="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true">
-                <div class="h-full bg-brand-600" style="width: {{ (100 * p.req_hechos / p.req_total) | round | int }}%"></div>
-              </div>
-              <span class="text-xs text-slate-500 tabular-nums">{{ p.req_hechos }}/{{ p.req_total }}</span>
+            <div class="text-[11px] font-medium mb-1 {{ 'text-brand-700' if p.req_hechos == p.req_total else 'text-slate-500' }}">
+              {{ 'Completo' if p.req_hechos == p.req_total else p.req_hechos ~ ' de ' ~ p.req_total }}
+            </div>
+            <ul class="space-y-0.5">
+              {% for r in p.req_detalle %}
+              <li class="flex items-start gap-1.5 text-xs leading-snug" title="{{ r.label }}{% if r.nota %} — {{ r.nota }}{% endif %}">
+                {% if r.hecho %}
+                <i class="fa-solid fa-circle-check text-brand-600 mt-0.5" aria-hidden="true"></i>
+                <span class="text-slate-600 truncate max-w-[13rem]">{{ r.label }}</span>
+                <span class="sr-only">: cumplido</span>
+                {% else %}
+                <i class="fa-regular fa-circle text-amber-500 mt-0.5" aria-hidden="true"></i>
+                <span class="text-amber-800 truncate max-w-[13rem]">{{ r.label }}</span>
+                <span class="sr-only">: falta</span>
+                {% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}<span class="text-slate-300">—</span>{% endif %}
+          </td>
+          <td class="px-3 py-3 whitespace-nowrap text-xs">
+            {% if p.ultima_comunicacion %}
+            <div class="text-slate-700">{{ p.ultima_comunicacion.fecha | format_fecha }}</div>
+            <div class="{{ 'text-amber-700' if p.abierta and p.dias_sin_comunicacion is not none and p.dias_sin_comunicacion > 14 else 'text-slate-400' }}">
+              {{ 'Escribió la persona' if p.ultima_comunicacion.de == 'postulante' else 'Escribió IPIDET' if p.ultima_comunicacion.de == 'ipidet' else '' }}{% if p.dias_sin_comunicacion %} · hace {{ p.dias_sin_comunicacion }} día{{ '' if p.dias_sin_comunicacion == 1 else 's' }}{% endif %}
             </div>
             {% else %}<span class="text-slate-300">—</span>{% endif %}
           </td>

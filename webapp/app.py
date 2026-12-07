@@ -6648,18 +6648,20 @@ def _filtros_postulantes(search, etapa, tipo_socio, responsable, seguimiento, or
 @app.get("/postulantes", response_class=HTMLResponse)
 async def postulantes_list(request: Request, search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
                            responsable: str = "", seguimiento: str = "", origen: str = "", page: int = 1,
-                           convocatoria: str = "", entrevista: str = ""):
+                           convocatoria: str = "", entrevista: str = "", falta: str = ""):
     docs, total, conteo = pdb.get_postulantes(search=search, etapa=etapa, tipo_socio=tipo_socio,
                                               responsable=responsable, seguimiento=seguimiento,
-                                              origen=origen, page=page, convocatoria=convocatoria, entrevista=entrevista)
+                                              origen=origen, page=page, convocatoria=convocatoria, entrevista=entrevista,
+                                              falta=falta)
     convs = _convocatorias.listar()
     return templates.TemplateResponse(request, "postulantes.html", _ctx(request,
         postulantes=docs, total=total, conteo=conteo, page=page, pages=max(1, (total + 49) // 50),
         stats=pdb.get_postulantes_stats(), etapas=catalogos.ETAPAS_POSTULANTE,
         abiertas=catalogos.ETAPAS_POSTULANTE_ABIERTAS, origenes=catalogos.ORIGENES_POSTULANTE,
-        usuarios=_usuarios_equipo(), tiene_requisitos=bool(catalogos.get_catalogo("requisitos_admision")),
+        usuarios=_usuarios_equipo(), requisitos=catalogos.get_catalogo("requisitos_admision"),
+        tiene_requisitos=bool(catalogos.get_catalogo("requisitos_admision")),
         f={**_filtros_postulantes(search, etapa, tipo_socio, responsable, seguimiento, origen),
-           "convocatoria": convocatoria, "entrevista": entrevista},
+           "convocatoria": convocatoria, "entrevista": entrevista, "falta": falta},
         cronograma=_convocatorias.resumen(), convocatorias=convs, nombre_conv={c["_id"]: c["nombre"] for c in convs},
         sin_conv=_convocatorias.sin_convocatoria(),
     ))
@@ -6667,26 +6669,52 @@ async def postulantes_list(request: Request, search: str = "", etapa: str = "abi
 
 @app.get("/postulantes/export")
 async def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
-                             responsable: str = "", seguimiento: str = "", origen: str = ""):
+                             responsable: str = "", seguimiento: str = "", origen: str = "",
+                             convocatoria: str = "", entrevista: str = "", falta: str = ""):
+    """Excel con los mismos filtros de la lista: una columna por requisito (Sí / Falta) con su sustento."""
     docs, _, _ = pdb.get_postulantes(search=search, etapa=etapa, tipo_socio=tipo_socio, responsable=responsable,
-                                     seguimiento=seguimiento, origen=origen, page=1, per_page=10000)
+                                     seguimiento=seguimiento, origen=origen, page=1, per_page=10000,
+                                     convocatoria=convocatoria, entrevista=entrevista, falta=falta)
     tipos = {t["valor"]: t["label"] for t in catalogos.get_catalogo("tipos_socio") if t.get("valor")}
+    requisitos = catalogos.get_catalogo("requisitos_admision")
+    nombre_conv = {c["_id"]: c["nombre"] for c in _convocatorias.listar()}
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Postulantes"
-    _encabezado_excel(ws, ["Apellido", "Nombre", "Email", "Celular", "Título", "Empresa", "Ciudad", "Etapa",
-                           "Días en la etapa", "Tipo de socio", "Requisitos", "Responsable", "Próxima acción",
-                           "Seguimiento", "Origen", "Desde"],
-                      [18, 16, 28, 14, 16, 22, 12, 18, 10, 14, 10, 24, 30, 12, 16, 12])
+    cab = ["Apellido", "Nombre", "Email", "Celular", "Título", "Empresa", "Ciudad", "Convocatoria", "Etapa",
+           "Días en la etapa", "Requisitos cumplidos"]
+    anchos = [18, 16, 28, 14, 16, 22, 12, 18, 18, 10, 12]
+    for r in requisitos:
+        etiqueta = r.get("label") or r["id"]
+        cab += [etiqueta, "Sustento: " + (etiqueta if len(etiqueta) <= 30 else etiqueta[:29] + "…")]
+        anchos += [12, 34]
+    cab += ["Le falta", "Última comunicación", "Quién escribió último", "Entrevista", "Tipo de socio", "Responsable", "Próxima acción", "Seguimiento",
+            "Última nota", "Origen", "Desde"]
+    anchos += [40, 14, 16, 16, 14, 24, 30, 12, 50, 16, 12]
+    _encabezado_excel(ws, cab, anchos)
+    verde = PatternFill("solid", fgColor="DCFCE7")
+    ambar = PatternFill("solid", fgColor="FEF3C7")
     for d in docs:
         pe = d["persona"]
-        ws.append([pe["apellido"], pe["nombre"], pe["email"], pe["celular"], pe["titulo"], pe["empresa"],
-                   pe["ciudad"], catalogos.ETAPAS_POSTULANTE.get(d.get("etapa"), (d.get("etapa"),))[0],
-                   d.get("dias_en_etapa"), tipos.get(d.get("tipo_socio"), d.get("tipo_socio") or ""),
-                   f"{d['req_hechos']}/{d['req_total']}" if d["req_total"] else "",
-                   d.get("responsable") or "", d.get("proxima_accion") or "", d.get("fecha_seguimiento") or "",
-                   catalogos.ORIGENES_POSTULANTE.get(d.get("origen"), d.get("origen") or ""),
-                   _celda_texto(d.get("created_at"))])
+        fila = [pe["apellido"], pe["nombre"], pe["email"], pe["celular"], pe["titulo"], pe["empresa"], pe["ciudad"],
+                nombre_conv.get(d.get("convocatoria_id") or "", ""),
+                catalogos.ETAPAS_POSTULANTE.get(d.get("etapa"), (d.get("etapa"),))[0], d.get("dias_en_etapa"),
+                f"{d['req_hechos']}/{d['req_total']}" if d["req_total"] else ""]
+        for r in d["req_detalle"]:
+            fila += ["Sí" if r["hecho"] else "Falta", r["nota"]]
+        nota = d.get("ultima_nota") or {}
+        entrevista_txt = " ".join(x for x in ((d.get("entrevista_fecha") or ""), (d.get("entrevista_hora") or "")) if x)
+        uc = d.get("ultima_comunicacion") or {}
+        fila += ["; ".join(r["label"] for r in d["req_detalle"] if not r["hecho"]), uc.get("fecha") or "",
+                 {"postulante": "La persona", "ipidet": "IPIDET"}.get(uc.get("de"), ""), entrevista_txt,
+                 tipos.get(d.get("tipo_socio"), d.get("tipo_socio") or ""), d.get("responsable") or "",
+                 d.get("proxima_accion") or "", d.get("fecha_seguimiento") or "", nota.get("texto") or "",
+                 catalogos.ORIGENES_POSTULANTE.get(d.get("origen"), d.get("origen") or ""),
+                 _celda_texto(d.get("created_at"))]
+        ws.append(fila)
+        for i, r in enumerate(d["req_detalle"]):
+            ws.cell(row=ws.max_row, column=12 + 2 * i).fill = verde if r["hecho"] else ambar
+    ws.freeze_panes = "C2"
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -6770,8 +6798,9 @@ async def postulante_actualizar(request: Request, postulante_id: str):
 async def postulante_requisito(request: Request, postulante_id: str):
     data = await request.json()
     try:
+        nota = data.get("nota")
         pdb.marcar_requisito_postulante(postulante_id, str(data.get("id") or ""), bool(data.get("hecho")),
-                                        _usuario(request))
+                                        _usuario(request), nota=str(nota) if nota is not None else None)
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     return {"ok": True}
