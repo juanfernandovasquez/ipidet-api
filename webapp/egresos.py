@@ -276,10 +276,21 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
 # ── Ficha (nuevo / editar) ────────────────────────────────────────────────────
 
 @router.get("/egresos/nuevo")
-def nuevo(request: Request):
+def nuevo(request: Request, monto: str = "", fecha: str = "", concepto: str = "", notas: str = ""):
+    """Nuevo egreso. Desde Bancos llega con el monto, la fecha y la operación de un cargo que aún no estaba registrado."""
     from webapp.app import templates, _ctx
+    e = {"moneda": "PEN", "fecha_documento": date.today().isoformat(), "archivos": []}
+    try:
+        if monto and float(monto) > 0:
+            e["monto"] = round(float(monto), 2)
+    except ValueError:
+        pass
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha or ""):
+        e["fecha_documento"] = fecha
+    e["concepto"] = (concepto or "").strip()[:400]
+    e["notas"] = (notas or "").strip()[:600]
     return templates.TemplateResponse(request, "egreso_ficha.html", _ctx(
-        request, e={"moneda": "PEN", "fecha_documento": date.today().isoformat(), "archivos": []}, nuevo=True,
+        request, e=e, nuevo=True,
         eventos=_eventos_recientes(), puede_aprobar=puede_aprobar(request), **_ctx_comun()))
 
 

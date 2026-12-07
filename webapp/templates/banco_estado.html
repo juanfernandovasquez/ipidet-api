@@ -258,6 +258,11 @@
           {% endif %}
           <div class="flex flex-wrap gap-2 mt-2" x-data="{ clas: false, cat: '', nota: '' }">
             <button type="button" class="btn-ghost text-xs" @click="abrirBuscar($el)"><i class="fa-solid fa-magnifying-glass mr-1" aria-hidden="true"></i>Buscar registro</button>
+            {% if m.monto < 0 %}
+            <a class="btn-ghost text-xs" title="Abre un egreso nuevo con el monto, la fecha y la operación de este cargo; al registrarlo, «Revisar de nuevo» lo liga"
+               href="/egresos/nuevo?monto={{ m.monto | abs }}&amp;fecha={{ m.fecha }}&amp;concepto={{ m.descripcion | urlencode }}&amp;notas={{ ('Pagado en el banco el ' ~ (m.fecha | format_fecha) ~ ', operación ' ~ (m.operacion or '—') ~ ', cuenta ' ~ e.banco ~ ' ' ~ e.cuenta) | urlencode }}">
+              <i class="fa-solid fa-plus mr-1" aria-hidden="true"></i>Registrar egreso</a>
+            {% endif %}
             <button type="button" class="btn-ghost text-xs" @click="clas = !clas" :aria-expanded="clas ? 'true' : 'false'"><i class="fa-solid fa-tag mr-1" aria-hidden="true"></i>Clasificar</button>
             <div x-show="clas" x-cloak class="w-full flex flex-wrap gap-2 items-center">
               <select x-model="cat" class="input text-xs py-1" aria-label="Categoría">
@@ -314,6 +319,7 @@
       <div class="px-6 py-4 space-y-3 overflow-y-auto">
         <label class="block text-xs font-medium text-slate-600" x-text="mov.monto > 0 ? 'Socio, N.º de comprobante, empresa o pedido web' : 'Concepto, proveedor, persona o N.º de egreso'">Buscar</label>
         <input type="search" x-model="q" @input.debounce.350ms="buscar()" x-ref="q" class="input w-full text-sm" placeholder="Escribe al menos 2 letras…">
+        <p class="text-xs text-slate-500">Puedes marcar varios: un depósito puede pagar varios años o cuotas de un socio, y un cargo, varias facturas. Lo que elijas queda en la suma de abajo.</p>
         <ul class="divide-y divide-slate-100 border border-slate-200 rounded-xl max-h-72 overflow-y-auto" x-show="resultados.length">
           <template x-for="r in resultados" :key="r.tipo + r.id + (r.numero || '')">
             <li>

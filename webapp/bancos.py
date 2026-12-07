@@ -54,10 +54,11 @@ REGLAS_INICIALES = [
     {"contiene": "IMPUESTO ITF", "categoria": "Comisiones e impuestos bancarios", "accion": "categorizar"},
     {"contiene": " MANT ", "categoria": "Comisiones e impuestos bancarios", "accion": "categorizar"},
     {"contiene": "DE COMPANIA PERUANA DE", "categoria": "Comisión de tarjetas (Niubiz)", "accion": "neto",
-     "medio": "Niubiz"},
+     "medio": "Niubiz", "comision_max": 6},
 ]
 ACCIONES_REGLA = {"categorizar": "Clasificar solo (no hay registro en la plataforma)",
-                  "neto": "Abono neto de comisión: buscar pagos con este medio y dejar la diferencia como comisión"}
+                  "neto": "Abono neto de comisión: junta una o varias compras con este medio y deja la diferencia "
+                          "(comisión variable, hasta el % indicado) en la categoría"}
 
 
 def asegurar_indices() -> None:
@@ -94,8 +95,13 @@ def set_reglas(reglas: list) -> list[dict]:
         if not contiene.strip() or not categoria:
             continue
         accion = r.get("accion") if r.get("accion") in ACCIONES_REGLA else "categorizar"
+        try:
+            comision = min(max(float(r.get("comision_max") or 6), 0.1), 30.0)
+        except (TypeError, ValueError):
+            comision = 6.0
         limpio.append({"contiene": contiene, "categoria": categoria, "accion": accion,
-                       "medio": str(r.get("medio") or "").strip()[:40] if accion == "neto" else ""})
+                       "medio": str(r.get("medio") or "").strip()[:40] if accion == "neto" else "",
+                       "comision_max": comision if accion == "neto" else None})
     db.config.update_one({"_id": _CONFIG}, {"$set": {"reglas": limpio}}, upsert=True)
     catalogos.invalidar()
     return limpio
@@ -174,7 +180,10 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
             return None
         m = _socio(p.get("member_id"), cache)
         base.update(member_id=p.get("member_id") or "", dni=(m.get("dni") or "").strip(),
-                    url=f"/members/{p.get('member_id')}", detalle=f"{p.get('member_id')} · período {p.get('periodo')}")
+                    url=f"/members/{p.get('member_id')}", detalle=f"{p.get('member_id')} · período {p.get('periodo')}",
+                    grupos=[f"socio:{p.get('member_id')}"] + ([f"empresa:{p['empresa_pagadora'].strip().lower()}"]
+                                                            if p.get("empresa_pagadora") else []),
+                    dueno=_nombre_socio(m) or p.get("member_id"))
         nombre = _nombre_socio(m) or p.get("member_id")
         if tipo == "pago":
             producto = pdb.get_nombre_producto_de_pago(p) or "Cuota"
@@ -214,7 +223,9 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
                     etiqueta=f"{c.get('numero') or 'Borrador'} — {quien}".strip(" —"), dni=c.get("destinatario_dni") or "",
                     detalle=f"{(c.get('tipo') or '').capitalize()} del {c.get('fecha_emision') or ''}",
                     url=f"/comprobantes?search={c.get('numero') or ''}", claves=sorted(set(claves)),
-                    member_id=c.get("destinatario_id") or "")
+                    member_id=c.get("destinatario_id") or "", dueno=quien,
+                    grupos=([f"empresa:{c['empresa'].strip().lower()}"] if c.get("empresa") else [])
+                           + ([f"socio:{c['destinatario_id']}"] if c.get("destinatario_id") else []))
         if c.get("estado") == "anulado" or c.get("anulado_por_nc"):
             base.update(valido=False, motivo="El comprobante está anulado.")
         return base
@@ -227,7 +238,9 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
         base.update(monto=round(float(o.get("monto") or 0), 2), fecha=o.get("fecha_pago") or "",
                     etiqueta=f"Pedido web {o.get('codigo') or rid[-6:]} — {o.get('nombre') or o.get('email') or ''}".strip(" —"),
                     detalle=f"Operación {o.get('operacion')}" if o.get("operacion") else "", operacion=o.get("operacion") or "",
-                    url="/sitio/pagos", claves=sorted(set(claves)), member_id=o.get("member_id") or "")
+                    url="/sitio/pagos", claves=sorted(set(claves)), member_id=o.get("member_id") or "",
+                    medio=" ".join(str(x) for x in (o.get("metodo"), (o.get("pasarela") or {}).get("nombre") if isinstance(o.get("pasarela"), dict) else "") if x),
+                    grupos=[f"socio:{o['member_id']}"] if o.get("member_id") else [], dueno=o.get("nombre") or "")
         if o.get("estado") != "confirmada":
             base.update(valido=False, motivo="El pedido web no está confirmado.")
         return base
@@ -241,6 +254,9 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
                     etiqueta=f"Egreso N.º {e.get('numero')} — {e.get('concepto') or ''}",
                     detalle=(prov or {}).get("nombre") or e.get("reembolsar_a") or "", url=f"/egresos/{rid}",
                     operacion=e.get("operacion") or "", claves=[base["clave"]],
+                    grupos=([f"proveedor:{e['proveedor_id']}"] if e.get("proveedor_id") else [])
+                           + ([f"persona:{e['reembolsar_a'].strip().lower()}"] if e.get("reembolsar_a") else []),
+                    dueno=(prov or {}).get("nombre") or e.get("reembolsar_a") or "",
                     cuentas_destino=[re.sub(r"\D", "", (prov or {}).get(k) or "") for k in ("cuenta", "cci")]
                                     + [re.sub(r"\D", "", e.get("cci_tercero") or "")])
         if e.get("estado") == "anulado":
@@ -328,7 +344,7 @@ def _puntaje(mov: dict, r: dict, neto: bool) -> tuple[int, list[str]]:
         pts += 45
         razones.append("número de operación")
     d = _dias(mov["fecha"], r.get("fecha") or "")
-    pts -= min(d, 30) * 2 if d < 999 else 40
+    pts -= (max(d - 3, 0) if neto else min(d, 30) * 2) if d < 999 else 40
     razones.append("mismo día" if d == 0 else (f"{d} día(s) de diferencia" if d < 999 else "sin fecha"))
     return pts, razones
 
@@ -352,26 +368,105 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
     # El pago y el comprobante que lo salda son el mismo dinero: se propone solo el comprobante (que reserva el pago)
     contenidas = {k for s in res for k in s["vinculos"][0]["claves"][1:]}
     res = [s for s in res if s["vinculos"][0]["clave"] not in contenidas]
-    if not any(abs(s["diferencia"]) < TOLERANCIA for s in res):
-        # Un solo depósito por varios registros (p. ej. una empresa que paga a varios socios)
-        cercanos = sorted(cands, key=lambda r: _dias(mov["fecha"], r.get("fecha") or ""))[:12]
-        for n in (2, 3, 4):
-            for combo in itertools.combinations(cercanos, n):
-                claves = [k for r in combo for k in r["claves"]]
-                if len(claves) != len(set(claves)):
-                    continue
-                total = round(sum(abs(r["monto"]) for r in combo), 2)
-                if abs(total - abs(mov["monto"])) < TOLERANCIA or (neto and total > abs(mov["monto"])
-                                                                   and total - abs(mov["monto"]) <= total * 0.06):
-                    dif = round(total - abs(mov["monto"]), 2)
-                    d = max(_dias(mov["fecha"], r.get("fecha") or "") for r in combo)
-                    res.append({"vinculos": list(combo), "puntaje": 40 - min(d, 30) * 2,
-                                "razones": [f"{n} registros suman el monto", f"hasta {d} día(s) de diferencia"],
-                                "diferencia": dif, "categoria": regla["categoria"] if neto and dif else ""})
-            if len(res) >= maximo:
+    if neto or not any(abs(s["diferencia"]) < TOLERANCIA for s in res):
+        res += _combinaciones(mov, cands, regla)
+    # Una misma combinación puede salir por dos caminos: se deja la de mejor puntaje
+    vistas, unicas = set(), []
+    for s in sorted(res, key=lambda s: -s["puntaje"]):
+        firma = frozenset(v["clave"] for v in s["vinculos"])
+        if firma not in vistas:
+            vistas.add(firma)
+            unicas.append(s)
+    return unicas[:maximo]
+
+
+def _subconjuntos(items: list, cumple, max_tam: int = 10, limite: int = 30000) -> list:
+    """Subconjuntos de 2 o más registros cuyo total cumple `cumple(total)`, de menos a más registros (se queda con
+    el menor número que funcione). Sin claves repetidas (un comprobante y un pago suyo no van juntos)."""
+    hallados, intentos = [], 0
+    for n in range(2, min(len(items), max_tam) + 1):
+        for combo in itertools.combinations(items, n):
+            intentos += 1
+            if intentos > limite:
+                return hallados
+            claves = [k for r in combo for k in r["claves"]]
+            if len(claves) != len(set(claves)):
+                continue
+            total = round(sum(abs(r["monto"]) for r in combo), 2)
+            if cumple(total):
+                hallados.append((list(combo), total))
+        if hallados:
+            return hallados
+    return hallados
+
+
+def _combinaciones(mov: dict, cands: list, regla: dict | None) -> list[dict]:
+    """Un movimiento por varios registros:
+    - del mismo dueño: un socio que paga varios años o varias cuotas, una empresa que paga a varios socios, un
+      proveedor al que se le pagan varias facturas en una sola transferencia;
+    - un abono neto (Niubiz): varias compras con tarjeta menos una comisión que cambia; se prueban primero las
+      compras más antiguas sin liquidar, porque así liquida la pasarela;
+    - cualquier otra combinación cercana en fecha (2 a 4 registros)."""
+    neto = bool(regla and regla.get("accion") == "neto")
+    monto = abs(mov["monto"])
+    tope = float((regla or {}).get("comision_max") or 6) / 100
+    def exacto(t):
+        return abs(t - monto) < TOLERANCIA
+    def con_comision(t):
+        return monto + TOLERANCIA < t <= monto / (1 - tope) + TOLERANCIA
+    cumple = con_comision if neto else exacto
+    dni = bancos_bcp.dni_depositante(mov.get("descripcion"))
+    cta = bancos_bcp.cuenta_destino(mov.get("descripcion"))
+    def por_fecha(r):
+        return r.get("fecha") or "9999"
+    def sugerencia(combo, total, base, razones):
+        d = max(_dias(mov["fecha"], r.get("fecha") or "") for r in combo)
+        # Una pasarela liquida días después de la compra: ahí la distancia pesa poco
+        pts = base - (max(d - 3, 0) if neto else min(d, 30) * 2)
+        if dni and any(r.get("dni") and dni.lstrip("0") == re.sub(r"\D", "", r["dni"]).lstrip("0") for r in combo):
+            pts += 45
+            razones = razones + ["DNI del depositante"]
+        if cta and any(c and cta[0] in c and cta[1].lstrip("0") in c for r in combo for c in r.get("cuentas_destino") or []):
+            pts += 45
+            razones = razones + ["cuenta destino del proveedor"]
+        dif = round(total - monto, 2)
+        if dif:
+            razones = razones + [f"comisión de {dif:,.2f} ({100 * dif / total:.1f} %)"]
+        razones.append("mismo día" if d == 0 else f"hasta {d} día(s) de diferencia")
+        return {"vinculos": combo, "puntaje": pts, "razones": razones, "diferencia": dif,
+                "categoria": regla["categoria"] if neto and dif else ""}
+
+    out = []
+    # 1) Mismo dueño
+    grupos: dict = {}
+    for r in cands:
+        for g in r.get("grupos") or []:
+            grupos.setdefault(g, []).append(r)
+    for g, items in grupos.items():
+        if len(items) < 2:
+            continue
+        nombre = items[0].get("dueno") or ""
+        for combo, total in _subconjuntos(sorted(items, key=por_fecha)[:16], cumple)[:3]:
+            out.append(sugerencia(combo, total, 55, [f"{len(combo)} registros de {nombre} suman el monto".replace(" de  ", " ")]))
+    # 2) Abono neto: las compras más antiguas sin liquidar
+    if neto:
+        orden = sorted(cands, key=por_fecha)
+        for i in range(len(orden)):
+            total = round(sum(abs(r["monto"]) for r in orden[:i + 1]), 2)
+            if con_comision(total):
+                out.append(sugerencia(orden[:i + 1], total, 50,
+                                      [f"las {i + 1} compras más antiguas sin liquidar" if i else "la compra más antigua sin liquidar"]))
                 break
-    res.sort(key=lambda s: -s["puntaje"])
-    return res[:maximo]
+            if total > monto / (1 - tope):
+                break
+        for combo, total in _subconjuntos(orden[:14], con_comision, max_tam=6)[:3]:
+            out.append(sugerencia(combo, total, 35, [f"{len(combo)} compras con tarjeta"]))
+    # 3) Cualquier combinación cercana en fecha
+    if not out:
+        cercanos = sorted(cands, key=lambda r: _dias(mov["fecha"], r.get("fecha") or ""))[:12]
+        for combo, total in _subconjuntos(cercanos, cumple, max_tam=4)[:3]:
+            out.append(sugerencia(combo, total, 40, [f"{len(combo)} registros suman el monto"]))
+    return out
 
 
 # ── Conciliar ────────────────────────────────────────────────────────────────
@@ -450,12 +545,13 @@ def auto_conciliar(estado_id) -> dict:
             hechos["reglas"] += 1
             continue
         sug = sugerencias(m, cache)
-        if not sug or len(sug[0]["vinculos"]) != 1 or abs(sug[0]["diferencia"]) >= TOLERANCIA:
-            continue
+        if not sug or abs(sug[0]["diferencia"]) >= TOLERANCIA:
+            continue   # con diferencia (comisión) lo confirma una persona
         mejor, otro = sug[0], (sug[1]["puntaje"] if len(sug) > 1 else -999)
         seguro = mejor["puntaje"] >= 90 and otro < mejor["puntaje"] - 30
         # Monto único en el mes, mismo monto exacto, a 3 días o menos y un solo candidato con ese monto
-        unico = (montos.get(round(m["monto"], 2)) == 1 and len(sug) == 1 and mejor["puntaje"] >= 44)
+        unico = (montos.get(round(m["monto"], 2)) == 1 and len(sug) == 1 and len(mejor["vinculos"]) == 1
+                 and mejor["puntaje"] >= 44)
         if seguro or unico:
             try:
                 conciliar(str(m["_id"]), [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")} for v in mejor["vinculos"]],
