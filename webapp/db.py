@@ -6590,10 +6590,18 @@ def _enriquecer_postulante(d: dict, persona: dict | None, requisitos: list, hoy:
     d["req_total"] = len(requisitos)
     d["req_hechos"] = sum(1 for r in requisitos if (hechos.get(r["id"]) or {}).get("hecho"))
     # Un renglón por requisito del catálogo (los viñetas de la lista y las columnas del Excel).
-    d["req_detalle"] = [{"id": r["id"], "label": r.get("label") or r["id"],
-                         "hecho": bool((hechos.get(r["id"]) or {}).get("hecho")),
-                         "nota": (hechos.get(r["id"]) or {}).get("nota") or "",
-                         "usuario": (hechos.get(r["id"]) or {}).get("usuario") or ""} for r in requisitos]
+    d["req_detalle"] = []
+    for r in requisitos:
+        h = hechos.get(r["id"]) or {}
+        nota = h.get("nota") or ""
+        fecha = _re.search(r"\b(\d{1,2}/\d{1,2})\b", nota)
+        d["req_detalle"].append({
+            "id": r["id"], "label": r.get("label") or r["id"], "corto": r.get("corto") or r.get("label") or r["id"],
+            "hecho": bool(h.get("hecho")), "nota": nota, "usuario": h.get("usuario") or "",
+            # A medias: no está cumplido pero hay algo en curso (p. ej. «Enviada sin las firmas; las gestiona IPIDET»)
+            "parcial": not h.get("hecho") and bool(nota),
+            "fecha": fecha.group(1) if fecha else "",
+        })
     notas = d.get("notas") or []
     d["ultima_nota"] = notas[-1] if notas else None
     fs = d.get("fecha_seguimiento") or ""
@@ -6618,26 +6626,45 @@ def _fecha_lima(v) -> str:
     return (v - _timedelta(hours=5)).strftime("%Y-%m-%d")
 
 
+# Estado del último correo de la persona en la cola → ¿quién tiene la última palabra?
+_CORREO_RESPONDIDO = ("enviado", "enviado_auto", "respondido_gmail")       # IPIDET ya contestó
+_CORREO_POR_RESPONDER = ("pendiente", "procesando", "enviando", "error")    # espera respuesta
+
+
 def _ultima_comunicacion(docs: list) -> None:
-    """Pone en cada postulación la última comunicación con la persona: la más reciente entre la guardada
-    (`ultima_comunicacion`, de la revisión de buzones) y lo que llegó o salió por la cola de correos."""
+    """Pone en cada postulación la última comunicación con la persona (`ultima_comunicacion` = {fecha, de,
+    por_responder}): la más reciente entre la guardada (revisión de buzones, solo con fecha) y el último correo
+    de la persona en la cola, leído por su estado. A igual fecha manda la guardada, salvo que la cola diga que
+    ya se respondió: la revisión vio el hilo completo, la cola solo lo que pasó por ella."""
     emails = [d["persona"]["email"] for d in docs if d["persona"].get("email")]
     vistos: dict = {}
     if emails:
         for row in _db["correos"].aggregate([
             {"$match": {"de_email": {"$in": emails}}},
-            {"$group": {"_id": "$de_email", "recibido": {"$max": "$fecha"}, "enviado": {"$max": "$enviado_at"}}},
+            {"$sort": {"fecha": 1}},
+            {"$group": {"_id": "$de_email", "fecha": {"$last": "$fecha"}, "estado": {"$last": "$estado"},
+                        "enviado": {"$max": "$enviado_at"}, "correo_id": {"$last": "$_id"}}},
         ]):
             vistos[row["_id"]] = row
     for d in docs:
         actual = d.get("ultima_comunicacion") or {}
         mejor = {"fecha": actual.get("fecha") or "", "de": actual.get("de") or ""}
+        mejor["por_responder"] = mejor["de"] == "postulante"
         row = vistos.get(d["persona"].get("email"))
         if row:
-            for fecha, de in ((_fecha_lima(row.get("recibido")), "postulante"), (_fecha_lima(row.get("enviado")), "ipidet")):
-                if fecha and fecha >= mejor["fecha"]:
-                    mejor = {"fecha": fecha, "de": de}
+            recibido = _fecha_lima(row.get("fecha"))
+            estado = row.get("estado") or ""
+            if estado in _CORREO_RESPONDIDO:
+                cola = {"fecha": max(recibido, _fecha_lima(row.get("enviado"))), "de": "ipidet", "por_responder": False}
+                gana = cola["fecha"] >= mejor["fecha"]
+            else:
+                # Descartado, ignorado o reenviado: escribió último, pero el equipo decidió que no hace falta responder
+                cola = {"fecha": recibido, "de": "postulante", "por_responder": estado in _CORREO_POR_RESPONDER}
+                gana = cola["fecha"] > mejor["fecha"]
+            if cola["fecha"] and gana:
+                mejor = cola
         d["ultima_comunicacion"] = mejor if mejor["fecha"] else None
+        d["correo_id"] = str(row["correo_id"]) if row and row.get("correo_id") else ""
         d["dias_sin_comunicacion"] = ((_date.today() - _date.fromisoformat(mejor["fecha"])).days
                                       if mejor["fecha"] else None)
 
@@ -6711,6 +6738,8 @@ def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str =
     requisitos = catalogos.get_catalogo("requisitos_admision")
     docs = [_enriquecer_postulante(d, personas.get(d.get("prospecto_id")), requisitos, hoy) for d in docs]
     _ultima_comunicacion(docs)
+    for d in docs:
+        d["acciones"] = acciones_de_postulante(d)
     return docs, total, conteo
 
 
@@ -6795,6 +6824,13 @@ def actualizar_postulante(postulante_id: str, campos: dict, usuario: str) -> Non
                 cambios[k] = v
                 visible = "/".join(reversed(v.split("-"))) if k in ("fecha_seguimiento", "entrevista_fecha") and v else v
                 eventos.append(_hist(etiqueta, usuario, visible or "—"))
+    if "documentos_url" in campos:
+        v = (campos["documentos_url"] or "").strip()[:500]
+        if v and not _re.fullmatch(r"https://[^\s<>\"']+", v):
+            raise ValueError("La carpeta de documentos debe ser un enlace https (por ejemplo, de Google Drive)")
+        if v != (d.get("documentos_url") or ""):
+            cambios["documentos_url"] = v
+            eventos.append(_hist("carpeta de documentos", usuario, v or "—"))
     if not cambios:
         return
     cambios["updated_at"] = ahora
@@ -6879,6 +6915,52 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
         "$push": {"historial": _hist("alta como socio", usuario, mid)},
     })
     return mid
+
+
+# «Qué toca hoy» en Postulantes. Se calcula sobre las postulaciones abiertas (son pocas) y cada clave
+# sirve también de filtro (`accion=`). Las etapas son lógica (catalogos.ETAPAS_POSTULANTE).
+ACCIONES_POSTULANTE = {
+    "responder":  ("Te escribieron y nadie respondió", "La persona escribió último", "red"),
+    "entrevista": ("Programar entrevista", "En evaluación y sin fecha de entrevista", "green"),
+    "sin_contacto": ("Sin contacto hace más de 7 días", "IPIDET escribió último", "amber"),
+    "vencido":    ("Seguimiento vencido", "La fecha de seguimiento ya pasó", "red"),
+    "sin_responsable": ("Sin responsable", "Nadie lleva el caso", "gray"),
+}
+DIAS_SIN_CONTACTO = 7
+
+
+def acciones_de_postulante(d: dict) -> set:
+    """Qué toca con esta postulación (claves de ACCIONES_POSTULANTE). Necesita la última comunicación."""
+    if not d.get("abierta"):
+        return set()
+    uc = d.get("ultima_comunicacion") or {}
+    a = set()
+    if uc.get("por_responder"):
+        a.add("responder")
+    elif uc.get("de") == "ipidet" and (d.get("dias_sin_comunicacion") or 0) > DIAS_SIN_CONTACTO:
+        a.add("sin_contacto")
+    if d.get("etapa") == "evaluacion" and not d.get("entrevista_fecha"):
+        a.add("entrevista")
+    if d.get("seguimiento_estado") == "vencido":
+        a.add("vencido")
+    if not d.get("responsable"):
+        a.add("sin_responsable")
+    return a
+
+
+def tablero_postulantes() -> dict:
+    """Contadores de «Qué toca hoy» y, de quienes reúnen requisitos, cuántos aún no cumplen cada uno."""
+    docs, _, _ = get_postulantes(etapa="abiertas", per_page=1000)
+    cuenta = {k: 0 for k in ACCIONES_POSTULANTE}
+    faltan: dict = {}
+    for d in docs:
+        for k in d["acciones"]:
+            cuenta[k] += 1
+        if d.get("etapa") == "documentos":
+            for r in d["req_detalle"]:
+                if not r["hecho"]:
+                    faltan.setdefault(r["id"], {"corto": r["corto"], "label": r["label"], "n": 0})["n"] += 1
+    return {"acciones": cuenta, "faltan": faltan}
 
 
 def get_postulantes_stats() -> dict:

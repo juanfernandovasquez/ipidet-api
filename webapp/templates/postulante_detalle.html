@@ -6,6 +6,11 @@
 <a href="/postulantes" class="btn-ghost flex items-center gap-2 text-sm">
   <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Postulantes
 </a>
+{% if pos.documentos_url %}
+<a href="{{ pos.documentos_url }}" target="_blank" rel="noopener noreferrer" class="btn-ghost flex items-center gap-2 text-sm" title="Carpeta de documentos en Drive">
+  <i class="fa-solid fa-folder-open" aria-hidden="true"></i> Documentos
+</a>
+{% endif %}
 <a href="/publico/{{ pos.prospecto_id }}" class="btn-ghost flex items-center gap-2 text-sm" title="Datos de la persona, etiquetas y comunicaciones">
   <i class="fa-solid fa-address-book" aria-hidden="true"></i> Ficha en Público
 </a>
@@ -170,7 +175,7 @@
 
     <!-- Seguimiento -->
     {% if pos.etapa != 'socio' %}
-    <section class="bg-white rounded-2xl border border-slate-200 p-5"
+    <section id="gestion" class="bg-white rounded-2xl border border-slate-200 p-5 scroll-mt-20"
              x-data='{ etapa: {{ pos.etapa | tojson }}, cierre: {{ cierre | list | tojson }} }'>
       <h2 class="font-semibold text-slate-800 text-sm mb-3">Gestión</h2>
       <form method="post" action="/postulantes/{{ pos._id }}/actualizar" class="space-y-3">
@@ -204,6 +209,10 @@
           <label class="block text-xs font-medium text-slate-600">Hora
             <input type="time" name="entrevista_hora" value="{{ pos.entrevista_hora or '' }}" class="input w-full mt-1 text-sm font-normal"></label>
         </div>
+        <label class="block text-xs font-medium text-slate-600">Carpeta de documentos (Drive)
+          <input type="url" name="documentos_url" value="{{ pos.documentos_url or '' }}" maxlength="500"
+                 class="input w-full mt-1 text-sm font-normal" placeholder="https://drive.google.com/drive/folders/…">
+        </label>
         <label class="block text-xs font-medium text-slate-600">Tipo de socio
           <select name="tipo_socio" class="input w-full mt-1 text-sm font-normal">
             <option value="">Por definir</option>

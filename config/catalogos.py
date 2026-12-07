@@ -49,7 +49,8 @@ TIPOS_CUOTA = ("cuota_anual", "cuota_provincia")
 # Definición de los catálogos que se editan en /configuracion.
 #   texto      → lista de strings
 #   valor_label → lista de {valor, label}; `valor` se guarda en los documentos
-#   id_label    → lista de {id, label}; `id` es la clave del progreso guardado
+#   id_label    → lista de {id, label}; `id` es la clave del progreso guardado. Con "corto": True cada
+#                 valor lleva además un nombre corto opcional ({id, label, corto}) para títulos de columna.
 CATALOGOS: dict[str, dict] = {
     "medios_pago":          {"titulo": "Medios de pago",           "formato": "texto",
                              "ayuda": "Opciones al registrar un pago. También se listan en los recordatorios de cuota."},
@@ -69,8 +70,9 @@ CATALOGOS: dict[str, dict] = {
                               "ayuda": "Tareas que se marcan en el detalle de cada evento."},
     "tipos_institucion":    {"titulo": "Tipos de institución",     "formato": "valor_label",
                              "ayuda": "Clasificación de las instituciones en Alianzas. La búsqueda semanal solo usa estos tipos."},
-    "requisitos_admision":  {"titulo": "Requisitos de admisión",   "formato": "id_label",
-                             "ayuda": "Lo que se marca en la ficha de cada postulante (documentos, entrevista, pago de ingreso…)."},
+    "requisitos_admision":  {"titulo": "Requisitos de admisión",   "formato": "id_label", "corto": True,
+                             "ayuda": "Lo que se marca en la ficha de cada postulante (documentos, entrevista, pago de ingreso…). "
+                                      "El nombre corto es el título de su columna en la lista de Postulantes."},
     "cargos_consejo":       {"titulo": "Cargos del consejo directivo", "formato": "texto",
                              "ayuda": "Cargos del consejo, en el orden en que se muestran en IPIDET y consejo y en la web. "
                                       "Repite un cargo para tener varias plazas (por ejemplo, tres «Vocal»).",
@@ -391,7 +393,11 @@ def set_catalogo(key: str, valores: list) -> list:
             codigo = str(item.get(clave) or "").strip() or _slug(label)
             if label and codigo and codigo not in vistos:
                 vistos.add(codigo)
-                limpio.append({clave: codigo, "label": label})
+                fila = {clave: codigo, "label": label}
+                corto = str(item.get("corto") or "").strip()[:30] if meta.get("corto") else ""
+                if corto:
+                    fila["corto"] = corto
+                limpio.append(fila)
     _config.replace_one({"_id": key}, {"_id": key, "valores": limpio}, upsert=True)
     invalidar()
     return limpio

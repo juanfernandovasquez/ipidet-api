@@ -96,6 +96,7 @@
            x-data="catalogoEditor()"
            data-key="{{ key }}"
            data-formato="{{ meta.formato }}"
+           data-corto="{{ '1' if meta.corto else '' }}"
            data-valores='{{ catalogos_valores[key] | tojson }}'
            x-init="iniciar($el.dataset)">
     <h2 class="text-sm font-semibold text-slate-700 mb-1">{{ meta.titulo }}</h2>
@@ -103,7 +104,9 @@
     <div class="space-y-1.5 mb-3">
       <template x-for="(item, i) in items" :key="i">
         <div class="flex items-center gap-2">
-          <input type="text" x-model="item.label" class="input flex-1 min-w-0 text-sm">
+          <input type="text" x-model="item.label" class="input flex-1 min-w-0 text-sm" aria-label="Nombre">
+          <input type="text" x-show="conCorto" x-cloak x-model="item.corto" maxlength="30" placeholder="Nombre corto"
+                 class="input w-36 text-sm" aria-label="Nombre corto (título de columna)">
           <span x-show="item.codigo" class="text-[11px] text-slate-400 font-mono truncate max-w-[8rem]" x-text="item.codigo"></span>
           <button type="button" @click="items.splice(i, 1)" title="Quitar"
                   class="text-slate-300 hover:text-red-500 p-1.5 rounded transition-colors">
@@ -183,28 +186,30 @@ function catalogoEditor() {
     ..._estadoGuardado(),
     key: '',
     formato: 'texto',
+    conCorto: false,
     items: [],
     nuevo: '',
     _clave() { return this.formato === 'id_label' ? 'id' : 'valor'; },
     _cargar(valores) {
       this.items = this.formato === 'texto'
         ? valores.map(v => ({ label: v, codigo: '' }))
-        : valores.map(v => ({ label: v.label, codigo: v[this._clave()] }));
+        : valores.map(v => ({ label: v.label, codigo: v[this._clave()], corto: v.corto || '' }));
     },
     iniciar(ds) {
       this.key = ds.key;
       this.formato = ds.formato;
+      this.conCorto = ds.corto === '1';
       this._cargar(JSON.parse(ds.valores));
     },
     agregar() {
       const v = this.nuevo.trim();
-      if (v) this.items.push({ label: v, codigo: '' });
+      if (v) this.items.push({ label: v, codigo: '', corto: '' });
       this.nuevo = '';
     },
     async guardar() {
       const valores = this.formato === 'texto'
         ? this.items.map(i => i.label)
-        : this.items.map(i => ({ label: i.label, [this._clave()]: i.codigo }));
+        : this.items.map(i => ({ label: i.label, [this._clave()]: i.codigo, corto: i.corto || '' }));
       const res = await this._ejecutar(() => _guardarConfig('/configuracion/catalogos/' + this.key, { valores }));
       if (res) this._cargar(res.valores);
     },

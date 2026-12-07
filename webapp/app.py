@@ -6645,23 +6645,47 @@ def _filtros_postulantes(search, etapa, tipo_socio, responsable, seguimiento, or
             "seguimiento": seguimiento, "origen": origen}
 
 
+# Orden de los grupos en la lista: primero lo más avanzado (lo que hay que cerrar), al final los cerrados.
+_ORDEN_GRUPOS_POSTULANTES = ("aprobado", "evaluacion", "documentos", "consulta", "socio", "desistio", "rechazado")
+_TOPE_LISTA_POSTULANTES = 1000
+
+
+def _ordenar_postulantes(filas: list) -> list:
+    """Dentro de un grupo: primero a quien hay que responder, luego a quien le falta menos, luego el contacto más reciente."""
+    filas = sorted(filas, key=lambda d: (d.get("ultima_comunicacion") or {}).get("fecha") or "", reverse=True)
+    return sorted(filas, key=lambda d: ("responder" not in d["acciones"], -d["req_hechos"]))
+
+
 @app.get("/postulantes", response_class=HTMLResponse)
 async def postulantes_list(request: Request, search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
-                           responsable: str = "", seguimiento: str = "", origen: str = "", page: int = 1,
-                           convocatoria: str = "", entrevista: str = "", falta: str = ""):
+                           responsable: str = "", seguimiento: str = "", origen: str = "",
+                           convocatoria: str = "", entrevista: str = "", falta: str = "", accion: str = ""):
     docs, total, conteo = pdb.get_postulantes(search=search, etapa=etapa, tipo_socio=tipo_socio,
                                               responsable=responsable, seguimiento=seguimiento,
-                                              origen=origen, page=page, convocatoria=convocatoria, entrevista=entrevista,
-                                              falta=falta)
+                                              origen=origen, page=1, per_page=_TOPE_LISTA_POSTULANTES,
+                                              convocatoria=convocatoria, entrevista=entrevista, falta=falta)
+    if accion in pdb.ACCIONES_POSTULANTE:
+        docs = [d for d in docs if accion in d["acciones"]]
+    grupos = []
+    for et in _ORDEN_GRUPOS_POSTULANTES:
+        filas = _ordenar_postulantes([d for d in docs if d.get("etapa") == et])
+        if filas:
+            grupos.append({"etapa": et, "filas": filas,
+                           # Los que solo consultaron y los cerrados empiezan plegados si son muchos
+                           "plegado": et not in catalogos.ETAPAS_POSTULANTE_ABIERTAS[1:] and len(filas) > 8
+                                      and not (search or falta or accion),
+                           "responder": sum(1 for d in filas if "responder" in d["acciones"]),
+                           "sin_contacto": sum(1 for d in filas if "sin_contacto" in d["acciones"])})
     convs = _convocatorias.listar()
+    requisitos = catalogos.get_catalogo("requisitos_admision")
     return templates.TemplateResponse(request, "postulantes.html", _ctx(request,
-        postulantes=docs, total=total, conteo=conteo, page=page, pages=max(1, (total + 49) // 50),
-        stats=pdb.get_postulantes_stats(), etapas=catalogos.ETAPAS_POSTULANTE,
+        grupos=grupos, mostrados=len(docs), total=total, conteo=conteo, tope=_TOPE_LISTA_POSTULANTES,
+        tablero=pdb.tablero_postulantes(), acciones_def=pdb.ACCIONES_POSTULANTE,
+        etapas=catalogos.ETAPAS_POSTULANTE,
         abiertas=catalogos.ETAPAS_POSTULANTE_ABIERTAS, origenes=catalogos.ORIGENES_POSTULANTE,
-        usuarios=_usuarios_equipo(), requisitos=catalogos.get_catalogo("requisitos_admision"),
-        tiene_requisitos=bool(catalogos.get_catalogo("requisitos_admision")),
+        usuarios=_usuarios_equipo(), requisitos=requisitos, tiene_requisitos=bool(requisitos),
         f={**_filtros_postulantes(search, etapa, tipo_socio, responsable, seguimiento, origen),
-           "convocatoria": convocatoria, "entrevista": entrevista, "falta": falta},
+           "convocatoria": convocatoria, "entrevista": entrevista, "falta": falta, "accion": accion},
         cronograma=_convocatorias.resumen(), convocatorias=convs, nombre_conv={c["_id"]: c["nombre"] for c in convs},
         sin_conv=_convocatorias.sin_convocatoria(),
     ))
@@ -6670,11 +6694,13 @@ async def postulantes_list(request: Request, search: str = "", etapa: str = "abi
 @app.get("/postulantes/export")
 async def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
                              responsable: str = "", seguimiento: str = "", origen: str = "",
-                             convocatoria: str = "", entrevista: str = "", falta: str = ""):
+                             convocatoria: str = "", entrevista: str = "", falta: str = "", accion: str = ""):
     """Excel con los mismos filtros de la lista: una columna por requisito (Sí / Falta) con su sustento."""
     docs, _, _ = pdb.get_postulantes(search=search, etapa=etapa, tipo_socio=tipo_socio, responsable=responsable,
                                      seguimiento=seguimiento, origen=origen, page=1, per_page=10000,
                                      convocatoria=convocatoria, entrevista=entrevista, falta=falta)
+    if accion in pdb.ACCIONES_POSTULANTE:
+        docs = [d for d in docs if accion in d["acciones"]]
     tipos = {t["valor"]: t["label"] for t in catalogos.get_catalogo("tipos_socio") if t.get("valor")}
     requisitos = catalogos.get_catalogo("requisitos_admision")
     nombre_conv = {c["_id"]: c["nombre"] for c in _convocatorias.listar()}
@@ -6686,11 +6712,11 @@ async def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_soc
     anchos = [18, 16, 28, 14, 16, 22, 12, 18, 18, 10, 12]
     for r in requisitos:
         etiqueta = r.get("label") or r["id"]
-        cab += [etiqueta, "Sustento: " + (etiqueta if len(etiqueta) <= 30 else etiqueta[:29] + "…")]
+        cab += [etiqueta, "Sustento: " + (r.get("corto") or (etiqueta if len(etiqueta) <= 30 else etiqueta[:29] + "…"))]
         anchos += [12, 34]
     cab += ["Le falta", "Última comunicación", "Quién escribió último", "Entrevista", "Tipo de socio", "Responsable", "Próxima acción", "Seguimiento",
-            "Última nota", "Origen", "Desde"]
-    anchos += [40, 14, 16, 16, 14, 24, 30, 12, 50, 16, 12]
+            "Última nota", "Carpeta de documentos", "Origen", "Desde"]
+    anchos += [40, 14, 16, 16, 14, 24, 30, 12, 50, 40, 16, 12]
     _encabezado_excel(ws, cab, anchos)
     verde = PatternFill("solid", fgColor="DCFCE7")
     ambar = PatternFill("solid", fgColor="FEF3C7")
@@ -6709,7 +6735,7 @@ async def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_soc
                  {"postulante": "La persona", "ipidet": "IPIDET"}.get(uc.get("de"), ""), entrevista_txt,
                  tipos.get(d.get("tipo_socio"), d.get("tipo_socio") or ""), d.get("responsable") or "",
                  d.get("proxima_accion") or "", d.get("fecha_seguimiento") or "", nota.get("texto") or "",
-                 catalogos.ORIGENES_POSTULANTE.get(d.get("origen"), d.get("origen") or ""),
+                 d.get("documentos_url") or "", catalogos.ORIGENES_POSTULANTE.get(d.get("origen"), d.get("origen") or ""),
                  _celda_texto(d.get("created_at"))]
         ws.append(fila)
         for i, r in enumerate(d["req_detalle"]):
@@ -6786,7 +6812,7 @@ async def postulante_actualizar(request: Request, postulante_id: str):
     form = await request.form()
     campos = {k: str(form.get(k)) for k in ("etapa", "motivo_cierre", "tipo_socio", "responsable",
                                             "proxima_accion", "fecha_seguimiento", "convocatoria_id",
-                                            "entrevista_fecha", "entrevista_hora", "sede") if k in form}
+                                            "entrevista_fecha", "entrevista_hora", "sede", "documentos_url") if k in form}
     try:
         pdb.actualizar_postulante(postulante_id, campos, _usuario(request))
     except ValueError as e:

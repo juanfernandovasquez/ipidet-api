@@ -23,7 +23,7 @@
 {% macro qs(cambios) -%}
 {%- set base = {"search": f.search, "etapa": f.etapa, "tipo_socio": f.tipo_socio, "responsable": f.responsable,
                 "seguimiento": f.seguimiento, "origen": f.origen, "convocatoria": f.convocatoria, "entrevista": f.entrevista,
-                "falta": f.falta} -%}
+                "falta": f.falta, "accion": f.accion} -%}
 {%- set _ = base.update(cambios) -%}
 ?{% for k, v in base.items() if v %}{{ k }}={{ v | urlencode }}&{% endfor %}
 {%- endmacro %}
@@ -65,29 +65,39 @@
   </div>
   {% endif %}
 
-  <!-- Resumen -->
-  <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-5">
-    <a href="/postulantes" class="bg-white rounded-xl border border-slate-200 p-4 hover:border-slate-300">
-      <div class="text-[11px] text-slate-500 uppercase tracking-wide mb-1">En proceso</div>
-      <div class="text-2xl font-bold text-slate-800">{{ stats.abiertas }}</div>
-    </a>
-    <a href="/postulantes?seguimiento=vencido" class="rounded-xl border p-4 {{ 'bg-red-50 border-red-200 hover:border-red-300' if stats.vencidos else 'bg-white border-slate-200 hover:border-slate-300' }}">
-      <div class="text-[11px] uppercase tracking-wide mb-1 {{ 'text-red-600' if stats.vencidos else 'text-slate-500' }}">Seguimiento vencido</div>
-      <div class="text-2xl font-bold {{ 'text-red-700' if stats.vencidos else 'text-slate-800' }}">{{ stats.vencidos }}</div>
-    </a>
-    <a href="/postulantes?responsable=sin" class="rounded-xl border p-4 {{ 'bg-amber-50 border-amber-200 hover:border-amber-300' if stats.sin_responsable else 'bg-white border-slate-200 hover:border-slate-300' }}">
-      <div class="text-[11px] uppercase tracking-wide mb-1 {{ 'text-amber-700' if stats.sin_responsable else 'text-slate-500' }}">Sin responsable</div>
-      <div class="text-2xl font-bold {{ 'text-amber-800' if stats.sin_responsable else 'text-slate-800' }}">{{ stats.sin_responsable }}</div>
-    </a>
-    <div class="bg-white rounded-xl border border-slate-200 p-4">
-      <div class="text-[11px] text-slate-500 uppercase tracking-wide mb-1">Nuevos este mes</div>
-      <div class="text-2xl font-bold text-slate-800">{{ stats.nuevos_mes }}</div>
+  {% set colores_accion = {'red': 'bg-red-50 border-red-200 text-red-800 hover:border-red-300',
+                           'green': 'bg-brand-50 border-brand-200 text-brand-800 hover:border-brand-300',
+                           'amber': 'bg-amber-50 border-amber-200 text-amber-800 hover:border-amber-300',
+                           'gray': 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'} %}
+  <!-- Qué toca hoy -->
+  <section aria-labelledby="que-toca" class="mb-5">
+    <h2 id="que-toca" class="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-2">Qué toca hoy</h2>
+    <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      {% for k, def in acciones_def.items() %}
+      {% set n = tablero.acciones[k] %}{% set activo = f.accion == k %}
+      <a href="/postulantes{{ qs({'accion': '' if activo else k, 'etapa': 'abiertas'}) }}"
+         aria-pressed="{{ 'true' if activo else 'false' }}"
+         class="rounded-xl border p-4 flex flex-col gap-1 transition-colors {{ colores_accion[def[2]] if n else 'bg-white border-slate-200 text-slate-400 hover:border-slate-300' }} {{ 'ring-2 ring-slate-800 ring-offset-1' if activo }}">
+        <span class="text-2xl font-bold leading-none">{{ n }}</span>
+        <span class="text-sm font-semibold">{{ def[0] }}</span>
+        <span class="text-xs opacity-80">{{ def[1] }}</span>
+      </a>
+      {% endfor %}
     </div>
-    <a href="/postulantes?etapa=socio" class="bg-white rounded-xl border border-slate-200 p-4 hover:border-slate-300">
-      <div class="text-[11px] text-slate-500 uppercase tracking-wide mb-1">Socios nuevos este mes</div>
-      <div class="text-2xl font-bold text-brand-700">{{ stats.socios_mes }}</div>
-    </a>
-  </div>
+    {% if tablero.faltan %}
+    <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
+      <span class="text-slate-500">Reuniendo requisitos, les falta:</span>
+      {% for rid, x in tablero.faltan.items() %}
+      {% set activo = f.falta == rid and f.etapa == 'documentos' %}
+      <a href="/postulantes{{ qs({'etapa': 'documentos', 'falta': '' if activo else rid, 'accion': ''}) }}" title="{{ x.label }}"
+         aria-pressed="{{ 'true' if activo else 'false' }}"
+         class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 {{ 'bg-slate-800 text-white border-slate-800' if activo else 'bg-white text-amber-800 border-amber-200 hover:border-amber-300' }}">
+        {{ x.corto }} <span class="text-xs {{ 'text-white/70' if activo else 'text-amber-600' }} tabular-nums">{{ x.n }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
 
   <!-- Etapas (embudo) -->
   <div class="flex flex-wrap items-center gap-1.5 mb-4" role="tablist" aria-label="Etapa">
@@ -110,6 +120,7 @@
   <!-- Filtros -->
   <form method="get" action="/postulantes" x-ref="filtros" class="bg-white rounded-xl border border-slate-200 p-3 mb-4 flex flex-wrap items-end gap-3">
     <input type="hidden" name="etapa" value="{{ f.etapa }}">
+    <input type="hidden" name="accion" value="{{ f.accion }}">
     <label class="flex-1 min-w-48 text-xs font-medium text-slate-600">Buscar
       <input type="text" name="search" value="{{ f.search }}" placeholder="Nombre, email, empresa, DNI…" class="input w-full mt-1 text-sm font-normal"
              @input="clearTimeout(window._t); window._t = setTimeout(() => $refs.filtros.submit(), 450)"
@@ -166,114 +177,128 @@
         {% for v, l in origenes.items() %}<option value="{{ v }}" {% if f.origen == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
       </select>
     </label>
-    {% if f.search or f.tipo_socio or f.responsable or f.seguimiento or f.origen or f.convocatoria or f.entrevista or f.falta %}
+    {% if f.search or f.tipo_socio or f.responsable or f.seguimiento or f.origen or f.convocatoria or f.entrevista or f.falta or f.accion %}
     <a href="/postulantes?etapa={{ f.etapa }}" class="btn-ghost text-sm">Limpiar</a>
     {% endif %}
   </form>
 
-  <!-- Tabla -->
-  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-    {% if postulantes %}
-    <table class="w-full text-sm">
-      <thead class="bg-slate-50 border-b border-slate-200 text-xs text-slate-500 uppercase tracking-wide">
-        <tr>
-          <th class="text-left px-4 py-3 font-semibold">Postulante</th>
-          <th class="text-left px-3 py-3 font-semibold">Etapa</th>
-          <th class="text-left px-3 py-3 font-semibold">Tipo</th>
-          <th class="text-left px-3 py-3 font-semibold">Requisitos</th>
-          <th class="text-left px-3 py-3 font-semibold">Última comunicación</th>
-          <th class="text-left px-3 py-3 font-semibold">Próximo paso</th>
-          <th class="text-left px-3 py-3 font-semibold">Responsable</th>
-          <th class="text-left px-3 py-3 font-semibold">Origen</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-slate-100">
-        {% for p in postulantes %}
-        {% set et = etapas.get(p.etapa, (p.etapa, 'gray', '')) %}
-        <tr class="hover:bg-slate-50 cursor-pointer" onclick="location.href='/postulantes/{{ p._id }}'">
-          <td class="px-4 py-3">
-            <a href="/postulantes/{{ p._id }}" class="font-medium text-slate-800 hover:text-blue-700">{{ p.persona.nombre_completo or p.persona.email }}</a>
-            <div class="text-xs text-slate-500 font-mono">{{ p.persona.email }}</div>
-            {% if p.persona.empresa or p.persona.titulo %}<div class="text-[11px] text-slate-400">{{ p.persona.titulo }}{% if p.persona.titulo and p.persona.empresa %} · {% endif %}{{ p.persona.empresa }}</div>{% endif %}
-            {% if p.ultima_nota %}<div class="text-[11px] text-slate-500 mt-1 max-w-72 line-clamp-2" title="{{ p.ultima_nota.texto }}"><i class="fa-regular fa-note-sticky mr-1 text-slate-400" aria-hidden="true"></i>{{ p.ultima_nota.texto }}</div>{% endif %}
-          </td>
-          <td class="px-3 py-3 whitespace-nowrap">
-            <span class="badge badge-{{ et[1] }}" title="{{ et[2] }}">{{ et[0] }}</span>
-            {% if p.convocatoria_id and nombre_conv.get(p.convocatoria_id) %}<div class="text-[11px] text-slate-400">{{ nombre_conv[p.convocatoria_id] }}</div>{% endif %}
-            {% if p.dias_en_etapa is not none and p.abierta %}
-            <div class="text-[11px] mt-0.5 {{ 'text-amber-700' if p.dias_en_etapa > 30 else 'text-slate-400' }}">hace {{ p.dias_en_etapa }} día{{ '' if p.dias_en_etapa == 1 else 's' }}</div>
-            {% endif %}
-          </td>
-          <td class="px-3 py-3 text-slate-600">{{ tipos_map.get(p.tipo_socio, p.tipo_socio) or '—' }}</td>
-          <td class="px-3 py-3 align-top">
-            {% if p.req_total %}
-            <div class="text-[11px] font-medium mb-1 {{ 'text-brand-700' if p.req_hechos == p.req_total else 'text-slate-500' }}">
-              {{ 'Completo' if p.req_hechos == p.req_total else p.req_hechos ~ ' de ' ~ p.req_total }}
-            </div>
-            <ul class="space-y-0.5">
-              {% for r in p.req_detalle %}
-              <li class="flex items-start gap-1.5 text-xs leading-snug" title="{{ r.label }}{% if r.nota %} — {{ r.nota }}{% endif %}">
-                {% if r.hecho %}
-                <i class="fa-solid fa-circle-check text-brand-600 mt-0.5" aria-hidden="true"></i>
-                <span class="text-slate-600 truncate max-w-[13rem]">{{ r.label }}</span>
-                <span class="sr-only">: cumplido</span>
-                {% else %}
-                <i class="fa-regular fa-circle text-amber-500 mt-0.5" aria-hidden="true"></i>
-                <span class="text-amber-800 truncate max-w-[13rem]">{{ r.label }}</span>
-                <span class="sr-only">: falta</span>
-                {% endif %}
-              </li>
-              {% endfor %}
-            </ul>
-            {% else %}<span class="text-slate-300">—</span>{% endif %}
-          </td>
-          <td class="px-3 py-3 whitespace-nowrap text-xs">
-            {% if p.ultima_comunicacion %}
-            <div class="text-slate-700">{{ p.ultima_comunicacion.fecha | format_fecha }}</div>
-            <div class="{{ 'text-amber-700' if p.abierta and p.dias_sin_comunicacion is not none and p.dias_sin_comunicacion > 14 else 'text-slate-400' }}">
-              {{ 'Escribió la persona' if p.ultima_comunicacion.de == 'postulante' else 'Escribió IPIDET' if p.ultima_comunicacion.de == 'ipidet' else '' }}{% if p.dias_sin_comunicacion %} · hace {{ p.dias_sin_comunicacion }} día{{ '' if p.dias_sin_comunicacion == 1 else 's' }}{% endif %}
-            </div>
-            {% else %}<span class="text-slate-300">—</span>{% endif %}
-          </td>
-          <td class="px-3 py-3 max-w-64">
-            {% if p.entrevista_fecha %}<div class="text-xs text-violet-700"><i class="fa-solid fa-comments mr-1" aria-hidden="true"></i>Entrevista {{ p.entrevista_fecha | format_fecha }}{% if p.entrevista_hora %} · {{ p.entrevista_hora }}{% endif %}</div>{% endif %}
-            {% if p.proxima_accion %}<div class="text-slate-700 truncate" title="{{ p.proxima_accion }}">{{ p.proxima_accion }}</div>{% endif %}
-            {% if p.fecha_seguimiento %}
-            <div class="text-xs {{ 'text-red-700 font-medium' if p.seguimiento_estado == 'vencido' else 'text-amber-700 font-medium' if p.seguimiento_estado == 'hoy' else 'text-slate-500' }}">
-              {% if p.seguimiento_estado == 'vencido' %}<i class="fa-solid fa-triangle-exclamation mr-0.5" aria-hidden="true"></i>Vencido · {% elif p.seguimiento_estado == 'hoy' %}Hoy · {% endif %}{{ p.fecha_seguimiento | format_fecha }}
-            </div>
-            {% elif p.abierta and not p.proxima_accion %}<span class="text-xs text-slate-400">Sin definir</span>{% endif %}
-          </td>
-          <td class="px-3 py-3 text-xs {{ 'text-amber-700' if p.abierta and not p.responsable else 'text-slate-600' }}">{{ p.responsable or ('Sin asignar' if p.abierta else '—') }}</td>
-          <td class="px-3 py-3 text-xs text-slate-500 whitespace-nowrap">
-            {% if p.origen == 'correo' %}<i class="fa-solid fa-envelope mr-1 text-slate-400" aria-hidden="true"></i>{% endif %}{{ origenes.get(p.origen, p.origen) }}
-            <div class="text-[11px] text-slate-400">{{ p.created_at | format_fecha }}</div>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <div class="px-6 py-14 text-center text-slate-500">
-      <i class="fa-solid fa-user-clock text-3xl text-slate-300 mb-3" aria-hidden="true"></i>
-      <p>No hay postulantes con estos filtros.</p>
-      <p class="text-sm text-slate-400 mt-1">Las consultas de admisión por correo aparecen aquí solas; también puedes registrar uno a mano.</p>
-    </div>
-    {% endif %}
+  {% if f.accion and acciones_def.get(f.accion) %}
+  <div class="mb-3 flex flex-wrap items-center gap-2 text-sm text-slate-600">
+    <i class="fa-solid fa-filter text-slate-400" aria-hidden="true"></i>
+    Mostrando: <b class="text-slate-800">{{ acciones_def[f.accion][0] }}</b>
+    <a href="/postulantes{{ qs({'accion': ''}) }}" class="text-blue-700 hover:underline">Quitar</a>
   </div>
-
-  {% if pages > 1 %}
-  <div class="flex items-center justify-between mt-4 text-sm text-slate-500">
-    <span>{{ total }} postulante{{ '' if total == 1 else 's' }}</span>
-    <div class="flex gap-1">
-      {% if page > 1 %}<a href="/postulantes{{ qs({}) }}page={{ page - 1 }}" class="btn-ghost text-sm">Anterior</a>{% endif %}
-      <span class="px-3 py-1.5">Página {{ page }} de {{ pages }}</span>
-      {% if page < pages %}<a href="/postulantes{{ qs({}) }}page={{ page + 1 }}" class="btn-ghost text-sm">Siguiente</a>{% endif %}
-    </div>
-  </div>
-  {% else %}
-  <p class="mt-3 text-sm text-slate-500">{{ total }} postulante{{ '' if total == 1 else 's' }}</p>
   {% endif %}
+
+  <!-- Grupos por etapa -->
+  {% for g in grupos %}
+  {% set et = etapas.get(g.etapa, (g.etapa, 'gray', '')) %}
+  <section x-data="{ abierto: {{ 'false' if g.plegado else 'true' }} }" class="bg-white rounded-2xl border border-slate-200 mb-4 overflow-hidden">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 bg-slate-50 border-b border-slate-200">
+      <span class="badge badge-{{ et[1] }}">{{ et[0] }}</span>
+      <span class="text-sm text-slate-700 font-medium">{{ g.filas | length }}</span>
+      {% if g.responder %}<span class="text-sm text-red-700 font-medium">{{ g.responder }} por responder</span>{% endif %}
+      {% if g.sin_contacto %}<span class="text-sm text-amber-700">{{ g.sin_contacto }} sin contacto hace más de 7 días</span>{% endif %}
+      <span class="text-xs text-slate-400">{{ et[2] }}</span>
+      <button type="button" class="ml-auto btn-ghost text-sm" @click="abierto = !abierto"
+              :aria-expanded="abierto ? 'true' : 'false'" data-n="{{ g.filas | length }}"
+              x-text="abierto ? 'Ocultar' : 'Mostrar los ' + $el.dataset.n"></button>
+    </div>
+    <div x-show="abierto" {% if g.plegado %}x-cloak{% endif %} class="overflow-x-auto">
+      <table class="w-full text-sm min-w-[1100px]">
+        <thead class="text-[11px] text-slate-500 uppercase tracking-wide">
+          <tr class="border-b border-slate-100">
+            <th class="text-left px-4 py-2.5 font-semibold">Postulante</th>
+            {% for r in requisitos %}
+            <th class="text-center px-1 py-2.5 font-semibold" title="{{ r.label }}">{{ r.corto or r.label }}</th>
+            {% endfor %}
+            <th class="text-left px-3 py-2.5 font-semibold">Última comunicación</th>
+            <th class="text-left px-3 py-2.5 font-semibold">Próximo paso</th>
+            <th class="text-right px-4 py-2.5 font-semibold">Acciones</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for p in g.filas %}
+          {% set uc = p.ultima_comunicacion %}
+          <tr class="align-top hover:bg-slate-50/60">
+            <td class="px-4 py-3 min-w-[14rem] max-w-[19rem]">
+              <a href="/postulantes/{{ p._id }}" class="font-medium text-slate-800 hover:text-blue-700">{{ p.persona.nombre_completo or p.persona.email }}</a>
+              <div class="text-xs text-slate-500 font-mono truncate">{{ p.persona.email }}</div>
+              {% if p.persona.empresa or p.persona.titulo %}<div class="text-[11px] text-slate-400 truncate">{{ p.persona.titulo }}{% if p.persona.titulo and p.persona.empresa %} · {% endif %}{{ p.persona.empresa }}</div>{% endif %}
+              {% if p.ultima_nota %}<div class="text-[11px] text-slate-500 mt-1 line-clamp-2" title="{{ p.ultima_nota.texto }}"><i class="fa-regular fa-note-sticky mr-1 text-slate-400" aria-hidden="true"></i>{{ p.ultima_nota.texto }}</div>{% endif %}
+            </td>
+            {% for r in p.req_detalle %}
+            <td class="px-1 py-3 text-center">
+              <button type="button" x-data="reqCelda()" @click="alternar()"
+                      data-url="/postulantes/{{ p._id }}/requisito" data-req="{{ r.id }}"
+                      data-h="{{ '1' if r.hecho else '' }}" data-parcial="{{ '1' if r.parcial else '' }}"
+                      {% if not p.abierta %}disabled{% endif %}
+                      :aria-pressed="h ? 'true' : 'false'"
+                      aria-label="{{ r.corto }}{% if r.nota %}: {{ r.nota }}{% endif %}"
+                      title="{{ r.label }}{% if r.nota %} — {{ r.nota }}{% endif %}{% if p.abierta %} · Clic para marcarlo o desmarcarlo{% endif %}"
+                      class="inline-flex flex-col items-center gap-0.5 min-w-[3.75rem] rounded-lg px-1 py-1.5 hover:bg-slate-100 disabled:hover:bg-transparent disabled:cursor-default {{ 'text-brand-700' if r.hecho else 'text-amber-600' if r.parcial else 'text-slate-300' }}"
+                      :class="h ? 'text-brand-700' : (parcial ? 'text-amber-600' : 'text-slate-300')">
+                <span x-show="h" {% if not r.hecho %}x-cloak{% endif %}><i class="fa-solid fa-circle-check text-base" aria-hidden="true"></i></span>
+                <span x-show="!h &amp;&amp; parcial" {% if r.hecho or not r.parcial %}x-cloak{% endif %}><i class="fa-solid fa-circle-half-stroke text-base" aria-hidden="true"></i></span>
+                <span x-show="!h &amp;&amp; !parcial" {% if r.hecho or r.parcial %}x-cloak{% endif %}><i class="fa-regular fa-circle text-base" aria-hidden="true"></i></span>
+                {% if r.fecha %}<span class="text-[10px] leading-tight tabular-nums">{{ r.fecha }}</span>{% endif %}
+              </button>
+            </td>
+            {% endfor %}
+            <td class="px-3 py-3 whitespace-nowrap text-xs">
+              {% if uc %}
+              {% if 'responder' in p.acciones %}<span class="badge badge-red">Te toca responder</span>
+              {% elif 'sin_contacto' in p.acciones %}<span class="badge badge-amber">Sin respuesta</span>
+              {% else %}<span class="text-slate-600">{{ 'Escribió la persona' if uc.de == 'postulante' else 'Escribió IPIDET' }}</span>{% endif %}
+              <div class="text-slate-400 mt-1">{{ uc.fecha | format_fecha }}{% if p.dias_sin_comunicacion %} · hace {{ p.dias_sin_comunicacion }} día{{ '' if p.dias_sin_comunicacion == 1 else 's' }}{% elif p.dias_sin_comunicacion == 0 %} · hoy{% endif %}</div>
+              {% else %}<span class="text-slate-300">—</span>{% endif %}
+            </td>
+            <td class="px-3 py-3 max-w-64">
+              {% if p.entrevista_fecha %}<div class="text-xs text-violet-700"><i class="fa-solid fa-comments mr-1" aria-hidden="true"></i>Entrevista {{ p.entrevista_fecha | format_fecha }}{% if p.entrevista_hora %} · {{ p.entrevista_hora }}{% endif %}</div>{% endif %}
+              {% if p.proxima_accion %}<div class="text-slate-800">{{ p.proxima_accion }}</div>
+              {% elif p.abierta %}<div class="text-xs text-slate-400">Sin definir</div>{% endif %}
+              {% if p.fecha_seguimiento %}
+              <div class="text-xs {{ 'text-red-700 font-medium' if p.seguimiento_estado == 'vencido' else 'text-amber-700 font-medium' if p.seguimiento_estado == 'hoy' else 'text-slate-500' }}">
+                {% if p.seguimiento_estado == 'vencido' %}Vencido · {% elif p.seguimiento_estado == 'hoy' %}Hoy · {% endif %}{{ p.fecha_seguimiento | format_fecha }}
+              </div>
+              {% endif %}
+              <div class="text-xs mt-0.5 {{ 'text-amber-700' if p.abierta and not p.responsable else 'text-slate-500' }}">{{ p.responsable or ('Sin responsable' if p.abierta else '') }}</div>
+            </td>
+            <td class="px-4 py-3">
+              <div class="flex justify-end flex-wrap gap-1.5">
+                <a href="/inbox?vista=todos&amp;{{ ('ver=' ~ p.correo_id) if p.correo_id else ('search=' ~ (p.persona.email | urlencode)) }}"
+                   class="btn-ghost text-xs px-2.5 py-1.5 whitespace-nowrap" title="Sus correos en la cola">
+                  <i class="fa-solid fa-envelope mr-1" aria-hidden="true"></i>Correo</a>
+                {% if p.documentos_url %}
+                <a href="{{ p.documentos_url }}" target="_blank" rel="noopener noreferrer"
+                   class="btn-ghost text-xs px-2.5 py-1.5 whitespace-nowrap" title="Carpeta de documentos en Drive">
+                  <i class="fa-solid fa-folder-open mr-1" aria-hidden="true"></i>Documentos</a>
+                {% else %}
+                <a href="/postulantes/{{ p._id }}#gestion" class="text-xs text-slate-400 hover:text-blue-700 px-2 py-1.5 whitespace-nowrap"
+                   title="Pega el enlace de su carpeta de Drive en la ficha">+ Carpeta</a>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% else %}
+  <div class="bg-white rounded-xl border border-slate-200 px-6 py-14 text-center text-slate-500">
+    <i class="fa-solid fa-user-clock text-3xl text-slate-300 mb-3" aria-hidden="true"></i>
+    <p>No hay postulantes con estos filtros.</p>
+    <p class="text-sm text-slate-400 mt-1">Las consultas de admisión por correo aparecen aquí solas; también puedes registrar uno a mano.</p>
+  </div>
+  {% endfor %}
+
+  <p class="mt-3 text-sm text-slate-500">
+    {{ mostrados }} postulante{{ '' if mostrados == 1 else 's' }}{% if total > tope %} · se muestran los primeros {{ tope }}: usa los filtros para acotar{% endif %}
+    · <span class="text-brand-700"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> cumplido</span>
+    · <span class="text-amber-600"><i class="fa-solid fa-circle-half-stroke" aria-hidden="true"></i> a medias (pasa el cursor para ver el sustento)</span>
+    · <span class="text-slate-400"><i class="fa-regular fa-circle" aria-hidden="true"></i> falta</span>
+  </p>
 
   <!-- Modal: nuevo postulante -->
   <div x-show="nuevo" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
@@ -317,4 +342,33 @@
 
 {% block scripts %}
 {% include "_aviso_query.html" %}
+<script>
+// Celda de requisito en la lista: un clic lo marca o desmarca (conserva el sustento guardado).
+function reqCelda() {
+  return {
+    h: false, parcial: false, ocupado: false, url: '', req: '',
+    init() {
+      const ds = this.$el.dataset;
+      this.h = ds.h === '1'; this.parcial = ds.parcial === '1'; this.url = ds.url; this.req = ds.req;
+    },
+    async alternar() {
+      if (this.ocupado) return;
+      const antes = this.h;
+      this.h = !antes;
+      this.ocupado = true;
+      try {
+        const r = await fetch(this.url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                          body: JSON.stringify({ id: this.req, hecho: this.h }) });
+        if (!r.ok) throw new Error((await r.json()).error || 'No se pudo guardar');
+        avisar(this.h ? 'Marcado como cumplido' : 'Marcado como pendiente');
+      } catch (e) {
+        this.h = antes;
+        avisar(e.message, 'error');
+      } finally {
+        this.ocupado = false;
+      }
+    },
+  };
+}
+</script>
 {% endblock %}
