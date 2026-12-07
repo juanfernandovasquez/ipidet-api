@@ -82,7 +82,11 @@ def consejo(incluir_anteriores: bool = True) -> dict:
                 "email": email, "celular": m.get("celular") or "", "linkedin": m.get("linkedin") or "",
                 "estado_socio": m.get("estado") or "", "existe_socio": bool(m), "foto_at": m.get("foto_at"),
                 "pago_periodo": pagos.get(f.get("member_id"), "")}
-        (vigente if es_vigente(f, hoy) else anteriores).append(fila)
+        if es_vigente(f, hoy):
+            fila["panel"] = _acceso_panel(m)
+            vigente.append(fila)
+        else:
+            anteriores.append(fila)
     # Mismo cargo (los vocales): en el orden en que se asignaron, para que cada uno conserve su plaza.
     vigente.sort(key=lambda x: (orden_cargo.get(x.get("cargo"), 99), x.get("orden") or 0, str(x.get("created_at") or ""), x["nombre"]))
     anteriores.sort(key=lambda x: (x.get("hasta") or "", x.get("desde") or ""), reverse=True)
@@ -97,6 +101,20 @@ def consejo(incluir_anteriores: bool = True) -> dict:
             "plazas": plazas, "otros": libres}
 
 
+def _acceso_panel(socio: dict) -> dict:
+    """Su cuenta del panel (por un correo de su ficha) y lo que recibe por su cargo. El acceso del cargo se calcula
+    en cada visita (auth.acceso), así que se va solo cuando termina su gestión."""
+    from webapp import auth
+    emails = [e["email"].strip().lower() for e in socio.get("emails") or []
+              if e.get("email") and e.get("estado") != "inhabilitado"]
+    u = db.users.find_one({"email": {"$in": emails}, "active": {"$ne": False}}, {"email": 1}) if emails else None
+    a = auth.acceso(u["email"]) if u else None
+    return {"usuario": u["email"] if u else "", "email_sugerido": emails[0] if emails else "",
+            "admin": bool(a and a["role"] == "admin"),
+            "perfiles": [c["perfil"] for c in (a or {}).get("por_cargo") or []],
+            "secciones": len((a or {}).get("permisos") or {})}
+
+
 def cargos_de_socio(member_id: str) -> list[dict]:
     """Cargos del socio en el consejo (para su ficha), vigentes primero."""
     filas = list(consejo_col.find({"member_id": member_id}, {"cargo": 1, "desde": 1, "hasta": 1}))
@@ -107,6 +125,8 @@ def cargos_de_socio(member_id: str) -> list[dict]:
 
 
 def _volver(**q) -> RedirectResponse:
+    from webapp import auth
+    auth.invalidar_accesos()   # pudo cambiar quién ocupa un cargo: el acceso al panel se recalcula ya
     return RedirectResponse("/organizacion" + ("?" + urlencode(q) if q else ""), status_code=303)
 
 

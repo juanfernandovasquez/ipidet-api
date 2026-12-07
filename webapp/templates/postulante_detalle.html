@@ -11,7 +11,7 @@
   <i class="fa-solid fa-folder-open" aria-hidden="true"></i> Documentos
 </a>
 {% endif %}
-{% set ve_publico = current_user_role == 'admin' or 'members' in current_user_permisos %}
+{% set ve_publico = current_user_role == 'admin' or 'publico' in current_user_permisos %}
 {% if ve_publico %}
 <a href="/publico/{{ pos.prospecto_id }}" class="btn-ghost flex items-center gap-2 text-sm" title="Datos de la persona, etiquetas y comunicaciones">
   <i class="fa-solid fa-address-book" aria-hidden="true"></i> Ficha en Público
@@ -164,7 +164,7 @@
         <div class="flex flex-wrap gap-1 pt-1">{% for t in pe.tags %}<span class="badge badge-gray">{{ t }}</span>{% endfor %}</div>
         {% endif %}
       </dl>
-      {% if current_user_role == 'admin' or 'members' in current_user_permisos %}
+      {% if current_user_role == 'admin' or 'publico' in current_user_permisos %}
       <a href="/publico/{{ pos.prospecto_id }}" class="inline-block mt-3 text-xs text-blue-600 hover:underline">Editar sus datos en Público</a>
       {% endif %}
     </section>

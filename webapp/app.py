@@ -155,18 +155,37 @@ class _AuthMiddleware:
             response = RedirectResponse(f"/login?next={path}", status_code=302)
             await response(scope, receive, send)
             return
-        role = session.get("user_role", "viewer")
-        if role != "admin":
-            section = auth.section_for_path(path, scope.get("method", "GET"))
+        # Permisos vigentes desde la base (cambian sin volver a entrar; el consejo rota): auth.acceso
+        acc = auth.acceso(session.get("user_email"))
+        if not acc:   # la cuenta se borró o se desactivó
+            session.clear()
+            response = RedirectResponse(f"/login?next={path}", status_code=302)
+            await response(scope, receive, send)
+            return
+        session["user_role"] = acc["role"]
+        if acc["role"] != "admin":
+            metodo = scope.get("method", "GET")
+            section = auth.section_for_path(path, metodo)
             if section == "__admin__":
                 response = RedirectResponse("/", status_code=302)
                 await response(scope, receive, send)
                 return
-            if section and section not in session.get("user_permisos", []):
-                if path.startswith("/comprobantes") and scope.get("method") not in ("GET", "HEAD"):
+            nivel = acc["permisos"].get(section) if section else "editar"
+            escribe = metodo not in ("GET", "HEAD")
+            if not nivel or (escribe and nivel != "editar"):
+                etiqueta = next((s[1] for s in auth.SECCIONES if s[0] == section), section)
+                motivo = (f"Solo tienes permiso para ver {etiqueta}: no puedes cambiar nada aquí." if nivel
+                          else f"No tienes acceso a {etiqueta}.")
+                cabeceras = dict(scope.get("headers") or [])
+                if escribe and (path.startswith("/api/") or b"json" in cabeceras.get(b"content-type", b"")
+                                or b"json" in cabeceras.get(b"accept", b"") or path.startswith("/comprobantes")):
                     # Lo llama fetch: un 302 llegaría como «ok» sin haber hecho nada.
-                    response = JSONResponse({"ok": False, "error": "Necesitas permiso de Cobranzas para facturar."},
-                                            status_code=403)
+                    response = JSONResponse({"ok": False, "error": motivo}, status_code=403)
+                elif escribe and nivel:
+                    response = RedirectResponse("/" + path.strip("/").split("/")[0] + "?error=" + _quote(motivo),
+                                                status_code=303)
+                elif path.startswith("/api/"):
+                    response = JSONResponse({"ok": False, "error": motivo}, status_code=403)
                 else:
                     response = RedirectResponse("/?sin_acceso=1", status_code=302)
                 await response(scope, receive, send)
@@ -244,6 +263,7 @@ def _pagos_web_por_verificar() -> int:
 
 
 def _ctx(request: Request, **kwargs):
+    _acc = auth.acceso(request.session.get("user_email"))
     try:
         inbox_count = catalogos.get_correos_por_atender()
     except Exception:
@@ -268,7 +288,10 @@ def _ctx(request: Request, **kwargs):
         "wc_store_url": WC_STORE_URL.rstrip("/"),
         "current_user_email":   request.session.get("user_email", ""),
         "current_user_role":    request.session.get("user_role", ""),
-        "current_user_permisos":request.session.get("user_permisos", []),
+        # Secciones con algún nivel (el menú solo pregunta si entra); el nivel de la página actual, para el aviso
+        "current_user_permisos": list(_acc["permisos"]) if _acc else [],
+        "solo_lectura": bool(_acc and _acc["role"] != "admin"
+                             and _acc["permisos"].get(auth.section_for_path(request.scope["path"]) or "") == "ver"),
         "secciones": auth.SECCIONES,
         "inbox_count": inbox_count,
         "alianzas_por_revisar": catalogos.get_alianzas_por_revisar(),
@@ -310,15 +333,18 @@ async def _startup():
 # ── Dashboard ─────────────────────────────────────────────────────────────────
 
 _SECTION_PATHS = [
-    ("members", "/members"), ("postulantes", "/postulantes"), ("billing", "/billing"),
-    ("fraccionamientos", "/fraccionamientos"), ("finanzas", "/wc-orders"),
-    ("faqs", "/faqs"), ("marketing", "/marketing"),
+    ("inbox", "/inbox"), ("members", "/members"), ("publico", "/publico"), ("postulantes", "/postulantes"),
+    ("empresas", "/empresas"), ("billing", "/billing"), ("fraccionamientos", "/fraccionamientos"),
+    ("productos", "/productos"), ("egresos", "/egresos"), ("finanzas", "/wc-orders"),
+    ("comunicaciones", "/comunicaciones"), ("eventos", "/eventos"), ("marketing", "/marketing"), ("faqs", "/faqs"),
+    ("redes", "/redes"), ("organizacion", "/organizacion"), ("sitio", "/sitio"), ("alianzas", "/alianzas"),
+    ("pendientes", "/pendientes"), ("configuracion", "/configuracion"),
 ]
 
 @app.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request):
-    role     = request.session.get("user_role", "viewer")
-    permisos = request.session.get("user_permisos", [])
+    _a = auth.acceso(request.session.get("user_email")) or {"role": "viewer", "permisos": {}}
+    role, permisos = _a["role"], _a["permisos"]
     if role != "admin" and "dashboard" not in permisos:
         for sec, path in _SECTION_PATHS:
             if sec in permisos:
@@ -1245,8 +1271,7 @@ async def api_billing_descuento(payment_id: str, request: Request):
 
 
 def _puede_billing(request: Request) -> bool:
-    s = request.session
-    return s.get("role") == "admin" or "billing" in (s.get("permisos") or [])
+    return auth.nivel(request.session.get("user_email"), "billing") == "editar"
 
 
 @app.get("/api/facturacion/precio-socio")
@@ -2025,22 +2050,50 @@ async def api_empresa_comprobantes(empresa: str = ""):
 
 # ── API (para uso del bot) ────────────────────────────────────────────────────
 
+# Qué grupo de la búsqueda global necesita qué sección (sin la sección, esos resultados no salen).
+_SECCION_BUSQUEDA = {"Socio": "members", "Empresa": "empresas", "Público": "publico",
+                     "Alianza": "alianzas", "Ponente": "eventos", "Comprobante": None}
+
+
+def _secciones_de(request: Request) -> dict:
+    a = auth.acceso(request.session.get("user_email")) or {"role": "", "permisos": {}}
+    return {k: "editar" for k in auth.ALL_SECTIONS} if a["role"] == "admin" else a["permisos"]
+
+
 @app.get("/api/buscar")
-async def api_buscar(q: str = ""):
-    """Resultados de la búsqueda global (Ctrl+K)."""
-    return pdb.buscar_global(q)
+async def api_buscar(request: Request, q: str = ""):
+    """Resultados de la búsqueda global (Ctrl+K), solo de las secciones a las que entra quien busca."""
+    secciones = _secciones_de(request)
+    return [r for r in pdb.buscar_global(q)
+            if _SECCION_BUSQUEDA.get(r.get("grupo")) is None or _SECCION_BUSQUEDA[r["grupo"]] in secciones]
+
+
+# El buscador de socios está en muchas pantallas (eventos, pendientes, comprobantes…). Quien no ve Socios ni
+# Cobranzas recibe solo lo necesario para elegir a la persona: nunca DNI, teléfonos, notas ni pagos.
+_CAMPOS_ELEGIR_SOCIO = ("member_id", "apellidos", "nombres", "nombre_completo", "estado", "titulo", "centro_trabajo")
+
+
+def _socio_para_elegir(m: dict) -> dict:
+    res = {k: m.get(k) for k in _CAMPOS_ELEGIR_SOCIO if k in m}
+    res["emails"] = [e for e in m.get("emails") or [] if e.get("principal")][:1]
+    return res
 
 
 @app.get("/api/members")
-async def api_members(search: str = "", estado: str = "", pago: str = ""):
+async def api_members(request: Request, search: str = "", estado: str = "", pago: str = ""):
     docs, total = pdb.get_members(search, estado, pago)
+    secciones = _secciones_de(request)
+    if not ({"members", "billing"} & set(secciones)):
+        docs = [_socio_para_elegir(m) for m in docs]
     return {"total": total, "members": docs}
 
 
 @app.get("/api/members/{member_id}")
-async def api_member(member_id: str):
+async def api_member(request: Request, member_id: str):
     doc = pdb.get_member(member_id)
-    return doc or JSONResponse({"error": "not found"}, status_code=404)
+    if not doc:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return doc if {"members", "billing"} & set(_secciones_de(request)) else _socio_para_elegir(doc)
 
 
 @app.get("/api/comprobantes/search")
@@ -5674,12 +5727,29 @@ async def logout(request: Request):
 
 # ── Admin: gestión de usuarios ────────────────────────────────────────────────
 
+def _niveles_del_form(form) -> dict:
+    """Un <select name="nivel_<seccion>"> por sección: "" (sin acceso), "ver" o "editar"."""
+    return {k: form.get(f"nivel_{k}") for k in auth.ALL_SECTIONS if form.get(f"nivel_{k}") in auth.NIVELES}
+
+
 @app.get("/admin/users", response_class=HTMLResponse)
-async def admin_users(request: Request):
+async def admin_users(request: Request, email: str = ""):
     if request.session.get("user_role") != "admin":
         return RedirectResponse("/", status_code=302)
     users = auth.list_users()
-    return templates.TemplateResponse(request, "users.html", _ctx(request, users=users))
+    for u in users:
+        u["niveles"] = auth.leer_permisos(u.get("permisos"))
+        a = auth.acceso(u["email"]) if u.get("active", True) else None
+        u["por_cargo"] = (a or {}).get("por_cargo") or []
+        u["efectivos"] = (a or {}).get("permisos") or {}
+    grupos: dict = {}
+    for k, label, icon, grupo in auth.SECCIONES:
+        grupos.setdefault(grupo, []).append((k, label, icon))
+    cargos = list(dict.fromkeys(c for c in catalogos.get_catalogo("cargos_consejo") if c))
+    return templates.TemplateResponse(request, "users.html", _ctx(request,
+        users=users, grupos_secciones=grupos, niveles=auth.NIVELES, perfiles=auth.get_perfiles(),
+        secciones_orden=[[k, label] for k, label, _i, _g in auth.SECCIONES],
+        cargos_consejo=cargos, email_nuevo=(email or "").strip()[:200]))
 
 
 @app.post("/admin/users/add")
@@ -5689,12 +5759,10 @@ async def admin_add_user(request: Request):
     form = await request.form()
     email    = form.get("email", "")
     password = form.get("password", "")
-    role     = form.get("role", "viewer")
-    permisos = form.getlist("permisos")
-    if not permisos and role == "viewer":
-        permisos = auth.ALL_SECTIONS
+    role     = "admin" if form.get("role") == "admin" else "viewer"
+    permisos = auth.escribir_permisos(_niveles_del_form(form)) if role == "viewer" else []
     auth.create_user(email, password, role, permisos)
-    return RedirectResponse("/admin/users", status_code=303)
+    return RedirectResponse("/admin/users?ok=" + _quote("Usuario creado"), status_code=303)
 
 
 @app.post("/admin/users/{user_id}/permisos")
@@ -5702,9 +5770,17 @@ async def admin_update_permisos(request: Request, user_id: str):
     if request.session.get("user_role") != "admin":
         return RedirectResponse("/", status_code=302)
     form = await request.form()
-    permisos = form.getlist("permisos")
-    auth.update_user_permisos(user_id, permisos)
-    return RedirectResponse("/admin/users", status_code=303)
+    auth.update_user_permisos(user_id, auth.escribir_permisos(_niveles_del_form(form)))
+    return RedirectResponse("/admin/users?ok=" + _quote("Permisos guardados"), status_code=303)
+
+
+@app.post("/admin/perfiles")
+async def admin_perfiles(request: Request):
+    """Perfiles de acceso (JSON {perfiles: [{id, nombre, cargos, permisos: {seccion: nivel}}]})."""
+    if request.session.get("user_role") != "admin":
+        return JSONResponse({"ok": False, "error": "Solo un administrador edita los perfiles"}, status_code=403)
+    data = await request.json()
+    return {"ok": True, "perfiles": auth.set_perfiles(data.get("perfiles") or [])}
 
 
 @app.post("/admin/users/{user_id}/delete")

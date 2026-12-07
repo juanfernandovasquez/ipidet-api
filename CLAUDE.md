@@ -292,7 +292,7 @@ La web pública, el panel, los socios y los pagos comparten servidor y dominio: 
 
 | Al hacer esto | Regla |
 |---|---|
-| Ruta nueva con datos | Entra a `auth._PATH_MAP`. Solo es pública si está en `_PUBLIC_PREFIXES`, y entonces valida, limita por IP (`seguridad.ip_cliente`, nunca `X-Forwarded-For`) y acota tamaños |
+| Ruta nueva con datos (también `/api`) | Entra a `auth._PATH_MAP`. Solo es pública si está en `_PUBLIC_PREFIXES`, y entonces valida, limita por IP (`seguridad.ip_cliente`, nunca `X-Forwarded-For`) y acota tamaños |
 | Decidir por la ruta | `request.scope["path"]`, nunca `request.url.path` (se altera con la cabecera Host) |
 | Comparar un secreto | `seguridad.iguales()` |
 | Redirigir a un destino recibido | `seguridad.ruta_interna()` o, en la web, `rutas._siguiente()` |
@@ -1116,7 +1116,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/configuracion` | Período de trabajo, organización y catálogos (permiso `billing`) |
+| `GET` | `/configuracion` | Período de trabajo, organización y catálogos (permiso `configuracion`) |
 | `POST` | `/configuracion/catalogos/{key}` | Guarda un catálogo; body: `{valores}` |
 | `POST` | `/configuracion/organizacion` | Guarda los datos de la organización |
 | `POST` | `/configuracion/facturacion` | Tasa, IGV por tipo de venta y emisión con IGV (solo admin) |
@@ -1226,7 +1226,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `POST` | `/api/portal/update-alternative-email` | Actualizar email alternativo desde WP |
 | `POST` | `/api/portal/update-dni` | Actualizar DNI desde WP |
 
-#### Cola de emails (agente de correos) — permiso `comunicaciones`
+#### Cola de emails (agente de correos) — permiso `inbox`
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
@@ -1625,11 +1625,15 @@ No tocar el transporte hasta haber descartado los tres puntos anteriores.
 
 ## 14. Autenticación web {#auth}
 
-Toda la plataforma requiere login, salvo `app._PUBLIC_PATHS` y `_PUBLIC_PREFIXES` (login, webhooks, portal, estáticos y la web `/web`, que tiene su propia sesión: ver R13 y sección 29). Las sesiones se almacenan en cookies firmadas con `SESSION_SECRET`. El rol `admin` tiene acceso a `/admin/users`; los usuarios con rol `viewer` solo acceden a las secciones en su lista `permisos`.
+Toda la plataforma requiere login, salvo `app._PUBLIC_PATHS` y `_PUBLIC_PREFIXES` (login, webhooks, portal, estáticos y la web `/web`, que tiene su propia sesión: ver R13 y sección 29). Las sesiones se almacenan en cookies firmadas con `SESSION_SECRET`. El rol `admin` entra a todo, incluido `/admin/users`; el rol `viewer` solo a las secciones de sus permisos.
 
-**Secciones con control de acceso:** `dashboard`, `members`, `postulantes`, `billing`, `fraccionamientos`, `finanzas`, `faqs`, `marketing`, `comunicaciones`, `eventos`, `pendientes`, `redes`, `alianzas`.
-
-Las rutas `/`, `/api/*`, `/webhook/*` y `/comprobantes` son accesibles a cualquier usuario autenticado. `/inbox` requiere el permiso `comunicaciones`. `/publico` usa `members` y `/postulantes` su propio permiso `postulantes` (2026-12-07: antes iba con `members`; la ficha solo enlaza a Público si además tiene `members`); `/empresas`, `/productos`, `/configuracion`, `/organizacion` y `/sitio`, `billing`; `/wc-orders` y `/sync-usuarios`, `finanzas` (`auth._PATH_MAP`). Toda ruta nueva con datos debe entrar a ese mapa.
+**Permisos (decisión del usuario, 2026-12-07)** — se gestionan en `/admin/users` (solo administradores):
+- **Nivel por sección:** `users.permisos` guarda `"seccion"` (= ver y editar) o `"seccion:ver"` (solo ver). Con «ver», el middleware rechaza todo lo que no sea GET (JSON 403 en fetch, o vuelve a la sección con `?error=`) y `base.html` muestra el aviso «Tienes permiso para ver esta sección» (`solo_lectura`). Helpers: `auth.leer_permisos`, `escribir_permisos`, `nivel(email, seccion)`.
+- **Secciones** (`auth.SECCIONES`, con su grupo): `dashboard`, `inbox`, `members`, `publico`, `postulantes`, `empresas`, `billing` (cobranzas y comprobantes), `fraccionamientos`, `productos`, `egresos`, `finanzas` (pedidos WordPress y sincronizar usuarios), `comunicaciones`, `eventos` (y ponentes), `marketing`, `faqs`, `redes`, `organizacion`, `sitio`, `alianzas`, `pendientes`, `configuracion`. Se separaron de Socios/Cobranzas/Finanzas/Comunicaciones el 2026-12-07 (`auth.SEPARADAS_DE`, `migrate_permisos.py`: nadie perdió acceso).
+- **Rutas → sección:** `auth._PATH_MAP`, también las de `/api` (antes cualquier usuario con sesión podía llamar `/api/billing/*` o `/api/payments`). Libres para cualquier sesión: `/`, ver `/comprobantes`, `/api/publico/tags`, `/api/buscar` (devuelve solo los grupos de las secciones que tiene, `app._SECCION_BUSQUEDA`) y `/api/members` (el buscador de socios de muchas pantallas: sin Socios ni Cobranzas solo recibe nombre, N.º, estado y correo principal, `_socio_para_elegir`; nunca DNI, teléfonos ni notas). **Toda ruta nueva con datos debe entrar a `_PATH_MAP`.**
+- **Perfiles** (`config.perfiles_acceso`, `auth.get_perfiles` / `set_perfiles`, `POST /admin/perfiles`): conjuntos de niveles con nombre, para no marcarlos uno por uno. Se aplican al crear o editar un usuario.
+- **Acceso por cargo del consejo:** el consejo cambia cada cierto tiempo, así que el acceso de un cargo NUNCA se copia al usuario. Un perfil ligado a cargos se suma en cada visita a quien ocupe hoy ese cargo (`auth.cargos_vigentes`: correo de la cuenta = correo no inhabilitado de su ficha de socio + fila vigente de `consejo_directivo`). Al terminar el cargo lo pierde solo; su cuenta conserva sus permisos propios. IPIDET y consejo muestra «Acceso al panel» por directivo (`organizacion._acceso_panel`) con «Crear su cuenta» (`/admin/users?email=`). Egresos usa lo mismo para saber si el tesorero puede aprobar (`auth.nivel(email, "egresos")`).
+- **Permisos vigentes en cada visita:** `auth.acceso(email)` (caché de 60 s; `invalidar_accesos()` al cambiar usuarios, perfiles o el consejo). No hace falta volver a entrar; una cuenta borrada o desactivada se cierra sola. La sesión ya no es la fuente de los permisos (`user_permisos` quedó solo por compatibilidad).
 
 El admin inicial se crea automáticamente al startup si `users_col` está vacía y están definidos `ADMIN_EMAIL` y `ADMIN_PASSWORD` en el entorno.
 
@@ -2039,7 +2043,7 @@ Colección `ponentes`: `nombre`, `clave` (única), `cargo`, `institucion`, `pais
 - **Entradas:** correo de admisión (automático, `agente_correo.matricular`), «Pasar a Postulantes» en la cola o en Público, estado «postulante» en Público o en el Excel de importación, y «Nuevo postulante».
 - **Público refleja la postulación** (`_sync_estado_publico`): abierta → «postulante»; alta → «convertido»; cerrada → «interesado». El antiguo campo `publico.postulacion` ya no se usa (`migrate_postulantes.py` lo pasa a la colección).
 - **Línea de tiempo:** `historial` y `notas` de la postulación más los correos de la persona en la cola (`agente_db.correos_de_remitente`).
-- La ruta `/postulantes` usa su propio permiso `postulantes` (en Usuarios).
+- La ruta `/postulantes` usa su propio permiso `postulantes` (en Usuarios; ver sección 14).
 - **Cuota de ingreso** (decisión del usuario, 2026-11-29: S/ 780, solo para los nuevos socios): producto de tipo `cuota_ingreso` (exonerado). No es una cuota anual: no entra a Cobranzas, a los períodos de cobro, a los precios de la web ni al portal, y nunca salda pagos. Solo un postulante «Aprobado» la ve en Mi cuenta («Completa tu ingreso»): `ordenes.pagar_ingreso` arma un pedido `tipo: "ingreso"` con la cuota de ingreso y la cuota anual de su `sede` (lima | provincia, en la ficha) del período `convocatorias.periodo_cuota`. Al confirmarlo en Pagos web no toca Cobranzas (aún no es socio): queda en `postulantes.pago_ingreso` y el borrador tiene dos líneas sin `payment_id`. El alta (`alta_postulante_como_socio` → `_aplicar_pago_de_ingreso`) crea su pago de ese período ya pagado (`update_payment`, R3) y une la línea anual por FK (R8).
 - **En la página web:** quien no es socio ve en Mi cuenta su postulación (etapa explicada, entrevista y próxima fecha: `convocatorias.de_la_persona`). Admisión muestra primero el cronograma; el botón dice «Quiero asociarme» hasta la fecha límite, «Avísame en la próxima convocatoria» después y «Ver mi postulación» si ya tiene una abierta.
 
@@ -2051,7 +2055,7 @@ Colección `postulantes`: `prospecto_id`, `etapa`, `etapa_desde`, `tipo_socio`, 
 
 ## 28. IPIDET y consejo directivo {#organizacion}
 
-`/organizacion` (módulo `webapp/organizacion.py`, permiso `billing`) reúne los datos de la institución:
+`/organizacion` (módulo `webapp/organizacion.py`, permiso `organizacion`) reúne los datos de la institución:
 
 - **Datos fiscales** (`catalogos.CAMPOS_FISCALES`: RUC, razón social, nombre comercial, dirección fiscal, distrito, provincia, departamento, ubigeo) en `config.organizacion`. `catalogos.get_datos_fiscales()` es la única fuente del emisor para el PDF (`pdf_builder`) y SUNAT (`sunat_client._ipidet_company`): base de datos y, si está vacío, las variables `IPIDET_*` de Render. **El RUC siempre es el de Render** porque está atado al token de APISPERU; si el de la base difiere, la página lo avisa.
 - **Contacto y redes** (`CAMPOS_ORGANIZACION`): email, web, teléfono, ciudad, firmante, LinkedIn, Instagram, Facebook, YouTube. `set_organizacion` guarda solo los campos que recibe.
@@ -2133,7 +2137,7 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 
 ## 30. Egresos {#egresos}
 
-`/egresos` (módulo `webapp/egresos.py`, permiso `finanzas`) reemplaza la hoja «INGRESOS Y EGRESOS». Decisiones del usuario (2026-11-28):
+`/egresos` (módulo `webapp/egresos.py`, permiso `egresos`) reemplaza la hoja «INGRESOS Y EGRESOS». Decisiones del usuario (2026-11-28):
 
 - **Flujo:** el administrador registra → el tesorero aprueba → el administrador paga en BCP Telecrédito (fuera de la plataforma) y lo marca pagado con fecha, operación, cuenta de IPIDET y medio. El tesorero puede observar (vuelve a «Por aprobar» con el motivo). Quien registra no aprueba su propio egreso; cambiar el monto o la retención de algo aprobado lo devuelve a aprobación; un pagado no se edita (se anula; solo un admin anula lo pagado).
 - **Quién aprueba:** quien ocupe HOY el cargo de tesorero en el consejo (`organizacion.quien_ocupa`, cargo en `config.egresos_config.cargo_aprobador`, por defecto «Tesorero»). La persona cambia cada cierto tiempo: se consulta en cada aprobación y nunca se guarda una lista. Aprueba con un usuario del panel cuyo correo esté en su ficha de socio (la pantalla avisa si le falta usuario o acceso a Finanzas). Cada aprobación guarda `aprobado_por_nombre`, `aprobado_cargo` y `aprobado_member_id` de ese día. Cargo vacante = aprueba un admin.

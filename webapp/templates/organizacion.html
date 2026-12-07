@@ -39,6 +39,20 @@
     {% if d.celular %}<div><i class="fa-solid fa-phone text-slate-400 mr-1"></i>{{ d.celular }}</div>{% endif %}
     {% if d.linkedin %}<a href="{{ d.linkedin }}" target="_blank" rel="noopener" class="text-blue-600 hover:underline"><i class="fa-brands fa-linkedin mr-1"></i>LinkedIn</a>{% endif %}
   </td>
+  <td class="py-2.5 pr-4 text-xs">
+    {% set pn = d.panel or {} %}
+    {% if pn.usuario %}
+    <div class="text-slate-700"><i class="fa-solid fa-user-check text-brand-600 mr-1" aria-hidden="true"></i>{{ pn.usuario }}</div>
+    {% if pn.admin %}<div class="text-purple-700">Administrador</div>
+    {% elif pn.perfiles %}<div class="text-slate-500">Perfil «{{ pn.perfiles | join('», «') }}» por su cargo</div>
+    {% else %}<div class="text-amber-700">Ningún perfil ligado a su cargo{% if not pn.secciones %}: no ve ninguna sección{% endif %}</div>{% endif %}
+    {% else %}
+    <span class="badge badge-amber">Sin cuenta</span>
+    {% if current_user_role == 'admin' and pn.email_sugerido %}
+    <a href="/admin/users?email={{ pn.email_sugerido | urlencode }}" class="block mt-1 text-blue-600 hover:underline">Crear su cuenta</a>
+    {% endif %}
+    {% endif %}
+  </td>
   <td class="py-2.5 pr-4">
     {% set lbl = status_labels.get(d.pago_periodo) %}
     {% if lbl %}<span class="badge badge-{{ lbl[1] }}">{{ lbl[0] }}</span>{% else %}<span class="text-xs text-slate-400">Sin registro</span>{% endif %}
@@ -51,7 +65,7 @@
       <form method="post" action="/organizacion/consejo/{{ d._id }}/firmante">
         <button class="btn-ghost text-xs" title="Usar como firmante de las constancias"><i class="fa-solid fa-signature"></i></button>
       </form>
-      <form method="post" action="/organizacion/consejo/{{ d._id }}/terminar" data-confirm="¿Cerrar este cargo hoy? Pasará a gestiones anteriores y la plaza queda libre.">
+      <form method="post" action="/organizacion/consejo/{{ d._id }}/terminar" data-confirm="¿Cerrar este cargo hoy? Pasará a gestiones anteriores, la plaza queda libre y deja de recibir el acceso al panel de su cargo (su cuenta conserva sus permisos propios).">
         <button class="btn-ghost text-xs" title="Terminar el cargo hoy"><i class="fa-solid fa-flag-checkered"></i></button>
       </form>
       <form method="post" action="/organizacion/consejo/{{ d._id }}/delete" data-confirm="¿Eliminar este registro? Si solo terminó su gestión, mejor ciérralo.">
@@ -104,6 +118,7 @@
           <th class="py-2 pr-4 font-medium">Cargo</th>
           <th class="py-2 pr-4 font-medium">Directivo</th>
           <th class="py-2 pr-4 font-medium">Contacto</th>
+          <th class="py-2 pr-4 font-medium" title="Cuenta en el panel y el perfil que recibe por su cargo">Acceso al panel</th>
           <th class="py-2 pr-4 font-medium">Cuota {{ consejo.periodo }}</th>
           <th class="py-2 pr-4 font-medium">Gestión</th>
           <th class="py-2 font-medium"></th>
@@ -114,7 +129,7 @@
           {% else %}
           <tr class="border-b border-slate-50 align-top">
             <td class="py-2.5 pr-4 font-medium text-slate-800 whitespace-nowrap">{{ pl.cargo }}</td>
-            <td class="py-2.5" colspan="5">
+            <td class="py-2.5" colspan="6">
               <form method="post" action="/organizacion/consejo/nuevo" class="flex flex-wrap items-center gap-2">
                 <input type="hidden" name="cargo" value="{{ pl.cargo }}">
                 <span class="badge badge-amber">Sin asignar</span>

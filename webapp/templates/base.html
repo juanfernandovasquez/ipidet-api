@@ -84,19 +84,23 @@
       {% if is_admin or 'dashboard' in p %}
       {{ nav('/', 'fa-solid fa-house', 'Inicio', ruta == '/') }}
       {% endif %}
+      {% if is_admin or 'inbox' in p %}
       {{ nav('/inbox', 'fa-solid fa-inbox', 'Cola de emails', ruta.startswith('/inbox'), inbox_count | default(0)) }}
+      {% endif %}
 
-      {% if is_admin or 'members' in p or 'postulantes' in p or 'billing' in p %}
+      {% if is_admin or 'members' in p or 'publico' in p or 'postulantes' in p or 'empresas' in p %}
       <div class="sidebar-section">Personas</div>
       {% endif %}
       {% if is_admin or 'members' in p %}
       {{ nav('/members', 'fa-solid fa-users', 'Socios', ruta.startswith('/members')) }}
+      {% endif %}
+      {% if is_admin or 'publico' in p %}
       {{ nav('/publico', 'fa-solid fa-address-book', 'Público', ruta.startswith('/publico')) }}
       {% endif %}
       {% if is_admin or 'postulantes' in p %}
       {{ nav('/postulantes', 'fa-solid fa-user-clock', 'Postulantes', ruta.startswith('/postulantes'), postulantes_por_atender | default(0)) }}
       {% endif %}
-      {% if is_admin or 'billing' in p %}
+      {% if is_admin or 'empresas' in p %}
       {{ nav('/empresas', 'fa-solid fa-building', 'Empresas', ruta.startswith('/empresas')) }}
       {% endif %}
 
@@ -109,11 +113,13 @@
       {% if is_admin or 'fraccionamientos' in p %}
       {{ nav('/fraccionamientos', 'fa-solid fa-calendar-days', 'Fraccionamientos', ruta.startswith('/fraccionamientos')) }}
       {% endif %}
-      {% if is_admin or 'billing' in p %}
+      {% if is_admin or 'productos' in p %}
       {{ nav('/productos', 'fa-solid fa-tags', 'Productos', ruta.startswith('/productos')) }}
       {% endif %}
-      {% if is_admin or 'finanzas' in p %}
+      {% if is_admin or 'egresos' in p %}
       {{ nav('/egresos', 'fa-solid fa-money-bill-transfer', 'Egresos', ruta.startswith('/egresos')) }}
+      {% endif %}
+      {% if is_admin or 'finanzas' in p %}
       {{ nav('/wc-orders', 'fa-brands fa-wordpress', 'Pedidos WordPress', ruta.startswith('/wc-orders')) }}
       {% endif %}
 
@@ -144,8 +150,10 @@
       {% endif %}
 
       <div class="sidebar-section">Gestión</div>
-      {% if is_admin or 'billing' in p %}
+      {% if is_admin or 'organizacion' in p %}
       {{ nav('/organizacion', 'fa-solid fa-landmark', 'IPIDET y consejo', ruta.startswith('/organizacion')) }}
+      {% endif %}
+      {% if is_admin or 'sitio' in p %}
       {{ nav('/sitio', 'fa-solid fa-globe', 'Sitio web', ruta.startswith('/sitio') and not ruta.startswith('/sitio/pagos')) }}
       {{ nav('/sitio/pagos?estado=en_revision', 'fa-solid fa-money-check', 'Pagos web', ruta.startswith('/sitio/pagos'), pagos_web_por_verificar | default(0)) }}
       {% endif %}
@@ -158,7 +166,7 @@
       {% if is_admin or 'finanzas' in p %}
       {{ nav('/sync-usuarios', 'fa-solid fa-users-between-lines', 'Sincronizar usuarios', ruta.startswith('/sync-usuarios')) }}
       {% endif %}
-      {% if is_admin or 'billing' in p %}
+      {% if is_admin or 'configuracion' in p %}
       {{ nav('/configuracion', 'fa-solid fa-sliders', 'Configuración', ruta.startswith('/configuracion')) }}
       {% endif %}
       {% if is_admin %}
@@ -201,6 +209,12 @@
     </header>
 
     <div id="contenido" class="page-content flex-1 px-4 lg:px-8 py-6">
+      {% if solo_lectura %}
+      <div class="mb-4 text-sm text-blue-800 bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5" role="status">
+        <i class="fa-solid fa-eye mr-1.5" aria-hidden="true"></i>
+        Tienes permiso para <b>ver</b> esta sección. Los cambios que intentes no se guardarán.
+      </div>
+      {% endif %}
       {% block content %}{% endblock %}
     </div>
   </main>

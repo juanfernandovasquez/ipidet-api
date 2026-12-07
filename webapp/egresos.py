@@ -26,6 +26,7 @@ from fastapi.responses import RedirectResponse, StreamingResponse
 
 from config import catalogos
 from config.mongo_client import db
+from webapp import auth
 
 router = APIRouter()
 egresos_col = db.egresos
@@ -66,9 +67,10 @@ def tesoreros() -> list[dict]:
     from webapp import organizacion
     res = organizacion.quien_ocupa(cargo_aprobador())
     for t in res:
-        u = db.users.find_one({"email": {"$in": t["emails"]}, "active": {"$ne": False}}, {"email": 1, "role": 1, "permisos": 1}) if t["emails"] else None
+        u = db.users.find_one({"email": {"$in": t["emails"]}, "active": {"$ne": False}}, {"email": 1}) if t["emails"] else None
         t["usuario"] = u["email"] if u else ""
-        t["con_finanzas"] = bool(u and (u.get("role") == "admin" or "finanzas" in (u.get("permisos") or [])))
+        # Sus permisos vigentes, incluidos los que le da su cargo (perfiles de acceso en Usuarios)
+        t["con_finanzas"] = bool(u and auth.nivel(u["email"], "egresos") == "editar")
     return res
 
 

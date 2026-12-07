@@ -1,153 +1,159 @@
 {% extends "base.html" %}
 {% block title %}Usuarios — IPIDET{% endblock %}
-{% block heading %}Gestión de usuarios{% endblock %}
+{% block heading %}Usuarios y permisos{% endblock %}
+
+{% macro selectores(prefijo_modelo) %}
+{# Un selector por sección, agrupados. El valor vive en `niveles` del x-data que lo envuelve. #}
+<div class="space-y-3">
+  {% for grupo, secs in grupos_secciones.items() %}
+  <fieldset>
+    <legend class="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1.5">{{ grupo }}</legend>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+      {% for key, label, icon in secs %}
+      <label class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
+             :class="niveles['{{ key }}'] === 'editar' ? 'border-brand-200 bg-brand-50' : (niveles['{{ key }}'] === 'ver' ? 'border-blue-200 bg-blue-50' : 'border-slate-200')">
+        <i class="fa-solid {{ icon }} text-slate-400 text-xs w-3" aria-hidden="true"></i>
+        <span class="text-sm text-slate-700 flex-1 min-w-0">{{ label }}</span>
+        <select name="nivel_{{ key }}" x-model="niveles['{{ key }}']" class="input text-xs py-1 w-32" aria-label="Nivel en {{ label }}">
+          <option value="">Sin acceso</option>
+          {% for n, nl in niveles.items() %}<option value="{{ n }}">{{ nl }}</option>{% endfor %}
+        </select>
+      </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {% endfor %}
+</div>
+{% endmacro %}
 
 {% block content %}
-<div class="max-w-3xl space-y-6">
+<div class="max-w-4xl space-y-6">
 
-  <!-- ── Agregar usuario ── -->
-  <div class="bg-white rounded-xl border border-slate-200 p-6" x-data="{ role: 'viewer' }">
-    <h2 class="font-semibold text-slate-800 mb-5 flex items-center gap-2">
-      <i class="fa-solid fa-user-plus text-slate-500"></i> Nuevo usuario
-    </h2>
-    <form method="post" action="/admin/users/add" class="space-y-4">
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1">Correo electrónico</label>
-          <input type="email" name="email" required placeholder="usuario@correo.com" class="input w-full">
-        </div>
-        <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1">Contraseña inicial</label>
-          <input type="password" name="password" required placeholder="••••••••" class="input w-full">
-        </div>
-      </div>
-
-      <div>
-        <label class="block text-xs font-medium text-slate-600 mb-1">Rol</label>
-        <div class="flex gap-3">
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input type="radio" name="role" value="viewer" x-model="role" checked class="accent-brand-700">
-            <span class="text-sm text-slate-700">Visualizador</span>
-          </label>
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input type="radio" name="role" value="admin" x-model="role" class="accent-purple-600">
-            <span class="text-sm text-slate-700">Administrador <span class="text-slate-400 text-xs">(acceso total)</span></span>
-          </label>
-        </div>
-      </div>
-
-      <!-- Permisos solo para viewers -->
-      <div x-show="role === 'viewer'" x-cloak>
-        <label class="block text-xs font-medium text-slate-600 mb-2">Secciones permitidas</label>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {% for key, label, icon in secciones %}
-          <label class="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
-            <input type="checkbox" name="permisos" value="{{ key }}" checked class="accent-brand-700">
-            <i class="fa-solid {{ icon }} text-slate-400 text-xs w-3"></i>
-            <span class="text-sm text-slate-700">{{ label }}</span>
-          </label>
-          {% endfor %}
-        </div>
-      </div>
-
-      <button type="submit" class="btn-primary">
-        <i class="fa-solid fa-plus mr-1.5"></i> Crear usuario
-      </button>
-    </form>
+  <div class="text-sm text-slate-600 bg-white rounded-xl border border-slate-200 px-5 py-4 space-y-1.5">
+    <p><b>Ver</b>: entra a la sección y mira todo, pero no puede cambiar nada. <b>Ver y editar</b>: además registra y modifica.</p>
+    <p><b>Perfiles</b>: conjuntos de permisos para no marcarlos uno por uno. Si un perfil está ligado a un <b>cargo del consejo</b>,
+      quien ocupe hoy ese cargo lo recibe solo (se reconoce por el correo de su ficha de socio) y lo pierde cuando termina su cargo.
+      Su cuenta conserva sus permisos propios.</p>
   </div>
 
-  <!-- ── Lista de usuarios ── -->
-  <div class="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
+  <!-- ── Nuevo usuario ── -->
+  <section class="bg-white rounded-xl border border-slate-200 p-6"
+           x-data="usuarioNuevo()" data-perfiles='{{ perfiles | tojson }}'>
+    <h2 class="font-semibold text-slate-800 mb-5 flex items-center gap-2">
+      <i class="fa-solid fa-user-plus text-slate-500" aria-hidden="true"></i> Nuevo usuario
+    </h2>
+    <form method="post" action="/admin/users/add" class="space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label class="block text-xs font-medium text-slate-600">Correo electrónico
+          <input type="email" name="email" required placeholder="usuario@correo.com" class="input w-full mt-1 font-normal"
+                 value="{{ email_nuevo }}">
+        </label>
+        <label class="block text-xs font-medium text-slate-600">Contraseña inicial
+          <input type="password" name="password" required autocomplete="new-password" class="input w-full mt-1 font-normal">
+        </label>
+      </div>
+      <div class="flex flex-wrap gap-4">
+        <label class="flex items-center gap-2 cursor-pointer text-sm text-slate-700">
+          <input type="radio" name="role" value="viewer" x-model="role" class="accent-brand-700"> Usuario con permisos
+        </label>
+        <label class="flex items-center gap-2 cursor-pointer text-sm text-slate-700">
+          <input type="radio" name="role" value="admin" x-model="role" class="accent-purple-600"> Administrador <span class="text-slate-400 text-xs">(acceso total)</span>
+        </label>
+      </div>
+      <div x-show="role === 'viewer'" class="space-y-3">
+        {% if perfiles %}
+        <label class="block text-xs font-medium text-slate-600">Partir de un perfil
+          <select class="input mt-1 text-sm font-normal w-full sm:w-72" @change="aplicar($event.target.value)">
+            <option value="">— Elegir —</option>
+            {% for pf in perfiles %}<option value="{{ pf.id }}">{{ pf.nombre }}</option>{% endfor %}
+          </select>
+        </label>
+        {% endif %}
+        {{ selectores() }}
+      </div>
+      <button type="submit" class="btn-primary"><i class="fa-solid fa-plus mr-1.5" aria-hidden="true"></i> Crear usuario</button>
+    </form>
+  </section>
+
+  <!-- ── Usuarios ── -->
+  <section class="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
     <div class="px-6 py-4 flex items-center justify-between">
       <h2 class="font-semibold text-slate-800 flex items-center gap-2">
-        <i class="fa-solid fa-users text-slate-400"></i> Usuarios
+        <i class="fa-solid fa-users text-slate-400" aria-hidden="true"></i> Usuarios
       </h2>
       <span class="text-xs text-slate-400">{{ users | length }} usuario(s)</span>
     </div>
 
     {% for u in users %}
-    <div class="px-6 py-4" x-data="{ editPermisos: false }">
+    <div class="px-6 py-4" x-data="usuarioEditar()" data-niveles='{{ u.niveles | tojson }}' data-perfiles='{{ perfiles | tojson }}'>
       <div class="flex items-start justify-between gap-4">
-
-        <!-- Info -->
-        <div class="flex items-center gap-3 min-w-0">
+        <div class="flex items-start gap-3 min-w-0">
           <div class="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 font-bold text-sm
-            {% if u.role == 'admin' %}bg-purple-100 text-purple-700{% else %}bg-blue-100 text-blue-700{% endif %}">
+            {% if u.role == 'admin' %}bg-purple-100 text-purple-700{% else %}bg-blue-100 text-blue-700{% endif %}" aria-hidden="true">
             {{ u.email[0].upper() }}
           </div>
           <div class="min-w-0">
             <div class="text-sm font-medium text-slate-800 truncate">
-              {{ u.email }}
-              {% if u.email == current_user_email %}
-              <span class="ml-1 text-xs text-slate-400">(tú)</span>
-              {% endif %}
+              {{ u.email }}{% if u.email == current_user_email %} <span class="text-xs text-slate-400">(tú)</span>{% endif %}
             </div>
-            <div class="flex items-center gap-2 mt-0.5">
-              {% if u.role == 'admin' %}
-              <span class="inline-flex items-center gap-1 text-xs font-medium text-purple-600">
-                <i class="fa-solid fa-shield-halved"></i> Administrador
-              </span>
-              {% else %}
-              <span class="text-xs text-slate-500">Visualizador</span>
-              {% endif %}
-              {% if u.get('created_at') %}
-              <span class="text-xs text-slate-400">· desde {{ u.created_at | format_fecha }}</span>
-              {% endif %}
+            <div class="text-xs mt-0.5 {{ 'text-purple-600 font-medium' if u.role == 'admin' else 'text-slate-500' }}">
+              {{ 'Administrador' if u.role == 'admin' else 'Usuario con permisos' }}{% if u.get('created_at') %} · desde {{ u.created_at | format_fecha }}{% endif %}
+              {% if u.get('active') == false %} · <span class="text-red-600">desactivado</span>{% endif %}
             </div>
-            <!-- Permisos actuales (solo viewers) -->
             {% if u.role != 'admin' %}
             <div class="flex flex-wrap gap-1 mt-1.5">
-              {% set permisos_u = u.get('permisos', []) %}
-              {% for key, label, icon in secciones %}{% if key in permisos_u %}
-              <span class="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-brand-50 text-brand-800 border border-brand-100">
-                <i class="fa-solid {{ icon }} text-[10px]" aria-hidden="true"></i> {{ label }}
+              {% for grupo, secs in grupos_secciones.items() %}{% for key, label, icon in secs %}
+              {% set n = u.efectivos.get(key) %}
+              {% if n %}
+              <span class="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded border
+                           {{ 'bg-brand-50 text-brand-800 border-brand-100' if n == 'editar' else 'bg-blue-50 text-blue-800 border-blue-100' }}"
+                    title="{{ niveles[n] }}{% if not u.niveles.get(key) %} · por su cargo{% endif %}">
+                <i class="fa-solid {{ 'fa-pen' if n == 'editar' else 'fa-eye' }} text-[9px]" aria-hidden="true"></i> {{ label }}{% if not u.niveles.get(key) %}*{% endif %}
               </span>
-              {% endif %}{% endfor %}
+              {% endif %}
+              {% endfor %}{% endfor %}
+              {% if not u.efectivos %}<span class="text-xs text-amber-700">Sin acceso a ninguna sección</span>{% endif %}
             </div>
+            {% for c in u.por_cargo %}
+            <p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-landmark mr-1 text-slate-400" aria-hidden="true"></i>
+              Hoy es <b>{{ c.cargo }}</b>: recibe el perfil «{{ c.perfil }}» (marcado con *) mientras ocupe el cargo.</p>
+            {% endfor %}
             {% endif %}
           </div>
         </div>
-
-        <!-- Acciones -->
         <div class="flex items-center gap-1 flex-shrink-0">
           {% if u.role != 'admin' and u.email != current_user_email %}
-          <button @click="editPermisos = !editPermisos"
+          <button type="button" @click="abierto = !abierto" :aria-expanded="abierto ? 'true' : 'false'"
             class="text-xs text-slate-500 hover:text-blue-600 px-2.5 py-1.5 rounded-lg hover:bg-blue-50 transition-colors">
-            <i class="fa-solid fa-pen-to-square mr-1"></i> Permisos
+            <i class="fa-solid fa-pen-to-square mr-1" aria-hidden="true"></i> Permisos
           </button>
           {% endif %}
           {% if u.email != current_user_email %}
-          <form method="post" action="/admin/users/{{ u._id }}/delete"
-                data-confirm="¿Eliminar a {{ u.email }}?">
-            <button type="submit"
-              class="text-xs text-slate-400 hover:text-red-600 px-2.5 py-1.5 rounded-lg hover:bg-red-50 transition-colors">
-              <i class="fa-solid fa-trash"></i>
+          <form method="post" action="/admin/users/{{ u._id }}/delete" data-confirm="¿Eliminar a {{ u.email }}? Ya no podrá entrar al panel.">
+            <button type="submit" class="text-xs text-slate-400 hover:text-red-600 px-2.5 py-1.5 rounded-lg hover:bg-red-50 transition-colors" aria-label="Eliminar a {{ u.email }}">
+              <i class="fa-solid fa-trash" aria-hidden="true"></i>
             </button>
           </form>
           {% endif %}
         </div>
       </div>
 
-      <!-- Panel de edición de permisos -->
       {% if u.role != 'admin' and u.email != current_user_email %}
-      <div x-show="editPermisos" x-cloak class="mt-4 pt-4 border-t border-slate-100">
+      <div x-show="abierto" x-cloak class="mt-4 pt-4 border-t border-slate-100">
         <form method="post" action="/admin/users/{{ u._id }}/permisos" class="space-y-3">
-          <p class="text-xs font-medium text-slate-600">Secciones accesibles para este usuario:</p>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {% set permisos_u = u.get('permisos', []) %}
-            {% for key, label, icon in secciones %}
-            <label class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer transition-colors
-              {% if key in permisos_u %}border-green-200 bg-green-50{% else %}border-slate-200 hover:bg-slate-50{% endif %}">
-              <input type="checkbox" name="permisos" value="{{ key }}"
-                {% if key in permisos_u %}checked{% endif %} class="accent-brand-700">
-              <i class="fa-solid {{ icon }} text-slate-400 text-xs w-3"></i>
-              <span class="text-sm text-slate-700">{{ label }}</span>
-            </label>
-            {% endfor %}
+          <div class="flex flex-wrap items-end gap-3">
+            <p class="text-xs font-medium text-slate-600 flex-1">Permisos propios de este usuario (no incluyen los de su cargo, que se suman solos):</p>
+            {% if perfiles %}
+            <select class="input text-xs py-1" @change="aplicar($event.target.value); $event.target.value = ''" aria-label="Aplicar un perfil">
+              <option value="">Aplicar un perfil…</option>
+              {% for pf in perfiles %}<option value="{{ pf.id }}">{{ pf.nombre }}</option>{% endfor %}
+            </select>
+            {% endif %}
           </div>
+          {{ selectores() }}
           <div class="flex gap-2">
             <button type="submit" class="btn-primary text-xs py-1.5 px-3">Guardar permisos</button>
-            <button type="button" @click="editPermisos = false" class="btn-ghost text-xs py-1.5 px-3">Cancelar</button>
+            <button type="button" @click="abierto = false" class="btn-ghost text-xs py-1.5 px-3">Cancelar</button>
           </div>
         </form>
       </div>
@@ -156,7 +162,119 @@
     {% else %}
     <div class="px-6 py-8 text-center text-slate-400 text-sm">No hay usuarios registrados.</div>
     {% endfor %}
-  </div>
+  </section>
 
+  <!-- ── Perfiles ── -->
+  <section id="perfiles" class="bg-white rounded-xl border border-slate-200 p-6 scroll-mt-20"
+           x-data="perfilesEditor()" data-perfiles='{{ perfiles | tojson }}' data-cargos='{{ cargos_consejo | tojson }}'
+           data-secciones='{{ secciones_orden | tojson }}'>
+    <div class="flex flex-wrap items-center gap-2 mb-2">
+      <h2 class="font-semibold text-slate-800 flex items-center gap-2 flex-1">
+        <i class="fa-solid fa-id-badge text-slate-500" aria-hidden="true"></i> Perfiles de acceso
+      </h2>
+      <button type="button" class="btn-ghost text-sm" @click="agregar()"><i class="fa-solid fa-plus mr-1" aria-hidden="true"></i> Nuevo perfil</button>
+    </div>
+    <p class="text-xs text-slate-500 mb-4">Ejemplos: «Directivo» (ver Inicio, Socios, Postulantes y Cobranzas) ligado a Presidente y Vocal;
+      «Tesorero» (editar Egresos) ligado a Tesorero. Los cargos son los de IPIDET y consejo.</p>
+
+    <p x-show="!perfiles.length" class="text-sm text-slate-400 italic">Aún no hay perfiles.</p>
+    <div class="space-y-4">
+      <template x-for="(pf, i) in perfiles" :key="i">
+        <div class="rounded-xl border border-slate-200 p-4">
+          <div class="flex flex-wrap items-end gap-3 mb-3">
+            <label class="text-xs font-medium text-slate-600 flex-1 min-w-48">Nombre del perfil
+              <input type="text" x-model="pf.nombre" maxlength="60" class="input w-full mt-1 text-sm font-normal">
+            </label>
+            <button type="button" class="btn-ghost text-xs text-red-600" @click="quitar(i)">Quitar</button>
+          </div>
+          <div class="mb-3">
+            <p class="text-xs font-medium text-slate-600 mb-1">Se aplica solo a quien ocupe hoy estos cargos del consejo</p>
+            <div class="flex flex-wrap gap-2">
+              <template x-for="c in cargos" :key="c">
+                <label class="inline-flex items-center gap-1.5 text-sm text-slate-700 border border-slate-200 rounded-full px-2.5 py-1">
+                  <input type="checkbox" class="accent-brand-700" :value="c" x-model="pf.cargos"> <span x-text="c"></span>
+                </label>
+              </template>
+              <span x-show="!cargos.length" class="text-xs text-slate-400">No hay cargos: cárgalos en Configuración.</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            <template x-for="s in secciones" :key="s[0]">
+              <label class="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5">
+                <span class="text-sm text-slate-700 flex-1 min-w-0" x-text="s[1]"></span>
+                <select x-model="pf.permisos[s[0]]" class="input text-xs py-1 w-32" :aria-label="'Nivel en ' + s[1]">
+                  <option value="">Sin acceso</option>
+                  {% for n, nl in niveles.items() %}<option value="{{ n }}">{{ nl }}</option>{% endfor %}
+                </select>
+              </label>
+            </template>
+          </div>
+        </div>
+      </template>
+    </div>
+    <div class="mt-4 flex items-center gap-3">
+      <button type="button" class="btn-primary text-sm" @click="guardar()" :disabled="guardando">
+        <i class="fa-solid fa-floppy-disk mr-1.5" aria-hidden="true"></i> Guardar perfiles
+      </button>
+      <span class="text-xs text-slate-500">Los cambios se aplican a todos en menos de un minuto.</span>
+    </div>
+  </section>
 </div>
+{% endblock %}
+
+{% block scripts %}
+{% include "_aviso_query.html" %}
+<script>
+function _niveles(perfiles, id) {
+  const pf = perfiles.find(p => p.id === id);
+  return pf ? { ...pf.permisos } : null;
+}
+function usuarioNuevo() {
+  return {
+    role: 'viewer', niveles: {}, perfiles: [],
+    init() { this.perfiles = JSON.parse(this.$el.dataset.perfiles || '[]'); },
+    aplicar(id) { const n = _niveles(this.perfiles, id); if (n) this.niveles = n; },
+  };
+}
+function usuarioEditar() {
+  return {
+    abierto: false, niveles: {}, perfiles: [],
+    init() {
+      this.niveles = JSON.parse(this.$el.dataset.niveles || '{}');
+      this.perfiles = JSON.parse(this.$el.dataset.perfiles || '[]');
+    },
+    aplicar(id) { const n = _niveles(this.perfiles, id); if (n) this.niveles = { ...this.niveles, ...n }; },
+  };
+}
+function perfilesEditor() {
+  return {
+    perfiles: [], cargos: [], secciones: [], guardando: false,
+    init() {
+      const ds = this.$el.dataset;
+      this.perfiles = JSON.parse(ds.perfiles || '[]').map(p => ({ ...p, cargos: p.cargos || [], permisos: p.permisos || {} }));
+      this.cargos = JSON.parse(ds.cargos || '[]');
+      this.secciones = JSON.parse(ds.secciones || '[]');   // [[clave, etiqueta], …] en el orden del menú
+    },
+    agregar() { this.perfiles.push({ id: '', nombre: '', cargos: [], permisos: {} }); },
+    async quitar(i) {
+      if (await confirmar('¿Quitar este perfil? Quienes lo reciben por su cargo dejarán de tenerlo al guardar.')) this.perfiles.splice(i, 1);
+    },
+    async guardar() {
+      this.guardando = true;
+      try {
+        const r = await fetch('/admin/perfiles', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ perfiles: this.perfiles }) });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.error || 'No se pudo guardar');
+        this.perfiles = d.perfiles.map(p => ({ ...p, cargos: p.cargos || [], permisos: p.permisos || {} }));
+        avisar('Perfiles guardados');
+      } catch (e) {
+        avisar(e.message, 'error');
+      } finally {
+        this.guardando = false;
+      }
+    },
+  };
+}
+</script>
 {% endblock %}
