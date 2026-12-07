@@ -10,6 +10,7 @@ users_col = _db.users
 SECCIONES = [
     ("dashboard",        "Inicio",           "fa-house"),
     ("members",          "Socios",           "fa-users"),
+    ("postulantes",      "Postulantes",      "fa-user-clock"),
     ("billing",          "Cobranzas",        "fa-money-bill-wave"),
     ("fraccionamientos", "Fraccionamientos", "fa-calendar-days"),
     ("finanzas",         "Finanzas",         "fa-chart-line"),
@@ -26,7 +27,7 @@ ALL_SECTIONS = [s[0] for s in SECCIONES]
 # Mapeo prefijo de ruta → clave de sección
 _PATH_MAP = [
     ("/members",          "members"),
-    ("/postulantes",      "members"),   # admisión: lo ve quien ve el padrón
+    ("/postulantes",      "postulantes"),   # admisión: permiso propio (antes iba con «Socios»)
     ("/publico",          "members"),   # el menú ya lo mostraba solo con este permiso
     ("/empresas",         "billing"),
     ("/productos",        "billing"),

@@ -86,12 +86,14 @@
       {% endif %}
       {{ nav('/inbox', 'fa-solid fa-inbox', 'Cola de emails', ruta.startswith('/inbox'), inbox_count | default(0)) }}
 
-      {% if is_admin or 'members' in p or 'billing' in p %}
+      {% if is_admin or 'members' in p or 'postulantes' in p or 'billing' in p %}
       <div class="sidebar-section">Personas</div>
       {% endif %}
       {% if is_admin or 'members' in p %}
       {{ nav('/members', 'fa-solid fa-users', 'Socios', ruta.startswith('/members')) }}
       {{ nav('/publico', 'fa-solid fa-address-book', 'Público', ruta.startswith('/publico')) }}
+      {% endif %}
+      {% if is_admin or 'postulantes' in p %}
       {{ nav('/postulantes', 'fa-solid fa-user-clock', 'Postulantes', ruta.startswith('/postulantes'), postulantes_por_atender | default(0)) }}
       {% endif %}
       {% if is_admin or 'billing' in p %}

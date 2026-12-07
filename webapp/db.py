@@ -6924,7 +6924,6 @@ ACCIONES_POSTULANTE = {
     "entrevista": ("Programar entrevista", "En evaluación y sin fecha de entrevista", "green"),
     "sin_contacto": ("Sin contacto hace más de 7 días", "IPIDET escribió último", "amber"),
     "vencido":    ("Seguimiento vencido", "La fecha de seguimiento ya pasó", "red"),
-    "sin_responsable": ("Sin responsable", "Nadie lleva el caso", "gray"),
 }
 DIAS_SIN_CONTACTO = 7
 
@@ -6943,8 +6942,6 @@ def acciones_de_postulante(d: dict) -> set:
         a.add("entrevista")
     if d.get("seguimiento_estado") == "vencido":
         a.add("vencido")
-    if not d.get("responsable"):
-        a.add("sin_responsable")
     return a
 
 

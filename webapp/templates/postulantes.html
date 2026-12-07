@@ -72,7 +72,7 @@
   <!-- Qué toca hoy -->
   <section aria-labelledby="que-toca" class="mb-5">
     <h2 id="que-toca" class="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-2">Qué toca hoy</h2>
-    <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
       {% for k, def in acciones_def.items() %}
       {% set n = tablero.acciones[k] %}{% set activo = f.accion == k %}
       <a href="/postulantes{{ qs({'accion': '' if activo else k, 'etapa': 'abiertas'}) }}"
@@ -262,13 +262,10 @@
                 {% if p.seguimiento_estado == 'vencido' %}Vencido · {% elif p.seguimiento_estado == 'hoy' %}Hoy · {% endif %}{{ p.fecha_seguimiento | format_fecha }}
               </div>
               {% endif %}
-              <div class="text-xs mt-0.5 {{ 'text-amber-700' if p.abierta and not p.responsable else 'text-slate-500' }}">{{ p.responsable or ('Sin responsable' if p.abierta else '') }}</div>
+              {% if p.responsable %}<div class="text-xs mt-0.5 text-slate-500">{{ p.responsable }}</div>{% endif %}
             </td>
             <td class="px-4 py-3">
               <div class="flex justify-end flex-wrap gap-1.5">
-                <a href="/inbox?vista=todos&amp;{{ ('ver=' ~ p.correo_id) if p.correo_id else ('search=' ~ (p.persona.email | urlencode)) }}"
-                   class="btn-ghost text-xs px-2.5 py-1.5 whitespace-nowrap" title="Sus correos en la cola">
-                  <i class="fa-solid fa-envelope mr-1" aria-hidden="true"></i>Correo</a>
                 {% if p.documentos_url %}
                 <a href="{{ p.documentos_url }}" target="_blank" rel="noopener noreferrer"
                    class="btn-ghost text-xs px-2.5 py-1.5 whitespace-nowrap" title="Carpeta de documentos en Drive">

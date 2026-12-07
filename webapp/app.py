@@ -310,7 +310,7 @@ async def _startup():
 # ── Dashboard ─────────────────────────────────────────────────────────────────
 
 _SECTION_PATHS = [
-    ("members", "/members"), ("billing", "/billing"),
+    ("members", "/members"), ("postulantes", "/postulantes"), ("billing", "/billing"),
     ("fraccionamientos", "/fraccionamientos"), ("finanzas", "/wc-orders"),
     ("faqs", "/faqs"), ("marketing", "/marketing"),
 ]

@@ -524,12 +524,13 @@ def get_ponentes_por_revisar() -> int:
 
 
 def get_postulantes_por_atender() -> int:
-    """Postulaciones abiertas sin responsable o con el seguimiento vencido (o para hoy)."""
+    """Postulaciones abiertas con el seguimiento vencido o para hoy (contador del menú).
+    No cuenta las que no tienen responsable: el usuario lo pidió así (2026-12-07)."""
     from datetime import date
     hoy = date.today().isoformat()
     return _cached("postulantes_por_atender", lambda: db.postulantes.count_documents({
         "etapa": {"$in": list(ETAPAS_POSTULANTE_ABIERTAS)},
-        "$or": [{"responsable": {"$in": [None, ""]}}, {"fecha_seguimiento": {"$nin": [None, ""], "$lte": hoy}}],
+        "fecha_seguimiento": {"$nin": [None, ""], "$lte": hoy},
     }))
 
 
