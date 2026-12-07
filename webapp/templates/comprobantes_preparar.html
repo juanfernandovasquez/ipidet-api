@@ -297,6 +297,16 @@
                        placeholder="0.00"
                        class="input w-full text-sm font-mono">
               </div>
+              <div x-show="ln.precio > 0 && parseFloat(ln.monto) > 0 && parseFloat(ln.monto) < ln.precio" x-cloak
+                   class="col-span-full flex flex-wrap items-center gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
+                <i class="fa-solid fa-tag" aria-hidden="true"></i>
+                <span>Descuento de <strong x-text="'S/ ' + (ln.precio - (parseFloat(ln.monto) || 0)).toFixed(2)"></strong> sobre el precio de <span x-text="'S/ ' + ln.precio.toFixed(2)"></span></span>
+                <select x-model="ln.dmotivo" class="input text-xs py-0.5" :class="!ln.dmotivo && 'border-amber-400'">
+                  <option value="">Motivo…</option>
+                  {% for m in motivos_descuento %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+                </select>
+                <span class="text-amber-700">Queda registrado en el pago del socio.</span>
+              </div>
             </div>
             <div x-show="ln.pid" x-cloak class="flex flex-wrap items-center gap-2">
               <label class="text-[10px] font-medium text-slate-500">IGV</label>
@@ -660,7 +670,7 @@ function preparar() {
       this.lineas.push({
         sid: '', snombre: '', sSearch: '', sResults: [],
         pid: '', pnombre: '', pcode: '', pSearchQ: '', pSearchRes: [],
-        monto: '', afect: '',
+        monto: '', afect: '', precio: 0, dmotivo: '',
       });
     },
 
@@ -675,6 +685,20 @@ function preparar() {
       ln.snombre = ((s.apellidos || '') + ' ' + (s.nombres || '')).trim();
       ln.sSearch = ln.snombre;
       ln.sResults = [];
+      this.precioSocio(ln);
+    },
+    async precioSocio(ln) {
+      // Precio del producto y descuento ya acordado en el pago del socio (Cobranzas).
+      if (!ln.sid || !ln.pid) return;
+      try {
+        const r = await fetch('/api/facturacion/precio-socio?member_id=' + encodeURIComponent(ln.sid) + '&producto_id=' + encodeURIComponent(ln.pid));
+        const d = await r.json();
+        if (d.precio) ln.precio = d.precio;
+        if (d.descuento > 0 && (!ln.monto || parseFloat(ln.monto) === d.precio)) {
+          ln.monto = d.a_cobrar;
+          if (d.motivo && !ln.dmotivo) ln.dmotivo = d.motivo;
+        }
+      } catch (e) { /* sin red: queda el precio del producto */ }
     },
 
     buscarProducto(ln) {
@@ -692,7 +716,9 @@ function preparar() {
       ln.pSearchQ   = pr.nombre;
       ln.pSearchRes = [];
       ln.afect      = pr.tipo_afectacion || '';
+      ln.precio     = parseFloat(pr.precio) || 0;
       if (pr.precio && !ln.monto) ln.monto = pr.precio;
+      this.precioSocio(ln);
     },
 
     // ── Búsqueda unificada (empresa + socio) ──────────────────────
@@ -809,6 +835,7 @@ function preparar() {
         codigo_sunat:    l.pcode || '',
         monto:           parseFloat(l.monto) || 0,
         tipo_afectacion: l.afect,
+        descuento_motivo: (l.precio > 0 && (parseFloat(l.monto) || 0) < l.precio) ? (l.dmotivo || '') : '',
       }));
       try {
         const r = await fetch('/comprobantes/add', {

@@ -984,8 +984,11 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
         )}
         members_map.update(extra_members)
 
+    _precios: dict = {}
+
     def _enrich_pay(p: dict, mi: dict) -> dict:
         p = _clean(p)
+        p["precio_lista"] = precio_lista_de_pago(p, _precios)
         p["nombre_completo"] = f"{mi.get('apellidos','')} {mi.get('nombres','')}".strip()
         p["email_principal"] = next(
             (e["email"] for e in mi.get("emails", []) if e.get("principal") and e.get("estado") == "habilitado"),
@@ -1042,6 +1045,107 @@ def get_nombre_producto_de_pago(pago: dict) -> str:
         if prod and prod.get("nombre"):
             return prod["nombre"]
     return f"Cuota {pago.get('periodo', '')}".strip()
+
+
+def precio_lista_de_pago(pago: dict, cache: dict | None = None, producto_id: str = "") -> float:
+    """Precio del producto (por FK: el de la línea si se pasa, si no el del pago). 0 si no tiene."""
+    cache = {} if cache is None else cache
+    pid = producto_id or pago.get("producto_id") or ""
+    if not pid:
+        return 0.0
+    if pid not in cache:
+        try:
+            prod = productos_col.find_one({"_id": ObjectId(pid)}, {"precio": 1})
+        except Exception:
+            prod = None
+        cache[pid] = float((prod or {}).get("precio") or 0)
+    return cache[pid]
+
+
+def monto_a_cobrar(pago: dict, cache: dict | None = None) -> float:
+    """Lo que vale el pago: el total fijado a mano (pago parcial) o el precio del producto menos su descuento."""
+    if pago.get("monto_total"):
+        return round(float(pago["monto_total"]), 2)
+    precio = precio_lista_de_pago(pago, cache)
+    dsc = float((pago.get("descuento") or {}).get("monto") or 0)
+    return round(max(0.0, precio - dsc), 2)
+
+
+def set_descuento_pago(payment_id: str, monto, motivo: str, nota: str = "", usuario: str = "") -> str | None:
+    """Registra o confirma el descuento de un pago. Nunca cambia su estado (R3). Devuelve el error o None."""
+    try:
+        oid = ObjectId(payment_id)
+    except Exception:
+        return "Pago no válido."
+    pago = payments_col.find_one({"_id": oid}, {"producto_id": 1, "descuento": 1})
+    if not pago:
+        return "Pago no encontrado."
+    try:
+        monto = round(float(monto or 0), 2)
+    except (TypeError, ValueError):
+        return "Monto no válido."
+    if monto <= 0:
+        return "El descuento debe ser mayor que cero."
+    precio = precio_lista_de_pago(pago)
+    if precio and monto >= precio:
+        return f"El descuento no puede ser igual o mayor que el precio (S/ {precio:,.2f}): si no paga nada, el pago es «Exonerado»."
+    motivo = (motivo or "").strip()
+    if not motivo:
+        return "Elige el motivo del descuento."
+    previo = pago.get("descuento") or {}
+    doc = {"monto": monto, "motivo": motivo[:120], "nota": (nota or "").strip()[:300], "usuario": usuario,
+           "fecha": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
+           "origen": previo.get("origen") or "manual", "confirmado": True}
+    if previo.get("comprobante_id"):
+        doc.update(comprobante_id=previo["comprobante_id"], numero=previo.get("numero") or "")
+    payments_col.update_one({"_id": oid}, {"$set": {"descuento": doc}, "$unset": {"descuento_descartado": ""}})
+    return None
+
+
+def quitar_descuento_pago(payment_id: str) -> None:
+    """Quita el descuento. Si lo había detectado un comprobante, ese comprobante no lo vuelve a poner."""
+    oid = ObjectId(payment_id)
+    pago = payments_col.find_one({"_id": oid}, {"descuento": 1}) or {}
+    previo = pago.get("descuento") or {}
+    upd: dict = {"$unset": {"descuento": ""}}
+    if previo.get("comprobante_id"):
+        upd["$set"] = {"descuento_descartado": previo["comprobante_id"]}
+    payments_col.update_one({"_id": oid}, upd)
+
+
+def _detectar_descuento(payment_id: str, cobrado: float, producto_id: str, comprobante_id: str, numero: str) -> None:
+    """Si el comprobante cobró por este pago menos que el precio del producto, deja el descuento «por confirmar»
+    (el equipo elige el motivo o lo quita). Solo por FK (R8); no cambia el estado ni el monto del pago.
+    Un descuento que puso el equipo a mano no se toca."""
+    if not comprobante_id or cobrado <= 0:
+        return
+    oid = ObjectId(payment_id)
+    pago = payments_col.find_one({"_id": oid}, {"producto_id": 1, "descuento": 1, "descuento_descartado": 1,
+                                                "monto_total": 1, "comprobante_id": 1})
+    if not pago or pago.get("monto_total") or pago.get("comprobante_id") != comprobante_id:
+        return
+    previo = pago.get("descuento") or {}
+    if previo and previo.get("origen") != "comprobante":
+        return
+    precio = precio_lista_de_pago(pago, producto_id=producto_id)
+    if not precio:
+        return
+    diferencia = round(precio - cobrado, 2)
+    mismo = previo.get("comprobante_id") == comprobante_id
+    if diferencia < 0.01:
+        if previo and mismo:
+            payments_col.update_one({"_id": oid}, {"$unset": {"descuento": ""}})
+        return
+    if pago.get("descuento_descartado") == comprobante_id:
+        return
+    if previo and mismo:
+        if abs(float(previo.get("monto") or 0) - diferencia) >= 0.01:
+            payments_col.update_one({"_id": oid}, {"$set": {"descuento.monto": diferencia}})
+        return
+    payments_col.update_one({"_id": oid}, {"$set": {"descuento": {
+        "monto": diferencia, "motivo": "", "nota": "", "usuario": "", "origen": "comprobante",
+        "comprobante_id": comprobante_id, "numero": numero or "", "confirmado": False,
+        "fecha": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")}}})
 
 
 def get_nombre_producto_fraccionamiento() -> str:
@@ -2049,6 +2153,16 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
             "msg":          msg,
         }
 
+    # Lo que este comprobante cobra por cada pago principal (puede venir en varias líneas): sirve para ver
+    # si se cobró menos que el precio (descuento).
+    cobrado_por_pago: dict = {}
+    producto_por_pago: dict = {}
+    for item in items:
+        if (item.get("payment_id") and item.get("tipo_pago") == "principal" and not item.get("nc_id")
+                and tributos.salda_cuota(item)):
+            cobrado_por_pago[item["payment_id"]] = cobrado_por_pago.get(item["payment_id"], 0.0) + _sf(item.get("monto"))
+            producto_por_pago.setdefault(item["payment_id"], item.get("producto_id") or "")
+
     for item in items:
         mid = item.get("member_id")
         if not mid:
@@ -2114,6 +2228,17 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
                                    medio=medio_pago or None,
                                    comprobante_id=comprobante_id)
                     results.append(_res(item, "ok", "Pago marcado como pagado"))
+                try:
+                    _detectar_descuento(direct_pid, round(cobrado_por_pago.get(direct_pid, 0.0), 2),
+                                        producto_por_pago.get(direct_pid, ""), comprobante_id, numero)
+                    if item.get("descuento_motivo"):
+                        _p = payments_col.find_one({"_id": ObjectId(direct_pid)}, {"descuento": 1}) or {}
+                        _d = _p.get("descuento") or {}
+                        if _d.get("comprobante_id") == comprobante_id and not _d.get("confirmado"):
+                            payments_col.update_one({"_id": ObjectId(direct_pid)}, {"$set": {
+                                "descuento.motivo": str(item["descuento_motivo"])[:120], "descuento.confirmado": True}})
+                except Exception as e:
+                    print(f"[db] Descuento de {direct_pid}: {e}")
 
             elif direct_tipo == "cuota":
                 cuotas = pay.get("cuotas") or []
@@ -4407,6 +4532,8 @@ def _desvincular_pagos(comprobante_id: str, items: list, modo: str) -> list[dict
             if modo == "devolucion":
                 cambios.update({"fecha_pago": None, "medio_pago": None, "banco_origen": None, "pagado_por": None})
             r = payments_col.update_one({"_id": oid, "comprobante_id": comprobante_id}, {"$set": cambios})
+            payments_col.update_one({"_id": oid, "descuento.origen": "comprobante",
+                                     "descuento.comprobante_id": comprobante_id}, {"$unset": {"descuento": ""}})
         elif tipo == "cuota" and item.get("cuota_numero") is not None:
             cambios = {"cuotas.$.num_comprobante": None, "cuotas.$.comprobante_id": None,
                        "cuotas.$.fecha_emision_comprobante": None}

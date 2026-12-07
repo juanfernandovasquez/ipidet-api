@@ -90,7 +90,8 @@ def saldo_de_pago(pago: dict, cache: dict | None = None) -> float:
         pendiente = sum(c.get("monto") or 0 for c in cuotas if c.get("estado") != "pagado")
         sin_cuota = max(0.0, (pago.get("monto_objetivo") or 0) - sum(c.get("monto") or 0 for c in cuotas))
         return round(pendiente + sin_cuota, 2)
-    total = pago.get("monto_total") or _precio_producto(pago.get("producto_id"), cache)
+    descuento = float((pago.get("descuento") or {}).get("monto") or 0)
+    total = pago.get("monto_total") or max(0.0, _precio_producto(pago.get("producto_id"), cache) - descuento)
     if estado == "parcial":
         return round(max(0.0, total - sum(p.get("monto") or 0 for p in pago.get("pagos_parciales") or [])), 2)
     return round(total, 2)
@@ -117,7 +118,7 @@ def contexto(member_ids: list[str], periodo: str | None) -> dict[str, dict]:
     cache: dict = {}
     for p in pdb.payments_col.find({"member_id": {"$in": ids}, "estado": {"$in": list(ESTADOS_CON_DEUDA)}},
                                    {"member_id": 1, "periodo": 1, "estado": 1, "producto_id": 1, "cuotas": 1,
-                                    "monto_objetivo": 1, "monto_total": 1, "pagos_parciales": 1}):
+                                    "monto_objetivo": 1, "monto_total": 1, "pagos_parciales": 1, "descuento": 1}):
         saldo = saldo_de_pago(p, cache)
         if saldo > 0:
             deudas.setdefault(p["member_id"], {})[p.get("periodo", "")] = saldo

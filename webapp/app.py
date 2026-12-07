@@ -948,7 +948,7 @@ async def billing(request: Request, page: int = 1):
     conteos = pdb.get_conteos_cobranza()
     activos = {k: v for k, v in f.items() if v}
     return templates.TemplateResponse(request, "billing.html", _ctx(request,
-        payments=rows, total=total,
+        payments=rows, total=total, motivos_descuento=catalogos.get_catalogo("motivos_descuento"),
         f=f, filtros_activos=len([k for k in activos if k != "search"]),
         filtros_qs=urlencode(activos),
         # compatibilidad con el resto de la plantilla
@@ -1224,6 +1224,47 @@ async def api_billing_update(payment_id: str, request: Request):
         if p and p.get("member_id"):
             pdb.update_member_estado(p["member_id"], estado_socio)
     return JSONResponse({"ok": True})
+
+
+@app.post("/api/billing/{payment_id}/descuento")
+async def api_billing_descuento(payment_id: str, request: Request):
+    """Registra, confirma o quita el descuento de un pago. No cambia su estado (R3)."""
+    if not _puede_billing(request):
+        return JSONResponse({"error": "Necesitas el permiso de Cobranzas."}, status_code=403)
+    data = await request.json()
+    if not pdb.ObjectId.is_valid(payment_id):
+        return JSONResponse({"error": "Pago no válido."}, status_code=400)
+    if data.get("accion") == "quitar":
+        pdb.quitar_descuento_pago(payment_id)
+        return JSONResponse({"ok": True})
+    error = pdb.set_descuento_pago(payment_id, data.get("monto"), data.get("motivo") or "",
+                                   data.get("nota") or "", _usuario(request))
+    if error:
+        return JSONResponse({"error": error}, status_code=400)
+    return JSONResponse({"ok": True})
+
+
+def _puede_billing(request: Request) -> bool:
+    s = request.session
+    return s.get("role") == "admin" or "billing" in (s.get("permisos") or [])
+
+
+@app.get("/api/facturacion/precio-socio")
+async def api_precio_socio(member_id: str = "", producto_id: str = ""):
+    """Precio del producto y descuento ya registrado en el pago de ese socio (para Preparar comprobante)."""
+    from bson import ObjectId as _OId
+    if not member_id or not _OId.is_valid(producto_id or ""):
+        return {"precio": 0, "descuento": 0, "motivo": "", "a_cobrar": 0}
+    prod = pdb.productos_col.find_one({"_id": _OId(producto_id)}, {"precio": 1, "periodo": 1, "tipo": 1}) or {}
+    precio = float(prod.get("precio") or 0)
+    pago = None
+    if prod.get("periodo") and prod.get("tipo") in tributos.TIPOS_QUE_SALDAN_CUOTA:
+        pago = pdb.payments_col.find_one({"member_id": member_id, "periodo": prod["periodo"]},
+                                         {"descuento": 1, "producto_id": 1})
+    dsc = (pago or {}).get("descuento") or {}
+    monto_dsc = float(dsc.get("monto") or 0) if dsc.get("origen") != "comprobante" or dsc.get("confirmado") else 0
+    return {"precio": precio, "descuento": monto_dsc, "motivo": dsc.get("motivo") or "",
+            "a_cobrar": round(max(0.0, precio - monto_dsc), 2) if precio else 0}
 
 
 @app.post("/api/billing/{payment_id}/crear-precomprobante")
@@ -2425,6 +2466,7 @@ async def comprobantes_preparar(request: Request):
     empresas = pdb.get_all_companies()
     return templates.TemplateResponse(request, "comprobantes_preparar.html", _ctx(
         request,
+        motivos_descuento = catalogos.get_catalogo("motivos_descuento"),
         productos_json = productos_json,
         empresas       = empresas,
         afectaciones   = tributos.AFECTACIONES,

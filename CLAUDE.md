@@ -627,6 +627,9 @@ fecha_emision_comprobante string | null  "YYYY-MM-DD"
 link_constancia         string | null    URL al correo o documento de constancia del pago
 comprobante_emitido     bool | null      si IPIDET ya emitió el comprobante al socio
 monto_objetivo          float | null     monto esperado del fraccionamiento total
+descuento               {monto, motivo, nota, usuario, fecha, origen: manual|comprobante, comprobante_id, numero,
+                         confirmado}   lo que se cobra de menos sobre el precio del producto (ver «Descuentos»)
+descuento_descartado    string           comprobante_id cuyo descuento el equipo quitó (no se vuelve a detectar)
 raw_original            string           valor original del Excel (solo importación)
 
 # Solo si estado == "fraccionamiento"
@@ -657,6 +660,12 @@ pagos_parciales    [{
                      link_constancia:  string | null
                    }]
 ```
+
+**Descuentos** (decisión del usuario, 2026-12-06): un socio puede pagar menos que el precio del producto (780 → 700). El descuento es un dato del pago, nunca cambia su estado (R3):
+- Se registra o confirma en Cobranzas (modal del pago → «Descuento»: monto, motivo del catálogo `motivos_descuento`, nota; `POST /api/billing/{id}/descuento`, permiso `billing`) con `db.set_descuento_pago` / `quitar_descuento_pago`.
+- Lo que vale el pago es `db.monto_a_cobrar` (= `monto_total` si es parcial, si no precio − descuento); `variables_correo.saldo_de_pago` lo usa, así que la deuda de los correos y el pago en la página web ya cobran con descuento.
+- Al sincronizar un comprobante (`sync_comprobante_to_payments`, solo por FK), si sus líneas cobran por un pago principal menos que el precio, `_detectar_descuento` lo deja con `origen: "comprobante"` y `confirmado: false` («por confirmar», ícono ámbar en Cobranzas). Nunca pisa uno puesto a mano; si se anula el comprobante (`_desvincular_pagos`) se va con él. Preparar comprobante propone el precio con el descuento del pago (`GET /api/facturacion/precio-socio`) y manda `descuento_motivo` por línea, que lo deja confirmado.
+- A SUNAT y al PDF va el precio final de la línea (sin desglose del descuento).
 
 **Campos calculados** (no en BD, añadidos por `webapp/db.py::get_payments()`):
 - `cuotas_total` / `cuotas_pagadas` — conteo de cuotas
