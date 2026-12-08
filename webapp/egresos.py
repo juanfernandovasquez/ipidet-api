@@ -22,7 +22,7 @@ from urllib.parse import urlencode
 
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 from config import catalogos
 from config.mongo_client import db
@@ -111,13 +111,27 @@ def a_pagar(e: dict) -> float:
     return round(float(e.get("monto") or 0) - float(e.get("retencion") or 0), 2)
 
 
+class ErroresFormulario(ValueError):
+    """Todos los errores de un formulario a la vez, por campo ({nombre del campo: mensaje}), para mostrarlos junto a
+    cada campo sin borrar lo que se escribió."""
+    def __init__(self, errores: dict):
+        self.errores = errores
+        super().__init__(" ".join(errores.values()))
+
+
+def _quiere_json(request: Request) -> bool:
+    return "application/json" in (request.headers.get("accept") or "")
+
+
 def _num(valor, nombre: str, minimo: float = 0) -> float:
     try:
         n = round(float(str(valor or "0").replace(",", "").strip() or 0), 4)
     except ValueError:
         raise ValueError(f"{nombre}: no es un número.")
-    if n < minimo or n > 10_000_000:
-        raise ValueError(f"{nombre}: fuera de rango.")
+    if n < minimo:
+        raise ValueError(f"{nombre}: escribe un valor mayor que cero." if minimo > 0 else f"{nombre}: no puede ser negativo.")
+    if n > 10_000_000:
+        raise ValueError(f"{nombre}: el valor es demasiado grande.")
     return n
 
 
@@ -139,7 +153,7 @@ def observaciones_de(e: dict, excluir_id=None) -> list[str]:
     tipo = e.get("tipo_doc") or ""
     if tipo in ("Factura", "Recibo por honorarios") and not e.get("proveedor_id"):
         obs.append("Falta el proveedor con su RUC.")
-    if tipo in ("Factura", "Boleta", "Recibo por honorarios", "Factura del exterior") and not e.get("numero_doc"):
+    if tipo in TIPOS_CON_NUMERO and not e.get("numero_doc"):
         obs.append("Falta el número del comprobante.")
     if e.get("numero_doc") and e.get("proveedor_id"):
         q = {"numero_doc": e["numero_doc"], "proveedor_id": e["proveedor_id"], "estado": {"$ne": "anulado"}}
@@ -155,42 +169,60 @@ def observaciones_de(e: dict, excluir_id=None) -> list[str]:
 
 
 def _limpio(f, previo: dict | None = None) -> dict:
+    """Valida todo el formulario y devuelve los datos; si algo está mal, lanza ErroresFormulario con TODOS los errores
+    por campo (las mismas reglas que la pantalla revisa mientras se escribe)."""
     t = lambda k, n=300: re.sub(r"\s+", " ", str(f.get(k) or "")).strip()[:n]  # noqa: E731
+    errores: dict = {}
+
+    def campo(nombre, fn):
+        try:
+            return fn()
+        except ValueError as e:
+            errores[nombre] = str(e)
+            return 0
     concepto = t("concepto", 400)
     if not concepto:
-        raise ValueError("Falta el concepto.")
+        errores["concepto"] = "Escribe el concepto."
     moneda = f.get("moneda") if f.get("moneda") in MONEDAS else "PEN"
+    cci = re.sub(r"\D", "", str(f.get("cci_tercero") or ""))
+    if cci and len(cci) != 20:
+        errores["cci_tercero"] = f"El CCI tiene 20 dígitos (hay {len(cci)})."
     datos = {
-        "concepto": concepto, "categoria": t("categoria", 80), "tipo_doc": t("tipo_doc", 60), "numero_doc": t("numero_doc", 60),
-        "fecha_documento": _fecha(f.get("fecha_documento"), "Fecha del documento", obligatoria=True),
-        "moneda": moneda, "retencion": _num(f.get("retencion"), "Retención"),
+        "concepto": concepto, "categoria": t("categoria", 80), "tipo_doc": t("tipo_doc", 60),
+        "numero_doc": t("numero_doc", 60).upper(),
+        "fecha_documento": campo("fecha_documento", lambda: _fecha(f.get("fecha_documento"), "Fecha del documento", obligatoria=True)),
+        "moneda": moneda, "retencion": campo("retencion", lambda: _num(f.get("retencion"), "Retención")),
         "evento_id": t("evento_id", 24) if _oid(t("evento_id", 24)) else "",
-        "reembolsar_a": t("reembolsar_a", 120), "cci_tercero": re.sub(r"[^\d-]", "", str(f.get("cci_tercero") or ""))[:30],
+        "reembolsar_a": t("reembolsar_a", 120), "cci_tercero": cci,
         "notas": str(f.get("notas") or "").strip()[:2000],
     }
     if datos["categoria"] and datos["categoria"] not in catalogos.get_catalogo("categorias_egreso"):
-        raise ValueError("Elige una categoría de la lista (se edita en Configuración).")
+        errores["categoria"] = "Elige una categoría de la lista (se edita en Configuración)."
     if moneda == "USD":
-        datos["monto_original"] = _num(f.get("monto_original"), "Monto en dólares", 0.01)
-        datos["tipo_cambio"] = _num(f.get("tipo_cambio"), "Tipo de cambio", 0.01)
-        datos["monto"] = round(datos["monto_original"] * datos["tipo_cambio"], 2)
+        datos["monto_original"] = campo("monto_original", lambda: _num(f.get("monto_original"), "Monto en dólares", 0.01))
+        datos["tipo_cambio"] = campo("tipo_cambio", lambda: _num(f.get("tipo_cambio"), "Tipo de cambio", 0.01))
+        datos["monto"] = round((datos["monto_original"] or 0) * (datos["tipo_cambio"] or 0), 2)
     else:
-        datos["monto"] = round(_num(f.get("monto"), "Monto", 0.01), 2)
+        datos["monto"] = round(campo("monto", lambda: _num(f.get("monto"), "Monto", 0.01)) or 0, 2)
         datos["monto_original"] = datos["monto"]
         datos["tipo_cambio"] = 1
-    if datos["retencion"] > datos["monto"]:
-        raise ValueError("La retención no puede ser mayor que el monto.")
+    if datos["monto"] and (datos["retencion"] or 0) > datos["monto"]:
+        errores["retencion"] = "La retención no puede ser mayor que el monto."
     prov = t("proveedor_id", 24)
-    datos["proveedor_id"] = prov if _oid(prov) and proveedores_col.find_one({"_id": _oid(prov)}, {"_id": 1}) else ""
+    if prov and not (_oid(prov) and proveedores_col.find_one({"_id": _oid(prov)}, {"_id": 1})):
+        errores["proveedor_id"] = "Ese proveedor ya no existe: elige otro."
+    datos["proveedor_id"] = prov if "proveedor_id" not in errores else ""
     archivos = []
     for u in f.getlist("archivo") if hasattr(f, "getlist") else []:
         u = str(u).strip()
         if not u:
             continue
         if not re.match(r"https://", u):
-            raise ValueError("Los enlaces a los archivos deben empezar con https:// (enlace del Drive).")
+            errores["archivo"] = "Los enlaces deben empezar con https:// (enlace del Drive)."
         archivos.append(u[:600])
     datos["archivos"] = archivos[:10]
+    if errores:
+        raise ErroresFormulario(errores)
     return datos
 
 
@@ -205,10 +237,31 @@ def _volver(ruta: str = "/egresos", **q) -> RedirectResponse:
 def _ctx_comun() -> dict:
     return {"estados": ESTADOS, "monedas": MONEDAS, "categorias": catalogos.get_catalogo("categorias_egreso"),
             "tipos_doc": catalogos.get_catalogo("tipos_comprobante_egreso"),
-            "proveedores": list(proveedores_col.find({}, {"nombre": 1, "ruc": 1}).sort("nombre", 1)),
+            "proveedores": [{**p, "_id": str(p["_id"])} for p in proveedores_col.find(
+                {}, {"nombre": 1, "ruc": 1, "banco": 1, "cuenta": 1, "cci": 1, "email": 1, "notas": 1}).sort("nombre", 1)],
             "cuentas": [m for m in (db.config.find_one({"_id": "sitio_metodos_pago"}) or {}).get("valores") or []
                         if m.get("tipo") in ("deposito", "yape", "plin", "billetera")],
-            "medios": catalogos.get_catalogo("medios_pago")}
+            "medios": catalogos.get_catalogo("medios_pago"),
+            "bancos_catalogo": catalogos.get_catalogo("bancos"), "tipos_con_numero": list(TIPOS_CON_NUMERO)}
+
+
+TIPOS_CON_NUMERO = ("Factura", "Boleta", "Recibo por honorarios", "Factura del exterior")
+
+
+def _datos_form(e: dict) -> dict:
+    """Lo que la pantalla del egreso necesita para llenar el formulario (solo texto y números)."""
+    usd = e.get("moneda") == "USD"
+    v = lambda k: "" if e.get(k) is None else e.get(k)  # noqa: E731
+    return {"id": str(e.get("_id") or ""), "moneda": e.get("moneda") or "PEN",
+            **{k: v(k) for k in ("concepto", "fecha_documento", "categoria", "proveedor_id", "evento_id", "tipo_doc",
+                                 "numero_doc", "reembolsar_a", "cci_tercero", "notas")},
+            "monto": "" if usd else v("monto"), "monto_original": v("monto_original") if usd else "",
+            "tipo_cambio": v("tipo_cambio") if usd else "", "retencion": e.get("retencion") or ""}
+
+
+def _personas_reembolso() -> list[str]:
+    """A quiénes ya se reembolsó: para elegir el mismo nombre y que los reembolsos se junten bien."""
+    return sorted({p.strip() for p in egresos_col.distinct("reembolsar_a") if p and p.strip()}, key=str.lower)
 
 
 # ── Lista ─────────────────────────────────────────────────────────────────────
@@ -252,19 +305,27 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
         e["proveedor"] = provs.get(e.get("proveedor_id") or "", {})
     from webapp import bancos
     bancos.marcar_en_banco(filas, "egreso")   # ¿ya aparece en un estado de cuenta conciliado?
-    conteos = {k: egresos_col.count_documents(_filtro(k, "", "", "", "")) for k in ("por_aprobar", "por_pagar", "reembolsos", "revisar")}
-    # Resumen: por mes y por categoría (pagados y por pagar), de los últimos 12 meses
-    resumen_mes = list(egresos_col.aggregate([
-        {"$match": {"estado": {"$in": ["aprobado", "pagado"]}, "fecha_documento": {"$gte": f"{date.today().year - 1}-{date.today().month:02d}"}}},
-        {"$group": {"_id": {"$substr": ["$fecha_documento", 0, 7]}, "total": {"$sum": "$monto"}, "n": {"$sum": 1}}},
-        {"$sort": {"_id": -1}}, {"$limit": 12}]))
-    resumen_cat = list(egresos_col.aggregate([
-        {"$match": {"estado": {"$in": ["aprobado", "pagado"]}, **({"fecha_documento": {"$regex": f"^{mes}"}} if re.fullmatch(r"\d{4}-\d{2}", mes or "") else {})}},
-        {"$group": {"_id": "$categoria", "total": {"$sum": "$monto"}}}, {"$sort": {"total": -1}}]))
-    reembolsos = list(egresos_col.aggregate([
-        {"$match": {"estado": {"$in": ["registrado", "aprobado"]}, "reembolsar_a": {"$nin": ["", None]}}},
-        {"$group": {"_id": "$reembolsar_a", "total": {"$sum": {"$subtract": ["$monto", {"$ifNull": ["$retencion", 0]}]}}, "n": {"$sum": 1}}},
-        {"$sort": {"total": -1}}]))
+    # Contadores de las pestañas y resúmenes en UNA consulta (antes eran siete idas a la base)
+    contar = lambda k: [{"$match": _filtro(k, "", "", "", "")}, {"$count": "n"}]  # noqa: E731
+    facetas = next(egresos_col.aggregate([{"$facet": {
+        **{k: contar(k) for k in ("por_aprobar", "por_pagar", "reembolsos", "revisar")},
+        # Resumen: por mes y por categoría (pagados y por pagar), de los últimos 12 meses
+        "resumen_mes": [
+            {"$match": {"estado": {"$in": ["aprobado", "pagado"]}, "fecha_documento": {"$gte": f"{date.today().year - 1}-{date.today().month:02d}"}}},
+            {"$group": {"_id": {"$substr": ["$fecha_documento", 0, 7]}, "total": {"$sum": "$monto"}, "n": {"$sum": 1}}},
+            {"$sort": {"_id": -1}}, {"$limit": 12}],
+        "resumen_cat": [
+            {"$match": {"estado": {"$in": ["aprobado", "pagado"]}, **({"fecha_documento": {"$regex": f"^{mes}"}} if re.fullmatch(r"\d{4}-\d{2}", mes or "") else {})}},
+            {"$group": {"_id": "$categoria", "total": {"$sum": "$monto"}}}, {"$sort": {"total": -1}}],
+        "reembolsos": [
+            {"$match": {"estado": {"$in": ["registrado", "aprobado"]}, "reembolsar_a": {"$nin": ["", None]}}},
+            {"$group": {"_id": "$reembolsar_a", "total": {"$sum": {"$subtract": ["$monto", {"$ifNull": ["$retencion", 0]}]}}, "n": {"$sum": 1}}},
+            {"$sort": {"total": -1}}],
+        "reembolsos_n": contar("reembolsos"),
+    }}]), {})
+    conteos = {k: ((facetas.get(k if k != "reembolsos" else "reembolsos_n") or [{}])[0] or {}).get("n", 0)
+               for k in ("por_aprobar", "por_pagar", "reembolsos", "revisar")}
+    resumen_mes, resumen_cat, reembolsos = facetas.get("resumen_mes", []), facetas.get("resumen_cat", []), facetas.get("reembolsos", [])
     return templates.TemplateResponse(request, "egresos.html", _ctx(
         request, filas=filas, vista=vista, mes=mes, categoria=categoria, buscar=buscar, proveedor=proveedor,
         conteos=conteos, total=round(sum(e["monto"] for e in filas), 2), total_a_pagar=round(sum(e["a_pagar"] for e in filas), 2),
@@ -290,7 +351,7 @@ def nuevo(request: Request, monto: str = "", fecha: str = "", concepto: str = ""
     e["concepto"] = (concepto or "").strip()[:400]
     e["notas"] = (notas or "").strip()[:600]
     return templates.TemplateResponse(request, "egreso_ficha.html", _ctx(
-        request, e=e, nuevo=True,
+        request, e=e, form_datos=_datos_form(e), nuevo=True, personas_reembolso=_personas_reembolso(),
         eventos=_eventos_recientes(), puede_aprobar=puede_aprobar(request), **_ctx_comun()))
 
 
@@ -307,8 +368,8 @@ def ficha(request: Request, egreso_id: str):
     e["_id"] = str(e["_id"])
     e["a_pagar"] = a_pagar(e)
     return templates.TemplateResponse(request, "egreso_ficha.html", _ctx(
-        request, e=e, nuevo=False, eventos=_eventos_recientes(), puede_aprobar=puede_aprobar(request),
-        proveedor=proveedores_col.find_one({"_id": _oid(e.get("proveedor_id") or "")}) if e.get("proveedor_id") else None,
+        request, e=e, form_datos=_datos_form(e), nuevo=False, eventos=_eventos_recientes(), puede_aprobar=puede_aprobar(request),
+        personas_reembolso=_personas_reembolso(),
         **_ctx_comun()))
 
 
@@ -316,9 +377,12 @@ def ficha(request: Request, egreso_id: str):
 async def guardar(request: Request):
     form = await request.form()
     egreso_id = str(form.get("id") or "")
+    json_ = _quiere_json(request)
     try:
         datos = _limpio(form)
     except ValueError as e:
+        if json_:
+            return JSONResponse({"ok": False, "errores": getattr(e, "errores", {"_": str(e)})}, status_code=422)
         return _volver(f"/egresos/{egreso_id}" if egreso_id else "/egresos/nuevo", error=str(e))
     usuario = _usuario(request)
     if egreso_id:
@@ -327,7 +391,10 @@ async def guardar(request: Request):
         if not previo:
             raise HTTPException(404)
         if previo["estado"] == "pagado":
-            return _volver(f"/egresos/{egreso_id}", error="Un egreso pagado no se edita. Si hay un error, anúlalo y regístralo de nuevo.")
+            msg = "Un egreso pagado no se edita. Si hay un error, anúlalo y regístralo de nuevo."
+            if json_:
+                return JSONResponse({"ok": False, "errores": {"_": msg}}, status_code=409)
+            return _volver(f"/egresos/{egreso_id}", error=msg)
         datos["observaciones"] = observaciones_de({**previo, **datos}, excluir_id=oid)
         cambios = {**datos, "updated_at": _ahora()}
         # Si cambia el monto de algo ya aprobado, vuelve a aprobación.
@@ -337,12 +404,33 @@ async def guardar(request: Request):
             cambios.update(estado="registrado", aprobado_por="", aprobado_at=None)
         egresos_col.update_one({"_id": oid}, {"$set": cambios, "$push": {"historial": _hist(
             "editado" + (" (vuelve a aprobación por el cambio de monto)" if vuelve else ""), usuario)}})
-        return _volver(f"/egresos/{egreso_id}", ok="Egreso guardado." + (" Cambió el monto: vuelve a aprobación." if vuelve else ""))
+        msg = "Egreso guardado." + (" Cambió el monto: vuelve a aprobación." if vuelve else "")
+        if json_:
+            return {"ok": True, "id": egreso_id, "numero": previo.get("numero"), "mensaje": msg,
+                    "estado": cambios.get("estado", previo["estado"]), "observaciones": datos["observaciones"]}
+        return _volver(f"/egresos/{egreso_id}", ok=msg)
     datos.update(numero=siguiente_numero(), estado="registrado", registrado_por=usuario, created_at=_ahora(), updated_at=_ahora(),
                  historial=[_hist("registrado", usuario)])
     datos["observaciones"] = observaciones_de(datos)
     nuevo_id = egresos_col.insert_one(datos).inserted_id
-    return _volver(f"/egresos/{nuevo_id}", ok=f"Egreso N.º {datos['numero']} registrado. Queda por aprobar.")
+    msg = f"Egreso N.º {datos['numero']} registrado. Queda por aprobar."
+    if json_:
+        return {"ok": True, "id": str(nuevo_id), "numero": datos["numero"], "mensaje": msg, "nuevo": True,
+                "estado": "registrado", "observaciones": datos["observaciones"]}
+    return _volver(f"/egresos/{nuevo_id}", ok=msg)
+
+
+@router.get("/egresos/api/comprobante-repetido")
+def api_comprobante_repetido(proveedor_id: str = "", numero_doc: str = "", id: str = ""):
+    """Mientras se escribe: ¿ese comprobante del mismo proveedor ya está en otro egreso?"""
+    numero_doc = (numero_doc or "").strip().upper()[:60]
+    if not _oid(proveedor_id) or not numero_doc:
+        return {"repetido": None}
+    q = {"numero_doc": numero_doc, "proveedor_id": proveedor_id, "estado": {"$ne": "anulado"}}
+    if _oid(id):
+        q["_id"] = {"$ne": _oid(id)}
+    otro = egresos_col.find_one(q, {"numero": 1})
+    return {"repetido": {"id": str(otro["_id"]), "numero": otro.get("numero")} if otro else None}
 
 
 # ── Aprobar, observar, pagar, anular ──────────────────────────────────────────
@@ -445,31 +533,80 @@ def proveedores(request: Request, buscar: str = ""):
     filas = list(proveedores_col.find(q).sort("nombre", 1).limit(500))
     usos = {x["_id"]: x for x in egresos_col.aggregate([{"$match": {"estado": {"$ne": "anulado"}}},
                                                          {"$group": {"_id": "$proveedor_id", "n": {"$sum": 1}, "total": {"$sum": "$monto"}}}])}
-    for p in filas:
-        p["_id"] = str(p["_id"])
-        p["uso"] = usos.get(p["_id"], {"n": 0, "total": 0})
+    campos = ("nombre", "ruc", "banco", "cuenta", "cci", "email", "notas")
+    filas = [{"_id": str(p["_id"]), **{k: p.get(k) or "" for k in campos},
+              "uso": {k: usos.get(str(p["_id"]), {}).get(k, 0) for k in ("n", "total")}} for p in filas]
     return templates.TemplateResponse(request, "egresos_proveedores.html", _ctx(
-        request, filas=filas, buscar=buscar, bancos=catalogos.get_catalogo("bancos")))
+        request, filas=filas, buscar=buscar, bancos=catalogos.get_catalogo("bancos"),
+        bancos_catalogo=catalogos.get_catalogo("bancos")))
+
+
+def _error_ruc(ruc: str, pid=None) -> str:
+    """'' si el RUC (o DNI) sirve; si no, qué tiene. También avisa si ya es de otro proveedor."""
+    if not ruc:
+        return ""
+    if len(ruc) not in (8, 11):
+        return f"El RUC tiene 11 dígitos (o 8 si es un DNI); escribiste {len(ruc)}."
+    if len(ruc) == 11:
+        from webapp.sitio.ordenes import ruc_valido
+        if not ruc_valido(ruc):
+            return "Ese RUC no es válido: revisa los dígitos (el último no cuadra)."
+    q = {"ruc": ruc}
+    if pid:
+        q["_id"] = {"$ne": pid}
+    otro = proveedores_col.find_one(q, {"nombre": 1})
+    return f"Ya está registrado como «{otro['nombre']}»." if otro else ""
+
+
+def _proveedor_limpio(form, pid=None) -> dict:
+    t = lambda k, n=200: re.sub(r"\s+", " ", str(form.get(k) or "")).strip()[:n]  # noqa: E731
+    errores = {}
+    nombre, ruc = t("nombre", 200), re.sub(r"\D", "", t("ruc", 20))
+    if not nombre:
+        errores["nombre"] = "Escribe el nombre o la razón social."
+    error_ruc = _error_ruc(ruc, pid)
+    if error_ruc:
+        errores["ruc"] = error_ruc
+    cuenta, cci = re.sub(r"[^\d-]", "", t("cuenta", 40)), re.sub(r"\D", "", t("cci", 40))
+    if cuenta and not 6 <= len(re.sub(r"\D", "", cuenta)) <= 20:
+        errores["cuenta"] = "El número de cuenta tiene entre 6 y 20 dígitos."
+    if cci and len(cci) != 20:
+        errores["cci"] = f"El CCI tiene 20 dígitos (hay {len(cci)})."
+    email = t("email", 120)
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        errores["email"] = "Ese correo no parece válido."
+    if errores:
+        raise ErroresFormulario(errores)
+    return {"nombre": nombre, "ruc": ruc, "banco": t("banco", 60), "cuenta": cuenta, "cci": cci, "email": email,
+            "notas": t("notas", 500), "updated_at": _ahora()}
+
+
+@router.get("/egresos/api/ruc")
+def api_ruc(ruc: str = "", id: str = ""):
+    """Mientras se escribe el RUC: si es válido y si ya es de otro proveedor."""
+    return {"error": _error_ruc(re.sub(r"\D", "", ruc or "")[:11], _oid(id))}
 
 
 @router.post("/egresos/proveedores/guardar")
 async def guardar_proveedor(request: Request):
+    """Crea o actualiza. Los egresos guardan solo `proveedor_id`: al editar aquí, todos muestran los datos nuevos."""
     form = await request.form()
-    t = lambda k, n=200: re.sub(r"\s+", " ", str(form.get(k) or "")).strip()[:n]  # noqa: E731
-    nombre, ruc = t("nombre", 200), re.sub(r"\D", "", t("ruc", 20))
-    if not nombre:
-        return _volver("/egresos/proveedores/lista", error="Falta el nombre o la razón social.")
-    if ruc and not re.fullmatch(r"\d{8}|\d{11}", ruc):
-        return _volver("/egresos/proveedores/lista", error="El RUC tiene 11 dígitos (o 8 si es un DNI).")
-    datos = {"nombre": nombre, "ruc": ruc, "banco": t("banco", 60), "cuenta": re.sub(r"[^\d-]", "", t("cuenta", 40)),
-             "cci": re.sub(r"[^\d-]", "", t("cci", 40)), "email": t("email", 120), "notas": t("notas", 500), "updated_at": _ahora()}
+    json_ = _quiere_json(request)
     pid = _oid(str(form.get("id") or ""))
+    try:
+        datos = _proveedor_limpio(form, pid)
+    except ErroresFormulario as e:
+        if json_:
+            return JSONResponse({"ok": False, "errores": e.errores}, status_code=422)
+        return _volver("/egresos/proveedores/lista", error=str(e))
     if pid:
         proveedores_col.update_one({"_id": pid}, {"$set": datos})
     else:
-        if ruc and proveedores_col.find_one({"ruc": ruc}, {"_id": 1}):
-            return _volver("/egresos/proveedores/lista", error="Ya hay un proveedor con ese RUC.")
-        proveedores_col.insert_one({**datos, "created_at": _ahora()})
+        pid = proveedores_col.insert_one({**datos, "created_at": _ahora()}).inserted_id
+    if json_:
+        n = egresos_col.count_documents({"proveedor_id": str(pid), "estado": {"$ne": "anulado"}})
+        return {"ok": True, "proveedor": {"_id": str(pid), **{k: datos[k] for k in ("nombre", "ruc", "banco", "cuenta", "cci", "email", "notas")}},
+                "mensaje": "Proveedor guardado." + (f" Sus {n} egreso(s) ya muestran estos datos." if n else "")}
     return _volver("/egresos/proveedores/lista", ok="Proveedor guardado.")
 
 

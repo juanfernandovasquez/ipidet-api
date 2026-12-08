@@ -20,43 +20,128 @@
 {% endif %}
 {% endif %}
 
-<form method="post" action="/egresos/guardar" class="bg-white rounded-xl border border-slate-200 p-5 space-y-4"
-      data-archivos='{{ (e.archivos or []) | tojson }}' data-moneda="{{ e.moneda or 'PEN' }}"
-      x-data="{ archivos: [], moneda: 'PEN', original: '', tc: '', monto: '', retencion: '',
-                get enSoles() { return this.moneda === 'USD' ? (Number(this.original || 0) * Number(this.tc || 0)) : Number(this.monto || 0); },
-                get aPagar() { return Math.max(0, this.enSoles - Number(this.retencion || 0)); } }"
-      x-init="archivos = JSON.parse($el.dataset.archivos); if (!archivos.length) archivos.push(''); moneda = $el.dataset.moneda;
-              original = $refs.orig ? $refs.orig.value : ''; tc = $refs.tc ? $refs.tc.value : ''; monto = $refs.monto.value; retencion = $refs.ret.value">
-  <input type="hidden" name="id" value="{{ e._id or '' }}">
+<form x-ref="form" method="post" action="/egresos/guardar" class="bg-white rounded-xl border border-slate-200 p-5 space-y-4" novalidate
+      data-e='{{ form_datos | tojson }}'
+      data-archivos='{{ (e.archivos or []) | tojson }}' data-proveedores='{{ proveedores | tojson }}'
+      data-estado="{{ e.estado or '' }}" data-tipos-numero='{{ tipos_con_numero | tojson }}' data-solo-lectura="{{ '1' if e.estado in ('pagado', 'anulado') else '' }}"
+      x-data="egresoForm()" x-init="iniciar($el)"
+      @submit.prevent="guardar()" @proveedor-guardado.window="proveedorGuardado($event.detail.proveedor)">
+  <input type="hidden" name="id" :value="f.id">
   {% set solo_lectura = e.estado == 'pagado' %}
 
   <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
-    <div class="md:col-span-3"><label class="block text-xs font-medium text-slate-600 mb-1">Concepto</label>
-      <input name="concepto" value="{{ e.concepto or '' }}" required maxlength="400" class="input w-full" placeholder="Servicio contable de noviembre 2026"></div>
-    <div><label class="block text-xs font-medium text-slate-600 mb-1">Fecha del documento</label>
-      <input name="fecha_documento" type="date" value="{{ e.fecha_documento or '' }}" required class="input w-full"></div>
+    <div class="md:col-span-3">
+      <label for="eg-concepto" class="block text-xs font-medium text-slate-600 mb-1">Concepto</label>
+      <input id="eg-concepto" name="concepto" x-model="f.concepto" @blur="tocar('concepto')" maxlength="400" class="input w-full"
+             placeholder="Servicio contable de noviembre 2026" :class="err('concepto') && 'border-red-400'" :aria-invalid="!!err('concepto')">
+      <p class="text-xs text-red-700 mt-1" x-show="err('concepto')" x-text="err('concepto')"></p>
+    </div>
+    <div>
+      <label for="eg-fecha" class="block text-xs font-medium text-slate-600 mb-1">Fecha del documento</label>
+      <input id="eg-fecha" name="fecha_documento" type="date" x-model="f.fecha_documento" @blur="tocar('fecha_documento')" class="input w-full"
+             :class="err('fecha_documento') && 'border-red-400'" :aria-invalid="!!err('fecha_documento')">
+      <p class="text-xs text-red-700 mt-1" x-show="err('fecha_documento')" x-text="err('fecha_documento')"></p>
+      <p class="text-xs text-amber-700 mt-1" x-show="!err('fecha_documento') && aviso('fecha_documento')" x-text="aviso('fecha_documento')"></p>
+    </div>
 
-    <div><label class="block text-xs font-medium text-slate-600 mb-1">Categoría</label>
-      <select name="categoria" class="input w-full"><option value="">—</option>{% for c in categorias %}<option {% if c == e.categoria %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
-    <div class="md:col-span-2"><label class="block text-xs font-medium text-slate-600 mb-1">Proveedor <a href="/egresos/proveedores/lista" class="text-blue-600 hover:underline font-normal">(agregar o editar)</a></label>
-      <select name="proveedor_id" class="input w-full"><option value="">— Sin proveedor (reembolso, tasa…)</option>{% for p in proveedores %}<option value="{{ p._id }}" {% if (p._id | string) == e.proveedor_id %}selected{% endif %}>{{ p.nombre }}{% if p.ruc %} · {{ p.ruc }}{% endif %}</option>{% endfor %}</select></div>
-    <div><label class="block text-xs font-medium text-slate-600 mb-1">Evento (si es un gasto de un evento)</label>
-      <select name="evento_id" class="input w-full"><option value="">—</option>{% for ev in eventos %}<option value="{{ ev._id }}" {% if (ev._id | string) == e.evento_id %}selected{% endif %}>{{ ev.fecha }} · {{ ev.titulo[:50] }}</option>{% endfor %}</select></div>
+    <div>
+      <label for="eg-categoria" class="block text-xs font-medium text-slate-600 mb-1">Categoría</label>
+      <select id="eg-categoria" name="categoria" x-model="f.categoria" class="input w-full" :class="err('categoria') && 'border-red-400'">
+        <option value="">—</option>{% for c in categorias %}<option>{{ c }}</option>{% endfor %}</select>
+      <p class="text-xs text-red-700 mt-1" x-show="err('categoria')" x-text="err('categoria')"></p>
+    </div>
 
-    <div><label class="block text-xs font-medium text-slate-600 mb-1">Comprobante</label>
-      <select name="tipo_doc" class="input w-full"><option value="">—</option>{% for t in tipos_doc %}<option {% if t == e.tipo_doc %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
-    <div><label class="block text-xs font-medium text-slate-600 mb-1">N.º del comprobante</label>
-      <input name="numero_doc" value="{{ e.numero_doc or '' }}" maxlength="60" class="input w-full font-mono" placeholder="E001-123"></div>
-    <div><label class="block text-xs font-medium text-slate-600 mb-1">Moneda</label>
-      <select name="moneda" x-model="moneda" class="input w-full">{% for k, v in monedas.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
-    <div x-show="moneda === 'PEN'"><label class="block text-xs font-medium text-slate-600 mb-1">Monto total (S/, con IGV si lleva)</label>
-      <input name="monto" x-ref="monto" x-model="monto" type="number" step="0.01" min="0" value="{{ e.monto if e.moneda != 'USD' and e.monto is not none else '' }}" class="input w-full"></div>
-    <div x-show="moneda === 'USD'" x-cloak><label class="block text-xs font-medium text-slate-600 mb-1">Monto en dólares</label>
-      <input name="monto_original" x-ref="orig" x-model="original" type="number" step="0.01" min="0" value="{{ e.monto_original if e.moneda == 'USD' else '' }}" class="input w-full"></div>
-    <div x-show="moneda === 'USD'" x-cloak><label class="block text-xs font-medium text-slate-600 mb-1">Tipo de cambio</label>
-      <input name="tipo_cambio" x-ref="tc" x-model="tc" type="number" step="0.001" min="0" value="{{ e.tipo_cambio if e.moneda == 'USD' else '' }}" class="input w-full"></div>
-    <div><label class="block text-xs font-medium text-slate-600 mb-1">Retención (S/)</label>
-      <input name="retencion" x-ref="ret" x-model="retencion" type="number" step="0.01" min="0" value="{{ e.retencion or '' }}" class="input w-full" placeholder="0.00"></div>
+    {# Proveedor: buscar, elegir, crear o editar sin salir de aquí #}
+    <div class="md:col-span-2 relative" @click.outside="listaProv = false">
+      <label for="eg-prov" class="block text-xs font-medium text-slate-600 mb-1">Proveedor
+        <a href="/egresos/proveedores/lista" class="text-blue-600 hover:underline font-normal ml-1">ver todos</a></label>
+      <input type="hidden" name="proveedor_id" :value="f.proveedor_id">
+      <template x-if="proveedor">
+        <div class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+          <div class="flex items-center gap-2">
+            <span class="font-medium text-slate-800 truncate" x-text="proveedor.nombre"></span>
+            <span class="font-mono text-xs text-slate-500" x-text="proveedor.ruc"></span>
+            {% if not solo_lectura %}
+            <button type="button" class="ml-auto text-xs text-blue-600 hover:underline" @click="editarProveedor()">Editar</button>
+            <button type="button" class="text-xs text-slate-500 hover:text-red-700" @click="f.proveedor_id = ''; $nextTick(() => $refs.buscarProv.focus())">Cambiar</button>
+            {% endif %}
+          </div>
+          <div class="text-xs text-slate-600 mt-0.5" x-show="proveedor.banco || proveedor.cuenta || proveedor.cci">
+            <span x-text="proveedor.banco"></span> <span class="font-mono" x-text="proveedor.cuenta"></span>
+            <template x-if="proveedor.cci"><span> · CCI <span class="font-mono" x-text="proveedor.cci"></span></span></template>
+          </div>
+          <div class="text-xs text-amber-700 mt-0.5" x-show="!proveedor.cci && !proveedor.cuenta">Sin cuenta bancaria: agrégala con «Editar» para poder pagarle.</div>
+        </div>
+      </template>
+      <template x-if="!proveedor">
+        <div>
+          <input id="eg-prov" x-ref="buscarProv" x-model="buscarProv" @focus="listaProv = true" @input="listaProv = true"
+                 @keydown.enter.prevent="elegirPrimero()" placeholder="Busca por nombre o RUC… (vacío = sin proveedor)" class="input w-full"
+                 autocomplete="off" role="combobox" :aria-expanded="listaProv" aria-controls="eg-prov-lista" {% if solo_lectura %}disabled{% endif %}>
+          <ul id="eg-prov-lista" x-show="listaProv" x-cloak role="listbox"
+              class="absolute z-30 mt-1 w-full max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg text-sm">
+            <template x-for="p in proveedoresFiltrados" :key="p._id">
+              <li role="option"><button type="button" class="w-full text-left px-3 py-2 hover:bg-slate-50 flex gap-2" @click="elegir(p)">
+                <span class="truncate" x-text="p.nombre"></span><span class="ml-auto font-mono text-xs text-slate-500" x-text="p.ruc"></span></button></li>
+            </template>
+            <li x-show="!proveedoresFiltrados.length" class="px-3 py-2 text-slate-500">No hay proveedores con «<span x-text="buscarProv"></span>».</li>
+            <li class="border-t border-slate-100"><button type="button" class="w-full text-left px-3 py-2 text-blue-700 hover:bg-blue-50" @click="nuevoProveedor()">
+              <i class="fa-solid fa-plus mr-1" aria-hidden="true"></i><span x-text="buscarProv.trim() ? 'Crear proveedor «' + buscarProv.trim() + '»' : 'Crear proveedor nuevo'"></span></button></li>
+          </ul>
+        </div>
+      </template>
+      <p class="text-xs text-red-700 mt-1" x-show="err('proveedor_id')" x-text="err('proveedor_id')"></p>
+      <p class="text-xs text-amber-700 mt-1" x-show="!err('proveedor_id') && aviso('proveedor_id')" x-text="aviso('proveedor_id')"></p>
+    </div>
+
+    <div>
+      <label for="eg-evento" class="block text-xs font-medium text-slate-600 mb-1">Evento (si es un gasto de un evento)</label>
+      <select id="eg-evento" name="evento_id" x-model="f.evento_id" class="input w-full"><option value="">—</option>
+        {% for ev in eventos %}<option value="{{ ev._id }}">{{ ev.fecha }} · {{ ev.titulo[:50] }}</option>{% endfor %}</select>
+    </div>
+
+    <div>
+      <label for="eg-tipo" class="block text-xs font-medium text-slate-600 mb-1">Comprobante</label>
+      <select id="eg-tipo" name="tipo_doc" x-model="f.tipo_doc" class="input w-full"><option value="">—</option>
+        {% for t in tipos_doc %}<option>{{ t }}</option>{% endfor %}</select>
+    </div>
+    <div>
+      <label for="eg-numdoc" class="block text-xs font-medium text-slate-600 mb-1">N.º del comprobante</label>
+      <input id="eg-numdoc" name="numero_doc" x-model="f.numero_doc" @input="f.numero_doc = f.numero_doc.toUpperCase()" @blur="tocar('numero_doc'); revisarRepetido()"
+             maxlength="60" class="input w-full font-mono" placeholder="E001-123">
+      <p class="text-xs text-amber-700 mt-1" x-show="aviso('numero_doc')" x-text="aviso('numero_doc')"></p>
+      <p class="text-xs text-amber-700 mt-1" x-show="repetido">Este comprobante ya está en el
+        <a :href="repetido && '/egresos/' + repetido.id" class="underline" x-text="repetido && 'egreso N.º ' + repetido.numero"></a>.</p>
+    </div>
+    <div>
+      <label for="eg-moneda" class="block text-xs font-medium text-slate-600 mb-1">Moneda</label>
+      <select id="eg-moneda" name="moneda" x-model="f.moneda" class="input w-full">{% for k, v in monedas.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+    </div>
+    <div x-show="f.moneda === 'PEN'">
+      <label for="eg-monto" class="block text-xs font-medium text-slate-600 mb-1">Monto total (S/, con IGV si lleva)</label>
+      <input id="eg-monto" name="monto" x-model="f.monto" @blur="tocar('monto')" type="number" step="0.01" min="0" inputmode="decimal" class="input w-full"
+             :class="err('monto') && 'border-red-400'" :aria-invalid="!!err('monto')">
+      <p class="text-xs text-red-700 mt-1" x-show="err('monto')" x-text="err('monto')"></p>
+    </div>
+    <div x-show="f.moneda === 'USD'" x-cloak>
+      <label for="eg-orig" class="block text-xs font-medium text-slate-600 mb-1">Monto en dólares</label>
+      <input id="eg-orig" name="monto_original" x-model="f.monto_original" @blur="tocar('monto_original')" type="number" step="0.01" min="0" class="input w-full"
+             :class="err('monto_original') && 'border-red-400'">
+      <p class="text-xs text-red-700 mt-1" x-show="err('monto_original')" x-text="err('monto_original')"></p>
+    </div>
+    <div x-show="f.moneda === 'USD'" x-cloak>
+      <label for="eg-tc" class="block text-xs font-medium text-slate-600 mb-1">Tipo de cambio</label>
+      <input id="eg-tc" name="tipo_cambio" x-model="f.tipo_cambio" @blur="tocar('tipo_cambio')" type="number" step="0.001" min="0" class="input w-full"
+             :class="err('tipo_cambio') && 'border-red-400'">
+      <p class="text-xs text-red-700 mt-1" x-show="err('tipo_cambio')" x-text="err('tipo_cambio')"></p>
+      <p class="text-xs text-amber-700 mt-1" x-show="!err('tipo_cambio') && aviso('tipo_cambio')" x-text="aviso('tipo_cambio')"></p>
+    </div>
+    <div>
+      <label for="eg-ret" class="block text-xs font-medium text-slate-600 mb-1">Retención (S/)</label>
+      <input id="eg-ret" name="retencion" x-model="f.retencion" @blur="tocar('retencion')" type="number" step="0.01" min="0" class="input w-full" placeholder="0.00"
+             :class="err('retencion') && 'border-red-400'">
+      <p class="text-xs text-red-700 mt-1" x-show="err('retencion')" x-text="err('retencion')"></p>
+    </div>
     <div class="md:col-span-2 flex items-end"><p class="text-sm text-slate-700">En soles: <strong x-text="'S/ ' + enSoles.toFixed(2)"></strong> · A pagar: <strong x-text="'S/ ' + aPagar.toFixed(2)"></strong></p></div>
   </div>
 
@@ -64,26 +149,52 @@
     <label class="block text-xs font-medium text-slate-600 mb-1">Archivos en el Drive (comprobante, constancia…)</label>
     <div class="space-y-1.5 max-w-2xl">
       <template x-for="(a, i) in archivos" :key="i">
-        <div class="flex gap-2"><input name="archivo" type="url" x-model="archivos[i]" placeholder="https://drive.google.com/…" class="input w-full text-sm" :aria-label="'Enlace ' + (i + 1)">
-          <a x-show="archivos[i]" :href="archivos[i]" target="_blank" rel="noopener noreferrer" class="btn-ghost text-xs" aria-label="Abrir"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
-          <button type="button" class="btn-ghost text-xs w-8 justify-center" @click="archivos.splice(i, 1); if (!archivos.length) archivos.push('')" aria-label="Quitar"><i class="fa-solid fa-xmark"></i></button></div>
+        <div>
+          <div class="flex gap-2"><input name="archivo" type="url" x-model="archivos[i]" @blur="tocar('archivo')" placeholder="https://drive.google.com/…"
+                 class="input w-full text-sm" :class="(tocado.archivo || intento) && archivos[i] && !/^https:\/\//.test(archivos[i]) && 'border-red-400'" :aria-label="'Enlace ' + (i + 1)">
+            <a x-show="/^https:\/\//.test(archivos[i])" :href="archivos[i]" target="_blank" rel="noopener noreferrer" class="btn-ghost text-xs" aria-label="Abrir"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+            <button type="button" class="btn-ghost text-xs w-8 justify-center" @click="archivos.splice(i, 1); if (!archivos.length) archivos.push('')" aria-label="Quitar"><i class="fa-solid fa-xmark"></i></button></div>
+        </div>
       </template>
     </div>
+    <p class="text-xs text-red-700 mt-1" x-show="err('archivo')" x-text="err('archivo')"></p>
     <button type="button" class="text-xs text-blue-700 hover:underline mt-1" @click="archivos.push('')"><i class="fa-solid fa-plus mr-1"></i>Agregar otro enlace</button>
     {% if e.archivo_referencia %}<p class="text-xs text-slate-500 mt-1">Nombre del archivo en la hoja: {{ e.archivo_referencia }}</p>{% endif %}
   </div>
 
   <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-    <div><label class="block text-xs font-medium text-slate-600 mb-1">Reembolsar a (si lo pagó una persona)</label>
-      <input name="reembolsar_a" value="{{ e.reembolsar_a or '' }}" maxlength="120" class="input w-full" placeholder="Nombre"></div>
-    <div><label class="block text-xs font-medium text-slate-600 mb-1">CCI de esa persona</label>
-      <input name="cci_tercero" value="{{ e.cci_tercero or '' }}" maxlength="30" class="input w-full font-mono"></div>
-    {% if proveedor and (proveedor.cci or proveedor.cuenta) %}<div class="text-xs text-slate-600 self-end pb-2">Pagar a {{ proveedor.nombre }}: {{ proveedor.banco }} {{ proveedor.cuenta }}{% if proveedor.cci %} · CCI {{ proveedor.cci }}{% endif %}</div>{% endif %}
+    <div>
+      <label for="eg-reemb" class="block text-xs font-medium text-slate-600 mb-1">Reembolsar a (si lo pagó una persona)</label>
+      <input id="eg-reemb" name="reembolsar_a" x-model="f.reembolsar_a" maxlength="120" class="input w-full" placeholder="Nombre" list="eg-personas">
+      <datalist id="eg-personas">{% for r in personas_reembolso %}<option value="{{ r }}">{% endfor %}</datalist>
+    </div>
+    <div>
+      <label for="eg-cci" class="block text-xs font-medium text-slate-600 mb-1">CCI de esa persona <span class="font-normal text-slate-400" x-show="f.cci_tercero" x-text="'(' + digitos(f.cci_tercero) + '/20)'"></span></label>
+      <input id="eg-cci" name="cci_tercero" x-model="f.cci_tercero" @input="f.cci_tercero = f.cci_tercero.replace(/[^\d-]/g, '')" @blur="tocar('cci_tercero')"
+             maxlength="30" inputmode="numeric" class="input w-full font-mono" :class="err('cci_tercero') && 'border-red-400'">
+      <p class="text-xs text-red-700 mt-1" x-show="err('cci_tercero')" x-text="err('cci_tercero')"></p>
+    </div>
   </div>
-  <div><label class="block text-xs font-medium text-slate-600 mb-1">Notas</label><textarea name="notas" rows="2" class="input w-full text-sm">{{ e.notas or '' }}</textarea></div>
+  <div><label for="eg-notas" class="block text-xs font-medium text-slate-600 mb-1">Notas</label><textarea id="eg-notas" name="notas" x-model="f.notas" rows="2" class="input w-full text-sm"></textarea></div>
   {% if e.correo_aprobacion %}<p class="text-xs text-slate-500">Aprobación en la hoja: <a class="text-blue-600 hover:underline" href="{{ e.correo_aprobacion }}" target="_blank" rel="noopener noreferrer">correo</a></p>{% endif %}
 
-  {% if not solo_lectura and e.estado != 'anulado' %}<button class="btn-primary text-sm">{{ 'Registrar' if nuevo else 'Guardar cambios' }}</button>{% endif %}
+  {# Recién registrado: seguir cargando sin volver a llenar lo que se repite #}
+  <div x-show="registrado" x-cloak class="rounded-xl border border-brand-200 bg-brand-50/60 px-4 py-3 text-sm text-slate-800 flex flex-wrap items-center gap-3" role="status">
+    <i class="fa-solid fa-circle-check text-brand-700" aria-hidden="true"></i>
+    <span x-text="registrado && ('Egreso N.º ' + registrado.numero + ' registrado. Queda por aprobar.')"></span>
+    <a :href="registrado && '/egresos/' + registrado.id" class="text-blue-600 hover:underline">Ver el egreso</a>
+    <button type="button" class="btn-primary text-sm ml-auto" @click="otro()"><i class="fa-solid fa-plus mr-1"></i>Registrar otro</button>
+  </div>
+
+  {% if not solo_lectura and e.estado != 'anulado' %}
+  <div class="flex flex-wrap items-center gap-3" x-show="!registrado">
+    <button type="submit" class="btn-primary text-sm" :disabled="guardando">
+      <i class="fa-solid mr-1" :class="guardando ? 'fa-spinner fa-spin' : 'fa-check'" aria-hidden="true"></i>
+      <span x-text="guardando ? 'Guardando…' : (f.id ? 'Guardar cambios' : 'Registrar')"></span></button>
+    <p class="text-xs text-red-700" x-show="intento && hayErrores"><i class="fa-solid fa-circle-exclamation mr-1" aria-hidden="true"></i>Corrige lo marcado en rojo; lo que escribiste no se pierde.</p>
+    <p class="text-xs text-slate-500" x-show="!hayErrores && avisos.length" x-text="'Se puede guardar; queda para revisar: ' + avisos.join(' ')"></p>
+  </div>
+  {% endif %}
   {% if solo_lectura %}<p class="text-xs text-slate-500">Un egreso pagado no se edita.</p>{% endif %}
 </form>
 
@@ -117,4 +228,129 @@
   <ul class="text-xs text-slate-600 mt-2 space-y-1">{% for h in e.historial | reverse %}<li>{{ h.fecha.strftime('%Y-%m-%d %H:%M') if h.fecha.strftime is defined else h.fecha }} · {{ h.accion }} · {{ h.usuario }}{% if h.detalle %} · {{ h.detalle }}{% endif %}</li>{% endfor %}</ul>
 </details>
 {% endif %}
+{% include "_proveedor_modal.html" %}
+
+<script>
+function egresoForm() {
+  const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  return {
+    f: {}, archivos: [''], proveedores: [], tiposNumero: [], estadoInicial: '',
+    tocado: {}, intento: false, servidor: {}, guardando: false, repetido: null, registrado: null,
+    buscarProv: '', listaProv: false,
+    iniciar(el) {
+      this.f = JSON.parse(el.dataset.e);
+      this.archivos = JSON.parse(el.dataset.archivos); if (!this.archivos.length) this.archivos.push('');
+      this.proveedores = JSON.parse(el.dataset.proveedores);
+      this.tiposNumero = JSON.parse(el.dataset.tiposNumero);
+      this.estadoInicial = el.dataset.estado || '';
+      // Lo que el servidor marcó se borra apenas se corrige el campo
+      this.$watch('f', () => { if (Object.keys(this.servidor).length) this.servidor = {}; });
+      if (this.f.numero_doc && this.f.proveedor_id) this.revisarRepetido();
+    },
+    digitos(v) { return String(v || '').replace(/\D/g, '').length; },
+    num(v) { const n = parseFloat(String(v ?? '').replace(',', '.')); return isNaN(n) ? 0 : n; },
+    get enSoles() { return this.f.moneda === 'USD' ? this.num(this.f.monto_original) * this.num(this.f.tipo_cambio) : this.num(this.f.monto); },
+    get aPagar() { return Math.max(0, this.enSoles - this.num(this.f.retencion)); },
+    get proveedor() { return this.proveedores.find(p => p._id === this.f.proveedor_id) || null; },
+    get proveedoresFiltrados() {
+      const q = sinTildes(this.buscarProv.trim());
+      return this.proveedores.filter(p => !q || sinTildes(p.nombre).includes(q) || String(p.ruc || '').includes(q)).slice(0, 12);
+    },
+    // Lo que impide guardar (mismas reglas que el servidor)
+    get errores() {
+      const e = {}, f = this.f;
+      if (!String(f.concepto || '').trim()) e.concepto = 'Escribe el concepto.';
+      if (!f.fecha_documento) e.fecha_documento = 'Falta la fecha del documento.';
+      if (f.moneda === 'USD') {
+        if (this.num(f.monto_original) <= 0) e.monto_original = 'Escribe el monto en dólares.';
+        if (this.num(f.tipo_cambio) <= 0) e.tipo_cambio = 'Escribe el tipo de cambio.';
+      } else if (this.num(f.monto) <= 0) e.monto = 'Escribe un monto mayor que cero.';
+      if (this.num(f.retencion) < 0) e.retencion = 'La retención no puede ser negativa.';
+      else if (this.enSoles > 0 && this.num(f.retencion) > this.enSoles) e.retencion = 'La retención no puede ser mayor que el monto.';
+      const cci = this.digitos(f.cci_tercero);
+      if (cci && cci !== 20) e.cci_tercero = `El CCI tiene 20 dígitos (van ${cci}).`;
+      if (this.archivos.some(a => a && !/^https:\/\//.test(a))) e.archivo = 'Los enlaces deben empezar con https:// (enlace del Drive).';
+      return e;
+    },
+    // Lo que conviene revisar pero no impide guardar
+    get avisosCampo() {
+      const a = {}, f = this.f;
+      if (f.fecha_documento && f.fecha_documento > new Date().toISOString().slice(0, 10)) a.fecha_documento = 'La fecha es posterior a hoy.';
+      if (this.tiposNumero.includes(f.tipo_doc) && !String(f.numero_doc || '').trim()) a.numero_doc = 'Este comprobante debería tener número.';
+      else if (f.numero_doc && !/^[A-Z0-9]{1,4}-\d{1,8}$/.test(f.numero_doc)) a.numero_doc = 'Suele ser serie-número, como E001-123.';
+      if (['Factura', 'Recibo por honorarios'].includes(f.tipo_doc) && !f.proveedor_id) a.proveedor_id = 'Una factura o recibo por honorarios debería tener su proveedor con RUC.';
+      if (f.moneda === 'USD' && this.num(f.tipo_cambio) > 0 && (this.num(f.tipo_cambio) < 2.5 || this.num(f.tipo_cambio) > 5)) a.tipo_cambio = 'Revisa el tipo de cambio: parece fuera de lo normal.';
+      return a;
+    },
+    get avisos() { return Object.values(this.avisosCampo).concat(this.repetido ? ['El comprobante ya está en otro egreso.'] : []); },
+    get hayErrores() { return Object.keys(this.errores).length > 0; },
+    err(c) { return ((this.tocado[c] || this.intento) && this.errores[c]) || this.servidor[c] || ''; },
+    aviso(c) { return this.avisosCampo[c] || ''; },
+    tocar(c) { this.tocado[c] = true; },
+    elegir(p) { this.f.proveedor_id = p._id; this.buscarProv = ''; this.listaProv = false; this.revisarRepetido(); },
+    elegirPrimero() {
+      if (this.proveedoresFiltrados.length) this.elegir(this.proveedoresFiltrados[0]);
+      else if (this.buscarProv.trim()) this.nuevoProveedor();
+    },
+    nuevoProveedor() {
+      this.listaProv = false;
+      const t = this.buscarProv.trim();
+      window.dispatchEvent(new CustomEvent('proveedor-abrir', { detail: { p: /^\d{8,11}$/.test(t) ? { ruc: t } : { nombre: t } } }));
+    },
+    editarProveedor() { window.dispatchEvent(new CustomEvent('proveedor-abrir', { detail: { p: { ...this.proveedor } } })); },
+    proveedorGuardado(p) {
+      const i = this.proveedores.findIndex(x => x._id === p._id);
+      if (i >= 0) this.proveedores.splice(i, 1, p);
+      else { this.proveedores.push(p); this.proveedores.sort((a, b) => a.nombre.localeCompare(b.nombre)); }
+      this.f.proveedor_id = p._id; this.buscarProv = '';
+      this.revisarRepetido();
+    },
+    async revisarRepetido() {
+      this.repetido = null;
+      if (!this.f.proveedor_id || !String(this.f.numero_doc || '').trim()) return;
+      try {
+        const q = new URLSearchParams({ proveedor_id: this.f.proveedor_id, numero_doc: this.f.numero_doc, id: this.f.id || '' });
+        const d = await (await fetch('/egresos/api/comprobante-repetido?' + q)).json();
+        this.repetido = d.repetido;
+      } catch (e) { /* lo revisa el servidor al guardar */ }
+    },
+    async guardar() {
+      this.intento = true;
+      if (this.hayErrores) {
+        this.$nextTick(() => { const x = this.$refs.form.querySelector('[aria-invalid="true"]'); if (x) x.focus(); });
+        return;
+      }
+      this.guardando = true;
+      try {
+        const r = await fetch('/egresos/guardar', { method: 'POST', body: new FormData(this.$refs.form), headers: { Accept: 'application/json' } });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) {
+          this.servidor = d.errores || {};
+          avisar(this.servidor._ || d.detail || 'No se guardó: corrige lo marcado en rojo.', 'error');
+          return;
+        }
+        if (d.nuevo) {
+          this.registrado = { id: d.id, numero: d.numero };
+          avisar(d.mensaje);
+        } else if (d.estado !== this.estadoInicial) {
+          location.href = '/egresos/' + d.id + '?ok=' + encodeURIComponent(d.mensaje);   // cambió de estado: se ve arriba
+        } else {
+          avisar(d.mensaje);
+        }
+      } catch (e) {
+        avisar('No hay conexión con la plataforma. Lo escrito sigue aquí: vuelve a intentarlo.', 'error');
+      } finally { this.guardando = false; }
+    },
+    // Siguiente egreso: se conservan fecha, categoría, evento, moneda y a quién reembolsar (suelen repetirse)
+    otro() {
+      const quedan = ['fecha_documento', 'categoria', 'evento_id', 'moneda', 'tipo_cambio', 'reembolsar_a', 'cci_tercero', 'tipo_doc'];
+      for (const k of Object.keys(this.f)) if (!quedan.includes(k)) this.f[k] = '';
+      this.f.moneda = this.f.moneda || 'PEN';
+      this.archivos = [''];
+      this.tocado = {}; this.intento = false; this.servidor = {}; this.repetido = null; this.registrado = null;
+      this.$nextTick(() => document.getElementById('eg-concepto').focus());
+    },
+  };
+}
+</script>
 {% endblock %}

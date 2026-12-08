@@ -1,38 +1,51 @@
 {% extends "base.html" %}
 {% block title %}Proveedores — IPIDET{% endblock %}
 {% block heading %}Proveedores{% endblock %}
-{% block header_actions %}<a href="/egresos" class="btn-ghost text-sm"><i class="fa-solid fa-arrow-left mr-1"></i> Egresos</a>{% endblock %}
-
-{% macro formulario(p) %}
-<form method="post" action="/egresos/proveedores/guardar" class="grid grid-cols-1 md:grid-cols-6 gap-2 items-end">
-  <input type="hidden" name="id" value="{{ p._id or '' }}">
-  <div class="md:col-span-2"><label class="block text-xs text-slate-600 mb-1">Nombre o razón social</label><input name="nombre" value="{{ p.nombre or '' }}" required class="input w-full text-sm"></div>
-  <div><label class="block text-xs text-slate-600 mb-1">RUC</label><input name="ruc" value="{{ p.ruc or '' }}" maxlength="11" inputmode="numeric" class="input w-full text-sm font-mono"></div>
-  <div><label class="block text-xs text-slate-600 mb-1">Banco</label><select name="banco" class="input w-full text-sm"><option value="">—</option>{% for b in bancos %}<option {% if b == p.banco %}selected{% endif %}>{{ b }}</option>{% endfor %}</select></div>
-  <div><label class="block text-xs text-slate-600 mb-1">N.º de cuenta</label><input name="cuenta" value="{{ p.cuenta or '' }}" class="input w-full text-sm font-mono"></div>
-  <div><label class="block text-xs text-slate-600 mb-1">CCI</label><input name="cci" value="{{ p.cci or '' }}" class="input w-full text-sm font-mono"></div>
-  <div class="md:col-span-2"><label class="block text-xs text-slate-600 mb-1">Correo</label><input name="email" type="email" value="{{ p.email or '' }}" class="input w-full text-sm"></div>
-  <div class="md:col-span-3"><label class="block text-xs text-slate-600 mb-1">Notas</label><input name="notas" value="{{ p.notas or '' }}" class="input w-full text-sm"></div>
-  <div><button class="btn-primary text-sm w-full">Guardar</button></div>
-</form>
-{% endmacro %}
+{% block header_actions %}
+<a href="/egresos" class="btn-ghost text-sm"><i class="fa-solid fa-arrow-left mr-1"></i> Egresos</a>
+<button type="button" class="btn-primary text-sm" onclick="window.dispatchEvent(new CustomEvent('proveedor-abrir', {detail: {}}))">
+  <i class="fa-solid fa-plus mr-1"></i> Agregar proveedor</button>
+{% endblock %}
 
 {% block content %}
 {% include "_aviso_query.html" %}
-<p class="text-sm text-slate-600 mb-3">A quién le paga IPIDET. Los datos bancarios se guardan una sola vez aquí y se ven al pagar cada egreso. Solo los ve quien tiene acceso a Finanzas.</p>
-<details class="bg-white rounded-xl border border-slate-200 p-4 mb-4" {% if not filas %}open{% endif %}>
-  <summary class="cursor-pointer text-sm font-semibold text-slate-700"><i class="fa-solid fa-plus text-slate-400 mr-1"></i> Agregar proveedor</summary>
-  <div class="mt-3">{{ formulario({}) }}</div>
-</details>
-<form method="get" class="mb-3"><input name="buscar" value="{{ buscar }}" placeholder="Buscar por nombre o RUC…" class="input text-sm w-72"></form>
-<div class="space-y-2">
-  {% for p in filas %}
-  <details class="bg-white rounded-xl border border-slate-200 p-3">
-    <summary class="cursor-pointer flex flex-wrap gap-3 items-center text-sm"><span class="font-medium text-slate-800">{{ p.nombre }}</span>
-      <span class="font-mono text-xs text-slate-500">{{ p.ruc }}</span><span class="text-xs text-slate-500">{{ p.banco }}</span>
-      <a href="/egresos?proveedor={{ p._id }}" class="text-xs text-blue-600 hover:underline ml-auto">{{ p.uso.n }} egreso(s) · {{ p.uso.total | soles }}</a></summary>
-    <div class="mt-3 pt-3 border-t border-slate-100">{{ formulario(p) }}</div>
-  </details>
-  {% else %}<p class="text-sm text-slate-500">Todavía no hay proveedores.</p>{% endfor %}
+<p class="text-sm text-slate-600 mb-3 max-w-3xl">A quién le paga IPIDET. Los datos bancarios se guardan una sola vez aquí: cada egreso guarda solo el vínculo
+  con su proveedor, así que si corriges un dato, todos sus egresos lo muestran corregido. Solo los ve quien tiene acceso a Egresos.</p>
+
+<div x-data="{ filas: [], buscar: '', get visibles() {
+         const q = this.buscar.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+         return this.filas.filter(p => !q || (p.nombre || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(q) || (p.ruc || '').includes(q)); } }"
+     data-filas='{{ filas | tojson }}' x-init="filas = JSON.parse($el.dataset.filas); buscar = new URLSearchParams(location.search).get('buscar') || ''"
+     @proveedor-guardado.window="const p = $event.detail.proveedor; const i = filas.findIndex(x => x._id === p._id);
+       if (i >= 0) filas.splice(i, 1, { ...filas[i], ...p }); else { filas.push({ ...p, uso: { n: 0, total: 0 } }); filas.sort((a, b) => a.nombre.localeCompare(b.nombre)); }">
+  <input x-model="buscar" placeholder="Buscar por nombre o RUC…" class="input text-sm w-72 mb-3" aria-label="Buscar proveedor">
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+        <tr><th scope="col" class="text-left px-4 py-2.5">Proveedor</th><th scope="col" class="text-left px-3 py-2.5">RUC</th>
+          <th scope="col" class="text-left px-3 py-2.5">Banco y cuenta</th><th scope="col" class="text-right px-3 py-2.5">Egresos</th><th scope="col" class="px-3 py-2.5"><span class="sr-only">Acciones</span></th></tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        <template x-for="p in visibles" :key="p._id">
+          <tr class="hover:bg-slate-50/60">
+            <td class="px-4 py-2.5"><div class="font-medium text-slate-800" x-text="p.nombre"></div>
+              <div class="text-xs text-slate-500" x-show="p.email" x-text="p.email"></div></td>
+            <td class="px-3 py-2.5 font-mono text-xs text-slate-600" x-text="p.ruc || '—'"></td>
+            <td class="px-3 py-2.5 text-xs text-slate-600">
+              <span x-text="p.banco"></span> <span class="font-mono" x-text="p.cuenta"></span>
+              <div x-show="p.cci" class="font-mono" x-text="'CCI ' + p.cci"></div>
+              <span x-show="!p.cuenta && !p.cci" class="text-amber-700">Sin cuenta</span></td>
+            <td class="px-3 py-2.5 text-right whitespace-nowrap"><a :href="'/egresos?proveedor=' + p._id" class="text-xs text-blue-600 hover:underline"
+                x-text="p.uso.n + ' · S/ ' + Number(p.uso.total || 0).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })"></a></td>
+            <td class="px-3 py-2.5 text-right"><button type="button" class="btn-ghost text-xs"
+                @click="window.dispatchEvent(new CustomEvent('proveedor-abrir', { detail: { p: { ...p } } }))"><i class="fa-solid fa-pen mr-1"></i>Editar</button></td>
+          </tr>
+        </template>
+        <tr x-show="!visibles.length"><td colspan="5" class="px-4 py-6 text-center text-slate-500">No hay proveedores<span x-show="buscar"> con «<span x-text="buscar"></span>»</span>.</td></tr>
+      </tbody>
+    </table>
+  </div>
 </div>
+
+{% include "_proveedor_modal.html" %}
 {% endblock %}

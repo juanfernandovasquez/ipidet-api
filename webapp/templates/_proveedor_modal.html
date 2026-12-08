@@ -1,0 +1,148 @@
+{#- Proveedor nuevo o editado, sin salir de la pantalla. Se abre con
+    window.dispatchEvent(new CustomEvent('proveedor-abrir', {detail: {p: {...}}})) y al guardar emite
+    'proveedor-guardado' con {proveedor}. Valida mientras se escribe (mismas reglas que el servidor). -#}
+<div x-data="proveedorModal()" data-bancos='{{ bancos_catalogo | tojson }}'
+     x-init="bancos = JSON.parse($el.dataset.bancos)"
+     @proveedor-abrir.window="abrir($event.detail || {})" @keydown.escape.window="abierto && cerrar()">
+  <div x-show="abierto" x-cloak class="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 p-4 overflow-y-auto" @click.self="cerrar()">
+    <form class="bg-white rounded-2xl shadow-xl w-full max-w-2xl mt-10" role="dialog" aria-modal="true" aria-labelledby="prov-titulo"
+          @submit.prevent="guardar()" novalidate>
+      <div class="flex items-center gap-3 px-5 py-4 border-b border-slate-100">
+        <i class="fa-solid fa-store text-slate-400" aria-hidden="true"></i>
+        <h2 id="prov-titulo" class="font-semibold text-slate-800" x-text="p._id ? 'Editar proveedor' : 'Nuevo proveedor'"></h2>
+        <button type="button" class="ml-auto text-slate-400 hover:text-slate-700" @click="cerrar()" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="px-5 py-4 grid grid-cols-1 md:grid-cols-6 gap-3">
+        <div class="md:col-span-4">
+          <label for="prov-nombre" class="block text-xs font-medium text-slate-600 mb-1">Nombre o razón social</label>
+          <input id="prov-nombre" x-ref="nombre" x-model="p.nombre" @blur="tocado.nombre = true" maxlength="200" class="input w-full"
+                 :class="err('nombre') && 'border-red-400'" :aria-invalid="!!err('nombre')">
+          <p class="text-xs text-red-700 mt-1" x-show="err('nombre')" x-text="err('nombre')"></p>
+        </div>
+        <div class="md:col-span-2">
+          <label for="prov-ruc" class="block text-xs font-medium text-slate-600 mb-1">RUC (o DNI)</label>
+          <input id="prov-ruc" x-model="p.ruc" @input="p.ruc = p.ruc.replace(/\D/g, '').slice(0, 11); revisarRuc()" @blur="tocado.ruc = true"
+                 inputmode="numeric" class="input w-full font-mono" :class="err('ruc') && 'border-red-400'" :aria-invalid="!!err('ruc')">
+          <p class="text-xs text-red-700 mt-1" x-show="err('ruc')" x-text="err('ruc')"></p>
+          <p class="text-xs text-brand-700 mt-1" x-show="p.ruc.length === 11 && !errores.ruc && !rucServidor"><i class="fa-solid fa-check mr-0.5" aria-hidden="true"></i>RUC válido</p>
+        </div>
+        <div class="md:col-span-2">
+          <label for="prov-banco" class="block text-xs font-medium text-slate-600 mb-1">Banco</label>
+          <select id="prov-banco" x-model="p.banco" class="input w-full">
+            <option value="">—</option>
+            <template x-for="b in bancos" :key="b"><option :value="b" x-text="b" :selected="b === p.banco"></option></template>
+          </select>
+        </div>
+        <div class="md:col-span-2">
+          <label for="prov-cuenta" class="block text-xs font-medium text-slate-600 mb-1">N.º de cuenta</label>
+          <input id="prov-cuenta" x-model="p.cuenta" @input="p.cuenta = p.cuenta.replace(/[^\d-]/g, '')" @blur="tocado.cuenta = true"
+                 inputmode="numeric" class="input w-full font-mono" :class="err('cuenta') && 'border-red-400'" :aria-invalid="!!err('cuenta')">
+          <p class="text-xs text-red-700 mt-1" x-show="err('cuenta')" x-text="err('cuenta')"></p>
+        </div>
+        <div class="md:col-span-2">
+          <label for="prov-cci" class="block text-xs font-medium text-slate-600 mb-1">CCI <span class="font-normal text-slate-400" x-text="'(' + digitos(p.cci) + '/20)'"></span></label>
+          <input id="prov-cci" x-model="p.cci" @input="p.cci = p.cci.replace(/[^\d-]/g, '')" @blur="tocado.cci = true"
+                 inputmode="numeric" class="input w-full font-mono" :class="err('cci') && 'border-red-400'" :aria-invalid="!!err('cci')">
+          <p class="text-xs text-red-700 mt-1" x-show="err('cci')" x-text="err('cci')"></p>
+        </div>
+        <div class="md:col-span-3">
+          <label for="prov-email" class="block text-xs font-medium text-slate-600 mb-1">Correo</label>
+          <input id="prov-email" type="email" x-model="p.email" @blur="tocado.email = true" class="input w-full"
+                 :class="err('email') && 'border-red-400'" :aria-invalid="!!err('email')">
+          <p class="text-xs text-red-700 mt-1" x-show="err('email')" x-text="err('email')"></p>
+        </div>
+        <div class="md:col-span-3">
+          <label for="prov-notas" class="block text-xs font-medium text-slate-600 mb-1">Notas</label>
+          <input id="prov-notas" x-model="p.notas" maxlength="500" class="input w-full">
+        </div>
+        <p class="md:col-span-6 text-xs text-slate-500" x-show="p._id">
+          <i class="fa-solid fa-link mr-1 text-slate-400" aria-hidden="true"></i>Los egresos guardan el vínculo con este proveedor: al cambiar sus datos, se ven cambiados en todos sus egresos.</p>
+      </div>
+      <div class="flex items-center gap-2 px-5 py-3 border-t border-slate-100 bg-slate-50 rounded-b-2xl">
+        <p class="text-xs text-red-700" x-show="intento && hayErrores">Corrige lo marcado en rojo.</p>
+        <button type="button" class="btn-ghost text-sm ml-auto" @click="cerrar()">Cancelar</button>
+        <button type="submit" class="btn-primary text-sm" :disabled="guardando">
+          <i class="fa-solid mr-1" :class="guardando ? 'fa-spinner fa-spin' : 'fa-check'" aria-hidden="true"></i>
+          <span x-text="guardando ? 'Guardando…' : 'Guardar proveedor'"></span></button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function rucValido(ruc) {
+  if (!/^(10|15|16|17|20)\d{9}$/.test(ruc)) return false;
+  const pesos = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+  const suma = pesos.reduce((s, p, i) => s + p * Number(ruc[i]), 0);
+  let dv = 11 - (suma % 11);
+  if (dv === 10) dv = 0; else if (dv === 11) dv = 1;
+  return dv === Number(ruc[10]);
+}
+function proveedorModal() {
+  const vacio = () => ({ _id: '', nombre: '', ruc: '', banco: '', cuenta: '', cci: '', email: '', notas: '' });
+  return {
+    abierto: false, p: vacio(), bancos: [], tocado: {}, intento: false, servidor: {}, rucServidor: '', guardando: false, _t: null,
+    digitos(v) { return String(v || '').replace(/\D/g, '').length; },
+    get errores() {
+      const e = {}, p = this.p;
+      if (!String(p.nombre || '').trim()) e.nombre = 'Escribe el nombre o la razón social.';
+      const ruc = String(p.ruc || '');
+      if (ruc && ruc.length !== 8 && ruc.length !== 11) e.ruc = `El RUC tiene 11 dígitos (o 8 si es un DNI); van ${ruc.length}.`;
+      else if (ruc.length === 11 && !rucValido(ruc)) e.ruc = 'Ese RUC no es válido: revisa los dígitos (el último no cuadra).';
+      const c = this.digitos(p.cuenta);
+      if (p.cuenta && (c < 6 || c > 20)) e.cuenta = 'El número de cuenta tiene entre 6 y 20 dígitos.';
+      const cci = this.digitos(p.cci);
+      if (cci && cci !== 20) e.cci = `El CCI tiene 20 dígitos (van ${cci}).`;
+      if (p.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email)) e.email = 'Ese correo no parece válido.';
+      return e;
+    },
+    get hayErrores() { return Object.keys(this.errores).length > 0 || !!this.rucServidor; },
+    err(c) {
+      const local = this.errores[c] || (c === 'ruc' ? this.rucServidor : '');
+      return ((this.tocado[c] || this.intento) && local) || this.servidor[c] || '';
+    },
+    abrir(d) {
+      this.p = Object.assign(vacio(), d.p || {});
+      this.tocado = {}; this.intento = false; this.servidor = {}; this.rucServidor = ''; this.guardando = false;
+      this.abierto = true;
+      this.$nextTick(() => this.$refs.nombre.focus());
+      if (this.p.ruc) this.revisarRuc();
+    },
+    cerrar() { this.abierto = false; },
+    revisarRuc() {
+      this.rucServidor = ''; delete this.servidor.ruc;
+      clearTimeout(this._t);
+      if (this.p.ruc.length !== 11 && this.p.ruc.length !== 8) return;
+      if (this.errores.ruc) { this.tocado.ruc = true; return; }
+      this._t = setTimeout(async () => {   // ¿ya es de otro proveedor?
+        try {
+          const r = await fetch(`/egresos/api/ruc?ruc=${encodeURIComponent(this.p.ruc)}&id=${encodeURIComponent(this.p._id || '')}`);
+          const d = await r.json();
+          this.rucServidor = d.error || ''; if (d.error) this.tocado.ruc = true;
+        } catch (e) { /* sin conexión: lo revisa el servidor al guardar */ }
+      }, 300);
+    },
+    async guardar() {
+      this.intento = true;
+      if (this.hayErrores) return;
+      this.guardando = true; this.servidor = {};
+      const fd = new FormData();
+      for (const [k, v] of Object.entries(this.p)) fd.append(k === '_id' ? 'id' : k, v || '');
+      try {
+        const r = await fetch('/egresos/proveedores/guardar', { method: 'POST', body: fd, headers: { Accept: 'application/json' } });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) {
+          this.servidor = d.errores || {};
+          avisar(this.servidor._ || d.detail || 'No se pudo guardar: revisa lo marcado.', 'error');
+          return;
+        }
+        window.dispatchEvent(new CustomEvent('proveedor-guardado', { detail: { proveedor: d.proveedor } }));
+        avisar(d.mensaje || 'Proveedor guardado.');
+        this.abierto = false;
+      } catch (e) {
+        avisar('No hay conexión con la plataforma. Lo escrito sigue aquí: vuelve a intentarlo.', 'error');
+      } finally { this.guardando = false; }
+    },
+  };
+}
+</script>
