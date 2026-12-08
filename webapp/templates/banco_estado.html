@@ -221,7 +221,8 @@
             <i class="fa-solid {{ 'fa-money-bill-transfer' if v.tipo == 'egreso' else 'fa-receipt' if v.tipo == 'comprobante' else 'fa-globe' if v.tipo == 'orden' else 'fa-user' }} text-slate-400 w-4 text-center" aria-hidden="true"></i>
             <span class="truncate">{{ v.etiqueta }}</span><span class="ml-auto text-xs tabular-nums text-slate-500 whitespace-nowrap">{{ v.monto | abs | soles }}</span></a>
           {% endfor %}
-          {% if c.diferencia %}<p class="text-xs text-slate-500 mt-1">Diferencia de {{ c.diferencia | abs | soles }}{% if c.categoria %} como «{{ c.categoria }}»{% endif %}.</p>{% endif %}
+          {% if c.diferencia %}<p class="text-xs text-slate-500 mt-1">Diferencia de {{ c.diferencia | abs | soles }}{% if c.categoria %} como «{{ c.categoria }}»{% endif %}{% if c.aviso and c.aviso.desglose %}: {% for d in c.aviso.desglose %}{{ d.concepto | lower }} {{ d.monto | soles }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}.</p>{% endif %}
+          {% if c.aviso and c.vinculos and not c.aviso.cuadra %}<p class="text-xs text-amber-700 mt-1"><i class="fa-solid fa-triangle-exclamation mr-1" aria-hidden="true"></i>Lo ligado no suma las ventas del aviso de Niubiz ({{ c.aviso.ventas | soles }}).</p>{% endif %}
           {% for a in m.avisos %}<p class="text-xs text-red-700 mt-1"><i class="fa-solid fa-triangle-exclamation mr-1" aria-hidden="true"></i>{{ a }}</p>{% endfor %}
           <div class="flex gap-2 mt-2">
             {% if c.origen == 'automatico' %}<button type="button" class="btn-ghost text-xs" @click="confirmarAuto($el)"><i class="fa-solid fa-check mr-1" aria-hidden="true"></i>Está bien</button>{% endif %}
@@ -229,6 +230,24 @@
           </div>
           {% else %}
           {% set sug = m.sugerencias or [] %}
+          {% set av = m.aviso_niubiz %}
+          {% if av %}
+          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 mb-2 text-xs text-slate-700">
+            <div class="font-semibold text-slate-800 mb-1"><i class="fa-solid fa-credit-card text-slate-400 mr-1" aria-hidden="true"></i>Aviso de Niubiz del {{ av.fecha | format_fecha }}
+              {% if av.correo_id %}<a href="/inbox?ver={{ av.correo_id }}" class="font-normal text-blue-600 hover:underline ml-1">ver correo</a>{% endif %}</div>
+            <dl class="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-0.5 tabular-nums">
+              <div><dt class="text-slate-500">Ventas</dt><dd class="font-medium">{{ av.ventas | soles }}</dd></div>
+              <div><dt class="text-slate-500">Comisión</dt><dd>{{ av.comision | soles }}</dd></div>
+              <div><dt class="text-slate-500">IGV</dt><dd>{{ av.igv | soles }}</dd></div>
+              <div><dt class="text-slate-500">Cargo anterior</dt><dd>{{ av.cargo_anterior | soles }}</dd></div>
+            </dl>
+            {% if not sug %}
+            <p class="mt-2 text-amber-800"><i class="fa-solid fa-circle-exclamation mr-1" aria-hidden="true"></i>No hay ventas con tarjeta registradas que sumen {{ av.ventas | soles }}.
+              Puede ser un pago de la tienda de WordPress que no pasó a Cobranzas:
+              <a href="/wc-orders" class="text-blue-600 hover:underline">revisa los pedidos</a> o regístralo en <a href="/billing" class="text-blue-600 hover:underline">Cobranzas</a> con medio Niubiz; luego «Revisar de nuevo».</p>
+            {% endif %}
+          </div>
+          {% endif %}
           {% if sug %}
           {% set s = sug[0] %}
           <div class="rounded-xl border border-brand-200 bg-brand-50/60 p-3">

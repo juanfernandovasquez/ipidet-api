@@ -32,7 +32,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 
 from config import catalogos
 from config.mongo_client import db
-from webapp import bancos_bcp
+from webapp import bancos_bcp, bancos_niubiz
 
 router = APIRouter()
 estados_col = db.bancos_estados
@@ -54,7 +54,7 @@ REGLAS_INICIALES = [
     {"contiene": "IMPUESTO ITF", "categoria": "Comisiones e impuestos bancarios", "accion": "categorizar"},
     {"contiene": " MANT ", "categoria": "Comisiones e impuestos bancarios", "accion": "categorizar"},
     {"contiene": "DE COMPANIA PERUANA DE", "categoria": "Comisión de tarjetas (Niubiz)", "accion": "neto",
-     "medio": "Niubiz", "comision_max": 6},
+     "medio": "Niubiz, PAGO WEB, WooCommerce", "comision_max": 6},
 ]
 ACCIONES_REGLA = {"categorizar": "Clasificar solo (no hay registro en la plataforma)",
                   "neto": "Abono neto de comisión: junta una o varias compras con este medio y deja la diferencia "
@@ -74,6 +74,7 @@ def asegurar_indices() -> None:
             col.create_index(campos, **opciones)
         except Exception as e:  # un índice que falla no debe impedir el resto
             print(f"[bancos] índice {campos}: {e}")
+    bancos_niubiz.asegurar_indices()
 
 
 # ── Configuración (reglas de descripción) ────────────────────────────────────
@@ -100,7 +101,7 @@ def set_reglas(reglas: list) -> list[dict]:
         except (TypeError, ValueError):
             comision = 6.0
         limpio.append({"contiene": contiene, "categoria": categoria, "accion": accion,
-                       "medio": str(r.get("medio") or "").strip()[:40] if accion == "neto" else "",
+                       "medio": str(r.get("medio") or "").strip()[:120] if accion == "neto" else "",
                        "comision_max": comision if accion == "neto" else None})
     db.config.update_one({"_id": _CONFIG}, {"$set": {"reglas": limpio}}, upsert=True)
     catalogos.invalidar()
@@ -315,8 +316,9 @@ def _candidatos(mov: dict, regla: dict | None = None, cache: dict | None = None)
                                                    {"estado": "aprobado"}]}, {"_id": 1}):
             out.append(registro("egreso", str(e["_id"]), cache=cache))
     out = [r for r in out if r and r["valido"] and r["monto"]]
-    if neto and regla.get("medio"):
-        out = [r for r in out if regla["medio"].lower() in (r.get("medio") or "").lower()]
+    if neto and regla.get("medio"):   # uno o varios medios separados por comas (p. ej. «Niubiz, PAGO WEB»)
+        medios = [x.strip().lower() for x in regla["medio"].split(",") if x.strip()]
+        out = [r for r in out if any(x in (r.get("medio") or "").lower() for x in medios)]
     usadas = _ya_conciliadas([k for r in out for k in r["claves"]], excepto=mov.get("_id"))
     return [r for r in out if not (set(r["claves"]) & usadas)]
 
@@ -358,6 +360,9 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
         return []
     neto = bool(regla and regla["accion"] == "neto")
     cands = _candidatos(mov, regla, cache)
+    aviso = bancos_niubiz.aviso_de(mov, cache) if neto else None
+    if aviso:   # con el correo de Niubiz se sabe la venta bruta: se busca exacta, sin adivinar la comisión
+        return _sugerencias_con_aviso(mov, cands, regla, aviso)[:maximo]
     res = []
     for r in cands:
         pts, razones = _puntaje(mov, r, neto)
@@ -378,6 +383,31 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
             vistas.add(firma)
             unicas.append(s)
     return unicas[:maximo]
+
+
+def _sugerencias_con_aviso(mov: dict, cands: list, regla: dict, aviso: dict) -> list[dict]:
+    """Abono de Niubiz con su correo: las compras con tarjeta deben sumar exactamente las ventas del aviso, y la
+    diferencia con el banco es exactamente comisión + IGV + cargo anterior."""
+    objetivo = aviso["ventas"]
+    def exacto(t):
+        return abs(t - objetivo) < TOLERANCIA
+    # Niubiz abona las ventas del día anterior (o del fin de semana): se mide la distancia a ese día
+    ref = (date.fromisoformat(aviso["fecha"]) - timedelta(days=1)).isoformat()
+    holgura = 3 if aviso.get("ventas_de") == "fin de semana" else 1
+    def sugerencia(combo, base, razon):
+        d = max(_dias(ref, r.get("fecha") or "") for r in combo)
+        total = round(sum(abs(r["monto"]) for r in combo), 2)
+        razones = [razon, f"aviso de Niubiz del {aviso['fecha'][8:]}/{aviso['fecha'][5:7]}: {aviso['texto']}",
+                   "mismo día de la venta" if d == 0 else f"{d} día(s) de la venta"]
+        # Una venta de otro día con el mismo monto es de otro abono: pesa la distancia
+        return {"vinculos": combo, "puntaje": base - 4 * max(d - holgura, 0), "razones": razones,
+                "diferencia": round(total - abs(mov["monto"]), 2), "categoria": regla["categoria"],
+                "aviso_id": aviso["_id"]}
+    out = [sugerencia([r], 100, "la venta coincide con el aviso") for r in cands if exacto(abs(r["monto"]))]
+    cercanos = sorted(cands, key=lambda r: _dias(ref, r.get("fecha") or ""))[:14]
+    for combo, _ in _subconjuntos(cercanos, exacto, max_tam=6)[:4]:
+        out.append(sugerencia(combo, 95, f"{len(combo)} ventas suman lo del aviso"))
+    return sorted(out, key=lambda s: -s["puntaje"])
 
 
 def _subconjuntos(items: list, cumple, max_tam: int = 10, limite: int = 30000) -> list:
@@ -479,6 +509,15 @@ def _guardar_conciliacion(mov: dict, vinculos: list[dict], categoria: str, nota:
             "diferencia": diferencia, "usuario": usuario or "equipo", "fecha": _ahora(),
             "vinculos": [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero"), "monto": v["monto"],
                           "etiqueta": v.get("etiqueta", "")[:160]} for v in vinculos]}
+    # Abono de Niubiz con su correo: la diferencia queda desglosada (comisión, IGV, cargo anterior) y el aviso reservado
+    regla = _regla_de(mov)
+    aviso = bancos_niubiz.aviso_de(mov) if regla and regla.get("accion") == "neto" else None
+    bancos_niubiz.liberar(str(mov["_id"]))
+    if aviso:
+        conc["aviso"] = {"id": aviso["_id"], "fecha": aviso["fecha"], "ventas": aviso["ventas"],
+                         "cuadra": bool(vinculos) and abs(total - aviso["ventas"]) < TOLERANCIA,
+                         "desglose": [{"concepto": nombre, "monto": aviso[k]} for k, nombre in bancos_niubiz.CONCEPTOS if aviso[k]]}
+        bancos_niubiz.reservar(aviso["_id"], str(mov["_id"]))
     # Sin vínculos no se guarda `claves` (el índice único es disperso: una lista vacía chocaría entre movimientos)
     cambios = ({"$set": {"conciliacion": conc, "claves": claves}} if claves
                else {"$set": {"conciliacion": conc}, "$unset": {"claves": ""}})
@@ -525,6 +564,7 @@ def conciliar(mov_id: str, vinculos: list[dict], categoria: str = "", nota: str 
 
 
 def desconciliar(mov_id: str, usuario: str = "") -> None:
+    bancos_niubiz.liberar(str(_oid(mov_id)))
     movimientos_col.update_one({"_id": _oid(mov_id)},
                                {"$set": {"conciliacion": {"estado": "pendiente", "usuario": usuario, "fecha": _ahora()}},
                                 "$unset": {"claves": ""}})
@@ -545,8 +585,20 @@ def auto_conciliar(estado_id) -> dict:
             hechos["reglas"] += 1
             continue
         sug = sugerencias(m, cache)
+        if sug and sug[0].get("aviso_id"):
+            # Con el correo de Niubiz la cuenta es exacta: se liga solo si una sola venta (o combinación) cuadra
+            exactas = [s for s in sug if s["puntaje"] >= 90]
+            if len(exactas) == 1 and regla and regla["categoria"] in catalogos.get_catalogo("categorias_movimiento_banco"):
+                try:
+                    conciliar(str(m["_id"]), [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")} for v in exactas[0]["vinculos"]],
+                              categoria=regla["categoria"], nota="Sugerido por: " + ", ".join(exactas[0]["razones"]),
+                              usuario="automático", origen="automatico")
+                    hechos["ligados"] += 1
+                except ValueError:
+                    pass
+            continue
         if not sug or abs(sug[0]["diferencia"]) >= TOLERANCIA:
-            continue   # con diferencia (comisión) lo confirma una persona
+            continue   # con diferencia (comisión) sin aviso de Niubiz lo confirma una persona
         mejor, otro = sug[0], (sug[1]["puntaje"] if len(sug) > 1 else -999)
         seguro = mejor["puntaje"] >= 90 and otro < mejor["puntaje"] - 30
         # Monto único en el mes, mismo monto exacto, a 3 días o menos y un solo candidato con ese monto
@@ -596,6 +648,11 @@ def cargar(raw: bytes, nombre_archivo: str, usuario: str) -> tuple[str, dict]:
             nuevos += 1
         except Exception:
             repetidos += 1
+    try:  # los avisos de Niubiz del período, por si alguno no pasó por la cola de correos
+        dias = (date.today() - date.fromisoformat(datos["desde"])).days + 7
+        bancos_niubiz.revisar_correo(dias=max(dias, 15))
+    except Exception as e:
+        print(f"[bancos] avisos de Niubiz: {e}")
     hechos = auto_conciliar(eid)
     return str(eid), {"nuevos": nuevos, "repetidos": repetidos, "aviso": aviso, **hechos}
 
@@ -668,6 +725,9 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
                      or (ver == "revisar" and (m["avisos"] or (m.get("conciliacion") or {}).get("origen") == "automatico")))
                  and (not tipo or (tipo == "abonos" and m["monto"] > 0) or (tipo == "cargos" and m["monto"] < 0))]
     for m in filtrados:
+        regla = _regla_de(m) if m["monto"] > 0 else None
+        if regla and regla.get("accion") == "neto":
+            m["aviso_niubiz"] = bancos_niubiz.aviso_de({**m, "_id": _oid(m["_id"])}, cache)
         if not m["conciliado"] and m["monto"]:
             m["sugerencias"] = sugerencias({**m, "_id": _oid(m["_id"])}, cache)
             for s in m["sugerencias"]:
@@ -954,6 +1014,29 @@ async def subir(request: Request, archivo: UploadFile = File(...)):
 async def guardar_reglas(request: Request):
     data = await request.json()
     return {"ok": True, "reglas": set_reglas(data.get("reglas") or [])}
+
+
+@router.get("/bancos/niubiz", response_class=HTMLResponse)
+def ver_avisos_niubiz(request: Request, anio: str = ""):
+    from webapp.app import templates, _ctx
+    anio = anio if re.fullmatch(r"\d{4}", anio or "") else ""
+    datos = bancos_niubiz.lista(anio)
+    if not anio and datos["anios"]:
+        anio = datos["anios"][0]
+        datos = bancos_niubiz.lista(anio)
+    return templates.TemplateResponse(request, "bancos_niubiz.html", _ctx(
+        request, **datos, anio=anio, revision=bancos_niubiz.ultima_revision()))
+
+
+@router.post("/bancos/niubiz/revisar")
+def revisar_avisos_niubiz(todo: str = Form("")):
+    h = bancos_niubiz.revisar_correo(dias=None if todo else 30)
+    if h["errores"] and not h["leidos"]:
+        return _volver("/bancos/niubiz", error="No se pudo leer el correo: " + "; ".join(h["errores"])[:300])
+    msg = (f"{h['nuevos']} aviso(s) nuevo(s)" if h["nuevos"] else "No hay avisos nuevos") + f" ({h['leidos']} leídos)."
+    if h["errores"]:
+        msg += " Un buzón no respondió: " + "; ".join(h["errores"])[:200]
+    return _volver("/bancos/niubiz", ok=msg)
 
 
 @router.get("/bancos/{estado_id}", response_class=HTMLResponse)

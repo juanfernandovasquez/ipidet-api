@@ -3,6 +3,7 @@
 {% block heading %}Bancos y conciliación{% endblock %}
 
 {% block header_actions %}
+<a href="/bancos/niubiz" class="btn-ghost flex items-center gap-2"><i class="fa-solid fa-credit-card" aria-hidden="true"></i> Abonos de Niubiz</a>
 <button type="button" class="btn-primary flex items-center gap-2" onclick="document.getElementById('subir-eecc').scrollIntoView({behavior: 'smooth'}); document.getElementById('archivo-eecc').click()">
   <i class="fa-solid fa-file-arrow-up" aria-hidden="true"></i> Subir estado de cuenta
 </button>
@@ -194,7 +195,7 @@
               {% for k, v in acciones_regla.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
             </select>
             <div x-show="r.accion === 'neto'" class="md:col-span-1 flex gap-1">
-              <input type="text" x-model="r.medio" placeholder="Medio" class="input text-sm w-full" aria-label="Medio de pago (p. ej. Niubiz)">
+              <input type="text" x-model="r.medio" placeholder="Medios, separados por comas" title="Medios de pago de las ventas que liquida (p. ej. Niubiz, PAGO WEB, WooCommerce)" class="input text-sm w-full" aria-label="Medios de pago, separados por comas">
               <input type="number" x-model="r.comision_max" min="0.1" max="30" step="0.1" class="input text-sm w-16" aria-label="Comisión máxima en %" title="Comisión máxima en %">
             </div>
             <button type="button" class="btn-ghost text-xs text-red-600 md:col-span-1" @click="reglas.splice(i, 1)">Quitar</button>

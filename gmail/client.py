@@ -212,6 +212,21 @@ class GmailClient:
         msg.update(datos)
         return msg
 
+    def buscar(self, consulta: str, limite: int = 200) -> list[dict]:
+        """Mensajes de todo el buzón que cumplen una búsqueda de Gmail («from:… subject:… newer_than:10d»),
+        del más antiguo al más reciente (como mucho los `limite` más recientes)."""
+        with self._imap(self.carpeta("\\All")) as conn:
+            conn.literal = consulta.encode("utf-8")
+            _, data = conn.uid("search", "CHARSET", "UTF-8", "X-GM-RAW")
+            uids = data[0].split() if data and data[0] else []
+            mensajes = []
+            for uid in uids[-limite:]:
+                msg = self._descargar(conn, uid.decode())
+                if msg:
+                    msg["cuenta"] = self.address.lower()
+                    mensajes.append(msg)
+        return mensajes
+
     def _buscar_en_todos(self, conn, criterio: str) -> list[bytes]:
         _, data = conn.uid("search", None, criterio)
         return data[0].split() if data and data[0] else []

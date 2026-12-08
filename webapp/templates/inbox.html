@@ -146,6 +146,7 @@
         </form>
         {% endif %}
         {% if c.evento_id %}<a href="/eventos/{{ c.evento_id }}" class="text-blue-600 hover:underline"><i class="fa-solid fa-calendar-week mr-1" aria-hidden="true"></i>{{ eventos_map.get(c.evento_id, 'Evento') }}</a>{% endif %}
+        {% if c.niubiz_aviso %}<a href="/bancos/niubiz" class="text-blue-600 hover:underline"><i class="fa-solid fa-credit-card mr-1" aria-hidden="true"></i>Abono de Niubiz en Bancos ({{ c.niubiz_aviso.abonado | soles }})</a>{% endif %}
       </div>
 
       {# Público: quien escribe y no es socio queda en la base para darle seguimiento #}

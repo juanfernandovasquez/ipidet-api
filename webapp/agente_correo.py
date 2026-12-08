@@ -156,6 +156,14 @@ def ciclo(forzar: bool = False) -> dict:
         except Exception:
             logger.exception("Agente de correos: no se pudieron revisar los avisos de no entrega")
 
+        try:  # avisos de abono de Niubiz que no pasaron por la cola: una búsqueda al día
+            from webapp import bancos_niubiz
+            niubiz = bancos_niubiz.revisar_si_toca(clientes=clientes)
+            if niubiz and niubiz["nuevos"]:
+                resumen["avisos_niubiz"] = niubiz["nuevos"]
+        except Exception:
+            logger.exception("Agente de correos: no se pudieron revisar los avisos de Niubiz")
+
         for cuenta, gmail in clientes.items():
             _verificar_respondidos_en_gmail(gmail, cuenta == cuenta_principal())
         error = "; ".join(filter(None, [cache.get("api_no_disponible"), *errores]))[:500] or None
@@ -313,6 +321,13 @@ def procesar_mensaje(gmail: GmailClient, msg: dict, cfg: dict, cache: dict) -> s
             return "sin_respuesta"
         except Exception:  # sigue como cualquier correo automático; «Revisar avisos» lo reintenta
             logger.exception("Agente de correos: no se pudo aplicar el rebote %s", correo_id)
+
+    try:  # aviso de abono de Niubiz: va a Bancos y queda atendido (sin IA ni respuesta)
+        from webapp import bancos_niubiz
+        if bancos_niubiz.desde_la_cola(msg, correo_id):
+            return "sin_respuesta"
+    except Exception:  # sigue como cualquier correo; la revisión diaria lo vuelve a intentar
+        logger.exception("Agente de correos: no se pudo registrar el aviso de Niubiz %s", correo_id)
 
     filtrado = _filtro_previo(msg, cfg)
     if filtrado:
