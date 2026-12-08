@@ -45,6 +45,7 @@ TIPOS_VINCULO = {
 _INGRESO = ("pago", "cuota", "parcial", "comprobante", "orden")
 TOLERANCIA = 0.005
 VENTANA_DIAS = 10
+DIAS_DOCUMENTO = 75   # un egreso sin fecha de pago se busca por su documento hasta 75 días antes del cargo
 
 _CONFIG = "bancos_config"
 REGLAS_INICIALES = [
@@ -150,6 +151,13 @@ def _socio(member_id: str, cache: dict | None = None) -> dict:
     return m
 
 
+def _clave_persona(nombre: str) -> str:
+    """«José  Pérez» y «jose perez» son la misma persona a la que se reembolsa (sin tildes, mayúsculas ni espacios de más)."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", nombre or "").encode("ascii", "ignore").decode()
+    return " ".join(t.lower().split())
+
+
 def _nombre_socio(m: dict) -> str:
     return f"{(m.get('apellidos') or '').strip()} {(m.get('nombres') or '').strip()}".strip()
 
@@ -252,11 +260,12 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
             return None
         prov = egresos.proveedores_col.find_one({"_id": _oid(e.get("proveedor_id"))}) if e.get("proveedor_id") else None
         base.update(monto=-egresos.a_pagar(e), fecha=e.get("fecha_pago") or e.get("fecha_documento") or "",
+                    fecha_es_pago=bool(e.get("fecha_pago")),
                     etiqueta=f"Egreso N.º {e.get('numero')} — {e.get('concepto') or ''}",
                     detalle=(prov or {}).get("nombre") or e.get("reembolsar_a") or "", url=f"/egresos/{rid}",
                     operacion=e.get("operacion") or "", claves=[base["clave"]],
                     grupos=([f"proveedor:{e['proveedor_id']}"] if e.get("proveedor_id") else [])
-                           + ([f"persona:{e['reembolsar_a'].strip().lower()}"] if e.get("reembolsar_a") else []),
+                           + ([f"persona:{_clave_persona(e['reembolsar_a'])}"] if e.get("reembolsar_a") else []),
                     dueno=(prov or {}).get("nombre") or e.get("reembolsar_a") or "",
                     cuentas_destino=[re.sub(r"\D", "", (prov or {}).get(k) or "") for k in ("cuenta", "cci")]
                                     + [re.sub(r"\D", "", e.get("cci_tercero") or "")])
@@ -311,8 +320,13 @@ def _candidatos(mov: dict, regla: dict | None = None, cache: dict | None = None)
                 out.append(registro("orden", str(o["_id"]), cache=cache))
     else:
         from webapp import egresos
+        # Sin fecha de pago (importados de la hoja o por reembolsar): el documento es anterior a la transferencia,
+        # a veces por semanas (se reembolsa en grupo a quien pagó por IPIDET)
+        doc_desde, doc_hasta = _rango(mov["fecha"], DIAS_DOCUMENTO, 3)
         for e in egresos.egresos_col.find({"estado": {"$ne": "anulado"},
                                            "$or": [{"fecha_pago": {"$gte": desde, "$lte": hasta}},
+                                                   {"fecha_pago": {"$in": [None, ""]},
+                                                    "fecha_documento": {"$gte": doc_desde, "$lte": doc_hasta}},
                                                    {"estado": "aprobado"}]}, {"_id": 1}):
             out.append(registro("egreso", str(e["_id"]), cache=cache))
     out = [r for r in out if r and r["valido"] and r["monto"]]
@@ -346,9 +360,21 @@ def _puntaje(mov: dict, r: dict, neto: bool) -> tuple[int, list[str]]:
         pts += 45
         razones.append("número de operación")
     d = _dias(mov["fecha"], r.get("fecha") or "")
-    pts -= (max(d - 3, 0) if neto else min(d, 30) * 2) if d < 999 else 40
+    pts -= _castigo_fecha(d, neto, r.get("fecha_es_pago", True))
     razones.append("mismo día" if d == 0 else (f"{d} día(s) de diferencia" if d < 999 else "sin fecha"))
     return pts, razones
+
+
+def _castigo_fecha(d: int, neto: bool, fecha_es_pago: bool = True) -> int:
+    """Puntos que se restan por la distancia en días. Una pasarela liquida días después; un egreso sin fecha de pago
+    se compara con su documento, que suele ser semanas anterior a la transferencia."""
+    if d >= 999:
+        return 40
+    if neto:
+        return max(d - 3, 0)
+    if not fecha_es_pago:
+        return min(max(d - 15, 0), 20)
+    return min(d, 30) * 2
 
 
 def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[dict]:
@@ -451,8 +477,8 @@ def _combinaciones(mov: dict, cands: list, regla: dict | None) -> list[dict]:
         return r.get("fecha") or "9999"
     def sugerencia(combo, total, base, razones):
         d = max(_dias(mov["fecha"], r.get("fecha") or "") for r in combo)
-        # Una pasarela liquida días después de la compra: ahí la distancia pesa poco
-        pts = base - (max(d - 3, 0) if neto else min(d, 30) * 2)
+        # Una pasarela liquida días después de la compra y un reembolso junta documentos de semanas: pesa poco
+        pts = base - _castigo_fecha(d, neto, all(r.get("fecha_es_pago", True) for r in combo))
         if dni and any(r.get("dni") and dni.lstrip("0") == re.sub(r"\D", "", r["dni"]).lstrip("0") for r in combo):
             pts += 45
             razones = razones + ["DNI del depositante"]
@@ -476,7 +502,9 @@ def _combinaciones(mov: dict, cands: list, regla: dict | None) -> list[dict]:
         if len(items) < 2:
             continue
         nombre = items[0].get("dueno") or ""
-        for combo, total in _subconjuntos(sorted(items, key=por_fecha)[:16], cumple)[:3]:
+        # Los más cercanos al movimiento (quien tiene muchos egresos: los últimos antes de la transferencia)
+        cerca = sorted(items, key=lambda r: _dias(mov["fecha"], r.get("fecha") or ""))[:16]
+        for combo, total in _subconjuntos(sorted(cerca, key=por_fecha), cumple)[:3]:
             out.append(sugerencia(combo, total, 55, [f"{len(combo)} registros de {nombre} suman el monto".replace(" de  ", " ")]))
     # 2) Abono neto: las compras más antiguas sin liquidar
     if neto:
