@@ -5,8 +5,7 @@
 {% block header_actions %}
 <a href="/bancos" class="btn-ghost flex items-center gap-2"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Bancos</a>
 <form method="post" action="/bancos/niubiz/revisar">
-  {% if not filas and not anios %}<input type="hidden" name="todo" value="1">{% endif %}
-  <button type="submit" class="btn-primary flex items-center gap-2"><i class="fa-solid fa-envelope-open-text" aria-hidden="true"></i> Revisar el correo</button>
+  <button type="submit" class="btn-ghost flex items-center gap-2"><i class="fa-solid fa-envelope-open-text" aria-hidden="true"></i> Revisar el correo</button>
 </form>
 {% endblock %}
 
@@ -15,11 +14,32 @@
 <div class="space-y-6 max-w-6xl">
 
   <p class="text-sm text-slate-500 max-w-3xl">
-    Cada vez que Niubiz deposita las ventas con tarjeta manda un correo con el detalle: ventas, comisión, IGV de la
-    comisión y cargos anteriores. La cola de correos los reconoce al llegar, los registra aquí y los deja atendidos;
-    además, una vez al día se revisa el correo por si alguno no pasó por la cola. Al conciliar el banco, el depósito
-    se cruza con su aviso y se buscan las ventas por el monto exacto.
+    Niubiz deposita las ventas con tarjeta menos su comisión, el IGV, un costo por transacción y, a veces, la deuda del
+    mantenimiento mensual. Aquí se ve cada depósito con sus ventas. Al conciliar el banco, el depósito se cruza con su
+    detalle y cada venta se liga a su pago en Cobranzas por fecha y monto.
   </p>
+
+  {# Subir el reporte del mes #}
+  <section class="bg-white rounded-2xl border border-slate-200 p-5" x-data="{ nombre: '' }">
+    <div class="flex flex-wrap items-start gap-4">
+      <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center shrink-0" aria-hidden="true"><i class="fa-solid fa-file-excel"></i></div>
+      <div class="flex-1 min-w-64">
+        <h2 class="font-semibold text-slate-800">Subir el reporte de Niubiz en Línea</h2>
+        <ol class="text-sm text-slate-600 mt-1 list-decimal pl-5 space-y-0.5">
+          <li>En <a href="https://www.niubizenlinea.com.pe/reportes/depositos" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline">Niubiz en Línea → Reportes → Mis depósitos</a>, elige las fechas (hasta unos dos meses) y pulsa «Buscar».</li>
+          <li>«Descargar reportes» → «Descargar detalle» → <strong>EXCEL</strong>.</li>
+          <li>Súbelo aquí. Puedes subir tramos que se repitan: lo que ya está no se duplica.</li>
+        </ol>
+        {% if ultimo_reporte %}<p class="text-xs text-slate-500 mt-2">Último depósito cargado del reporte: {{ ultimo_reporte | format_fecha }}.</p>{% endif %}
+      </div>
+      <form method="post" action="/bancos/niubiz/subir" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2">
+        <label class="btn-ghost cursor-pointer"><i class="fa-solid fa-paperclip mr-1" aria-hidden="true"></i>
+          <span x-text="nombre || 'Elegir archivo'">Elegir archivo</span>
+          <input type="file" name="archivo" accept=".xlsx,.csv,.txt" class="sr-only" required @change="nombre = $event.target.files[0]?.name || ''"></label>
+        <button type="submit" class="btn-primary" :disabled="!nombre"><i class="fa-solid fa-upload mr-1" aria-hidden="true"></i>Subir</button>
+      </form>
+    </div>
+  </section>
 
   {% if anios | length > 1 %}
   <nav class="flex flex-wrap gap-2" aria-label="Año">
@@ -36,7 +56,7 @@
     <div class="bg-white rounded-2xl border border-slate-200 p-4">
       <dt class="text-[11px] uppercase tracking-wide text-slate-500">Ventas con tarjeta {{ anio }}</dt>
       <dd class="text-2xl font-bold text-slate-900 tabular-nums mt-1">{{ t.ventas | soles }}</dd>
-      <dd class="text-xs text-slate-500">{{ filas | length }} abono(s)</dd>
+      <dd class="text-xs text-slate-500">{{ n_ventas }} venta(s) en {{ filas | length }} depósito(s)</dd>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-4">
       <dt class="text-[11px] uppercase tracking-wide text-slate-500">Se quedó Niubiz</dt>
@@ -44,9 +64,9 @@
       <dd class="text-xs text-slate-500">{{ t.pct }} % de las ventas</dd>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-4">
-      <dt class="text-[11px] uppercase tracking-wide text-slate-500">Comisión + IGV · Cargos</dt>
+      <dt class="text-[11px] uppercase tracking-wide text-slate-500">Comisión + IGV · Otros</dt>
       <dd class="text-2xl font-bold text-slate-900 tabular-nums mt-1">{{ (t.comision + t.igv) | soles }}</dd>
-      <dd class="text-xs text-slate-500">y {{ t.cargo_anterior | soles }} en cargos anteriores</dd>
+      <dd class="text-xs text-slate-500">y {{ t.cargo_anterior | soles }} en costos por transacción y mantenimiento</dd>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-4">
       <dt class="text-[11px] uppercase tracking-wide text-slate-500">Llegó al banco</dt>
@@ -57,31 +77,40 @@
 
   <section class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
     <table class="w-full text-sm">
-      <caption class="sr-only">Abonos de Niubiz de {{ anio }}</caption>
+      <caption class="sr-only">Depósitos de Niubiz de {{ anio }}</caption>
       <thead class="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
         <tr>
-          <th scope="col" class="text-left px-4 py-2.5">Abono</th>
+          <th scope="col" class="text-left px-4 py-2.5">Depósito</th>
           <th scope="col" class="text-right px-3 py-2.5">Ventas</th>
           <th scope="col" class="text-right px-3 py-2.5">Comisión</th>
           <th scope="col" class="text-right px-3 py-2.5">IGV</th>
-          <th scope="col" class="text-right px-3 py-2.5">Cargo anterior</th>
-          <th scope="col" class="text-right px-3 py-2.5">Abonado</th>
+          <th scope="col" class="text-right px-3 py-2.5">Otros</th>
+          <th scope="col" class="text-right px-3 py-2.5">Depositado</th>
           <th scope="col" class="text-right px-3 py-2.5">Costo</th>
           <th scope="col" class="text-left px-4 py-2.5">En el banco</th>
         </tr>
       </thead>
-      <tbody class="divide-y divide-slate-100">
-        {% for f in filas %}
+      {% for f in filas %}
+      <tbody x-data="{ abierto: false }" class="border-t border-slate-100">
         <tr class="hover:bg-slate-50/60">
           <td class="px-4 py-2.5 whitespace-nowrap">
-            <div class="font-medium text-slate-800">{{ f.fecha | format_fecha }}</div>
-            <div class="text-xs text-slate-500">ventas del {{ f.ventas_de }}
-              {% if f.correo_id %}· <a href="/inbox?ver={{ f.correo_id }}" class="text-blue-600 hover:underline">ver correo</a>{% endif %}</div>
+            <button type="button" class="flex items-start gap-2 text-left" @click="abierto = !abierto" :aria-expanded="abierto"
+                    {% if not f.detalle %}disabled{% endif %}>
+              <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 mt-1.5 transition-transform" :class="abierto && 'rotate-90'" aria-hidden="true" {% if not f.detalle %}style="visibility:hidden"{% endif %}></i>
+              <span>
+                <span class="font-medium text-slate-800">{{ f.fecha | format_fecha }}</span>
+                <span class="block text-xs text-slate-500">
+                  {% if f.detalle %}{{ f.detalle | length }} venta(s) · {{ f.ventas_de }}{% else %}ventas del {{ f.ventas_de }}{% endif %}
+                  · <span class="badge {{ 'badge-blue' if f.fuente == 'niubiz_portal' else 'badge-gray' }}">{{ 'Reporte' if f.fuente == 'niubiz_portal' else 'Correo' }}</span>
+                </span>
+              </span>
+            </button>
           </td>
           <td class="px-3 py-2.5 text-right tabular-nums">{{ f.ventas | soles }}</td>
           <td class="px-3 py-2.5 text-right tabular-nums text-slate-600">{{ f.comision | soles }}</td>
           <td class="px-3 py-2.5 text-right tabular-nums text-slate-600">{{ f.igv | soles }}</td>
-          <td class="px-3 py-2.5 text-right tabular-nums {{ 'text-amber-700 font-medium' if f.cargo_anterior >= 5 else 'text-slate-600' }}">{{ f.cargo_anterior | soles if f.cargo_anterior else '—' }}</td>
+          <td class="px-3 py-2.5 text-right tabular-nums {{ 'text-amber-700 font-medium' if f.cargo_anterior >= 5 else 'text-slate-600' }}"
+              title="{% for d in f.desglose or [] if d.concepto not in ('Comisión', 'IGV') %}{{ d.concepto }}: {{ d.monto }}&#10;{% endfor %}">{{ f.cargo_anterior | soles if f.cargo_anterior else '—' }}</td>
           <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-slate-900">{{ f.abonado | soles }}</td>
           <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
             {% if f.pct_comision > 8 %}<span class="badge badge-amber" title="La comisión con IGV pasa del 8 % de las ventas: vale la pena preguntarle a Niubiz">{{ f.pct }} %</span>
@@ -90,14 +119,46 @@
           <td class="px-4 py-2.5 whitespace-nowrap">
             {% if f.movimiento %}
             <a href="/bancos/{{ f.movimiento.estado_id }}?tipo=abonos" class="text-blue-600 hover:underline"><i class="fa-solid fa-circle-check text-brand-600 mr-1" aria-hidden="true"></i>{{ f.movimiento.fecha | format_fecha }}</a>
-            {% else %}
-            <span class="text-slate-500">Sin conciliar</span>
-            {% endif %}
+            {% else %}<span class="text-slate-500">Sin conciliar</span>{% endif %}
+            {% if f.correo_id %}<a href="/inbox?ver={{ f.correo_id }}" class="block text-xs text-blue-600 hover:underline">ver correo</a>{% endif %}
           </td>
         </tr>
-        {% endfor %}
+        {% if f.detalle %}
+        <tr x-show="abierto" x-cloak class="bg-slate-50/70">
+          <td colspan="8" class="px-4 pb-3 pt-1">
+            <table class="w-full text-xs">
+              <caption class="sr-only">Ventas del depósito del {{ f.fecha | format_fecha }}</caption>
+              <thead class="text-slate-500"><tr>
+                <th scope="col" class="text-left py-1 pl-6">Venta</th><th scope="col" class="text-left py-1">Tarjeta</th>
+                <th scope="col" class="text-right py-1">Importe</th><th scope="col" class="text-right py-1">Comisión</th>
+                <th scope="col" class="text-right py-1">IGV</th><th scope="col" class="text-right py-1">Depositado</th>
+                <th scope="col" class="text-left py-1 pl-4">ID de operación</th></tr></thead>
+              <tbody>
+                {% for v in f.detalle %}
+                <tr class="border-t border-slate-200/70">
+                  <td class="py-1 pl-6 whitespace-nowrap">{{ v.fecha | format_fecha }} {{ v.fecha_hora[11:16] }}</td>
+                  <td class="py-1 whitespace-nowrap">{{ v.marca }} {{ v.tipo_tarjeta | lower }}{% if v.ult4 %} ·•{{ v.ult4 }}{% endif %}</td>
+                  <td class="py-1 text-right tabular-nums">{{ v.importe | soles }}</td>
+                  <td class="py-1 text-right tabular-nums text-slate-600">{{ v.comision | soles }}</td>
+                  <td class="py-1 text-right tabular-nums text-slate-600">{{ v.igv | soles }}</td>
+                  <td class="py-1 text-right tabular-nums">{{ v.depositado | soles }}</td>
+                  <td class="py-1 pl-4 text-slate-500"><span class="font-mono">{{ v.id_operacion }}</span>
+                    {% if v.wc_pedido %}<span class="block">Pedido #{{ v.wc_pedido }}{% if v.member_id %} · <a href="/members/{{ v.member_id }}" class="text-blue-600 hover:underline">{{ v.wc_nombre or v.member_id }}</a>{% elif v.wc_nombre %} · {{ v.wc_nombre }} (no es socio){% endif %}</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+                {% for d in f.desglose or [] if d.concepto not in ('Comisión', 'IGV') %}
+                <tr class="border-t border-slate-200/70 text-slate-500">
+                  <td class="py-1 pl-6" colspan="5">{{ d.concepto }}</td><td class="py-1 text-right tabular-nums">− {{ d.monto | soles }}</td><td></td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </td>
+        </tr>
+        {% endif %}
       </tbody>
-      <tfoot class="bg-slate-50 font-semibold text-slate-800">
+      {% endfor %}
+      <tfoot class="bg-slate-50 font-semibold text-slate-800 border-t border-slate-200">
         <tr>
           <th scope="row" class="text-left px-4 py-2.5">Total</th>
           <td class="px-3 py-2.5 text-right tabular-nums">{{ t.ventas | soles }}</td>
@@ -111,13 +172,13 @@
       </tfoot>
     </table>
   </section>
-  <p class="text-xs text-slate-500">«Cargo anterior» es lo que Niubiz descuenta de un abono por mensualidad, alquiler, anulaciones o contracargos.
-    Si la comisión con IGV pasa del 8 % de las ventas, el costo se marca para revisarlo con Niubiz.</p>
+  <p class="text-xs text-slate-500">«Otros» son el costo por transacción y la deuda que Niubiz descuenta de un depósito (sobre todo el mantenimiento mensual).
+    Si la comisión con IGV pasa del 8 % de las ventas, el costo se marca para revisarlo con Niubiz. «Correo» = solo se conoce por el correo de abono (sin el detalle de cada venta).</p>
   {% else %}
   <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center">
     <i class="fa-solid fa-credit-card text-3xl text-slate-300" aria-hidden="true"></i>
-    <p class="mt-3 text-slate-700 font-medium">Aún no hay avisos de Niubiz registrados.</p>
-    <p class="text-sm text-slate-500 mt-1">«Revisar el correo» busca en los buzones todos los avisos de abono que ya llegaron.</p>
+    <p class="mt-3 text-slate-700 font-medium">Aún no hay depósitos de Niubiz registrados.</p>
+    <p class="text-sm text-slate-500 mt-1">Sube el reporte de Niubiz en Línea o usa «Revisar el correo».</p>
   </div>
   {% endif %}
 

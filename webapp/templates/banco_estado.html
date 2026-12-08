@@ -233,16 +233,32 @@
           {% set av = m.aviso_niubiz %}
           {% if av %}
           <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 mb-2 text-xs text-slate-700">
-            <div class="font-semibold text-slate-800 mb-1"><i class="fa-solid fa-credit-card text-slate-400 mr-1" aria-hidden="true"></i>Aviso de Niubiz del {{ av.fecha | format_fecha }}
+            <div class="font-semibold text-slate-800 mb-1"><i class="fa-solid fa-credit-card text-slate-400 mr-1" aria-hidden="true"></i>{{ 'Depósito de Niubiz' if av.detalle else 'Aviso de Niubiz' }} del {{ av.fecha | format_fecha }}
               {% if av.correo_id %}<a href="/inbox?ver={{ av.correo_id }}" class="font-normal text-blue-600 hover:underline ml-1">ver correo</a>{% endif %}</div>
             <dl class="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-0.5 tabular-nums">
               <div><dt class="text-slate-500">Ventas</dt><dd class="font-medium">{{ av.ventas | soles }}</dd></div>
               <div><dt class="text-slate-500">Comisión</dt><dd>{{ av.comision | soles }}</dd></div>
               <div><dt class="text-slate-500">IGV</dt><dd>{{ av.igv | soles }}</dd></div>
-              <div><dt class="text-slate-500">Cargo anterior</dt><dd>{{ av.cargo_anterior | soles }}</dd></div>
+              <div><dt class="text-slate-500">{{ 'Otros' if av.detalle else 'Cargo anterior' }}</dt><dd>{{ av.cargo_anterior | soles }}</dd></div>
             </dl>
+            {% if av.ventas_estado %}
+            <ul class="mt-2 space-y-0.5">
+              {% for v in av.ventas_estado %}
+              <li class="flex flex-wrap items-center gap-x-2">
+                <span class="tabular-nums whitespace-nowrap">{{ v.fecha | format_fecha }} {{ v.fecha_hora[11:16] }}</span>
+                <span class="text-slate-500">{{ v.marca }} {{ v.tipo_tarjeta | lower }}{% if v.ult4 %} ·•{{ v.ult4 }}{% endif %}</span>
+                <span class="tabular-nums font-medium">{{ v.importe | soles }}</span>
+                {% if v.wc_pedido %}<span class="text-slate-500">pedido #{{ v.wc_pedido }}</span>{% endif %}
+                {% if v.pago %}<a href="{{ v.url or '#' }}" class="text-brand-700 hover:underline truncate max-w-xs"><i class="fa-solid fa-check mr-0.5" aria-hidden="true"></i>{{ v.pago }}</a>
+                  {% if v.pago_motivo %}<span class="text-amber-800">({{ v.pago_motivo }})</span>{% endif %}
+                {% else %}<span class="text-amber-800 w-full"><i class="fa-solid fa-circle-exclamation mr-0.5" aria-hidden="true"></i>sin pago registrado{% if v.pista %}:
+                  <a href="{{ v.pista.url }}" class="underline">{{ v.pista.texto }}</a>{% endif %}</span>{% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+            {% endif %}
             {% if not sug %}
-            <p class="mt-2 text-amber-800"><i class="fa-solid fa-circle-exclamation mr-1" aria-hidden="true"></i>No hay ventas con tarjeta registradas que sumen {{ av.ventas | soles }}.
+            <p class="mt-2 text-amber-800"><i class="fa-solid fa-circle-exclamation mr-1" aria-hidden="true"></i>{% if av.ventas_estado %}Faltan en la plataforma las ventas marcadas.{% else %}No hay ventas con tarjeta registradas que sumen {{ av.ventas | soles }}.{% endif %}
               Puede ser un pago de la tienda de WordPress que no pasó a Cobranzas:
               <a href="/wc-orders" class="text-blue-600 hover:underline">revisa los pedidos</a> o regístralo en <a href="/billing" class="text-blue-600 hover:underline">Cobranzas</a> con medio Niubiz; luego «Revisar de nuevo».</p>
             {% endif %}

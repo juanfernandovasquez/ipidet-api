@@ -388,7 +388,7 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
     cands = _candidatos(mov, regla, cache)
     aviso = bancos_niubiz.aviso_de(mov, cache) if neto else None
     if aviso:   # con el correo de Niubiz se sabe la venta bruta: se busca exacta, sin adivinar la comisión
-        return _sugerencias_con_aviso(mov, cands, regla, aviso)[:maximo]
+        return _sugerencias_con_aviso(mov, cands, regla, aviso, cache)[:maximo]
     res = []
     for r in cands:
         pts, razones = _puntaje(mov, r, neto)
@@ -411,7 +411,81 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
     return unicas[:maximo]
 
 
-def _sugerencias_con_aviso(mov: dict, cands: list, regla: dict, aviso: dict) -> list[dict]:
+def _registros_de_venta(v: dict, cache: dict | None) -> list[dict]:
+    """Los pagos de la plataforma que pueden ser una venta de Niubiz: primero los marcados con su pedido de
+    WordPress (`pagado_por: WC#…`); si no hay, los del socio que pagó ese pedido con el mismo monto."""
+    from webapp import db as pdb
+    out = []
+    proy = {"pagado_por": 1, "cuotas": 1, "pagos_parciales": 1, "estado": 1}
+    def agregar(p, tag=None):
+        if not p.get("cuotas") and not p.get("pagos_parciales") and (not tag or p.get("pagado_por") == tag):
+            out.append(registro("pago", str(p["_id"]), cache=cache))
+        for tipo, lista in (("cuota", p.get("cuotas") or []), ("parcial", p.get("pagos_parciales") or [])):
+            for c in lista:
+                if not tag or c.get("pagado_por") == tag:
+                    out.append(registro(tipo, str(p["_id"]), c.get("numero"), cache))
+    if v.get("wc_pedido"):
+        tag = f"WC#{v['wc_pedido']}"
+        for p in pdb.payments_col.find({"$or": [{"pagado_por": tag}, {"cuotas.pagado_por": tag},
+                                                {"pagos_parciales.pagado_por": tag}]}, proy):
+            agregar(p, tag)
+    if not out and v.get("member_id"):
+        for p in pdb.payments_col.find({"member_id": v["member_id"]}, proy):
+            agregar(p)
+        # Del mismo monto; primero los ya marcados como pagados y los de fecha más cercana a la venta
+        out = sorted([r for r in out if r and abs(abs(r["monto"]) - v["importe"]) < TOLERANCIA],
+                     key=lambda r: (bool(r.get("motivo")), _dias(v["fecha"], r.get("fecha") or "")))
+    return [r for r in out if r and r["valido"]]
+
+
+def pista_venta(v: dict, cache: dict | None) -> dict:
+    """Para una venta de Niubiz sin pago en la plataforma: qué hay que corregir y dónde ({texto, url})."""
+    from webapp import db as pdb
+    if not v.get("wc_pedido"):
+        return {"texto": "No se encontró su pedido en WordPress (hora y monto).", "url": "/wc-orders"}
+    if not v.get("member_id"):
+        quien = v.get("wc_nombre") or v.get("wc_email") or "quien pagó"
+        return {"texto": f"Pedido #{v['wc_pedido']} de {quien} ({v.get('wc_email') or 'sin correo'}): ese correo no está en ninguna ficha de socio.",
+                "url": "/wc-orders"}
+    socio = _nombre_socio(_socio(v["member_id"], cache)) or v["member_id"]
+    productos = " ".join(v.get("wc_productos") or [])
+    anio = (re.search(r"20\d{2}", productos) or [None])[0]
+    pagos = list(pdb.payments_col.find({"member_id": v["member_id"], **({"periodo": anio} if anio else {})}, {"periodo": 1}))
+    url = f"/billing?search={v['member_id']}"
+    if not pagos:
+        return {"texto": f"Pedido #{v['wc_pedido']} de {socio}: no tiene el pago {anio or ''} en Cobranzas.".replace("  ", " "), "url": url}
+    r = registro("pago", str(pagos[0]["_id"]), cache=cache)
+    if r and abs(abs(r["monto"]) - v["importe"]) >= TOLERANCIA:
+        if re.search(r"fraccion", productos, re.I):
+            return {"texto": f"Pedido #{v['wc_pedido']} de {socio}: es una cuota de fraccionamiento ({productos}); "
+                             f"registra la cuota en Cobranzas.", "url": url}
+        return {"texto": f"Pedido #{v['wc_pedido']} de {socio} ({productos}): pagó {v['importe']:,.2f} y en Cobranzas el pago "
+                         f"{r.get('detalle', '').split('período ')[-1]} figura por {abs(r['monto']):,.2f}. Si fue con descuento "
+                         f"(p. ej. pronto pago), regístralo en el pago.", "url": url}
+    return {"texto": f"Pedido #{v['wc_pedido']} de {socio}: su pago ya está conciliado con otro movimiento o no figura como pagado.", "url": url}
+
+
+def pares_de_aviso(mov: dict, aviso: dict, cands: list, cache: dict | None) -> list[tuple[dict, dict | None]]:
+    """Cada venta del reporte de Niubiz con su pago: por su pedido de WordPress, por el socio que pagó o, si no,
+    por fecha y monto entre los candidatos del movimiento."""
+    conciliadas = _ya_conciliadas([k for v in aviso.get("detalle") or [] for r in _registros_de_venta(v, cache) for k in r["claves"]]
+                                  + [k for r in cands for k in r["claves"]], excepto=mov.get("_id"))
+    usados, pares = set(), []
+    for v in aviso.get("detalle") or []:
+        r = next((x for x in _registros_de_venta(v, cache)
+                  if x["clave"] not in usados and not (set(x["claves"]) & conciliadas)), None)
+        if r:
+            usados.add(r["clave"])
+        pares.append([v, r])
+    faltan = [par for par in pares if not par[1]]
+    if faltan:
+        libres = [c for c in cands if c["clave"] not in usados and not (set(c["claves"]) & conciliadas)]
+        for (v, r), par in zip(bancos_niubiz.emparejar_ventas([p[0] for p in faltan], libres), faltan):
+            par[1] = r
+    return [tuple(p) for p in pares]
+
+
+def _sugerencias_con_aviso(mov: dict, cands: list, regla: dict, aviso: dict, cache: dict | None = None) -> list[dict]:
     """Abono de Niubiz con su correo: las compras con tarjeta deben sumar exactamente las ventas del aviso, y la
     diferencia con el banco es exactamente comisión + IGV + cargo anterior."""
     objetivo = aviso["ventas"]
@@ -429,6 +503,16 @@ def _sugerencias_con_aviso(mov: dict, cands: list, regla: dict, aviso: dict) -> 
         return {"vinculos": combo, "puntaje": base - 4 * max(d - holgura, 0), "razones": razones,
                 "diferencia": round(total - abs(mov["monto"]), 2), "categoria": regla["categoria"],
                 "aviso_id": aviso["_id"]}
+    if aviso.get("detalle"):
+        # Reporte de Niubiz en Línea: cada venta con su fecha y monto → su pago, una por una
+        pares = pares_de_aviso(mov, aviso, cands, cache)
+        if pares and all(r for _, r in pares):
+            combo = [r for _, r in pares]
+            total = round(sum(abs(r["monto"]) for r in combo), 2)
+            return [{"vinculos": combo, "puntaje": 100, "aviso_id": aviso["_id"], "categoria": regla["categoria"],
+                     "diferencia": round(total - abs(mov["monto"]), 2),
+                     "razones": [f"cada venta del reporte de Niubiz ({len(combo)}) tiene su pago (por su pedido de WordPress o su fecha y monto)",
+                                 f"depósito del {aviso['fecha'][8:]}/{aviso['fecha'][5:7]}: {aviso['texto']}"]}]
     out = [sugerencia([r], 100, "la venta coincide con el aviso") for r in cands if exacto(abs(r["monto"]))]
     cercanos = sorted(cands, key=lambda r: _dias(ref, r.get("fecha") or ""))[:14]
     for combo, _ in _subconjuntos(cercanos, exacto, max_tam=6)[:4]:
@@ -544,7 +628,7 @@ def _guardar_conciliacion(mov: dict, vinculos: list[dict], categoria: str, nota:
     if aviso:
         conc["aviso"] = {"id": aviso["_id"], "fecha": aviso["fecha"], "ventas": aviso["ventas"],
                          "cuadra": bool(vinculos) and abs(total - aviso["ventas"]) < TOLERANCIA,
-                         "desglose": [{"concepto": nombre, "monto": aviso[k]} for k, nombre in bancos_niubiz.CONCEPTOS if aviso[k]]}
+                         "desglose": aviso.get("desglose") or [{"concepto": nombre, "monto": aviso[k]} for k, nombre in bancos_niubiz.CONCEPTOS if aviso[k]]}
         bancos_niubiz.reservar(aviso["_id"], str(mov["_id"]))
     # Sin vínculos no se guarda `claves` (el índice único es disperso: una lista vacía chocaría entre movimientos)
     cambios = ({"$set": {"conciliacion": conc, "claves": claves}} if claves
@@ -755,7 +839,12 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
     for m in filtrados:
         regla = _regla_de(m) if m["monto"] > 0 else None
         if regla and regla.get("accion") == "neto":
-            m["aviso_niubiz"] = bancos_niubiz.aviso_de({**m, "_id": _oid(m["_id"])}, cache)
+            m["aviso_niubiz"] = av = bancos_niubiz.aviso_de({**m, "_id": _oid(m["_id"])}, cache)
+            if av and av.get("detalle") and not m["conciliado"]:
+                cands = _candidatos({**m, "_id": _oid(m["_id"])}, regla, cache)
+                av["ventas_estado"] = [{**v, "pago": (r or {}).get("etiqueta", ""), "url": (r or {}).get("url", ""),
+                                        "pago_motivo": (r or {}).get("motivo", ""), "pista": None if r else pista_venta(v, cache)}
+                                       for v, r in pares_de_aviso({**m, "_id": _oid(m["_id"])}, av, cands, cache)]
         if not m["conciliado"] and m["monto"]:
             m["sugerencias"] = sugerencias({**m, "_id": _oid(m["_id"])}, cache)
             for s in m["sugerencias"]:
@@ -1054,6 +1143,26 @@ def ver_avisos_niubiz(request: Request, anio: str = ""):
         datos = bancos_niubiz.lista(anio)
     return templates.TemplateResponse(request, "bancos_niubiz.html", _ctx(
         request, **datos, anio=anio, revision=bancos_niubiz.ultima_revision()))
+
+
+@router.post("/bancos/niubiz/subir")
+async def subir_reporte_niubiz(request: Request, archivo: UploadFile = File(...)):
+    raw = await archivo.read()
+    if len(raw) > 10_000_000:
+        return _volver("/bancos/niubiz", error="El archivo pesa más de 10 MB.")
+    try:
+        h = bancos_niubiz.cargar_reporte(raw, archivo.filename or "", _usuario(request))
+    except ValueError as e:
+        return _volver("/bancos/niubiz", error=str(e))
+    # Los meses del banco de esas fechas se revisan otra vez: ahora cada depósito trae sus ventas
+    ligados = 0
+    for e in estados_col.find({"desde": {"$lte": h["hasta"]}, "hasta": {"$gte": h["desde"]}}, {"_id": 1}):
+        ligados += auto_conciliar(e["_id"])["ligados"]
+    msg = (f"Reporte cargado: {h['operaciones']} operaciones ({h['nuevas']} nuevas), {h['ventas']} ventas y "
+           f"{h['depositos']} depósitos del {h['desde'][8:]}/{h['desde'][5:7]} al {h['hasta'][8:]}/{h['hasta'][5:7]}.")
+    if ligados:
+        msg += f" {ligados} depósito(s) del banco se ligaron solos (revísalos)."
+    return _volver("/bancos/niubiz", ok=msg)
 
 
 @router.post("/bancos/niubiz/revisar")
