@@ -3,7 +3,7 @@
 {% block heading %}Comprobantes{% endblock %}
 
 {% block header_actions %}
-<span class="text-sm text-slate-500">{{ total }} comprobante{% if total != 1 %}s{% endif %}</span>
+<span id="comprobantes-total" class="text-sm text-slate-500">{{ total }} comprobante{% if total != 1 %}s{% endif %}</span>
 <a href="/comprobantes/numeracion" class="btn-ghost"><i class="fa-solid fa-table-list" aria-hidden="true"></i> Registro de ventas</a>
 <button type="button" class="btn-ghost" onclick="document.getElementById('modal-xml').classList.remove('hidden')">
   <i class="fa-solid fa-file-import" aria-hidden="true"></i> Importar XML
@@ -15,6 +15,8 @@
 
 {% block content %}
 {% include "_aviso_query.html" %}
+{# Contadores, tabla y paginación: actualizarListaComprobantes() reemplaza solo esto, sin recargar la página #}
+<div id="comprobantes-lista">
 {# Borradores que ya se emitieron con otro registro (pasaba al importar el XML): para limpiarlos #}
 {% if borradores_duplicados %}
 <div class="mb-4 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm text-amber-900">
@@ -223,7 +225,7 @@
             {% endif %}
             <button type="button" title="Quitar la nota de la plataforma"
                     class="text-slate-300 hover:text-red-500 transition-colors p-1"
-                    onclick="(async () => { if (!await confirmar('¿Quitar la nota de crédito {{ c.numero }} de la plataforma? Los pagos que cambió no se restauran: corrígelos en Cobranzas. Si ya la emitiste en SUNAT, sigue vigente allá.')) return; const r = await fetch('/comprobantes/{{ c._id }}/delete', {method: 'POST'}); if (r.ok) location.reload(); })()">
+                    onclick="(async () => { if (!await confirmar('¿Quitar la nota de crédito {{ c.numero }} de la plataforma? Los pagos que cambió no se restauran: corrígelos en Cobranzas. Si ya la emitiste en SUNAT, sigue vigente allá.')) return; const r = await fetch('/comprobantes/{{ c._id }}/delete', {method: 'POST'}); if (r.ok) actualizarListaComprobantes(); })()">
               <i class="fa-solid fa-trash-can text-xs"></i>
             </button>
           </div>
@@ -243,7 +245,7 @@
           const r = await fetch('/comprobantes/{{ c._id }}/sync', { method: 'POST' });
           const d = await r.json();
           this.sincronizando = false;
-          if (d.cruce_ok > 0) location.reload();
+          if (d.cruce_ok > 0) actualizarListaComprobantes();
           else alert('Sin pagos que vincular (' + (d.cruce_items||[]).map(i=>i.status).join(', ') + ')');
         },
         cobrar() {
@@ -256,7 +258,7 @@
           if ({{ 'true' if c.estado == 'pre_registrado' else 'false' }}) {
             if (!await confirmar('¿Descartar este borrador? No está en SUNAT.')) return;
             const r = await fetch('/comprobantes/{{ c._id }}/delete', { method: 'POST' });
-            if (r.ok) location.reload(); else avisar((await r.json()).error || 'No se pudo descartar', 'error');
+            if (r.ok) actualizarListaComprobantes(); else avisar((await r.json()).error || 'No se pudo descartar', 'error');
             return;
           }
           const dc = JSON.parse(this.$root.querySelector('tr[data-comp]').dataset.comp);
@@ -268,7 +270,7 @@
           const d = await r.json();
           this.verificando = false;
           avisar(d.mensaje || d.error || 'Sin respuesta', d.ok && d.existe ? 'ok' : 'error');
-          if (d.ok) setTimeout(() => location.reload(), 2500);
+          if (d.ok) actualizarListaComprobantes();
         },
         async consultarBaja() {
           this.verificando = true;
@@ -276,7 +278,7 @@
           const d = await r.json();
           this.verificando = false;
           avisar(d.mensaje || d.error || 'Sin respuesta', d.ok ? 'ok' : 'error');
-          if (d.estado && d.estado !== 'en_proceso') setTimeout(() => location.reload(), 2500);
+          if (d.estado && d.estado !== 'en_proceso') actualizarListaComprobantes();
         },
         verificando: false
       }">
@@ -559,6 +561,30 @@
 {% endif %}
 
 
+</div>{# /comprobantes-lista #}
+<script>
+// Trae de nuevo la lista con los mismos filtros y reemplaza solo contadores, tabla y paginación.
+// Los modales quedan como están; Alpine inicia solo las filas nuevas. Si algo falla, recarga sin ?emitir.
+async function actualizarListaComprobantes() {
+  const url = new URL(location.href);
+  url.searchParams.delete('emitir');
+  history.replaceState(null, '', url);
+  try {
+    const r = await fetch(url, {headers: {'Accept': 'text/html'}});
+    if (!r.ok || r.redirected) throw new Error('HTTP ' + r.status);
+    const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    const nueva = doc.getElementById('comprobantes-lista');
+    const actual = document.getElementById('comprobantes-lista');
+    if (!nueva || !actual) throw new Error('sin lista');
+    actual.innerHTML = nueva.innerHTML;
+    const t = doc.getElementById('comprobantes-total'), t0 = document.getElementById('comprobantes-total');
+    if (t && t0) t0.textContent = t.textContent;
+  } catch (e) {
+    location.href = url;
+  }
+}
+</script>
+
 <!-- Modal: Nuevo comprobante -->
 <div id="modal-nuevo" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
   <div class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
@@ -735,9 +761,10 @@
            this.guardando = false;
            if (r.ok) {
              const d = await r.json().catch(() => ({}));
+             document.getElementById('modal-nuevo').classList.add('hidden');
+             await actualizarListaComprobantes();
              if (!this.editId && this.form.origen_emision === 'plataforma' && this.form.tipo !== 'recibo' && d.id)
-               location.href = '/comprobantes?emitir=' + d.id;
-             else location.reload();
+               window.dispatchEvent(new CustomEvent('sunat-abrir', {detail: d.id}));
              return;
            }
            const d = await r.json().catch(() => ({}));
@@ -2589,7 +2616,7 @@ function sendCompModal() {
         this._btnShow(false);
       }
       if (this.$refs.resultadoOk) this.$refs.resultadoOk.style.display = '';
-      this.reloadPending = true;
+      actualizarListaComprobantes();   // la tabla muestra el número y el estado sin recargar la página
     } else {
       if (this.$refs.resultadoErr) this.$refs.resultadoErr.style.display = '';
       if (this.$refs.resultadoErrMsg)
@@ -2598,14 +2625,11 @@ function sendCompModal() {
   },
 
   cerrar() {
-    const recargar = this.reloadPending;
     this.abierto = false;
-    if (recargar) location.reload();
   },
-  reloadPending: false,
 }"
 @sunat-abrir.window="abrir($event.detail)"
-x-init="const e = new URLSearchParams(location.search).get('emitir'); if (e && /^[0-9a-f]{24}$/.test(e)) abrir(e)"
+x-init="const e = new URLSearchParams(location.search).get('emitir'); if (e && /^[0-9a-f]{24}$/.test(e)) { const u = new URL(location.href); u.searchParams.delete('emitir'); history.replaceState(null, '', u); abrir(e); }"
 x-show="abierto"
 x-cloak
 x-effect="$refs.emitBtn && ($refs.emitBtn.disabled = !puedeEmitir || emitiendo || !!(resultado && resultado.ok))"
@@ -2784,7 +2808,7 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
         <div>
           <p class="text-sm font-semibold text-emerald-800">Comprobante aceptado por SUNAT<span x-show="resultado?.numero" x-text="': ' + (resultado?.numero || '')"></span></p>
           <p class="text-xs text-emerald-700 mt-1" x-show="resultado?.mensaje" x-text="resultado?.mensaje"></p>
-          <p class="text-xs text-emerald-600 mt-1">Cierra para actualizar la lista.</p>
+          <p class="text-xs text-emerald-600 mt-1">La lista ya está actualizada.</p>
         </div>
       </div>
       <div x-ref="resultadoErr" style="display:none"
@@ -2825,7 +2849,7 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
       body: JSON.stringify({motivo: this.motivo, efecto: this.efecto, nota: this.nota})});
     const d = await r.json();
     this.guardando = false;
-    if (d.ok) location.reload(); else avisar(d.error || 'No se pudo anular', 'error');
+    if (d.ok) { this.abierto = false; actualizarListaComprobantes(); } else avisar(d.error || 'No se pudo anular', 'error');
   } }"
   @comp-anular.window="abrir($event.detail)" x-show="abierto" x-cloak
   class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
@@ -3029,7 +3053,7 @@ function notaCreditoModal() {
     cerrar() {
       if (this.guardando || this.confirmando) return;
       this.abierto = false;
-      if (this.hecho) location.reload();
+      if (this.hecho) actualizarListaComprobantes();
     },
 
     get lineas() { return this.original ? this.original.lineas : []; },
@@ -3283,7 +3307,8 @@ function notaCreditoModal() {
                  const d = await r.json().catch(() => ({}));
                  this.guardando = false;
                  if (!r.ok || !d.ok) { this.error = d.error || 'No se pudo registrar el cobro.'; return; }
-                 location.reload();
+                 this.abierto = false;
+                 actualizarListaComprobantes();
                } }"
      @credito-cobrar.window="abrir($event.detail)" x-show="abierto" x-cloak
      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" @click.self="abierto = false" @keydown.escape.window="abierto = false">

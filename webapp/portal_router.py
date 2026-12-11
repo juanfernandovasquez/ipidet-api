@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from config import catalogos
 from config.settings import WC_WEBHOOK_SECRET, WC_STORE_URL
 import webapp.portal_db as pdb
+from webapp import db as _wdb   # regla única Lima/provincia: la misma de Cobranzas
 
 # ── Caché en memoria para respuestas del portal (2 min TTL) ──────────────────
 _cache: dict[str, tuple] = {}  # email → (data, expires_at)
@@ -57,12 +58,13 @@ def build_member_status(email: str, wp_user_id: int = None) -> dict:
     if not member:
         return {"found": False, "email": email}
 
-    # Determinar tipo de socio para los botones de pago.
-    # tipo_socio="filial" → cuota de filial (provincia); cualquier otro → cuota ordinaria (Lima).
+    # Botón de pago: el producto del propio pago (FK producto_id), el mismo con que Cobranzas calcula
+    # la deuda. Para un año sin pago registrado, la regla de Cobranzas (ubicación Lima o provincia).
+    # Antes se decidía por tipo_socio == "filial" y a los socios de provincia se les ofrecía la cuota de Lima.
     ubicacion = member.get("ubicacion", "")
-    tipo_socio = member.get("tipo_socio", "ordinario")
-    ubicacion_key = "provincia" if tipo_socio == "filial" else "lima"
+    ubicacion_key = pdb._UBICACION_POR_TIPO[_wdb._tipo_cuota(ubicacion)]
     wc_products = pdb.get_portal_products()
+    wc_por_producto = pdb.get_wc_ids_por_producto()
     periodos_activos = catalogos.get_periodos_cobro()
 
     payments_out = []
@@ -96,7 +98,8 @@ def build_member_status(email: str, wp_user_id: int = None) -> dict:
 
         # Agregar botón de pago si el período está pendiente y hay producto WC configurado
         if estado in pdb.ESTADOS_PENDIENTES and periodo in periodos_activos:
-            wc_id = wc_products.get(ubicacion_key, {}).get(periodo)
+            wc_id = (wc_por_producto.get(p.get("producto_id") or "")
+                     or wc_products.get(ubicacion_key, {}).get(periodo))
             if wc_id:
                 payment_entry["wc_product_id"] = wc_id
                 payment_entry["wc_pay_url"] = _url_pago(wc_id)

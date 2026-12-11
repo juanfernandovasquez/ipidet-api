@@ -90,6 +90,19 @@ def get_portal_products() -> dict:
     return salida
 
 
+def get_wc_ids_por_producto() -> dict:
+    """{producto_id: wc_product_id} de las cuotas activas con período y producto en WooCommerce.
+
+    El botón de pago del portal sale del producto del propio pago (FK producto_id), el mismo que usa
+    Cobranzas para saber cuánto debe el socio."""
+    return {str(d["_id"]): d["wc_product_id"] for d in productos_col.find({
+        "activo": True,
+        "tipo": {"$in": list(_UBICACION_POR_TIPO)},
+        "wc_product_id": {"$nin": [None, "", 0]},
+        "periodo": {"$nin": [None, ""]},
+    }, {"wc_product_id": 1})}
+
+
 ESTADOS_PENDIENTES = {"debe", "pendiente", "sin_registro", "parcial"}
 
 
