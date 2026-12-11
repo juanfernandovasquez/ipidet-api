@@ -80,7 +80,7 @@
         <div x-show="filtros.modo === 'periodo'" x-cloak class="mb-4">
           <label class="block text-xs font-medium text-slate-600 mb-2">Estado de pago</label>
           <div class="space-y-1.5">
-            {% for val in ["debe", "pagado", "fraccionamiento", "parcial", "exonerado", "pendiente", "en_revision"] %}{% set lbl = status_labels[val][0] %}
+            {% for val in ["debe", "pagado", "fraccionamiento", "parcial", "exonerado"] %}{% set lbl = status_labels[val][0] %}
             <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
               <input type="checkbox" value="{{ val }}"
                 @change="toggleEstado($event.target.value, $event.target.checked)"
@@ -284,7 +284,7 @@
             <div>
               <label class="block text-xs font-medium text-slate-600 mb-2">Excluir estado de pago</label>
               <div class="space-y-1.5">
-                {% for val in ["debe", "pagado", "fraccionamiento", "parcial", "exonerado", "pendiente", "en_revision"] %}{% set lbl = status_labels[val][0] %}
+                {% for val in ["debe", "pagado", "fraccionamiento", "parcial", "exonerado"] %}{% set lbl = status_labels[val][0] %}
                 <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
                   <input type="checkbox" value="{{ val }}"
                     @change="toggleExcluirEstado($event.target.value, $event.target.checked)"
@@ -2095,7 +2095,7 @@ function comunicaciones() {
     // La vista previa y la prueba usan los datos reales de un destinatario seleccionado (de preferencia, uno que deba).
     _muestraVars() {
       const conId = this.filtros.modo === 'publico' ? [] : this.seleccionados.filter(x => x.member_id);
-      const d = conId.find(x => ['debe', 'pendiente', 'parcial', 'fraccionamiento'].includes(x.estado_pago)) || conId[0];
+      const d = conId.find(x => ['debe', 'parcial', 'fraccionamiento'].includes(x.estado_pago)) || conId[0];
       return { periodo: this._periodoParaFiltro(), muestra: d ? { member_id: d.member_id, nombre: d.nombre } : null };
     },
 

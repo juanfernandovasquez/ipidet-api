@@ -216,6 +216,10 @@ def cuenta_del_socio(member_id: str) -> dict:
                 "estado": catalogos.ESTADOS_PAGO.get(estado, (estado,))[0],
                 "saldo_pendiente_soles": vc.saldo_de_pago(p, cache) if estado in vc.ESTADOS_CON_DEUDA else 0,
                 "tiene_comprobante": bool(p.get("comprobante_id") or p.get("num_comprobante"))}
+        empresa = pdb.a_cargo_de_empresa(p)
+        if empresa:   # la factura al crédito es de su empresa: el socio no tiene que pagar nada
+            fila["a_cargo_de_su_empresa"] = (f"Lo paga {empresa['empresa'] or 'su empresa'}: factura al crédito "
+                                             f"{empresa['numero']} emitida a la empresa, todavía por cobrar.")
         pendientes = [{"cuota": c.get("numero"), "monto_soles": c.get("monto"), "vence": c.get("fecha_venc")}
                       for c in p.get("cuotas") or [] if c.get("estado") != "pagado"]
         if pendientes:

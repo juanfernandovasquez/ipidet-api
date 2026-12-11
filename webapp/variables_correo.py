@@ -80,10 +80,13 @@ def _precio_producto(producto_id: str | None, cache: dict) -> float:
 
 
 def saldo_de_pago(pago: dict, cache: dict | None = None) -> float:
-    """Lo que falta pagar de un registro de payments, según su estado."""
+    """Lo que el socio falta pagar de un registro de payments, según su estado. Si su empresa tiene la factura al
+    crédito por cobrar, la deuda es de la empresa: al socio no se le cobra (0)."""
     cache = {} if cache is None else cache
     estado = pago.get("estado")
     if estado not in ESTADOS_CON_DEUDA:
+        return 0.0
+    if pago.get("_id") and pdb.a_cargo_de_empresa(pago):
         return 0.0
     if estado == "fraccionamiento":
         cuotas = pago.get("cuotas") or []

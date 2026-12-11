@@ -1090,12 +1090,16 @@ async def update_payment(
     redirect_to: str = Form("/billing"),
 ):
     comp_emit = True if comprobante_emitido == "true" else (False if comprobante_emitido == "false" else None)
-    pdb.update_payment(payment_id, estado, empresa or None, fecha_pago or None,
-                       medio or None, pagado_por or None, num_comprobante or None,
-                       tipo_comprobante or None, link_constancia or None,
-                       banco_origen or None, comp_emit,
-                       fecha_emision_comprobante or None)
-    return RedirectResponse(redirect_to, status_code=303)
+    destino = seguridad.ruta_interna(redirect_to or "/billing")
+    try:
+        pdb.update_payment(payment_id, estado, empresa or None, fecha_pago or None,
+                           medio or None, pagado_por or None, num_comprobante or None,
+                           tipo_comprobante or None, link_constancia or None,
+                           banco_origen or None, comp_emit,
+                           fecha_emision_comprobante or None)
+    except ValueError as e:
+        return RedirectResponse(f"{destino}{'&' if '?' in destino else '?'}{urlencode({'error': str(e)})}", status_code=303)
+    return RedirectResponse(destino, status_code=303)
 
 
 @app.post("/billing/{payment_id}/cuotas/objetivo")
@@ -1234,6 +1238,8 @@ async def api_billing_update(payment_id: str, request: Request):
     comp_emit = data.get("comprobante_emitido")
     if isinstance(comp_emit, str):
         comp_emit = comp_emit == "true"
+    if data.get("estado", "debe") not in catalogos.ESTADOS_PAGO and data.get("estado") not in catalogos.ESTADOS_PAGO_RETIRADOS:
+        return JSONResponse({"ok": False, "error": f"Estado de pago desconocido: «{data.get('estado')}»."}, status_code=400)
     pdb.update_payment(
         payment_id,
         estado                    = data.get("estado", "debe"),
@@ -2900,7 +2906,7 @@ async def comprobante_add(request: Request):
         cruce_alerts = sum(1 for r in cruce if r["status"] not in ("ok", "ya_pagado"))
 
     if es_credito:
-        pdb.sync_comp_credito_to_payments(comp_id, "por_cobrar")
+        pdb.sync_comp_credito_to_payments(comp_id, "debe")
 
     return {"ok": True, "id": comp_id, "estado": estado,
             "pre_registrado": estado == "pre_registrado",
@@ -3726,7 +3732,7 @@ def _al_quedar_emitido(comp_id: str) -> None:
             comprobante_id=comp_id, medio_pago=comp.get("medio_pago", ""), fecha_pago=comp.get("fecha_pago", ""))
     if era_borrador and forma_pago.cuotas_de(comp):
         pdb.update_comprobante(comp_id, {"estado_credito": comp.get("estado_credito") or "pendiente"})
-        pdb.sync_comp_credito_to_payments(comp_id, "por_cobrar")
+        pdb.sync_comp_credito_to_payments(comp_id, "debe")
 
 
 def _verificar_en_sunat(comp: dict, usuario: str) -> dict:

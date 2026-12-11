@@ -6,13 +6,11 @@
 {% set e = resumen.por_estado %}
 {% set fracc = e.get('fraccionamiento', 0) %}
 {% set parcial = e.get('parcial', 0) %}
-{% set debe = e.get('debe', 0) + e.get('pendiente', 0) %}
-{% set revision = e.get('en_revision', 0) + e.get('revisar', 0) + e.get('por_cobrar', 0) %}
+{% set debe = e.get('debe', 0) %}
 {% set segmentos = [
   ('Pagado', resumen.pagados, '#33703b', '/billing?estado=pagado'),
   ('Fraccionamiento', fracc, '#c79a3e', '/billing?estado=fraccionamiento'),
   ('Parcial', parcial, '#6d9dd6', '/billing?estado=parcial'),
-  ('En revisión', revision, '#8a949c', '/billing?estado=en_revision'),
   ('Debe', debe, '#c8503f', '/billing?estado=debe'),
 ] %}
 {% set tareas = [

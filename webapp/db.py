@@ -350,7 +350,7 @@ def create_member(
         "created_at":      datetime.now(timezone.utc),
     })
 
-    pago = {"member_id": member_id, "periodo": periodo_actual, "estado": "pendiente"}
+    pago = {"member_id": member_id, "periodo": periodo_actual, "estado": "debe"}
     producto_id = _producto_cuota_id(periodo_actual, _tipo_cuota(ubicacion))
     if producto_id:
         pago["producto_id"] = producto_id
@@ -865,8 +865,8 @@ def get_payments(periodo: str | None = None, estado: str = "", empresa: str = ""
     return [_clean(d) for d in docs], total
 
 
-def _cumple_estado(pago: dict | None, filtro: str) -> bool:
-    """Filtro de estado de un período: un estado, «con_deuda» o «sin_registro»."""
+def _cumple_estado(pago: dict | None, filtro: str, a_cargo: dict | None = None) -> bool:
+    """Filtro de estado de un período: un estado, «con_deuda», «a_cargo_empresa» o «sin_registro»."""
     if not filtro:
         return True
     if filtro == "sin_registro":
@@ -875,7 +875,52 @@ def _cumple_estado(pago: dict | None, filtro: str) -> bool:
         return False
     if filtro == "con_deuda":
         return pago.get("estado") in catalogos.ESTADOS_CON_DEUDA
+    if filtro == "a_cargo_empresa":
+        return a_cargo_de_empresa(pago, a_cargo) is not None
     return pago.get("estado") == filtro
+
+
+def pagos_a_cargo_de_empresa() -> dict[str, dict]:
+    """{payment_id: {origen, id, numero, empresa}} de los pagos que salda una factura al crédito a una empresa que
+    todavía no se cobra (comprobante al crédito o factura de crédito), por FK (R8). Reemplaza al antiguo estado
+    «por cobrar»: se calcula de la factura, así nunca queda desfasado. Caché de 60 s (`catalogos.invalidar`)."""
+    def calcular() -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        for c in comprobantes_col.find(
+                {"tipo": {"$ne": "nota_credito"}, "estado": {"$nin": ["anulado", "pre_registrado"]},
+                 "estado_credito": {"$ne": "cobrado"}, "anulado_por_nc": {"$ne": True},
+                 "$or": [{"cuotas_credito.0": {"$exists": True}}, {"fecha_vencimiento": {"$nin": [None, ""]}}]},
+                {"numero": 1, "empresa": 1, "items.payment_id": 1, "items.tipo_pago": 1, "items.nc_id": 1}):
+            for it in c.get("items") or []:
+                if it.get("payment_id") and it.get("tipo_pago") == "principal" and not it.get("nc_id"):
+                    out[str(it["payment_id"])] = {"origen": "comprobante", "id": str(c["_id"]),
+                                                  "numero": c.get("numero") or "", "empresa": c.get("empresa") or ""}
+        for f in credito_col.find({"estado": {"$ne": "cobrado"}},
+                                  {"numero_factura": 1, "empresa": 1, "payment_ids": 1, "cuotas": 1}):
+            if f.get("cuotas") and all(c.get("estado") == "pagado" for c in f["cuotas"]):
+                continue
+            for pid in f.get("payment_ids") or []:
+                if pid:
+                    out.setdefault(str(pid), {"origen": "credito", "id": str(f["_id"]),
+                                              "numero": f.get("numero_factura") or "", "empresa": f.get("empresa") or ""})
+        return out
+    return catalogos._cached("pagos_a_cargo_de_empresa", calcular)
+
+
+def a_cargo_de_empresa(pago: dict | None, mapa: dict | None = None) -> dict | None:
+    """La factura al crédito por cobrar con que una empresa debe este pago, si el pago todavía es deuda. Esa deuda
+    se le cobra a la empresa: al socio no se le avisa ni se le ofrece pagarla (correos, página web, portal, agente)."""
+    if not pago or pago.get("estado") not in catalogos.ESTADOS_CON_DEUDA:
+        return None
+    return (pagos_a_cargo_de_empresa() if mapa is None else mapa).get(str(pago.get("_id") or ""))
+
+
+def factura_credito_sin_cobrar(pago: dict | None, mapa: dict | None = None) -> dict | None:
+    """Para un pago que figura pagado: la factura al crédito que lo salda y que en Comprobantes sigue por cobrar
+    (las dos partes no cuadran: o se cobró y falta marcar la factura, o el pago se marcó antes de tiempo)."""
+    if not pago or pago.get("estado") != "pagado":
+        return None
+    return (pagos_a_cargo_de_empresa() if mapa is None else mapa).get(str(pago.get("_id") or ""))
 
 
 def _tiene_comprobante(pago: dict) -> bool:
@@ -903,6 +948,12 @@ def get_conteos_cobranza() -> dict[str, dict[str, int]]:
         {"$group": {"_id": {"periodo": "$periodo", "estado": "$estado"}, "n": {"$sum": 1}}},
     ]):
         out[d["_id"]["periodo"]][d["_id"]["estado"]] = d["n"]
+    a_cargo = pagos_a_cargo_de_empresa()
+    if a_cargo:
+        for p in payments_col.find({"_id": {"$in": [ObjectId(x) for x in a_cargo if ObjectId.is_valid(x)]},
+                                    "periodo": {"$in": periodos}}, {"periodo": 1, "estado": 1}):
+            if p.get("estado") in catalogos.ESTADOS_CON_DEUDA:
+                out[p["periodo"]]["a_cargo_empresa"] = out[p["periodo"]].get("a_cargo_empresa", 0) + 1
     for per, conteo in out.items():
         conteo["con_deuda"] = sum(n for e, n in conteo.items() if e in catalogos.ESTADOS_CON_DEUDA)
         conteo["sin_comprobante"] = payments_col.count_documents({
@@ -937,9 +988,10 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
         by_mid[mid][clave] = p
 
     # 3. Filtros por período (se combinan)
+    a_cargo = pagos_a_cargo_de_empresa()
     by_mid = {mid: v for mid, v in by_mid.items()
-              if _cumple_estado(v["pago_actual"], estado)
-              and _cumple_estado(v["pago_anterior"], estado_ant)
+              if _cumple_estado(v["pago_actual"], estado, a_cargo)
+              and _cumple_estado(v["pago_anterior"], estado_ant, a_cargo)
               and _cumple_comprobante(v["pago_actual"], comprobante_emitido)
               and _cumple_comprobante(v["pago_anterior"], comprobante_ant)}
 
@@ -985,8 +1037,13 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
         members_map.update(extra_members)
 
     _precios: dict = {}
+    from webapp.sitio import ordenes as _ordenes   # pagos informados en la página web, por verificar
+    por_verificar = _ordenes.pagos_por_verificar()
 
     def _enrich_pay(p: dict, mi: dict) -> dict:
+        p["a_cargo_empresa"] = a_cargo_de_empresa(p, a_cargo)
+        p["credito_sin_cobrar"] = factura_credito_sin_cobrar(p, a_cargo)
+        p["pago_web"] = por_verificar.get(str(p["_id"]))
         p = _clean(p)
         p["precio_lista"] = precio_lista_de_pago(p, _precios)
         p["nombre_completo"] = f"{mi.get('apellidos','')} {mi.get('nombres','')}".strip()
@@ -1193,6 +1250,9 @@ def update_payment(payment_id: str, estado: str, empresa: str = None,
                    comprobante_emitido: bool = None,
                    fecha_emision_comprobante: str = None,
                    comprobante_id: str = None):
+    estado = catalogos.ESTADOS_PAGO_RETIRADOS.get(estado, estado)   # un registro antiguo no rompe nada
+    if estado not in catalogos.ESTADOS_PAGO:
+        raise ValueError(f"Estado de pago desconocido: «{estado}».")
     fields = {"estado": estado}
     if empresa is not None:
         if empresa.strip().lower() == "none":
@@ -2104,7 +2164,7 @@ def get_or_create_payment(member_id: str, periodo: str) -> str:
             "_id": new_id,
             "member_id": member_id,
             "periodo": periodo,
-            "estado": "pendiente",
+            "estado": "debe",
             "created_at": datetime.now(timezone.utc),
         }},
         upsert=True,
@@ -2424,7 +2484,9 @@ def get_marketing_emails(titulo: str = "", ubicacion: str = "",
             pay_q["estado"] = estado_pago
         if empresa:
             pay_q.update(_build_empresa_filter(empresa))
-        valid_ids = {p["member_id"] for p in payments_col.find(pay_q, {"member_id": 1})}
+        a_cargo = pagos_a_cargo_de_empresa() if estado_pago in catalogos.ESTADOS_CON_DEUDA else {}
+        valid_ids = {p["member_id"] for p in payments_col.find(pay_q, {"member_id": 1, "estado": 1})
+                     if not a_cargo_de_empresa(p, a_cargo)}
         members = [m for m in members if m["member_id"] in valid_ids]
 
     member_ids = [m["member_id"] for m in members]
@@ -2730,9 +2792,11 @@ def get_comunicacion_destinatarios(
         pay_q: dict = {"periodo": periodo}
         if estados_pago:
             pay_q["estado"] = {"$in": estados_pago}
+        a_cargo = pagos_a_cargo_de_empresa() if set(estados_pago or []) & set(catalogos.ESTADOS_CON_DEUDA) else {}
         if empresa:
             pay_q.update(_build_empresa_filter(empresa))
-        valid_ids = {p["member_id"] for p in payments_col.find(pay_q, {"member_id": 1})}
+        valid_ids = {p["member_id"] for p in payments_col.find(pay_q, {"member_id": 1, "estado": 1})
+                     if not a_cargo_de_empresa(p, a_cargo)}   # esa deuda se le cobra a su empresa
         members = [m for m in members if m["member_id"] in valid_ids]
 
     if periodo and (excluir_estados_pago or excluir_empresa):
@@ -3185,7 +3249,7 @@ def sync_credito_to_cobranzas(factura_id: str) -> None:
         new_estado = "pagado"
         fecha = f.get("fecha_cobro") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     else:
-        new_estado = "por_cobrar"
+        new_estado = "debe"   # la empresa debe: pagos_a_cargo_de_empresa() lo calcula de esta factura
         fecha = None
 
     # Build fast-path map: member_id → payment ObjectId from FK list
@@ -3259,7 +3323,7 @@ def delete_factura_credito(factura_id: str) -> None:
             socios = [s for s in socios if s]
             payments_col.update_many(
                 {"member_id": {"$in": socios}, "periodo": periodo,
-                 "estado": {"$in": ["por_cobrar", "pagado"]},
+                 "estado": {"$in": ["debe", "pagado"]},
                  "factura_credito_id": {"$exists": False}},
                 revert,
             )
@@ -4850,7 +4914,9 @@ def vincular_notas_pendientes(comprobante_id: str, numero: str) -> int:
 
 
 def sync_comp_credito_to_payments(comprobante_id: str, nuevo_estado: str, fecha_cobro: str = "") -> None:
-    """Sincroniza el estado de cobranza de un comprobante crédito hacia los payments vinculados."""
+    """Sincroniza el estado de cobranza de un comprobante crédito hacia los payments vinculados: «debe» mientras la
+    empresa no paga (Cobranzas lo muestra «a cargo de la empresa») y «pagado» al cobrarlo."""
+    catalogos.invalidar()
     comp = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)})
     if not comp:
         return

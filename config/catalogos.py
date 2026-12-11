@@ -33,15 +33,16 @@ ESTADOS_PAGO: dict[str, tuple[str, str]] = {
     "parcial":         ("Parcial",         "blue"),
     "exonerado":       ("Exonerado",       "gray"),
     "no_aplica":       ("N/A",             "gray"),
-    "pendiente":       ("Pendiente",       "yellow"),
     "retirar":         ("Retirar",         "slate"),
-    "en_revision":     ("En revisión",     "purple"),
-    "revisar":         ("Revisar",         "orange"),
-    "por_cobrar":      ("Por cobrar",      "orange"),
 }
 
+# Estados que ya no existen (decisión del usuario, 2026-12-10) → a cuál pasaron (migrate_estados_pago.py).
+# «Por cobrar» (factura al crédito a una empresa) es ahora «debe» + `db.pagos_a_cargo_de_empresa()`, que se
+# calcula de la factura; «En revisión» de un pago web se ve por su orden en Pagos web.
+ESTADOS_PAGO_RETIRADOS = {"pendiente": "debe", "por_cobrar": "debe", "revisar": "debe", "en_revision": "debe"}
+
 # Estados en los que el socio todavía debe algo del período (filtros de cobranzas y avisos de deuda).
-ESTADOS_CON_DEUDA = ("debe", "pendiente", "parcial", "fraccionamiento")
+ESTADOS_CON_DEUDA = ("debe", "parcial", "fraccionamiento")
 
 # Tipos de producto → qué cuota representan. También es lógica, no dato.
 TIPOS_CUOTA = ("cuota_anual", "cuota_provincia")

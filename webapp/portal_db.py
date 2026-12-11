@@ -103,7 +103,7 @@ def get_wc_ids_por_producto() -> dict:
     }, {"wc_product_id": 1})}
 
 
-ESTADOS_PENDIENTES = {"debe", "pendiente", "sin_registro", "parcial"}
+ESTADOS_PENDIENTES = {"debe", "sin_registro", "parcial"}
 
 
 def apply_woocommerce_order(email: str, order: dict) -> dict:

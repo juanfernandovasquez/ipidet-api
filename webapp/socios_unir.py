@@ -32,7 +32,7 @@ _SIN_INFO = {"_id", "member_id", "periodo", "producto_id", "estado", "created_at
 
 def _info(p: dict) -> bool:
     """El pago tiene algo que no se puede perder."""
-    if p.get("estado") not in ("debe", "pendiente", None, ""):
+    if p.get("estado") not in ("debe", None, ""):
         return True
     return any(v not in (None, "", [], False) for k, v in p.items() if k not in _SIN_INFO)
 

@@ -93,6 +93,9 @@ python migrate_cuota_ingreso.py --probar
 # Carga las plantillas de cobranza de Comunicaciones (idempotente; no pisa las editadas; ver sección 22)
 python migrate_plantillas_cobranza.py --probar
 
+# Pasa los pagos con estados eliminados (Pendiente, Por cobrar, Revisar, En revisión) a los que quedan (idempotente)
+python migrate_estados_pago.py --probar
+
 # Marca dónde se emitió cada comprobante (plataforma | portal SOL) y lista los que hay que revisar (idempotente)
 python migrate_origen_emision.py --probar
 
@@ -545,15 +548,15 @@ Base: `ipidet_agent` — URI en `.env` como `MONGODB_URI`. En Atlas, el cliente 
 ### 7.2 Máquina de estados: `payments.estado`
 
 ```
-generar_cobros_periodo()
+generar_cobros_periodo() · create_member() · get_or_create_payment()
         │
         ▼
-    "pendiente"  ──────────────────────────────────────┐
+     "debe"  ───────────────────────────────────────────┐
         │                                               │
         │ update_payment(estado=...)  [manual]          │
         ▼                                               │
     "debe"    "pagado"    "exonerado"    "no_aplica"    │
-    "en_revision"  "revisar"  "retirar"                 │
+    "retirar"                                           │
         │                                               │
         │ add_cuota()                                   │
         ▼                                               │
@@ -568,7 +571,7 @@ generar_cobros_periodo()
         │                                               │
         │ sync_credito_to_cobranzas()                  │
         ▼                                               │
-   "pagado" / "por_cobrar"   (solo si linked a crédito)┘
+   "pagado" / "debe"   (la factura al crédito se cobró / aún no)┘
 ```
 
 **Resumen de transiciones automáticas:**
@@ -581,9 +584,19 @@ generar_cobros_periodo()
 | `_sync_estado_from_parciales` | monto_pagado ≥ monto_total | `"pagado"` |
 | `_sync_estado_from_parciales` | monto_pagado < monto_total | `"parcial"` |
 | `sync_credito_to_cobranzas` | Factura de crédito cobrada | `"pagado"` en payments de socios vinculados |
-| `sync_credito_to_cobranzas` | Factura pendiente | `"por_cobrar"` en payments de socios vinculados |
+| `sync_credito_to_cobranzas` / `sync_comp_credito_to_payments` | Factura al crédito sin cobrar | `"debe"` (Cobranzas la muestra «a cargo de la empresa») |
 
-**Las transiciones manuales** (vía `update_payment`) son las únicas que cambian entre: `"debe"`, `"pagado"`, `"exonerado"`, `"no_aplica"`, `"en_revision"`, `"revisar"`, `"retirar"`.
+**Las transiciones manuales** (vía `update_payment`) son las únicas que cambian entre: `"debe"`, `"pagado"`, `"exonerado"`, `"no_aplica"`, `"retirar"`.
+
+**Siete estados, ni uno más** (decisión del usuario, 2026-12-10): pagado, debe, fraccionamiento, parcial, exonerado, N/A y retirar (`catalogos.ESTADOS_PAGO`). «Pendiente», «Por cobrar», «Revisar» y «En revisión» se eliminaron (`ESTADOS_PAGO_RETIRADOS`, `migrate_estados_pago.py`). `update_payment` rechaza un estado desconocido (y pasa un estado retirado a «debe»), así nada los vuelve a escribir. Los selectores de estado salen de `status_labels`: no escribas `<option>` de estados a mano. Lo que esos estados intentaban decir ahora se calcula de su fuente, siempre al día:
+
+| Antes | Ahora | De dónde sale |
+|---|---|---|
+| «Por cobrar» (factura al crédito a una empresa) | «Debe» + **a cargo de la empresa** | `db.pagos_a_cargo_de_empresa()` / `a_cargo_de_empresa(pago)`: comprobantes al crédito sin cobrar y facturas de crédito, por FK (R8) |
+| «En revisión» (pago informado por la web) | Reloj azul en Cobranzas | `sitio.ordenes.pagos_por_verificar()`: órdenes `en_revision` |
+| «Pendiente» (recién generado) | «Debe» | — |
+
+**Deuda a cargo de una empresa:** se le cobra a la empresa, no al socio. Por eso `variables_correo.saldo_de_pago` da 0 (los correos de deuda no lo incluyen y `sin_deuda` lo detecta), Comunicaciones y Marketing lo excluyen al filtrar por un estado con deuda, la página web no lo ofrece en Mi cuenta (`ordenes.cuotas_pendientes`), el portal de WordPress no muestra botón (`a_cargo_de_empresa` en member-status) y el agente lo explica (`a_cargo_de_su_empresa`). Cobranzas lo cuenta en «Con deuda» y tiene su filtro y contador «A cargo de empresas» (`estado=a_cargo_empresa`). Si un pago figura **pagado** pero su factura al crédito sigue por cobrar, Cobranzas lo marca en ámbar (`factura_credito_sin_cobrar`): una de las dos partes está mal. Toda pantalla nueva que avise o cobre una deuda al socio debe usar `saldo_de_pago` o `a_cargo_de_empresa`.
 
 ### 7.3 Colección `members`
 

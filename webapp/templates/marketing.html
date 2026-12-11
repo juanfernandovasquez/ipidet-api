@@ -112,7 +112,7 @@
         <label class="block text-xs font-medium text-slate-500 mb-1">Estado de pago {{ periodo }}</label>
         <select name="estado_pago" class="input w-full text-sm">
           <option value="">Todos</option>
-          {% for val in ["pagado", "debe", "fraccionamiento", "exonerado", "pendiente", "no_aplica"] %}{% set lbl = status_labels[val][0] %}
+          {% for val in ["pagado", "debe", "fraccionamiento", "parcial", "exonerado", "no_aplica"] %}{% set lbl = status_labels[val][0] %}
           <option value="{{ val }}" {% if estado_pago == val %}selected{% endif %}>{{ lbl }}</option>
           {% endfor %}
         </select>
@@ -206,8 +206,8 @@ const BLUE_PALETTE = [
 ];
 const PAGO_COLORS = {
   pagado:'#33703b', debe:'#c8503f', fraccionamiento:'#c79a3e',
-  exonerado:'#8a949c', no_aplica:'#c9cfc7', pendiente:'#dcb95f',
-  retirar:'#5a665f', en_revision:'#7f6db0', revisar:'#c9772f',
+  exonerado:'#8a949c', no_aplica:'#c9cfc7',
+  retirar:'#5a665f',
   parcial:'#6d9dd6'
 };
 

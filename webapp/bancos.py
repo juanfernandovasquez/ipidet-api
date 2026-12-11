@@ -200,7 +200,7 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
                 producto += f" {p.get('periodo')}"
             base.update(monto=pdb.monto_a_cobrar(p, cache), fecha=p.get("fecha_pago") or "",
                         etiqueta=f"{nombre} — {producto}", medio=p.get("medio_pago") or "")
-            if p.get("estado") not in ("pagado", "por_cobrar"):
+            if p.get("estado") != "pagado":
                 base.update(valido=False, motivo="El pago ya no figura como pagado en Cobranzas.")
         else:
             lista = p.get("cuotas" if tipo == "cuota" else "pagos_parciales") or []
@@ -1050,7 +1050,7 @@ def buscar_registros(mov_id: str, q: str) -> list[dict]:
                 out += [registro("cuota", pid, c.get("numero"), cache) for c in p["cuotas"] if c.get("estado") == "pagado"]
             elif p.get("pagos_parciales"):
                 out += [registro("parcial", pid, c.get("numero"), cache) for c in p["pagos_parciales"]]
-            elif p.get("estado") in ("pagado", "por_cobrar"):
+            elif p.get("estado") == "pagado":
                 out.append(registro("pago", pid, cache=cache))
         for c in pdb.comprobantes_col.find({"tipo": {"$ne": "nota_credito"}, "estado": {"$nin": ["anulado", "pre_registrado"]},
                                             "$or": [{"numero": rx}, {"empresa": rx}, {"destinatario_nombre": rx}]},

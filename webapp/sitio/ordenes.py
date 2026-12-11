@@ -176,8 +176,11 @@ def cuotas_pendientes(member_ids: list[str]) -> dict[str, list[dict]]:
     """{member_id: [lo que debe]} de varios socios con una sola consulta (la usan el socio y su empresa)."""
     cache: dict = {}
     res: dict[str, list[dict]] = {}
+    a_cargo = pdb.pagos_a_cargo_de_empresa()
     for p in pdb.payments_col.find({"member_id": {"$in": list(member_ids)},
                                     "estado": {"$in": list(catalogos.ESTADOS_CON_DEUDA)}}).sort("periodo", -1):
+        if pdb.a_cargo_de_empresa(p, a_cargo):
+            continue   # su empresa tiene la factura al crédito: se le cobra a ella, no al socio
         filas = res.setdefault(p["member_id"], [])
         base = {"payment_id": str(p["_id"]), "periodo": p.get("periodo", ""), "estado": p.get("estado")}
         if p.get("estado") == "fraccionamiento":
@@ -203,6 +206,22 @@ def claves_en_curso() -> set[str]:
             claves.add(o["clave"])
         claves.update(i.get("clave") for i in o.get("items") or [])
     return claves
+
+
+def pagos_por_verificar() -> dict[str, dict]:
+    """{payment_id: {orden_id, fecha_pago, operacion, empresa}} de las cuotas con un pago informado en la página web
+    que el equipo todavía no verifica (orden «en_revision»). Cobranzas lo muestra en el pago: reemplaza al antiguo
+    estado manual «En revisión». No cambia el pago: eso lo hace solo `confirmar` (R3)."""
+    out: dict[str, dict] = {}
+    for o in ordenes_col.find({"activa": True, "estado": "en_revision", "tipo": {"$in": ["cuota", "empresa"]}},
+                              {"payment_id": 1, "items.payment_id": 1, "fecha_pago": 1, "operacion": 1,
+                               "empresa": 1, "facturacion": 1}):
+        info = {"orden_id": str(o["_id"]), "fecha_pago": o.get("fecha_pago") or "", "operacion": o.get("operacion") or "",
+                "empresa": ((o.get("facturacion") or {}).get("razon_social") or "") if o.get("items") else ""}
+        for pid in [o.get("payment_id")] + [i.get("payment_id") for i in o.get("items") or []]:
+            if pid:
+                out[str(pid)] = info
+    return out
 
 
 def cerrar_cuotas_ya_pagadas(member_id: str) -> int:

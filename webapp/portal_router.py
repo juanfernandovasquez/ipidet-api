@@ -96,8 +96,12 @@ def build_member_status(email: str, wp_user_id: int = None) -> dict:
             ],
         }
 
-        # Agregar botón de pago si el período está pendiente y hay producto WC configurado
-        if estado in pdb.ESTADOS_PENDIENTES and periodo in periodos_activos:
+        # Agregar botón de pago si el período está pendiente y hay producto WC configurado.
+        # Si su empresa tiene la factura al crédito por cobrar, la deuda es de la empresa: sin botón.
+        empresa_credito = _wdb.a_cargo_de_empresa(p)
+        if empresa_credito:
+            payment_entry["a_cargo_de_empresa"] = empresa_credito.get("empresa") or ""
+        if estado in pdb.ESTADOS_PENDIENTES and periodo in periodos_activos and not empresa_credito:
             wc_id = (wc_por_producto.get(p.get("producto_id") or "")
                      or wc_products.get(ubicacion_key, {}).get(periodo))
             if wc_id:
