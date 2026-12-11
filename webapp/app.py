@@ -965,7 +965,8 @@ def _filtros_cobranza(request: Request) -> dict:
 
 
 @app.get("/billing", response_class=HTMLResponse)
-def billing(request: Request, page: int = 1):
+def billing(request: Request, page: str = "1"):
+    page = int(page) if page.isdigit() and int(page) > 0 else 1   # un enlace con «page=» vacío no debe dar error
     f = _filtros_cobranza(request)
     rows, total = pdb.get_payments_grouped(
         f["estado"], f["empresa"], f["search"], f["comprobante_emitido"], page,
