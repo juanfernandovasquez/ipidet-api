@@ -122,7 +122,8 @@ from webapp import bancos as _bancos  # Finanzas → Bancos y conciliación
 app.include_router(_bancos.router)
 from webapp import convocatorias as _convocatorias  # cronograma de admisión (antes de /postulantes/{id})
 app.include_router(_convocatorias.router)
-app.mount("/web/estatico", _StaticFiles(directory=str(_sitio_rutas.AQUI / "estatico")), name="sitio_estatico")
+from webapp import estaticos as _estaticos  # caché larga con versión automática (?v=huella)
+app.mount("/web/estatico", _estaticos.EstaticosConVersion(directory=str(_sitio_rutas.AQUI / "estatico")), name="sitio_estatico")
 app.include_router(_sitio_rutas.router)
 
 # CORS: solo permite llamadas desde el servidor WordPress (server-to-server)
@@ -212,7 +213,8 @@ templates = Jinja2Templates(directory="webapp/templates")
 import os as _os
 _static_dir = _os.path.join(_os.path.dirname(__file__), "static")
 if _os.path.isdir(_static_dir):
-    app.mount("/static", _StaticFiles(directory=_static_dir), name="static")
+    app.mount("/static", _estaticos.EstaticosConVersion(directory=_static_dir), name="static")
+templates.env.globals["v_estatico"] = lambda nombre: _estaticos.version(_static_dir, nombre)
 
 _URL_RE = re.compile(r'(https?://[^\s\|\]>\"\']+)')
 
@@ -345,7 +347,7 @@ _SECTION_PATHS = [
 ]
 
 @app.get("/", response_class=HTMLResponse)
-async def dashboard(request: Request):
+def dashboard(request: Request):
     _a = auth.acceso(request.session.get("user_email")) or {"role": "viewer", "permisos": {}}
     role, permisos = _a["role"], _a["permisos"]
     if role != "admin" and "dashboard" not in permisos:
@@ -370,7 +372,7 @@ async def dashboard(request: Request):
 # ── Padrón ────────────────────────────────────────────────────────────────────
 
 @app.get("/members", response_class=HTMLResponse)
-async def members_list(
+def members_list(
     request: Request,
     search:        str = "",
     estado:        str = "",
@@ -423,7 +425,7 @@ MEMBERS_COLS = [
 ]
 
 @app.get("/members/export")
-async def members_export(
+def members_export(
     request: Request,
     search:        str = "",
     estado:        str = "",
@@ -530,7 +532,7 @@ async def member_nuevo(
 
 
 @app.get("/members/{member_id}", response_class=HTMLResponse)
-async def member_detail(request: Request, member_id: str):
+def member_detail(request: Request, member_id: str):
     doc = pdb.get_member(member_id)
     if not doc:
         return RedirectResponse("/members")
@@ -745,7 +747,7 @@ async def enviar_constancia(
 # ── Cobranzas ─────────────────────────────────────────────────────────────────
 
 @app.get("/billing/facturacion", response_class=HTMLResponse)
-async def facturacion(
+def facturacion(
     request: Request,
     periodo: str | None = None,
     search: str = "",
@@ -759,19 +761,19 @@ async def facturacion(
 
 
 @app.get("/billing/facturacion/empresa", response_class=HTMLResponse)
-async def facturacion_empresa(request: Request, periodo: str | None = None):
+def facturacion_empresa(request: Request, periodo: str | None = None):
     periodo = _periodo(periodo)
     return templates.TemplateResponse(request, "facturacion_empresa.html",
                                       _ctx(request, periodo=periodo))
 
 
 @app.get("/api/facturacion/pendientes")
-async def api_pendientes_socio(member_id: str, periodo: str | None = None):
+def api_pendientes_socio(member_id: str, periodo: str | None = None):
     return pdb.get_pendientes_socio(member_id, _periodo(periodo))
 
 
 @app.get("/api/facturacion/socio-info")
-async def api_socio_info(member_id: str, periodo: str | None = None):
+def api_socio_info(member_id: str, periodo: str | None = None):
     """Devuelve el estado actual del pago de un socio para el período indicado."""
     periodo = _periodo(periodo)
     p = pdb.payments_col.find_one({"member_id": member_id, "periodo": periodo})
@@ -963,7 +965,7 @@ def _filtros_cobranza(request: Request) -> dict:
 
 
 @app.get("/billing", response_class=HTMLResponse)
-async def billing(request: Request, page: int = 1):
+def billing(request: Request, page: int = 1):
     f = _filtros_cobranza(request)
     rows, total = pdb.get_payments_grouped(
         f["estado"], f["empresa"], f["search"], f["comprobante_emitido"], page,
@@ -994,7 +996,7 @@ async def billing(request: Request, page: int = 1):
 
 
 @app.get("/billing/export")
-async def billing_export(request: Request):
+def billing_export(request: Request):
     """Excel con las mismas filas y filtros que la pantalla: una fila por socio, los dos períodos."""
     f = _filtros_cobranza(request)
     rows, _ = pdb.get_payments_grouped(
@@ -1278,7 +1280,7 @@ def _puede_billing(request: Request) -> bool:
 
 
 @app.get("/api/facturacion/precio-socio")
-async def api_precio_socio(member_id: str = "", producto_id: str = ""):
+def api_precio_socio(member_id: str = "", producto_id: str = ""):
     """Precio del producto y descuento ya registrado en el pago de ese socio (para Preparar comprobante)."""
     from bson import ObjectId as _OId
     if not member_id or not _OId.is_valid(producto_id or ""):
@@ -1450,7 +1452,7 @@ async def api_billing_parcial_delete(payment_id: str, numero: int):
 # ── Marketing ─────────────────────────────────────────────────────────────────
 
 @app.get("/marketing", response_class=HTMLResponse)
-async def marketing(
+def marketing(
     request: Request,
     titulo: str = "",
     ubicacion: str = "",
@@ -1472,7 +1474,7 @@ async def marketing(
 
 
 @app.get("/marketing/export")
-async def marketing_export(
+def marketing_export(
     titulo: str = "",
     ubicacion: str = "",
     estado_pago: str = "",
@@ -1653,7 +1655,7 @@ def _build_recordatorio_email(frac: dict, today) -> dict:
 
 
 @app.get("/api/fraccionamientos/recordatorios")
-async def api_recordatorios_preview(request: Request, periodo: str | None = None):
+def api_recordatorios_preview(request: Request, periodo: str | None = None):
     from datetime import date as _d
     periodo = _periodo(periodo)
     today = _d.today()
@@ -1716,7 +1718,7 @@ async def enviar_recordatorios(request: Request):
 
 
 @app.get("/fraccionamientos", response_class=HTMLResponse)
-async def fraccionamientos(
+def fraccionamientos(
     request: Request,
     periodo: str = "",
     alerta: str = "",
@@ -1874,7 +1876,7 @@ async def frac_emitir_comprobante(
 # ── FAQs ──────────────────────────────────────────────────────────────────────
 
 @app.get("/faqs", response_class=HTMLResponse)
-async def faqs_list(request: Request, search: str = "", category: str = "", autorizada: str = ""):
+def faqs_list(request: Request, search: str = "", category: str = "", autorizada: str = ""):
     docs = pdb.get_faqs(search, category)
     total = len(docs)
     autorizadas = sum(1 for d in docs if d.get("autorizada"))
@@ -1942,7 +1944,7 @@ async def delete_faq(faq_id: str):
 # ── Empresas (página de gestión) ─────────────────────────────────────────────
 
 @app.get("/empresas", response_class=HTMLResponse)
-async def empresas_page(request: Request, search: str = "", tipo: str = ""):
+def empresas_page(request: Request, search: str = "", tipo: str = ""):
     empresas = pdb.get_all_companies(search, tipo)
     return templates.TemplateResponse(request, "empresas.html", _ctx(request,
         empresas=empresas, search=search, tipo=tipo,
@@ -1990,7 +1992,7 @@ async def empresas_delete(company_id: str):
 # ── API empresas (autocomplete) ───────────────────────────────────────────────
 
 @app.get("/api/companies")
-async def api_companies(q: str = ""):
+def api_companies(q: str = ""):
     return pdb.get_companies(q)
 
 
@@ -2028,7 +2030,7 @@ async def api_delete_company(company_id: str):
 
 
 @app.get("/api/empresas/socios")
-async def api_empresa_socios(empresa: str = "", periodo: str | None = None):
+def api_empresa_socios(empresa: str = "", periodo: str | None = None):
     """Socios con payments.empresa_pagadora == empresa para el período dado."""
     if not empresa.strip():
         return []
@@ -2036,7 +2038,7 @@ async def api_empresa_socios(empresa: str = "", periodo: str | None = None):
 
 
 @app.get("/api/empresas/facturas")
-async def api_empresa_facturas(empresa: str = ""):
+def api_empresa_facturas(empresa: str = ""):
     """Facturas de crédito giradas a una empresa (historial completo)."""
     if not empresa.strip():
         return []
@@ -2044,7 +2046,7 @@ async def api_empresa_facturas(empresa: str = ""):
 
 
 @app.get("/api/empresas/comprobantes")
-async def api_empresa_comprobantes(empresa: str = ""):
+def api_empresa_comprobantes(empresa: str = ""):
     """Comprobantes emitidos (boletas/facturas) para una empresa."""
     if not empresa.strip():
         return []
@@ -2064,7 +2066,7 @@ def _secciones_de(request: Request) -> dict:
 
 
 @app.get("/api/buscar")
-async def api_buscar(request: Request, q: str = ""):
+def api_buscar(request: Request, q: str = ""):
     """Resultados de la búsqueda global (Ctrl+K), solo de las secciones a las que entra quien busca."""
     secciones = _secciones_de(request)
     return [r for r in pdb.buscar_global(q)
@@ -2083,7 +2085,7 @@ def _socio_para_elegir(m: dict) -> dict:
 
 
 @app.get("/api/members")
-async def api_members(request: Request, search: str = "", estado: str = "", pago: str = ""):
+def api_members(request: Request, search: str = "", estado: str = "", pago: str = ""):
     docs, total = pdb.get_members(search, estado, pago)
     secciones = _secciones_de(request)
     if not ({"members", "billing"} & set(secciones)):
@@ -2092,7 +2094,7 @@ async def api_members(request: Request, search: str = "", estado: str = "", pago
 
 
 @app.get("/api/members/{member_id}")
-async def api_member(request: Request, member_id: str):
+def api_member(request: Request, member_id: str):
     doc = pdb.get_member(member_id)
     if not doc:
         return JSONResponse({"error": "not found"}, status_code=404)
@@ -2100,7 +2102,7 @@ async def api_member(request: Request, member_id: str):
 
 
 @app.get("/api/comprobantes/search")
-async def api_comprobantes_search(q: str = "", fecha: str = ""):
+def api_comprobantes_search(q: str = "", fecha: str = ""):
     docs, _ = pdb.get_comprobantes(search=q, fecha=fecha, page=1, per_page=20)
     return {"comprobantes": [
         {
@@ -2118,7 +2120,7 @@ async def api_comprobantes_search(q: str = "", fecha: str = ""):
 
 
 @app.get("/api/comprobantes/{comp_id}/email-info")
-async def api_comprobante_email_info(comp_id: str):
+def api_comprobante_email_info(comp_id: str):
     info = pdb.get_comprobante_email_info(comp_id)
     if not info:
         return JSONResponse({"error": "no encontrado"}, status_code=404)
@@ -2257,7 +2259,7 @@ async def comprobante_enviar_sunat_docs(comp_id: str, request: Request):
 
 
 @app.get("/api/facturas-credito/{factura_id}/email-info")
-async def api_factura_credito_email_info(factura_id: str):
+def api_factura_credito_email_info(factura_id: str):
     info = pdb.get_factura_credito_email_info(factura_id)
     if not info:
         return JSONResponse({"error": "no encontrado"}, status_code=404)
@@ -2317,7 +2319,7 @@ async def factura_credito_enviar_email(factura_id: str, request: Request):
 
 
 @app.get("/api/payments")
-async def api_payments(periodo: str | None = None, estado: str = ""):
+def api_payments(periodo: str | None = None, estado: str = ""):
     docs, total = pdb.get_payments(_periodo(periodo), estado)
     return {"total": total, "payments": docs}
 
@@ -2373,7 +2375,7 @@ async def email_test(to: str = Form(...)):
 # ── Facturas a crédito — redirige a comprobantes (vista unificada) ────────────
 
 @app.get("/billing/credito")
-async def billing_credito(request: Request, empresa: str = "", estado: str = ""):
+def billing_credito(request: Request, empresa: str = "", estado: str = ""):
     qs = "?tipo=credito"
     if empresa:
         qs += f"&empresa={empresa}"
@@ -2473,7 +2475,7 @@ async def credito_sync(factura_id: str):
 # ── Ingresos (flujo de caja) ──────────────────────────────────────────────────
 
 @app.get("/billing/ingresos", response_class=HTMLResponse)
-async def billing_ingresos(
+def billing_ingresos(
     request:     Request,
     fecha_desde: str = "",
     fecha_hasta: str = "",
@@ -2510,13 +2512,14 @@ async def billing_ingresos(
 # ── Comprobantes ──────────────────────────────────────────────────────────────
 
 @app.get("/comprobantes/preparar", response_class=HTMLResponse)
-async def comprobantes_preparar(request: Request):
+def comprobantes_preparar(request: Request):
     productos_raw = pdb.get_productos(solo_activos=True)
+    _cache_productos: dict = {}   # una sola consulta de productos para toda la lista
     productos_json = [
         {"id": str(p["_id"]), "nombre": p["nombre"], "precio": p.get("precio"),
          "tipo": p.get("tipo", ""), "periodo": p.get("periodo", ""),
          "codigo_sunat": p.get("codigo_sunat", ""),
-         "tipo_afectacion": tributos.por_defecto({"producto_id": str(p["_id"])})}
+         "tipo_afectacion": tributos.por_defecto({"producto_id": str(p["_id"])}, _cache_productos)}
         for p in productos_raw
     ]
     empresas = pdb.get_all_companies()
@@ -2531,7 +2534,7 @@ async def comprobantes_preparar(request: Request):
 
 
 @app.get("/comprobantes", response_class=HTMLResponse)
-async def comprobantes_list(
+def comprobantes_list(
     request:  Request,
     search:   str = "",
     tipo:     str = "",
@@ -2548,8 +2551,9 @@ async def comprobantes_list(
         search=search, tipo=tipo, empresa=empresa, sunat=sunat, origen=origen,
         sort_by=sort_by, sort_dir=sort_dir, page=page, estado_doc=estado,
     )
+    _cache_productos: dict = {}   # una sola consulta de productos para toda la lista
     for d in docs:
-        d["impuestos"] = tributos.resumen(d) if d.get("tipo") in ("boleta", "factura", "nota_credito") else None
+        d["impuestos"] = tributos.resumen(d, _cache_productos) if d.get("tipo") in ("boleta", "factura", "nota_credito") else None
     _bancos.marcar_en_banco(docs, "comprobante")   # ¿su dinero ya aparece en un estado de cuenta conciliado?
     stats         = pdb.get_comprobante_stats()
     empresas      = pdb.get_all_companies()
@@ -2558,7 +2562,7 @@ async def comprobantes_list(
         {"id": str(p["_id"]), "nombre": p["nombre"], "precio": p.get("precio"),
          "tipo": p.get("tipo", ""), "periodo": p.get("periodo", ""),
          "codigo_sunat": p.get("codigo_sunat", ""),
-         "tipo_afectacion": tributos.por_defecto({"producto_id": str(p["_id"])})}
+         "tipo_afectacion": tributos.por_defecto({"producto_id": str(p["_id"])}, _cache_productos)}
         for p in productos_raw
     ]
     pages = max(1, (total + 49) // 50)
@@ -2595,7 +2599,7 @@ _CAMPOS_TOTAL_RV = ("gravadas", "igv", "exoneradas", "inafectas", "total")
 
 
 @app.get("/comprobantes/numeracion", response_class=HTMLResponse)
-async def comprobantes_numeracion(
+def comprobantes_numeracion(
     request: Request, vista: str = "registro", desde: str = "", hasta: str = "",
     tipo: str = "", origen: str = "", estado: str = "",
 ):
@@ -2638,7 +2642,7 @@ async def comprobantes_numeracion(
 
 
 @app.get("/comprobantes/numeracion/serie", response_class=HTMLResponse)
-async def comprobantes_correlativo(request: Request, serie: str = "", clase: str = "factura", ver: str = ""):
+def comprobantes_correlativo(request: Request, serie: str = "", clase: str = "factura", ver: str = ""):
     """Una serie número por número: qué hay en cada uno (vigente, anulado, con nota de crédito) y cuáles faltan."""
     datos = pdb.correlativo_de_serie(serie, clase)
     if not datos:
@@ -2653,7 +2657,7 @@ async def comprobantes_correlativo(request: Request, serie: str = "", clase: str
 
 
 @app.get("/comprobantes/registro-ventas")
-async def comprobantes_registro_ventas(desde: str = "", hasta: str = ""):
+def comprobantes_registro_ventas(desde: str = "", hasta: str = ""):
     """Excel del registro de ventas para el contador (fechas de emisión, inclusive)."""
     import re as _re_rv
     if not (_re_rv.fullmatch(r"\d{4}-\d{2}-\d{2}", desde or "") and _re_rv.fullmatch(r"\d{4}-\d{2}-\d{2}", hasta or "")):
@@ -2775,7 +2779,7 @@ def _derive_periodo_from_items(items: list) -> str:
 
 
 @app.get("/api/billing/find-payment")
-async def api_find_payment(member_id: str = "", producto_id: str = ""):
+def api_find_payment(member_id: str = "", producto_id: str = ""):
     """Resolve payment_id for a member + product pair. Used by the comprobante item form."""
     if not member_id or not producto_id:
         return JSONResponse({"payment_id": None, "tipo_pago": "principal", "periodo": ""})
@@ -2920,7 +2924,7 @@ def _texto_ya_facturado(ya: list[dict]) -> str:
 
 
 @app.get("/api/comprobantes/pre-registrados")
-async def api_pre_registrados(tipo: str = ""):
+def api_pre_registrados(tipo: str = ""):
     docs = pdb.get_pre_comprobantes(tipo=tipo or None)
     return docs
 
@@ -3523,7 +3527,7 @@ async def comprobante_cobrar(comprobante_id: str, request: Request):
 # ── SUNAT preflight (validación pre-emisión) ──────────────────────────────────
 
 @app.get("/api/sunat/preflight/{comp_id}")
-async def sunat_preflight(comp_id: str, request: Request):
+def sunat_preflight(comp_id: str, request: Request):
     """Validates a comprobante before SUNAT emission. Returns errors/warnings + summary."""
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
@@ -3573,7 +3577,7 @@ async def sunat_preflight(comp_id: str, request: Request):
 
 
 @app.get("/api/sunat/siguiente-correlativo")
-async def sunat_siguiente_correlativo(tipo: str = "boleta", request: Request = None):
+def sunat_siguiente_correlativo(tipo: str = "boleta", request: Request = None):
     """Devuelve el siguiente número de correlativo disponible para una serie."""
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
@@ -3770,7 +3774,7 @@ async def sunat_verificar(comp_id: str, request: Request):
 
 
 @app.get("/comprobantes/{comp_id}/pdf")
-async def comprobante_pdf(comp_id: str, request: Request):
+def comprobante_pdf(comp_id: str, request: Request):
     """Genera y devuelve el PDF del comprobante para visualizar/descargar."""
     from fastapi.responses import Response as _FResp
     from webapp.pdf_builder import build_comprobante_pdf
@@ -3795,7 +3799,7 @@ async def comprobante_pdf(comp_id: str, request: Request):
 
 
 @app.get("/comprobantes/{comp_id}/sunat/xml")
-async def sunat_download_xml(comp_id: str, request: Request):
+def sunat_download_xml(comp_id: str, request: Request):
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
     import base64 as _b64
@@ -3909,7 +3913,7 @@ def _lineas_de(data: dict) -> list | None:
 
 
 @app.get("/api/comprobantes/{comp_id}/nota-credito")
-async def api_nota_credito_info(comp_id: str, request: Request):
+def api_nota_credito_info(comp_id: str, request: Request):
     """Datos para el formulario de nota de crédito. Acepta el id del comprobante o de una nota
     (en ese caso devuelve la nota y su original, para definir el efecto pendiente)."""
     if not request.session.get("user_email"):
@@ -4065,13 +4069,13 @@ async def campana_crear(request: Request):
 
 
 @app.get("/comunicaciones/campanas", response_class=HTMLResponse)
-async def campanas_list(request: Request):
+def campanas_list(request: Request):
     campanas = pdb.get_campanas()
     return templates.TemplateResponse(request, "campanas.html", _ctx(request, campanas=campanas))
 
 
 @app.get("/comunicaciones/campanas/{campana_id}", response_class=HTMLResponse)
-async def campana_detalle(request: Request, campana_id: str):
+def campana_detalle(request: Request, campana_id: str):
     campana = pdb.get_campana(campana_id)
     if not campana:
         raise HTTPException(status_code=404, detail="Campaña no encontrada")
@@ -4176,7 +4180,7 @@ async def campana_delete(campana_id: str):
 # ── Comunicaciones ────────────────────────────────────────────────────────────
 
 @app.get("/comunicaciones", response_class=HTMLResponse)
-async def comunicaciones(
+def comunicaciones(
     request: Request,
     pre_member_id: str = "",
     from_members:  str = "",
@@ -4255,7 +4259,7 @@ async def comunicaciones(
 
 
 @app.get("/api/plantillas")
-async def api_get_plantillas(tipo: str = ""):
+def api_get_plantillas(tipo: str = ""):
     return pdb.get_plantillas(tipo=tipo)
 
 
@@ -4327,7 +4331,7 @@ async def comunicaciones_preview(request: Request):
 
 
 @app.get("/api/comunicaciones/excluidos")
-async def get_excluidos(request: Request):
+def get_excluidos(request: Request):
     return pdb.get_excluidos_comunicaciones()
 
 
@@ -4343,7 +4347,7 @@ async def toggle_excluido(request: Request):
 
 
 @app.get("/api/comunicaciones/campanias")
-async def get_campanias_recientes(request: Request):
+def get_campanias_recientes(request: Request):
     return pdb.get_campanias_recientes(limit=10)
 
 
@@ -4498,7 +4502,7 @@ async def comunicaciones_enviar(request: Request):
 
 
 @app.get("/api/comunicaciones/buscar-miembro")
-async def comunicaciones_buscar_miembro(q: str = ""):
+def comunicaciones_buscar_miembro(q: str = ""):
     """Busca socios activos con email habilitado para el selector manual de comunicaciones."""
     if len(q.strip()) < 2:
         return []
@@ -4632,7 +4636,7 @@ async def comunicaciones_cancelar_programado(envio_id: str):
 
 
 @app.get("/api/comunicaciones/programados")
-async def comunicaciones_list_programados():
+def comunicaciones_list_programados():
     docs = pdb.get_envios_programados(limit=30)
     return docs
 
@@ -4675,7 +4679,7 @@ MESES_ES = {
 
 
 @app.get("/eventos", response_class=HTMLResponse)
-async def eventos_list(
+def eventos_list(
     request: Request,
     search: str = "",
     estado: str = "",
@@ -4736,7 +4740,7 @@ async def evento_nuevo(
 
 
 @app.get("/eventos/flyer-tmp/{uid}")
-async def evento_flyer_tmp(uid: str):
+def evento_flyer_tmp(uid: str):
     """Sirve imágenes de flyer subidas como data URI durante el envío de prueba (TTL 30 min)."""
     from fastapi.responses import Response
     entry = _tmp_images.get(uid)
@@ -4747,7 +4751,7 @@ async def evento_flyer_tmp(uid: str):
 
 
 @app.get("/eventos/{evento_id}", response_class=HTMLResponse)
-async def evento_detalle(request: Request, evento_id: str):
+def evento_detalle(request: Request, evento_id: str):
     evento = pdb.get_evento(evento_id)
     if not evento:
         return RedirectResponse("/eventos", status_code=302)
@@ -4991,14 +4995,14 @@ async def evento_enviar_prueba(request: Request, evento_id: str):
 
 
 @app.get("/api/eventos")
-async def api_eventos(limit: int = 5):
+def api_eventos(limit: int = 5):
     """API pública para bots: próximos eventos activos."""
     eventos = pdb.get_eventos_proximos(limit=limit)
     return {"eventos": eventos}
 
 
 @app.get("/api/eventos/plantillas-email")
-async def api_eventos_plantillas():
+def api_eventos_plantillas():
     """Eventos que tienen plantilla de correo guardada (para dropdown en Comunicaciones)."""
     docs_activos,     _ = pdb.get_eventos(search="", estado="activo",     per_page=200)
     docs_finalizados, _ = pdb.get_eventos(search="", estado="finalizado", per_page=200)
@@ -5027,7 +5031,7 @@ async def api_eventos_plantillas():
 
 
 @app.get("/api/eventos/{evento_id}")
-async def api_evento_detalle(evento_id: str):
+def api_evento_detalle(evento_id: str):
     """Detalle de evento con stats para bots."""
     stats = pdb.get_evento_stats(evento_id)
     if not stats:
@@ -5038,7 +5042,7 @@ async def api_evento_detalle(evento_id: str):
 # ── Zoom Webinar Sync ─────────────────────────────────────────────────────────
 
 @app.get("/api/zoom/webinars")
-async def zoom_list_webinars_api(request: Request):
+def zoom_list_webinars_api(request: Request):
     """
     Lista webinars de la cuenta Zoom (todos: pasados, activos y próximos).
     Zoom solo acepta type=scheduled|live|upcoming para este endpoint.
@@ -5117,7 +5121,7 @@ async def evento_sync_zoom(request: Request, evento_id: str):
 # ── Pendientes y Atención ─────────────────────────────────────────────────────
 
 @app.get("/pendientes", response_class=HTMLResponse)
-async def pendientes_list(
+def pendientes_list(
     request: Request,
     estado: str  = "",
     prioridad: str = "",
@@ -5197,7 +5201,7 @@ async def pendiente_delete(
 # ── Tareas IA ─────────────────────────────────────────────────────────────────
 
 @app.get("/api/ia-tareas")
-async def api_ia_tareas():
+def api_ia_tareas():
     """Para leer desde la terminal. Devuelve las tareas pendientes en JSON."""
     return pdb.get_ia_tareas(solo_pendientes=True)
 
@@ -5235,7 +5239,7 @@ async def ia_tarea_delete(tarea_id: str):
 # ── Productos facturables ────────────────────────────────────────────────────
 
 @app.get("/productos", response_class=HTMLResponse)
-async def productos_list(request: Request, tipo: str = ""):
+def productos_list(request: Request, tipo: str = ""):
     productos = pdb.get_productos(tipo=tipo)
     return templates.TemplateResponse(request, "productos.html", _ctx(request, afectaciones=tributos.AFECTACIONES, facturacion=catalogos.get_facturacion(),
         productos=productos, tipo=tipo, tipos=pdb.TIPOS_PRODUCTO,
@@ -5245,7 +5249,7 @@ async def productos_list(request: Request, tipo: str = ""):
 # ── Configuración: catálogos, período de trabajo y datos de la organización ──
 
 @app.get("/configuracion", response_class=HTMLResponse)
-async def configuracion(request: Request):
+def configuracion(request: Request):
     return templates.TemplateResponse(request, "configuracion.html", _ctx(request,
         catalogos_def=catalogos.CATALOGOS,
         facturacion=catalogos.get_facturacion(),
@@ -5374,7 +5378,7 @@ async def producto_delete(producto_id: str):
 # ── Rebotes (bounces) ─────────────────────────────────────────────────────────
 
 @app.get("/comunicaciones/rebotes", response_class=HTMLResponse)
-async def comunicaciones_rebotes(request: Request):
+def comunicaciones_rebotes(request: Request):
     from webapp import agente_correo as _ac
     rebotes = pdb.get_bounced_emails()
     avisos_pendientes = agente_db.correos_col.count_documents(
@@ -5430,7 +5434,7 @@ def _avisar_cambio_portal(que: str) -> None:
 
 
 @app.get("/api/portal/member-status")
-async def portal_member_status(
+def portal_member_status(
     request: Request,
     email: str = Query(...),
     wp_user_id: int = Query(None),
@@ -5451,7 +5455,7 @@ async def portal_wc_webhook(request: Request):
 # ── WooCommerce orders ─────────────────────────────────────────────────────────
 
 @app.get("/wc-orders", response_class=HTMLResponse)
-async def wc_orders_page(
+def wc_orders_page(
     request: Request,
     page: int = Query(1, ge=1),
     status: str = Query("any"),
@@ -5543,7 +5547,7 @@ async def wc_orders_page(
 
 
 @app.get("/sync-usuarios", response_class=HTMLResponse)
-async def sync_usuarios_page(
+def sync_usuarios_page(
     request: Request,
     page: int = Query(1, ge=1),
     filtro: str = Query("sin_match"),
@@ -5683,7 +5687,7 @@ async def portal_update_dni(request: Request):
 # ── Auth ──────────────────────────────────────────────────────────────────────
 
 @app.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request, next: str = "/", error: str = ""):
+def login_page(request: Request, next: str = "/", error: str = ""):
     if request.session.get("user_email"):
         return RedirectResponse("/", status_code=302)
     return templates.TemplateResponse(request, "login.html", {"next": next, "error": error})
@@ -5724,7 +5728,7 @@ async def login_post(
 
 
 @app.get("/logout")
-async def logout(request: Request):
+def logout(request: Request):
     request.session.clear()
     return RedirectResponse("/login", status_code=302)
 
@@ -5737,7 +5741,7 @@ def _niveles_del_form(form) -> dict:
 
 
 @app.get("/admin/users", response_class=HTMLResponse)
-async def admin_users(request: Request, email: str = ""):
+def admin_users(request: Request, email: str = ""):
     if request.session.get("user_role") != "admin":
         return RedirectResponse("/", status_code=302)
     users = auth.list_users()
@@ -5827,7 +5831,7 @@ def _volver(request: Request, correo_id: str = "", **params) -> RedirectResponse
 
 
 @app.get("/inbox", response_class=HTMLResponse)
-async def inbox_page(request: Request, vista: str = "atender", categoria: str = "",
+def inbox_page(request: Request, vista: str = "atender", categoria: str = "",
                      search: str = "", page: int = 1, ver: str = "", cuenta: str = ""):
     if vista not in ("atender", "respondidos", "sin_respuesta", "faqs", "todos"):
         vista = "atender"
@@ -6173,7 +6177,7 @@ async def inbox_archivo_borrar(request: Request, correo_id: str, archivo_id: str
 
 
 @app.get("/inbox/{correo_id}/archivos/{archivo_id}")
-async def inbox_archivo_ver(request: Request, correo_id: str, archivo_id: str):
+def inbox_archivo_ver(request: Request, correo_id: str, archivo_id: str):
     """El equipo revisa lo que cargó (con sesión)."""
     for a in agente_db.archivos_de(correo_id, con_datos=True):
         if a["id"] == archivo_id:
@@ -6184,7 +6188,7 @@ async def inbox_archivo_ver(request: Request, correo_id: str, archivo_id: str):
 
 
 @app.get("/correo-img/{nombre}")
-async def correo_imagen_publica(nombre: str):
+def correo_imagen_publica(nombre: str):
     """Imágenes insertadas en respuestas enviadas: las ve quien recibe el correo, sin sesión.
     Brevo no admite imágenes incrustadas, así que el correo las carga desde aquí."""
     doc = agente_db.imagen_publica(nombre.rsplit(".", 1)[0])
@@ -6290,7 +6294,7 @@ async def telegram_webhook(request: Request):
 # ── Público (Prospectos) ───────────────────────────────────────────────────────
 
 @app.get("/publico", response_class=HTMLResponse)
-async def publico_list(
+def publico_list(
     request: Request,
     search:   str = "", estado: str = "", ciudad: str = "",
     titulo:   str = "", empresa: str = "", fuente: str = "",
@@ -6397,7 +6401,7 @@ def _encabezado_excel(ws, headers: list, anchos: list | None = None) -> None:
 
 
 @app.get("/publico/template-excel")
-async def publico_template_excel():
+def publico_template_excel():
     from openpyxl.worksheet.datavalidation import DataValidation
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -6459,7 +6463,7 @@ async def publico_template_excel():
 
 
 @app.get("/publico/export")
-async def publico_export(
+def publico_export(
     request: Request,
     search:   str = "", estado: str = "", ciudad: str = "",
     titulo:   str = "", empresa: str = "", fuente: str = "",
@@ -6592,7 +6596,7 @@ async def publico_nuevo(
 
 
 @app.get("/publico/{prospecto_id}", response_class=HTMLResponse)
-async def publico_detalle(request: Request, prospecto_id: str):
+def publico_detalle(request: Request, prospecto_id: str):
     p = pdb.get_prospecto(prospecto_id)
     if not p:
         return RedirectResponse("/publico", status_code=303)
@@ -6635,7 +6639,7 @@ async def publico_tag_remove(request: Request, prospecto_id: str):
 
 
 @app.get("/api/publico/tags")
-async def api_publico_tags():
+def api_publico_tags():
     return pdb.get_all_tags()
 
 
@@ -6737,7 +6741,7 @@ def _ordenar_postulantes(filas: list) -> list:
 
 
 @app.get("/postulantes", response_class=HTMLResponse)
-async def postulantes_list(request: Request, search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
+def postulantes_list(request: Request, search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
                            responsable: str = "", seguimiento: str = "", origen: str = "",
                            convocatoria: str = "", entrevista: str = "", falta: str = "", accion: str = ""):
     docs, total, conteo = pdb.get_postulantes(search=search, etapa=etapa, tipo_socio=tipo_socio,
@@ -6772,7 +6776,7 @@ async def postulantes_list(request: Request, search: str = "", etapa: str = "abi
 
 
 @app.get("/postulantes/export")
-async def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
+def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
                              responsable: str = "", seguimiento: str = "", origen: str = "",
                              convocatoria: str = "", entrevista: str = "", falta: str = "", accion: str = ""):
     """Excel con los mismos filtros de la lista: una columna por requisito (Sí / Falta) con su sustento."""
@@ -6872,7 +6876,7 @@ def _linea_tiempo(d: dict) -> list[dict]:
 
 
 @app.get("/postulantes/{postulante_id}", response_class=HTMLResponse)
-async def postulante_detalle(request: Request, postulante_id: str):
+def postulante_detalle(request: Request, postulante_id: str):
     d = pdb.get_postulante(postulante_id)
     if not d:
         return RedirectResponse("/postulantes?error=" + _quote("Postulación no encontrada"), status_code=303)
@@ -7039,7 +7043,7 @@ async def api_publico_enviar(request: Request):
 # ── Redes Sociales ────────────────────────────────────────────────────────────
 
 @app.get("/redes", response_class=HTMLResponse)
-async def redes_dashboard(request: Request):
+def redes_dashboard(request: Request):
     cuentas       = pdb.get_redes_metricas_latest()
     historico     = pdb.get_redes_metricas_historico()
     posts, _      = pdb.get_redes_posts(per_page=10)
@@ -7090,7 +7094,7 @@ async def redes_cuentas_delete(cuenta_id: str):
 
 
 @app.get("/redes/posts", response_class=HTMLResponse)
-async def redes_posts_view(
+def redes_posts_view(
     request:    Request,
     plataforma: str = "",
     tipo:       str = "",
@@ -7164,7 +7168,7 @@ async def redes_posts_delete(post_id: str):
 
 
 @app.get("/redes/cronograma", response_class=HTMLResponse)
-async def redes_cronograma_view(
+def redes_cronograma_view(
     request:     Request,
     plataforma:  str = "",
     estado:      str = "",
@@ -7238,7 +7242,7 @@ async def redes_cronograma_delete(item_id: str):
 # La búsqueda se hace desde Claude Code (/buscar-alianzas); aquí solo se consulta y se da seguimiento.
 
 @app.get("/alianzas", response_class=HTMLResponse)
-async def alianzas_lista(request: Request, search: str = "", tipo: str = "", ambito: str = "",
+def alianzas_lista(request: Request, search: str = "", tipo: str = "", ambito: str = "",
                          estado: str = "", orden: str = "puntaje"):
     tipos = catalogos.get_catalogo("tipos_institucion")
     return templates.TemplateResponse(request, "alianzas.html", _ctx(
@@ -7287,7 +7291,7 @@ async def alianzas_seguimiento(alianza_id: str, estado: str = Form(...), respons
 # La búsqueda se hace desde Claude Code (/buscar-ponentes); aquí solo se consulta y se da seguimiento.
 
 @app.get("/ponentes", response_class=HTMLResponse)
-async def ponentes_lista(request: Request, search: str = "", estado: str = "", ambito: str = "", evento: str = "",
+def ponentes_lista(request: Request, search: str = "", estado: str = "", ambito: str = "", evento: str = "",
                          origen: str = "", orden: str = "puntaje"):
     return templates.TemplateResponse(request, "ponentes.html", _ctx(
         request,

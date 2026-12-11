@@ -1047,18 +1047,34 @@ def get_nombre_producto_de_pago(pago: dict) -> str:
     return f"Cuota {pago.get('periodo', '')}".strip()
 
 
+class _NombresSocios:
+    """Nombre y apellidos de los socios para una lista: la primera vez trae todos en una sola consulta.
+
+    Antes se pedía un socio por fila y cada consulta a Atlas tarda ~0,2 s (Comprobantes: 76 consultas)."""
+    def __init__(self):
+        self._docs: dict | None = None
+
+    def get(self, member_id: str) -> dict | None:
+        if self._docs is None:
+            self._docs = {d["member_id"]: d for d in members_col.find(
+                {"member_id": {"$nin": [None, ""]}}, {"member_id": 1, "nombres": 1, "apellidos": 1})}
+        return self._docs.get(member_id)
+
+
 def precio_lista_de_pago(pago: dict, cache: dict | None = None, producto_id: str = "") -> float:
     """Precio del producto (por FK: el de la línea si se pasa, si no el del pago). 0 si no tiene."""
     cache = {} if cache is None else cache
     pid = producto_id or pago.get("producto_id") or ""
     if not pid:
         return 0.0
+    pid = str(pid)
+    if pid not in cache and ("productos_cargados",) not in cache:
+        # Son pocos: se traen todos los precios en una sola consulta en vez de uno por fila.
+        for prod in productos_col.find({}, {"precio": 1}):
+            cache.setdefault(str(prod["_id"]), float(prod.get("precio") or 0))
+        cache[("productos_cargados",)] = True
     if pid not in cache:
-        try:
-            prod = productos_col.find_one({"_id": ObjectId(pid)}, {"precio": 1})
-        except Exception:
-            prod = None
-        cache[pid] = float((prod or {}).get("precio") or 0)
+        cache[pid] = 0.0
     return cache[pid]
 
 
@@ -4119,6 +4135,7 @@ def get_comprobantes_unified(
     # credito docs always render as "Factura" in the tipo-doc column
     include_cred = tipo in ("", "credito", "factura")
     member_cache: dict = {}
+    nombres_socios = _NombresSocios()
 
     def _enrich(doc):
         info = []
@@ -4126,7 +4143,7 @@ def get_comprobantes_unified(
             if isinstance(mid, dict):
                 mid = mid.get("member_id", "")
             if mid not in member_cache:
-                m = members_col.find_one({"member_id": mid}, {"nombres": 1, "apellidos": 1})
+                m = nombres_socios.get(mid)
                 member_cache[mid] = (f"{m.get('apellidos','').strip()} {m.get('nombres','').strip()}".strip() if m else mid)
             info.append({"member_id": mid, "nombre": member_cache[mid]})
         doc["socios_info"] = info
@@ -4303,12 +4320,13 @@ def get_comprobantes(search: str = "", tipo: str = "", empresa: str = "",
         .limit(per_page)
     )
     member_cache: dict = {}
+    nombres_socios = _NombresSocios()
     for doc in docs:
         doc["_id"] = str(doc["_id"])
         socios_info = []
         for mid in doc.get("socios", []):
             if mid not in member_cache:
-                m = members_col.find_one({"member_id": mid}, {"nombres": 1, "apellidos": 1})
+                m = nombres_socios.get(mid)
                 member_cache[mid] = f"{m.get('nombres','') if m else ''} {m.get('apellidos','') if m else ''}".strip()
             socios_info.append({"member_id": mid, "nombre": member_cache[mid] or mid})
         doc["socios_info"] = socios_info
@@ -5609,10 +5627,11 @@ def get_ingresos(fecha_desde: str = "", fecha_hasta: str = "",
     """
     result = []
     member_cache: dict = {}
+    nombres_socios = _NombresSocios()
 
     def _nombre(mid: str) -> str:
         if mid not in member_cache:
-            m = members_col.find_one({"member_id": mid}, {"nombres": 1, "apellidos": 1})
+            m = nombres_socios.get(mid)
             member_cache[mid] = (
                 f"{m.get('nombres','') if m else ''} {m.get('apellidos','') if m else ''}".strip() or "?"
             )
@@ -5871,18 +5890,25 @@ def get_envios_programados(limit: int = 30) -> list:
 # ── Público (Prospectos) ──────────────────────────────────────────────────────
 
 def get_publico_stats() -> dict:
-    total       = publico_col.count_documents({})
-    nuevos      = publico_col.count_documents({"estado": "nuevo"})
-    interesados = publico_col.count_documents({"estado": "interesado"})
-    postulantes = publico_col.count_documents({"estado": "postulante"})
-    convertidos = publico_col.count_documents({"estado": "convertido"})
-    desde_zoom  = publico_col.count_documents({"zoom_eventos": {"$exists": True, "$ne": []}})
-    no_socios   = publico_col.count_documents({"es_socio": {"$ne": True}, "estado": {"$ne": "inactivo"}})
-    return {
-        "total": total, "nuevos": nuevos, "interesados": interesados,
-        "postulantes": postulantes, "convertidos": convertidos,
-        "desde_zoom": desde_zoom, "no_socios": no_socios,
-    }
+    """Contadores de Público en una sola consulta (antes eran siete, de ~0,2 s cada una)."""
+    def _si(cond):
+        return {"$sum": {"$cond": [cond, 1, 0]}}
+    filas = list(publico_col.aggregate([{"$group": {
+        "_id": None,
+        "total":       {"$sum": 1},
+        "nuevos":      _si({"$eq": ["$estado", "nuevo"]}),
+        "interesados": _si({"$eq": ["$estado", "interesado"]}),
+        "postulantes": _si({"$eq": ["$estado", "postulante"]}),
+        "convertidos": _si({"$eq": ["$estado", "convertido"]}),
+        # = {"zoom_eventos": {"$exists": True, "$ne": []}}
+        "desde_zoom":  _si({"$and": [{"$ne": [{"$type": "$zoom_eventos"}, "missing"]},
+                                     {"$ne": ["$zoom_eventos", []]}]}),
+        # = {"es_socio": {"$ne": True}, "estado": {"$ne": "inactivo"}}
+        "no_socios":   _si({"$and": [{"$ne": ["$es_socio", True]}, {"$ne": ["$estado", "inactivo"]}]}),
+    }}]))
+    fila = filas[0] if filas else {}
+    return {k: fila.get(k, 0) for k in ("total", "nuevos", "interesados", "postulantes",
+                                         "convertidos", "desde_zoom", "no_socios")}
 
 
 def get_all_tags() -> list:
@@ -7262,11 +7288,23 @@ def _ensure_indexes() -> None:
         (comunicaciones_col, [("fecha_envio", D)], {}),
         (_db.consejo_directivo, [("member_id", A)], {}),
     ]
+    # Crear 39 índices son 39 viajes a Atlas (~8 s por arranque). Si la lista no cambió desde la última
+    # vez que todos se crearon bien, no se repite; si un índice falla, se reintenta en el próximo arranque.
+    import hashlib
+    huella = hashlib.md5(repr([(c.name, k, o) for c, k, o in indices]).encode()).hexdigest()
+    marca = _db.config.find_one({"_id": "indices_db"}, {"huella": 1}) or {}
+    if marca.get("huella") == huella:
+        return
+    todos_bien = True
     for col, claves, opciones in indices:
         try:
             col.create_index(claves, background=True, **opciones)
         except Exception as e:  # noqa: BLE001
+            todos_bien = False
             print(f"[db] Aviso: no se pudo crear el índice {col.name}.{claves}: {e}")
+    if todos_bien:
+        _db.config.update_one({"_id": "indices_db"},
+                              {"$set": {"huella": huella, "fecha": datetime.now(timezone.utc)}}, upsert=True)
 
 
 try:

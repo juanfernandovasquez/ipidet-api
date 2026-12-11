@@ -72,9 +72,12 @@ def _producto(producto_id, cache: dict) -> dict | None:
     pid = str(producto_id or "")
     if not ObjectId.is_valid(pid):
         return None
-    if pid not in cache:
-        cache[pid] = db.productos.find_one({"_id": ObjectId(pid)}, {"tipo": 1, "tipo_afectacion": 1})
-    return cache[pid]
+    if pid not in cache and ("productos_cargados",) not in cache:
+        # Son pocos: todos en una sola consulta (cada viaje a Atlas tarda ~0,2 s).
+        for prod in db.productos.find({}, {"tipo": 1, "tipo_afectacion": 1}):
+            cache.setdefault(str(prod["_id"]), prod)
+        cache[("productos_cargados",)] = True
+    return cache.get(pid)
 
 
 def tipo_de_linea(item: dict, cache: dict | None = None) -> str:
@@ -137,12 +140,12 @@ def de_linea(item: dict, cache: dict | None = None) -> str:
     return EXONERADO    # anterior a esta función
 
 
-def lineas_de(comp: dict) -> list[dict]:
-    """Líneas normalizadas para calcular, imprimir y emitir."""
+def lineas_de(comp: dict, cache: dict | None = None) -> list[dict]:
+    """Líneas normalizadas para calcular, imprimir y emitir. `cache`: el mismo para toda una lista."""
     items = comp.get("items") or []
     total = dinero(comp.get("monto_total"))
     nombre = comp.get("concepto") or comp.get("producto_nombre") or ""
-    cache: dict = {}
+    cache = {} if cache is None else cache
     tasa_actual = catalogos.get_facturacion()["tasa_igv"]
     if not items:
         afect = comp["tipo_afectacion"] if "tipo_afectacion" in comp else EXONERADO
@@ -181,12 +184,12 @@ def totales(lineas: list[dict]) -> dict:
     }
 
 
-def resumen(comp: dict) -> dict:
-    """Lo que muestran el PDF, el correo, la lista y la revisión previa."""
+def resumen(comp: dict, cache: dict | None = None) -> dict:
+    """Lo que muestran el PDF, el correo, la lista y la revisión previa. `cache`: el mismo para toda una lista."""
     foto = comp.get("tributos")
     if foto and abs(dinero(foto.get("total")) - dinero(comp.get("monto_total"))) < _CENT:
         return {"tasa": None, **foto, "sin_definir": 0, "descuadre": 0.0}
-    lineas = lineas_de(comp)
+    lineas = lineas_de(comp, cache)
     t = totales(lineas)
     sin_definir = sum(1 for x in lineas if not x["afectacion"])
     return {**t, "sin_definir": sin_definir,

@@ -48,6 +48,9 @@ def _titulo_corto(t: str) -> str:
 plantillas.env.filters.update(soles=config.soles, fecha=_partes_fecha, corto=_titulo_corto,
                               enlace=config.url_segura)
 plantillas.env.globals.update(B=BASE)
+# ?v= con la huella del archivo: cambia sola al cambiar el CSS o el JS (webapp/estaticos.py)
+from webapp import estaticos as _estaticos
+plantillas.env.globals["v_estatico"] = lambda nombre: _estaticos.version(AQUI / "estatico", nombre)
 
 _NIUBIZ_JS = "https://static-content.vnforapps.com https://static-content-qas.vnforapps.com"
 _NIUBIZ_API = "https://*.vnforapps.com https://*.vnforappstest.com"

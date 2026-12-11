@@ -1677,7 +1677,12 @@ Normalización que aplica:
 - **`migrate_fks.py` para datos históricos:** Backfill idempotente de todos los campos FK en documentos pre-existentes. Corre solo cuando hay datos sin migrar; no toca estados ni montos.
 - **`sync_credito_to_cobranzas`:** Se llama automáticamente desde `create_factura_credito` y `update_factura_credito_estado`. Sincroniza el estado de `payments` de los socios vinculados a la factura de crédito.
 - **`certifi` en Atlas:** → ver R6.
-- **Índices:** `db._ensure_indexes()` crea cada índice por separado al arrancar; si uno falla (por ejemplo el único de `publico.email` con duplicados), el aviso queda en el log y los demás se crean igual. Toda consulta nueva frecuente necesita su índice ahí.
+- **Índices:** `db._ensure_indexes()` crea cada índice por separado al arrancar; si uno falla (por ejemplo el único de `publico.email` con duplicados), el aviso queda en el log y los demás se crean igual. Toda consulta nueva frecuente necesita su índice ahí. Solo se vuelven a crear cuando cambia la lista (huella en `config.indices_db`): un índice nuevo se agrega a la lista y se crea en el siguiente arranque.
+- **Velocidad (2026-12-10):** Atlas está lejos del servidor y **cada consulta tarda ~0,2 s**, aunque traiga poco. Lo que hace lenta una pantalla es el número de consultas, no su tamaño. Reglas:
+  - **Nunca una consulta por fila.** Para nombres de socios en una lista, `db._NombresSocios()` (trae todos en una sola consulta); para precios, `precio_lista_de_pago(p, cache)` con el mismo `cache` en toda la lista. Comprobantes pasó de 111 consultas (17 s) a pocas.
+  - **Conteos juntos:** varios `count_documents` de la misma colección van en un solo `aggregate` con `$group` y `$cond` (ver `get_publico_stats`).
+  - **Rutas GET de solo lectura con `def`, no `async def`.** El servidor corre un solo proceso: una ruta `async def` que consulta la base sin `await` congela a todos los demás mientras espera (también los avisos de WooCommerce y Niubiz). Con `def`, FastAPI la atiende en paralelo. `async def` solo si usa `await` (formularios, JSON del cuerpo, correos). Las rutas que escriben (POST) siguen como estaban.
+  - **Estáticos:** `?v={{ v_estatico('archivo') }}` en las plantillas (`webapp/estaticos.py`): lo que llega con `?v=` se guarda un año en el navegador y la huella cambia sola con el archivo.
 - **Expresiones regulares con datos de usuario:** siempre `re.escape(...)` (emails del portal, búsquedas). Sin escapar, un punto coincide con cualquier carácter y un «(» da error 500.
 - **Paginación por defecto:** `per_page=50` en `get_members`; `page_size=50` implícito en la mayoría de endpoints paginados. El parámetro se llama `page` (1-indexed).
 - **Catálogos editables:** medios de pago, bancos, tipos de socio y de empresa, checklists de eventos, cargos del consejo y tratamiento por título están en la colección `config` y se editan en `/configuracion`. Un catálogo con `inicial` en `CATALOGOS` usa esos valores solo mientras no exista su documento (así uno nuevo funciona sin migración). → ver R10.
@@ -2121,7 +2126,7 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 
 **Avisos:** quien no los autorizó al registrarse queda con `publico.sin_avisos` y sale de los envíos a Público.
 
-**CSP:** `script-src 'self'`. En las plantillas del sitio no va ningún `<script>` en línea ni atributo `on*`; la interacción vive en `estatico/web.js`. Al cambiar CSS o JS, subir el `?v=` de `plantillas/base.html`.
+**CSP:** `script-src 'self'`. En las plantillas del sitio no va ningún `<script>` en línea ni atributo `on*`; la interacción vive en `estatico/web.js`. El `?v=` de `plantillas/base.html` es la huella del archivo (`v_estatico`, ver «Velocidad» en la sección 16): cambia sola.
 
 **API anterior** (`webapp/web_publica.py`, `/api/web/`): `sitio`, `contacto` y `suscribir`. Sigue la misma publicación. No devuelve correos, teléfonos, DNI, pagos ni el conteo real de socios: la cifra que se muestra la escribe el equipo (`cifra_socios`).
 

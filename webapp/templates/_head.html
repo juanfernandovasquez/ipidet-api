@@ -3,7 +3,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap">
 {# Font Awesome 6.5.0 y Tailwind 3.4.17 desde nuestro dominio (webapp/vendor.py), no desde el CDN #}
 <link rel="stylesheet" href="/vendor/fa/css/all.min.css">
-<link rel="stylesheet" href="/static/ipidet.css?v=1">
+<link rel="stylesheet" href="/static/ipidet.css?v={{ v_estatico('ipidet.css') }}">
 <script src="/vendor/tailwind.js"></script>
 <script>
   tailwind.config = {

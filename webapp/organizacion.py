@@ -131,7 +131,7 @@ def _volver(**q) -> RedirectResponse:
 
 
 @router.get("/organizacion")
-async def organizacion_page(request: Request):
+def organizacion_page(request: Request):
     from webapp.app import templates, _ctx
     return templates.TemplateResponse(request, "organizacion.html", _ctx(
         request,
@@ -192,14 +192,14 @@ def _imagen(clave: str, por_defecto: str) -> Response:
 
 
 @router.get("/org/logo")
-async def logo_publico():
+def logo_publico():
     """Público: va en correos y páginas."""
     import os
     return _imagen("logo", os.path.join(os.path.dirname(__file__), "static", "logo.png"))
 
 
 @router.get("/organizacion/firma")
-async def firma_privada():
+def firma_privada():
     """Solo con sesión: la firma no se publica."""
     import os
     return _imagen("firma", os.path.join(os.path.dirname(__file__), "..", "mockup_assets", "firma_presidenta.png"))

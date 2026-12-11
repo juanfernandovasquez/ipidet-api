@@ -6,7 +6,7 @@
   <title>{% block title %}IPIDET Admin{% endblock %}</title>
   <link rel="icon" type="image/png" href="/static/isotipo.png">
   {% include "_head.html" %}
-  <script src="/static/ipidet.js?v=2"></script>
+  <script src="/static/ipidet.js?v={{ v_estatico('ipidet.js') }}"></script>
   <script>
     document.addEventListener('alpine:init', () => {
       Alpine.store('picker', {
