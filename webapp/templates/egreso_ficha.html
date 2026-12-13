@@ -27,7 +27,7 @@
       x-data="egresoForm()" x-init="iniciar($el)"
       @submit.prevent="guardar()" @proveedor-guardado.window="proveedorGuardado($event.detail.proveedor, $event.detail.destino)">
   <input type="hidden" name="id" :value="f.id">
-  {% set solo_lectura = e.estado == 'pagado' %}
+  {% set solo_lectura = e.estado == 'anulado' %}
 
   <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
     <div class="md:col-span-3">
@@ -242,7 +242,7 @@
     <p class="text-xs text-slate-500" x-show="!hayErrores && avisos.length" x-text="'Se puede guardar; queda para revisar: ' + avisos.join(' ')"></p>
   </div>
   {% endif %}
-  {% if solo_lectura %}<p class="text-xs text-slate-500">Un egreso pagado no se edita.</p>{% endif %}
+  {% if solo_lectura %}<p class="text-xs text-slate-500">Un egreso anulado no se edita.</p>{% endif %}
 </form>
 
 {% if not nuevo and e.estado != 'anulado' %}

@@ -598,8 +598,8 @@ async def guardar(request: Request):
         previo = egresos_col.find_one({"_id": oid}) if oid else None
         if not previo:
             raise HTTPException(404)
-        if previo["estado"] == "pagado":
-            msg = "Un egreso pagado no se edita. Si hay un error, anúlalo y regístralo de nuevo."
+        if previo["estado"] == "anulado":   # todo lo demás se edita, también lo pagado (pedido del usuario, 2026-12-13)
+            msg = "Un egreso anulado no se edita."
             if json_:
                 return JSONResponse({"ok": False, "errores": {"_": msg}}, status_code=409)
             return _volver(f"/egresos/{egreso_id}", error=msg)
@@ -613,6 +613,19 @@ async def guardar(request: Request):
         egresos_col.update_one({"_id": oid}, {"$set": cambios, "$push": {"historial": _hist(
             "editado" + (" (vuelve a aprobación por el cambio de monto)" if vuelve else ""), usuario)}})
         msg = "Egreso guardado." + (" Cambió el monto: vuelve a aprobación." if vuelve else "")
+        # En un pago de egresos: si cambió lo que se paga, el total del pago se recalcula y, si estaba conciliado con el
+        # banco, esa conciliación vuelve a pendiente (ya no cuadraría).
+        cambio_monto = round(a_pagar(previo), 2) != round(a_pagar({**previo, **datos}), 2)
+        if cambio_monto and previo.get("pago_id"):
+            p = pagos_col.find_one({"_id": _oid(previo["pago_id"])})
+            if p:
+                total = round(sum(a_pagar(x) for x in egresos_col.find({"_id": {"$in": [_oid(i) for i in p.get("egreso_ids") or []]}})), 2)
+                pagos_col.update_one({"_id": p["_id"]}, {"$set": {"total": total}})
+                msg += f" El pago N.º {p['numero']} ahora suma S/ {total + float(p.get('comision') or 0):,.2f}."
+                if _soltar_del_banco(p, f"cambió el monto del egreso N.º {previo.get('numero')}"):
+                    msg += " Estaba conciliado con el banco: esa conciliación quedó pendiente para revisarla."
+        elif cambio_monto and db.bancos_movimientos.find_one({"claves": f"egreso:{oid}"}, {"_id": 1}):
+            msg += " Está conciliado con el banco: en Bancos aparecerá «por revisar» por el cambio de monto."
         if json_:
             return {"ok": True, "id": egreso_id, "numero": previo.get("numero"), "mensaje": msg,
                     "estado": cambios.get("estado", previo["estado"]), "observaciones": datos["observaciones"]}
