@@ -66,6 +66,22 @@ def ajustes() -> dict:
     return catalogos._cached(_CONFIG, lambda: db.config.find_one({"_id": _CONFIG}) or {})
 
 
+def con_aprobacion() -> bool:
+    """¿Se pide la aprobación del tesorero antes de pagar? Apagado por decisión del usuario (2026-12-13: «por el
+    momento, quita eso de la aprobación del tesorero»); se vuelve a encender en Egresos → Configuración. Apagado,
+    un egreso registrado ya se puede pagar y se muestra «Por pagar»; no se reescribe ningún dato."""
+    return bool(ajustes().get("aprobacion_tesorero", False))
+
+
+def estados() -> dict:
+    """Etiquetas de estado según el ajuste: sin aprobación, lo registrado está «Por pagar»."""
+    return ESTADOS if con_aprobacion() else {**ESTADOS, "registrado": ("Por pagar", "blue")}
+
+
+def pagables() -> list[str]:
+    return ["aprobado"] if con_aprobacion() else ["registrado", "aprobado"]
+
+
 def cargo_aprobador() -> str:
     return (ajustes().get("cargo_aprobador") or "Tesorero").strip()
 
@@ -95,7 +111,7 @@ def aprobador_de(request: Request) -> dict | None:
 
 
 def puede_aprobar(request: Request) -> bool:
-    return aprobador_de(request) is not None
+    return con_aprobacion() and aprobador_de(request) is not None
 
 
 def _usuario(request: Request) -> str:
@@ -117,6 +133,59 @@ def siguiente_numero() -> int:
 
 def a_pagar(e: dict) -> float:
     return round(float(e.get("monto") or 0) - float(e.get("retencion") or 0), 2)
+
+
+_ABREV_DOC = {"factura": "F", "recibo por honorarios": "RH", "boleta": "B", "factura del exterior": "FE",
+              "comprobante de egreso": "CE", "foto del gasto por aplicativo": "Foto", "contrato de prácticas": "Contrato",
+              "sin comprobante": "SC", "tasa": "Tasa"}
+
+
+def nombre_documento(e: dict, proveedor: dict | None = None) -> str:
+    """Nombre propuesto para el archivo del egreso, con la costumbre del equipo («02.07.2026_F004 - 0000153 …»):
+    fecha del documento, N.º de egreso, tipo y número del comprobante y a quién se le paga (o el concepto).
+    Sin caracteres que el Drive o Windows no aceptan."""
+    f = e.get("fecha_documento") or ""
+    fecha = f"{f[8:10]}.{f[5:7]}.{f[:4]}" if len(f) >= 10 else "sin-fecha"
+    tipo = (e.get("tipo_doc") or "").strip()
+    abrev, num = _ABREV_DOC.get(tipo.lower(), tipo), (e.get("numero_doc") or "").strip()
+    if num and abrev and num.upper().startswith(abrev.upper()):
+        abrev = ""   # «F FCT-00064382» ya dice que es factura
+    doc = " ".join(x for x in (abrev, num) if x)
+    if proveedor is None and e.get("proveedor_id"):
+        proveedor = proveedores_col.find_one({"_id": _oid(e["proveedor_id"])}, {"nombre": 1})
+    quien = (proveedor or {}).get("nombre") or e.get("reembolsar_a") or e.get("concepto") or ""
+    partes = [fecha, f"EG-{int(e.get('numero') or 0):03d}"] + ([doc] if doc else []) + ([quien.strip()] if quien.strip() else [])
+    nombre = "_".join(partes)
+    nombre = re.sub(r'[\\/:*?"<>|\n\r\t]+', " ", nombre)
+    return re.sub(r"\s+", " ", nombre).strip()[:150]
+
+
+def motivo_no_eliminar(e: dict) -> str:
+    """Por qué un egreso no se puede eliminar (vacío = se puede). Lo pagado, lo que está en un pago de egresos o lo
+    conciliado con el banco ya es contabilidad: eso se anula, no se borra."""
+    if e.get("estado") == "pagado":
+        return f"El egreso N.º {e.get('numero')} está pagado: se anula (solo un administrador), no se elimina."
+    if e.get("pago_id"):
+        return f"El egreso N.º {e.get('numero')} está en un pago de egresos: se anula, no se elimina."
+    if db.bancos_movimientos.find_one({"claves": f"egreso:{e['_id']}"}, {"_id": 1}):
+        return f"El egreso N.º {e.get('numero')} está conciliado con el banco: se anula, no se elimina."
+    return ""
+
+
+def eliminar(ids: list, usuario: str) -> tuple[int, list[str]]:
+    """Elimina egresos registrados por error (por aprobar, por pagar o anulados sin pagar). Guarda una copia en
+    `egresos_eliminados` (quién y cuándo). Devuelve (eliminados, motivos de los que no se pudieron)."""
+    hechos, no = 0, []
+    for e in egresos_col.find({"_id": {"$in": ids}}):
+        motivo = motivo_no_eliminar(e)
+        if motivo:
+            no.append(motivo)
+            continue
+        db.egresos_eliminados.insert_one({**e, "_id": ObjectId(), "egreso_id": str(e["_id"]),
+                                          "eliminado_por": usuario, "eliminado_at": _ahora()})
+        egresos_col.delete_one({"_id": e["_id"]})
+        hechos += 1
+    return hechos, no
 
 
 def beneficiario(e: dict) -> tuple[str, str]:
@@ -313,7 +382,7 @@ def _volver(ruta: str = "/egresos", **q) -> RedirectResponse:
 
 
 def _ctx_comun() -> dict:
-    return {"estados": ESTADOS, "monedas": MONEDAS, "categorias": catalogos.get_catalogo("categorias_egreso"),
+    return {"estados": estados(), "con_aprobacion": con_aprobacion(), "pagables": pagables(), "monedas": MONEDAS, "categorias": catalogos.get_catalogo("categorias_egreso"),
             "tipos_doc": catalogos.get_catalogo("tipos_comprobante_egreso"),
             "proveedores": [{**p, "_id": str(p["_id"])} for p in proveedores_col.find(
                 {}, {"nombre": 1, "ruc": 1, "banco": 1, "cuenta": 1, "cci": 1, "email": 1, "notas": 1}).sort("nombre", 1)],
@@ -346,10 +415,10 @@ def _personas_reembolso() -> list[str]:
 
 def _filtro(vista: str, mes: str, categoria: str, buscar: str, proveedor: str) -> dict:
     q: dict = {}
-    if vista == "por_aprobar":
+    if vista == "por_aprobar" and con_aprobacion():
         q["estado"] = "registrado"
-    elif vista == "por_pagar":
-        q["estado"] = "aprobado"
+    elif vista in ("por_pagar", "por_aprobar"):
+        q["estado"] = {"$in": pagables()}
     elif vista == "pagados":
         q["estado"] = "pagado"
     elif vista == "reembolsos":
@@ -381,12 +450,14 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
         e["_id"] = str(e["_id"])
         e["a_pagar"] = a_pagar(e)
         e["proveedor"] = provs.get(e.get("proveedor_id") or "", {})
+        e["nombre_doc"] = nombre_documento(e, e["proveedor"])
+        e["eliminable"] = e.get("estado") != "pagado" and not e.get("pago_id")
     from webapp import bancos
     bancos.marcar_en_banco(filas, "egreso")   # ¿ya aparece en un estado de cuenta conciliado?
     # Contadores de las pestañas y resúmenes en UNA consulta (antes eran siete idas a la base)
     contar = lambda k: [{"$match": _filtro(k, "", "", "", "")}, {"$count": "n"}]  # noqa: E731
     facetas = next(egresos_col.aggregate([{"$facet": {
-        **{k: contar(k) for k in ("por_aprobar", "por_pagar", "reembolsos", "revisar")},
+        **{k: contar(k) for k in (("por_aprobar",) if con_aprobacion() else ()) + ("por_pagar", "reembolsos", "revisar")},
         # Resumen: por mes y por categoría (pagados y por pagar), de los últimos 12 meses
         "resumen_mes": [
             {"$match": {"estado": {"$in": ["aprobado", "pagado"]}, "fecha_documento": {"$gte": f"{date.today().year - 1}-{date.today().month:02d}"}}},
@@ -402,7 +473,7 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
         "reembolsos_n": contar("reembolsos"),
     }}]), {})
     conteos = {k: ((facetas.get(k if k != "reembolsos" else "reembolsos_n") or [{}])[0] or {}).get("n", 0)
-               for k in ("por_aprobar", "por_pagar", "reembolsos", "revisar")}
+               for k in (("por_aprobar",) if con_aprobacion() else ()) + ("por_pagar", "reembolsos", "revisar")}
     resumen_mes, resumen_cat, reembolsos = facetas.get("resumen_mes", []), facetas.get("resumen_cat", []), facetas.get("reembolsos", [])
     return templates.TemplateResponse(request, "egresos.html", _ctx(
         request, filas=filas, vista=vista, mes=mes, categoria=categoria, buscar=buscar, proveedor=proveedor,
@@ -446,9 +517,11 @@ def ficha(request: Request, egreso_id: str):
     e["_id"] = str(e["_id"])
     e["a_pagar"] = a_pagar(e)
     pago = pagos_col.find_one({"_id": _oid(e["pago_id"])}, {"numero": 1, "egreso_ids": 1}) if e.get("pago_id") else None
+    from webapp import drive
+    e["nombre_doc"] = nombre_documento(e)
     return templates.TemplateResponse(request, "egreso_ficha.html", _ctx(
         request, e=e, form_datos=_datos_form(e), nuevo=False, eventos=_eventos_recientes(), puede_aprobar=puede_aprobar(request),
-        personas_reembolso=_personas_reembolso(), pago=pago,
+        personas_reembolso=_personas_reembolso(), pago=pago, drive_listo=drive.disponible(),
         **_ctx_comun()))
 
 
@@ -477,7 +550,7 @@ async def guardar(request: Request):
         datos["observaciones"] = observaciones_de({**previo, **datos}, excluir_id=oid)
         cambios = {**datos, "updated_at": _ahora()}
         # Si cambia el monto de algo ya aprobado, vuelve a aprobación.
-        vuelve = previo["estado"] == "aprobado" and (abs(previo.get("monto", 0) - datos["monto"]) > 0.009
+        vuelve = con_aprobacion() and previo["estado"] == "aprobado" and (abs(previo.get("monto", 0) - datos["monto"]) > 0.009
                                                      or abs((previo.get("retencion") or 0) - datos["retencion"]) > 0.009)
         if vuelve:
             cambios.update(estado="registrado", aprobado_por="", aprobado_at=None)
@@ -492,7 +565,7 @@ async def guardar(request: Request):
                  historial=[_hist("registrado", usuario)])
     datos["observaciones"] = observaciones_de(datos)
     nuevo_id = egresos_col.insert_one(datos).inserted_id
-    msg = f"Egreso N.º {datos['numero']} registrado. Queda por aprobar."
+    msg = f"Egreso N.º {datos['numero']} registrado. Queda " + ("por aprobar." if con_aprobacion() else "por pagar.")
     if json_:
         return {"ok": True, "id": str(nuevo_id), "numero": datos["numero"], "mensaje": msg, "nuevo": True,
                 "estado": "registrado", "observaciones": datos["observaciones"]}
@@ -569,19 +642,88 @@ async def pagar(request: Request):
     except ValueError as e:
         return _volver_a(_destino(form), error=str(e))
     egresos = list(egresos_col.find({"_id": {"$in": ids}}))
-    no_aprobados = [e["numero"] for e in egresos if e.get("estado") != "aprobado"]
+    no_aprobados = [e["numero"] for e in egresos if e.get("estado") not in pagables()]
     if no_aprobados:
-        return _volver_a(_destino(form), error=f"Solo se paga lo aprobado por el tesorero (N.º {', '.join(map(str, no_aprobados[:5]))}).")
+        motivo = "lo aprobado por el tesorero" if con_aprobacion() else "lo que está por pagar"
+        return _volver_a(_destino(form), error=f"Solo se paga {motivo} (N.º {', '.join(map(str, no_aprobados[:5]))}).")
     try:
         pago = crear_pago(egresos, fecha, operacion, _usuario(request), cuenta, medio, comision)
     except ValueError as e:
         return _volver_a(_destino(form), error=str(e))
     datos = {"estado": "pagado", "fecha_pago": fecha, "operacion": operacion, "cuenta_origen": cuenta,
              "medio_pago": medio, "pagado_por_usuario": _usuario(request), "pagado_at": _ahora()}
-    egresos_col.update_many({"_id": {"$in": [e["_id"] for e in egresos]}, "estado": "aprobado"},
+    egresos_col.update_many({"_id": {"$in": [e["_id"] for e in egresos]}, "estado": {"$in": pagables()}},
                             {"$set": datos, "$push": {"historial": _hist("pagado", _usuario(request), operacion)}})
     return _volver_a(_destino(form), ok=f"{len(egresos)} egreso(s) pagados en el pago N.º {pago['numero']} "
                                         f"(operación {operacion}, S/ {pago['total'] + pago['comision']:,.2f}).")
+
+
+@router.post("/egresos/{egreso_id}/operacion")
+async def registrar_operacion(request: Request, egreso_id: str):
+    """Para un egreso ya pagado sin N.º de operación: crea su pago de egresos con la operación del banco (la llave con
+    el estado de cuenta y los cierres). No cambia su estado."""
+    form = await request.form()
+    e = egresos_col.find_one({"_id": _oid(egreso_id)}) if _oid(egreso_id) else None
+    if not e:
+        raise HTTPException(404)
+    volver = f"/egresos/{egreso_id}"
+    if e.get("estado") != "pagado":
+        return _volver(volver, error="Este egreso no está pagado: regístralo al pagarlo.")
+    try:
+        fecha = _fecha(str(form.get("fecha_pago") or e.get("fecha_pago") or ""), "Fecha de pago", obligatoria=True)
+        comision = _num(form.get("comision") or 0, "Comisión") if str(form.get("comision") or "").strip() else 0.0
+        pago = crear_pago([e], fecha, str(form.get("operacion") or ""), _usuario(request),
+                          str(form.get("cuenta_origen") or e.get("cuenta_origen") or "")[:40], e.get("medio_pago") or "", comision)
+    except ValueError as ex:
+        return _volver(volver, error=str(ex))
+    return _volver(volver, ok=f"Operación {pago['operacion']} registrada (pago de egresos N.º {pago['numero']}).")
+
+
+@router.post("/egresos/eliminar")
+async def eliminar_varios(request: Request):
+    """Desde la lista: elimina los elegidos que se registraron por error (no los pagados ni los conciliados)."""
+    ids, form = await _ids(request)
+    hechos, no = eliminar(ids, _usuario(request))
+    msg = f"{hechos} egreso(s) eliminado(s)." if hechos else "No se eliminó nada."
+    if no:
+        return _volver_a(_destino(form), error=msg + " " + " ".join(no[:3]))
+    return _volver_a(_destino(form), ok=msg)
+
+
+@router.post("/egresos/{egreso_id}/eliminar")
+def eliminar_uno(request: Request, egreso_id: str):
+    e = egresos_col.find_one({"_id": _oid(egreso_id)}) if _oid(egreso_id) else None
+    if not e:
+        return JSONResponse({"ok": False, "error": "Ese egreso ya no existe."}, status_code=404)
+    hechos, no = eliminar([e["_id"]], _usuario(request))
+    if not hechos:
+        return JSONResponse({"ok": False, "error": no[0] if no else "No se pudo eliminar."}, status_code=409)
+    return {"ok": True, "mensaje": f"Egreso N.º {e.get('numero')} eliminado."}
+
+
+@router.post("/egresos/{egreso_id}/documento")
+async def subir_documento(request: Request, egreso_id: str):
+    """Sube el documento al Drive de IPIDET con el nombre propuesto y guarda solo el enlace en el egreso.
+    El archivo no se guarda en la plataforma (webapp/drive.py)."""
+    from webapp import drive
+    e = egresos_col.find_one({"_id": _oid(egreso_id)}) if _oid(egreso_id) else None
+    if not e:
+        return JSONResponse({"ok": False, "error": "Ese egreso ya no existe."}, status_code=404)
+    form = await request.form()
+    archivo = form.get("archivo")
+    if not archivo or not hasattr(archivo, "read"):
+        return JSONResponse({"ok": False, "error": "Elige el archivo."}, status_code=400)
+    raw = await archivo.read(drive.MAX_BYTES + 1)
+    try:
+        f = drive.subir(raw, nombre_documento(e), e.get("fecha_documento") or "", getattr(archivo, "filename", "") or "")
+    except ValueError as ex:
+        return JSONResponse({"ok": False, "error": str(ex)}, status_code=400)
+    except Exception as ex:  # noqa: BLE001 — el Drive no respondió: no se pierde nada, se reintenta
+        return JSONResponse({"ok": False, "error": f"El Drive no respondió ({type(ex).__name__}). Vuelve a intentarlo."}, status_code=502)
+    finally:
+        del raw
+    egresos_col.update_one({"_id": e["_id"]}, {"$push": {"archivos": f["url"], "historial": _hist("documento al Drive", _usuario(request), f["nombre"])}})
+    return {"ok": True, "url": f["url"], "nombre": f["nombre"], "mensaje": f"Subido al Drive como «{f['nombre']}»."}
 
 
 @router.post("/egresos/{egreso_id}/anular")
@@ -709,9 +851,12 @@ async def configuracion(request: Request):
     cargo = str(form.get("cargo_aprobador") or "").strip()
     if cargo not in catalogos.get_catalogo("cargos_consejo"):
         return _volver(error="Elige un cargo del consejo directivo.")
-    db.config.update_one({"_id": _CONFIG}, {"$set": {"cargo_aprobador": cargo}, "$unset": {"aprobadores": ""}}, upsert=True)
+    activa = form.get("aprobacion_tesorero") == "1"
+    db.config.update_one({"_id": _CONFIG}, {"$set": {"cargo_aprobador": cargo, "aprobacion_tesorero": activa},
+                                            "$unset": {"aprobadores": ""}}, upsert=True)
     catalogos.invalidar()
-    return _volver(ok=f"Aprueba quien ocupe el cargo de {cargo}.")
+    return _volver(ok=(f"Aprueba quien ocupe el cargo de {cargo}." if activa
+                       else "Sin aprobación: lo registrado queda por pagar."))
 
 
 # ── Excel para el contador ────────────────────────────────────────────────────
@@ -732,7 +877,7 @@ def exportar(request: Request, vista: str = "todos", mes: str = "", categoria: s
         p = provs.get(e.get("proveedor_id") or "", {})
         ws.append([e.get("numero"), e.get("fecha_documento"), e.get("concepto"), e.get("categoria"), p.get("nombre", ""), p.get("ruc", ""),
                    e.get("tipo_doc"), e.get("numero_doc"), e.get("moneda"), e.get("monto_original"), e.get("tipo_cambio"), e.get("monto"),
-                   e.get("retencion") or 0, a_pagar(e), ESTADOS.get(e.get("estado"), (e.get("estado"),))[0], e.get("fecha_pago", ""),
+                   e.get("retencion") or 0, a_pagar(e), estados().get(e.get("estado"), (e.get("estado"),))[0], e.get("fecha_pago", ""),
                    e.get("operacion", ""), e.get("reembolsar_a", ""), e.get("evento_id", ""), " ; ".join(e.get("archivos") or [])])
     buf = io.BytesIO()
     wb.save(buf)

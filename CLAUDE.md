@@ -93,6 +93,9 @@ python migrate_cuota_ingreso.py --probar
 # Carga las plantillas de cobranza de Comunicaciones (idempotente; no pisa las editadas; ver sección 22)
 python migrate_plantillas_cobranza.py --probar
 
+# Conecta el Google Drive de IPIDET para subir documentos de egresos (una vez; muestra las variables GOOGLE_DRIVE_* para Render)
+python conectar_drive.py ruta/al/cliente_oauth.json
+
 # Pasa los pagos con estados eliminados (Pendiente, Por cobrar, Revisar, En revisión) a los que quedan (idempotente)
 python migrate_estados_pago.py --probar
 
@@ -975,6 +978,11 @@ NIUBIZ_MERCHANT_ID          — Código de comercio en soles
 NIUBIZ_USUARIO              — Usuario de la API de Niubiz
 NIUBIZ_CLAVE                — Contraseña de la API de Niubiz
 NIUBIZ_AMBIENTE             — "sandbox" (pruebas, por defecto) | "desarrollo" | "produccion"
+
+# Google Drive: documentos de egresos (python conectar_drive.py; permiso drive.file)
+GOOGLE_DRIVE_CLIENT_ID      — ID de cliente OAuth (app de escritorio)
+GOOGLE_DRIVE_CLIENT_SECRET  — Su secreto
+GOOGLE_DRIVE_REFRESH_TOKEN  — Permiso de la cuenta cuyo Drive se usa (recomendado: administracion@)
 
 # Zoom Server-to-Server OAuth (webinars)
 ZOOM_ACCOUNT_ID             — Account ID de la app Zoom
@@ -2168,7 +2176,8 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 `/egresos` (módulo `webapp/egresos.py`, permiso `egresos`) reemplaza la hoja «INGRESOS Y EGRESOS». Decisiones del usuario (2026-11-28):
 
 - **Flujo:** el administrador registra → el tesorero aprueba → el administrador paga en BCP Telecrédito (fuera de la plataforma) y lo marca pagado con fecha, **N.º de operación del banco (obligatorio)**, cuenta de IPIDET, medio y comisión si el banco la cobró en el mismo cargo. El tesorero puede observar (vuelve a «Por aprobar» con el motivo). Quien registra no aprueba su propio egreso; cambiar el monto o la retención de algo aprobado lo devuelve a aprobación; un pagado no se edita (se anula; solo un admin anula lo pagado).
-- **Quién aprueba:** quien ocupe HOY el cargo de tesorero en el consejo (`organizacion.quien_ocupa`, cargo en `config.egresos_config.cargo_aprobador`, por defecto «Tesorero»). La persona cambia cada cierto tiempo: se consulta en cada aprobación y nunca se guarda una lista. Aprueba con un usuario del panel cuyo correo esté en su ficha de socio (la pantalla avisa si le falta usuario o acceso a Finanzas). Cada aprobación guarda `aprobado_por_nombre`, `aprobado_cargo` y `aprobado_member_id` de ese día. Cargo vacante = aprueba un admin.
+- **Aprobación del tesorero: apagada** (decisión del usuario, 2026-12-13: «por el momento, quita eso de la aprobación del tesorero»). Es el ajuste `config.egresos_config.aprobacion_tesorero` (Egresos → Configuración, solo admin): apagado, `egresos.pagables()` = registrado y aprobado, lo registrado se muestra «Por pagar» (`estados()`), no hay pestaña «Por aprobar» ni botones de aprobar/observar, y un cambio de monto no vuelve a aprobación. Encendido, vuelve todo lo de abajo. Ningún dato se reescribe al cambiarlo.
+- **Quién aprueba (si se enciende):** quien ocupe HOY el cargo de tesorero en el consejo (`organizacion.quien_ocupa`, cargo en `config.egresos_config.cargo_aprobador`, por defecto «Tesorero»). La persona cambia cada cierto tiempo: se consulta en cada aprobación y nunca se guarda una lista. Aprueba con un usuario del panel cuyo correo esté en su ficha de socio (la pantalla avisa si le falta usuario o acceso a Finanzas). Cada aprobación guarda `aprobado_por_nombre`, `aprobado_cargo` y `aprobado_member_id` de ese día. Cargo vacante = aprueba un admin.
 - **Archivos:** enlaces al Drive (`archivos`). No se suben archivos ni XML, no se registra desde la cola de correos y no hay Telegram (lo pidió el usuario).
 - **Montos:** `monto` siempre en soles (en dólares: `monto_original` × `tipo_cambio`); `retencion` es un campo y se paga `monto - retencion`.
 - **Reembolsos:** `reembolsar_a` y `cci_tercero`; la pestaña «Por reembolsar» suma por persona.
@@ -2179,6 +2188,11 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 - **Proveedores:** se buscan por nombre o RUC dentro del egreso y se crean o editan ahí mismo (modal `_proveedor_modal.html`, también en la lista de proveedores). RUC con dígito verificador (`sitio.ordenes.ruc_valido`) y sin repetir (`/egresos/api/ruc`), cuenta de 6 a 20 dígitos, CCI de 20. **Un egreso guarda solo `proveedor_id`**: nombre, RUC y cuentas se leen del proveedor al mostrar (lista, ficha, Excel, Bancos), así que corregir un proveedor corrige todos sus egresos. Nunca copiar datos del proveedor al egreso.
 - Lista: los contadores de las pestañas y los resúmenes salen de una sola consulta (`$facet`).
 - **Pago de egresos** (`egresos.pagos_col` = `egresos_pagos`, decisión del usuario 2026-12-13: «lo que liga es el número de operación, porque ese será el que usaremos también en los cierres»): marcar pagados crea UN pago por operación del banco con `numero`, `fecha`, `operacion` (+ `operacion_n` normalizada, única entre vigentes), `egreso_ids`, `total` (suma de lo que se paga, neto de retención), `comision` (incluida en el mismo cargo), `beneficiario`, `cuenta_origen`, `medio_pago`, `origen` (egresos | banco). Cada egreso guarda `pago_id`. `crear_pago` valida: operación obligatoria, un solo beneficiario (una transferencia va a una cuenta: varios gastos a una persona sí; a dos personas, dos pagos), operación no usada y egreso sin otro pago. Anular un egreso lo saca de su pago (`quitar_de_pago`). Falta confirmar con una constancia que el N.º de Telecrédito sea el mismo del estado de cuenta.
+- **N.º de operación en la ficha:** al pagar (formulario «Registrar el pago») y, en un egreso que ya figura pagado sin pago de egresos (los importados de la hoja), «Guardar operación» (`POST /egresos/{id}/operacion` → `crear_pago`, sin cambiar el estado).
+- **Eliminar** (lista: papelera por fila y «Eliminar» para los elegidos; `POST /egresos/{id}/eliminar` y `/egresos/eliminar`): solo lo registrado por error. Lo pagado, lo que está en un pago de egresos o lo conciliado con el banco se anula, no se borra (`motivo_no_eliminar`). Guarda copia en `egresos_eliminados`.
+- **Nombre propuesto del documento** (`nombre_documento`, mismo cálculo en la ficha con `nombreDoc`), con la costumbre del equipo: `DD.MM.AAAA_EG-082_RH E001-153_<proveedor o persona o concepto>`; en cada fila con «Copiar».
+- **Documento al Drive** (`webapp/drive.py`, `POST /egresos/{id}/documento`; decisión del usuario: el archivo no se guarda en la plataforma, sí en el Drive): se valida por firma de bytes (PDF, JPG, PNG, XML, ZIP, DOCX, XLSX; 15 MB) y se sube con el nombre propuesto a «IPIDET — Documentos de egresos / AAAA / MM Mes» (carpetas que crea la propia plataforma, permiso `drive.file`); en el egreso queda solo el enlace (`archivos`). Al registrar un egreso nuevo con un documento elegido, se sube y luego se vuelve a la lista. Se conecta una vez con `python conectar_drive.py` (variables `GOOGLE_DRIVE_*`); sin ellas la ficha lo dice.
+- **Al registrar un egreso nuevo** se vuelve a la lista de egresos con el aviso (pedido del usuario, 2026-12-13).
 - Pendiente: gastos fijos que se crean solos cada mes y reportes por evento. Telecrédito no (decisión del usuario). La conciliación con el banco está en la sección 31: la lista muestra «En el banco» o «Sin conciliar» en cada pagado.
 
 ---

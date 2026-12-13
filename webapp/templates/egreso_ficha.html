@@ -159,6 +159,24 @@
     </div>
     <p class="text-xs text-red-700 mt-1" x-show="err('archivo')" x-text="err('archivo')"></p>
     <button type="button" class="text-xs text-blue-700 hover:underline mt-1" @click="archivos.push('')"><i class="fa-solid fa-plus mr-1"></i>Agregar otro enlace</button>
+    <div class="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 max-w-2xl space-y-2">
+      <div class="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+        <span>Nombre propuesto para el archivo:</span>
+        <span class="font-mono text-slate-800" x-text="nombreDoc"></span>
+        <button type="button" class="btn-ghost text-xs py-0.5" @click="navigator.clipboard.writeText(nombreDoc).then(() => avisar('Nombre copiado.'))"><i class="fa-regular fa-copy mr-1" aria-hidden="true"></i>Copiar</button>
+      </div>
+      {% if drive_listo %}
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="file" x-ref="documento" accept=".pdf,.jpg,.jpeg,.png,.xml,.zip,.docx,.xlsx" class="text-xs" @change="docElegido = $event.target.files.length > 0">
+        <button type="button" class="btn-ghost text-xs" x-show="f.id && docElegido" :disabled="subiendo" @click="subirDocumento(f.id).then(ok => ok && avisar('Documento subido al Drive.'))">
+          <i class="fa-brands fa-google-drive mr-1" aria-hidden="true"></i><span x-text="subiendo ? 'Subiendo…' : 'Subir al Drive'"></span></button>
+        <span class="text-[11px] text-slate-500" x-show="!f.id">Se sube al Drive al registrar el egreso, con el nombre propuesto.</span>
+      </div>
+      <p class="text-[11px] text-slate-500">Va directo al Drive de IPIDET (carpeta por año y mes); la plataforma guarda solo el enlace.</p>
+      {% else %}
+      <p class="text-[11px] text-slate-500">Para subir el documento desde aquí falta conectar el Drive una vez (<code>python conectar_drive.py</code>). Mientras, cópialo con este nombre y pega el enlace arriba.</p>
+      {% endif %}
+    </div>
     {% if e.archivo_referencia %}<p class="text-xs text-slate-500 mt-1">Nombre del archivo en la hoja: {{ e.archivo_referencia }}</p>{% endif %}
   </div>
 
@@ -181,7 +199,7 @@
   {# Recién registrado: seguir cargando sin volver a llenar lo que se repite #}
   <div x-show="registrado" x-cloak class="rounded-xl border border-brand-200 bg-brand-50/60 px-4 py-3 text-sm text-slate-800 flex flex-wrap items-center gap-3" role="status">
     <i class="fa-solid fa-circle-check text-brand-700" aria-hidden="true"></i>
-    <span x-text="registrado && ('Egreso N.º ' + registrado.numero + ' registrado. Queda por aprobar.')"></span>
+    <span x-text="registrado && ('Egreso N.º ' + registrado.numero + ' registrado.')"></span>
     <a :href="registrado && '/egresos/' + registrado.id" class="text-blue-600 hover:underline">Ver el egreso</a>
     <button type="button" class="btn-primary text-sm ml-auto" @click="otro()"><i class="fa-solid fa-plus mr-1"></i>Registrar otro</button>
   </div>
@@ -208,8 +226,9 @@
   <form method="post" action="/egresos/{{ e._id }}/observar" class="flex gap-2"><input name="motivo" placeholder="Qué hay que corregir" class="input text-sm w-64" required>
     <button class="btn-ghost text-sm">Observar</button></form>
   {% endif %}
-  {% if e.estado == 'aprobado' %}
+  {% if e.estado in pagables %}
   <form method="post" action="/egresos/pagar" class="flex flex-wrap gap-2 items-end bg-white border border-slate-200 rounded-xl p-3">
+    <p class="w-full text-xs font-semibold text-slate-700"><i class="fa-solid fa-money-bill-transfer mr-1 text-slate-400" aria-hidden="true"></i>Registrar el pago</p>
     <input type="hidden" name="id" value="{{ e._id }}"><input type="hidden" name="volver" value="/egresos/{{ e._id }}">
     <label class="text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" required class="input text-sm block"></label>
     <label class="text-xs text-slate-600">N.º de operación del banco<input name="operacion" maxlength="40" required placeholder="p. ej. 410601" class="input text-sm block font-mono" title="Como sale en el estado de cuenta del banco. Es la llave con el banco y la que se usa en los cierres."></label>
@@ -217,6 +236,15 @@
     <label class="text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input text-sm block"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}</option>{% endfor %}</select></label>
     <label class="text-xs text-slate-600">Medio<select name="medio_pago" class="input text-sm block">{% for m in medios %}<option>{{ m }}</option>{% endfor %}</select></label>
     <button class="btn-primary text-sm">Marcar pagado ({{ e.a_pagar | soles }})</button>
+  </form>
+  {% endif %}
+  {% if e.estado == 'pagado' and not pago %}
+  <form method="post" action="/egresos/{{ e._id }}/operacion" class="flex flex-wrap gap-2 items-end bg-amber-50/60 border border-amber-200 rounded-xl p-3">
+    <p class="w-full text-xs text-slate-700"><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1" aria-hidden="true"></i>Figura pagado pero sin N.º de operación del banco: regístralo para ligarlo con el estado de cuenta.</p>
+    <label class="text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" value="{{ e.fecha_pago or '' }}" required class="input text-sm block"></label>
+    <label class="text-xs text-slate-600">N.º de operación del banco<input name="operacion" maxlength="40" required placeholder="p. ej. 410601" class="input text-sm block font-mono"></label>
+    <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28"></label>
+    <button class="btn-primary text-sm">Guardar operación</button>
   </form>
   {% endif %}
   <form method="post" action="/egresos/{{ e._id }}/anular" data-confirm="¿Anular el egreso N.º {{ e.numero }}?" class="flex gap-2 ml-auto">
@@ -236,7 +264,7 @@ function egresoForm() {
   const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   return {
     f: {}, archivos: [''], proveedores: [], tiposNumero: [], estadoInicial: '',
-    tocado: {}, intento: false, servidor: {}, guardando: false, repetido: null, registrado: null,
+    tocado: {}, intento: false, servidor: {}, guardando: false, repetido: null, registrado: null, docElegido: false, subiendo: false,
     buscarProv: '', listaProv: false,
     iniciar(el) {
       this.f = JSON.parse(el.dataset.e);
@@ -249,6 +277,36 @@ function egresoForm() {
       if (this.f.numero_doc && this.f.proveedor_id) this.revisarRepetido();
     },
     digitos(v) { return String(v || '').replace(/\D/g, '').length; },
+    // Mismo nombre que arma el servidor (egresos.nombre_documento): fecha, N.º, comprobante y a quién se paga
+    get nombreDoc() {
+      const f = this.f, d = f.fecha_documento || '';
+      const abrev = { 'factura': 'F', 'recibo por honorarios': 'RH', 'boleta': 'B', 'factura del exterior': 'FE', 'comprobante de egreso': 'CE',
+                      'foto del gasto por aplicativo': 'Foto', 'contrato de prácticas': 'Contrato', 'sin comprobante': 'SC', 'tasa': 'Tasa' };
+      const tipo = String(f.tipo_doc || '').trim();
+      const num = String(f.numero_doc || '').trim();
+      let ab = abrev[tipo.toLowerCase()] || tipo;
+      if (num && ab && num.toUpperCase().startsWith(ab.toUpperCase())) ab = '';
+      const doc = [ab, num].filter(Boolean).join(' ');
+      const quien = ((this.proveedor && this.proveedor.nombre) || f.reembolsar_a || f.concepto || '').trim();
+      const numero = f.numero ? 'EG-' + String(f.numero).padStart(3, '0') : 'EG-nuevo';
+      const partes = [d.length >= 10 ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : 'sin-fecha', numero, doc, quien].filter(Boolean);
+      return partes.join('_').replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150);
+    },
+    async subirDocumento(id) {
+      const input = this.$refs.documento;
+      if (!input || !input.files.length) return true;
+      this.subiendo = true;
+      try {
+        const fd = new FormData(); fd.append('archivo', input.files[0]);
+        const r = await fetch('/egresos/' + id + '/documento', { method: 'POST', body: fd });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) { avisar(d.error || 'No se pudo subir al Drive.', 'error'); return false; }
+        const i = this.archivos.findIndex(a => !a);
+        if (i >= 0) this.archivos[i] = d.url; else this.archivos.push(d.url);
+        input.value = ''; this.docElegido = false;
+        return true;
+      } finally { this.subiendo = false; }
+    },
     num(v) { const n = parseFloat(String(v ?? '').replace(',', '.')); return isNaN(n) ? 0 : n; },
     get enSoles() { return this.f.moneda === 'USD' ? this.num(this.f.monto_original) * this.num(this.f.tipo_cambio) : this.num(this.f.monto); },
     get aPagar() { return Math.max(0, this.enSoles - this.num(this.f.retencion)); },
@@ -331,8 +389,11 @@ function egresoForm() {
           return;
         }
         if (d.nuevo) {
-          this.registrado = { id: d.id, numero: d.numero };
-          avisar(d.mensaje);
+          // Registrado: a la lista de egresos (pedido del usuario). Si eligió un documento, antes se sube al Drive.
+          let msg = d.mensaje;
+          if (this.docElegido) msg += (await this.subirDocumento(d.id)) ? ' Documento subido al Drive.' : ' El documento no se pudo subir: súbelo desde el egreso.';
+          location.href = '/egresos?ok=' + encodeURIComponent(msg);
+          return;
         } else if (d.estado !== this.estadoInicial) {
           location.href = '/egresos/' + d.id + '?ok=' + encodeURIComponent(d.mensaje);   // cambió de estado: se ve arriba
         } else {
