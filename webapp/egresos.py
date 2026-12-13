@@ -642,10 +642,14 @@ async def pagar(request: Request):
     except ValueError as e:
         return _volver_a(_destino(form), error=str(e))
     egresos = list(egresos_col.find({"_id": {"$in": ids}}))
-    no_aprobados = [e["numero"] for e in egresos if e.get("estado") not in pagables()]
-    if no_aprobados:
+    # Varios elegidos, un mismo N.º de operación: los por pagar quedan pagados y los que ya figuraban pagados sin
+    # operación (p. ej. importados de la hoja) la reciben sin cambiar su estado (pedido del usuario, 2026-12-13).
+    ya_pagados = [e for e in egresos if e.get("estado") == "pagado" and not e.get("pago_id")]
+    no_validos = [e["numero"] for e in egresos if e.get("estado") not in pagables() and e not in ya_pagados]
+    if no_validos:
         motivo = "lo aprobado por el tesorero" if con_aprobacion() else "lo que está por pagar"
-        return _volver_a(_destino(form), error=f"Solo se paga {motivo} (N.º {', '.join(map(str, no_aprobados[:5]))}).")
+        return _volver_a(_destino(form), error=f"Solo se registra el pago de {motivo} o de lo pagado que aún no tiene "
+                                               f"operación (no: N.º {', '.join(map(str, no_validos[:5]))}; anulados o ya en otro pago).")
     try:
         pago = crear_pago(egresos, fecha, operacion, _usuario(request), cuenta, medio, comision)
     except ValueError as e:
@@ -654,8 +658,10 @@ async def pagar(request: Request):
              "medio_pago": medio, "pagado_por_usuario": _usuario(request), "pagado_at": _ahora()}
     egresos_col.update_many({"_id": {"$in": [e["_id"] for e in egresos]}, "estado": {"$in": pagables()}},
                             {"$set": datos, "$push": {"historial": _hist("pagado", _usuario(request), operacion)}})
-    return _volver_a(_destino(form), ok=f"{len(egresos)} egreso(s) pagados en el pago N.º {pago['numero']} "
-                                        f"(operación {operacion}, S/ {pago['total'] + pago['comision']:,.2f}).")
+    nuevos = len(egresos) - len(ya_pagados)
+    detalle = (f"{nuevos} marcado(s) como pagado(s)" if nuevos else "") + (" y " if nuevos and ya_pagados else "") +               (f"{len(ya_pagados)} que ya figuraba(n) pagado(s) recibieron la operación" if ya_pagados else "")
+    return _volver_a(_destino(form), ok=f"Pago N.º {pago['numero']} con la operación {operacion} "
+                                        f"(S/ {pago['total'] + pago['comision']:,.2f}): {detalle}.")
 
 
 @router.post("/egresos/{egreso_id}/operacion")
