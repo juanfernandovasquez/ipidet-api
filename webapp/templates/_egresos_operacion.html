@@ -1,0 +1,18 @@
+{# Campo «N.º de operación del banco» que avisa, mientras se escribe, si esa operación ya es un pago de egresos:
+   entonces lo que se registre se suma a ese pago (misma transferencia, mismo beneficiario). #}
+{% macro campo_operacion(clase_label='text-xs text-slate-600', clase_input='input text-sm block font-mono') %}
+<label class="{{ clase_label }}" x-data="{ info: null, t: null }">N.º de operación del banco
+  <input name="operacion" maxlength="40" required placeholder="p. ej. 410601" class="{{ clase_input }}" autocomplete="off"
+         title="Como sale en el estado de cuenta del banco. Es la llave con el banco y la que se usa en los cierres."
+         @input="clearTimeout(t); const v = $el.value.trim();
+                 t = setTimeout(async () => {
+                   if (!v) { info = null; return; }
+                   try { info = await (await fetch('/egresos/api/operacion?op=' + encodeURIComponent(v))).json(); } catch (e) { info = null; }
+                 }, 350)">
+  <span x-show="info && info.existe" x-cloak class="block mt-1 text-[11px] leading-snug text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-2 py-1 max-w-xs font-sans">
+    <i class="fa-solid fa-circle-info mr-0.5" aria-hidden="true"></i>
+    <span x-text="info ? ('Ya es el pago N.º ' + info.numero + (info.beneficiario ? ' a ' + info.beneficiario : '') + ' del ' + fechaPe(info.fecha) + ': ' + info.n + (info.n === 1 ? ' egreso' : ' egresos') + ', S/ ' + Number(info.total).toFixed(2) + '. Lo que registres se suma a ese pago (con su fecha).') : ''"></span>
+    <a :href="info ? '/egresos?vista=todos&buscar=' + encodeURIComponent(info.operacion) : '#'" class="underline ml-0.5">Ver sus egresos</a>
+  </span>
+</label>
+{% endmacro %}

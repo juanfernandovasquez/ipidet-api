@@ -205,7 +205,8 @@ def crear_pago(egresos: list[dict], fecha: str, operacion: str, usuario: str, cu
                comision: float = 0.0, origen: str = "egresos", movimiento_id: str = "") -> dict:
     """Crea el pago de egresos (una operación del banco) y marca cada egreso con su `pago_id`, fecha y operación.
     Valida antes de escribir: N.º de operación (la llave con el banco), un solo beneficiario (una transferencia va a
-    una cuenta) y que la operación no esté usada en otro pago. No cambia estados: eso lo hace quien llama (R3)."""
+    una cuenta). Si la operación ya es un pago vigente del mismo beneficiario, los egresos se suman a ese pago
+    (`sumado: True`): una transferencia puede reembolsar varios gastos. No cambia estados: eso lo hace quien llama (R3)."""
     from webapp import bancos_bcp
     op = str(operacion or "").strip()[:40]
     op_n = bancos_bcp.normal_operacion(op)
@@ -213,18 +214,20 @@ def crear_pago(egresos: list[dict], fecha: str, operacion: str, usuario: str, cu
         raise ValueError("Escribe el N.º de operación del banco: es lo que liga el pago con el estado de cuenta.")
     if not egresos:
         raise ValueError("Elige al menos un egreso.")
-    benef = {beneficiario(e) for e in egresos}
-    if len(benef) > 1:
-        nombres = ", ".join(sorted(n for _, n in benef if n)) or "varios"
-        raise ValueError(f"Cada transferencia va a una sola cuenta y tiene su propio N.º de operación: "
-                         f"paga por separado a cada beneficiario ({nombres}).")
+    por_benef: dict = {}
+    for e in egresos:
+        por_benef.setdefault(beneficiario(e), []).append(e["numero"])
+    if len(por_benef) > 1:
+        detalle = "; ".join(f"N.º {', '.join(map(str, ns))} → {n or 'sin proveedor'}" for (_, n), ns in por_benef.items())
+        raise ValueError(f"Cada transferencia va a una sola cuenta: estos egresos van a beneficiarios distintos ({detalle}). "
+                         f"Si es un reembolso a quien pagó por IPIDET, pon a esa persona en «Reembolsar a» de cada egreso.")
     ya = [e["numero"] for e in egresos if e.get("pago_id")]
     if ya:
         raise ValueError(f"El egreso N.º {ya[0]} ya está en otro pago.")
-    otro = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente"}, {"numero": 1})
-    if otro:
-        raise ValueError(f"La operación {op} ya está registrada en el pago N.º {otro['numero']}.")
-    clave, nombre = next(iter(benef))
+    clave, nombre = next(iter(por_benef))
+    existente = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente"})
+    if existente:   # misma operación = misma transferencia: se suman a ese pago (pedido del usuario, 2026-12-13)
+        return _sumar_a_pago(existente, egresos, clave, nombre, usuario, comision, cuenta_origen, medio)
     ultimo = pagos_col.find_one({}, {"numero": 1}, sort=[("numero", -1)])
     total = round(sum(a_pagar(e) for e in egresos), 2)
     doc = {"numero": int((ultimo or {}).get("numero") or 0) + 1, "fecha": fecha, "operacion": op, "operacion_n": op_n,
@@ -243,6 +246,53 @@ def crear_pago(egresos: list[dict], fecha: str, operacion: str, usuario: str, cu
         egresos_col.update_one({"_id": e["_id"]}, {"$set": cambios, "$push": {"historial": _hist(
             "en pago", usuario, f"Pago N.º {doc['numero']} · operación {op}")}})
     return doc
+
+
+def _sumar_a_pago(p: dict, egresos: list[dict], clave: str, nombre: str, usuario: str, comision: float,
+                  cuenta_origen: str, medio: str) -> dict:
+    """Suma egresos a un pago que ya tiene esa operación (p. ej. un reembolso de varios gastos en una sola
+    transferencia). Solo si van al mismo beneficiario. Toman la fecha del pago; el total se recalcula y, si el pago
+    estaba conciliado con el banco, esa conciliación vuelve a pendiente (el monto cambió)."""
+    # Se compara con los egresos que el pago tiene HOY (si a uno se le puso después «Reembolsar a», manda eso)
+    actuales = list(egresos_col.find({"_id": {"$in": [_oid(i) for i in p.get("egreso_ids") or []]}}))
+    distintos = sorted({(n or "sin proveedor ni «Reembolsar a»", x["numero"]) for x in actuales
+                        for c, n in [beneficiario(x)] if c != clave}, key=lambda t: t[1])
+    if distintos:
+        a_quien = ", ".join(f"N.º {num} → {n}" for n, num in distintos)
+        raise ValueError(f"La operación {p['operacion']} ya es el pago N.º {p['numero']} ({a_quien}), y este egreso va a "
+                         f"{nombre or 'nadie (sin proveedor ni «Reembolsar a»)'}. Una operación es una transferencia a una sola "
+                         f"cuenta: si es un reembolso, pon a la misma persona en «Reembolsar a» de todos esos egresos.")
+    ids = list(p.get("egreso_ids") or []) + [str(e["_id"]) for e in egresos if str(e["_id"]) not in (p.get("egreso_ids") or [])]
+    total = round(sum(a_pagar(x) for x in egresos_col.find({"_id": {"$in": [_oid(i) for i in ids]}})), 2)
+    cambios = {"egreso_ids": ids, "total": total, "beneficiario": nombre, "beneficiario_clave": clave, "updated_at": _ahora()}
+    if comision and not p.get("comision"):
+        cambios["comision"] = round(float(comision), 2)
+    for k, v in (("cuenta_origen", cuenta_origen), ("medio_pago", medio)):
+        if v and not p.get(k):
+            cambios[k] = v
+    pagos_col.update_one({"_id": p["_id"]}, {"$set": cambios, "$push": {"historial": _hist(
+        "egresos sumados", usuario, "N.º " + ", ".join(str(e["numero"]) for e in egresos))}})
+    for e in egresos:
+        sets = {"pago_id": str(p["_id"]), "operacion": p["operacion"]}
+        if not e.get("fecha_pago"):
+            sets["fecha_pago"] = p["fecha"]
+        egresos_col.update_one({"_id": e["_id"]}, {"$set": sets, "$push": {"historial": _hist(
+            "en pago", usuario, f"Pago N.º {p['numero']} · operación {p['operacion']}")}})
+    soltado = _soltar_del_banco(p, f"se sumaron egresos al pago N.º {p['numero']}")
+    return {**p, **cambios, "sumado": True, "soltado": soltado}
+
+
+def resumen_pagos(pago_ids) -> dict:
+    """{pago_id: {numero, operacion, n, total, comision, fecha, beneficiario}} en una sola consulta: cuántos egresos
+    lleva cada N.º de operación."""
+    oids = [o for o in {_oid(i) for i in pago_ids if i} if o]
+    if not oids:
+        return {}
+    return {str(p["_id"]): {"numero": p.get("numero"), "operacion": p.get("operacion"), "n": len(p.get("egreso_ids") or []),
+                            "total": p.get("total") or 0, "comision": p.get("comision") or 0, "fecha": p.get("fecha"),
+                            "beneficiario": p.get("beneficiario") or ""}
+            for p in pagos_col.find({"_id": {"$in": oids}}, {"numero": 1, "operacion": 1, "egreso_ids": 1, "total": 1,
+                                                             "comision": 1, "fecha": 1, "beneficiario": 1})}
 
 
 def quitar_de_pago(e: dict, usuario: str) -> None:
@@ -287,7 +337,8 @@ def editar_pago(pago_id: str, form, usuario: str) -> tuple[dict, bool]:
         raise ValueError("Escribe el N.º de operación del banco.")
     otro = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente", "_id": {"$ne": p["_id"]}}, {"numero": 1})
     if otro:
-        raise ValueError(f"La operación {op} ya está en el pago N.º {otro['numero']}.")
+        raise ValueError(f"La operación {op} ya está en el pago N.º {otro['numero']}. Para juntar este egreso con ese pago, "
+                         f"usa «Sacar este egreso del pago» y luego «Guardar operación» con {op}: se suma a ese pago.")
     comision = _num(form.get("comision") or 0, "Comisión") if str(form.get("comision") or "").strip() else 0.0
     cambios = {"fecha": fecha, "operacion": op, "operacion_n": op_n, "comision": round(comision, 2),
                "cuenta_origen": str(form.get("cuenta_origen") or "")[:40], "medio_pago": str(form.get("medio_pago") or "").strip()[:60],
@@ -475,24 +526,42 @@ def _filtro(vista: str, mes: str, categoria: str, buscar: str, proveedor: str) -
         q["estado"] = {"$ne": "anulado"}
     else:
         q["estado"] = {"$ne": "anulado"}
-    if re.fullmatch(r"\d{4}-\d{2}", mes or ""):
-        q["fecha_documento"] = {"$regex": f"^{mes}"}
+    y = q.setdefault("$and", [])
+    if re.fullmatch(r"\d{4}-\d{2}", mes or ""):   # el mes de la fecha de pago (sin pagar: el del documento)
+        y.append({"$or": [{"fecha_pago": {"$regex": f"^{mes}"}},
+                          {"fecha_pago": {"$in": [None, ""]}, "fecha_documento": {"$regex": f"^{mes}"}}]})
     if categoria:
         q["categoria"] = categoria
     if _oid(proveedor):   # un proveedor o una persona: sus gastos y lo que se le reembolsa
-        q["$and"] = [{"$or": [{"proveedor_id": proveedor}, {"reembolsar_a_id": proveedor}]}]
+        y.append({"$or": [{"proveedor_id": proveedor}, {"reembolsar_a_id": proveedor}]})
     if buscar.strip():
         rx = {"$regex": re.escape(buscar.strip()[:80]), "$options": "i"}
         ids = [str(p["_id"]) for p in proveedores_col.find({"$or": [{"nombre": rx}, {"ruc": rx}]}, {"_id": 1})]
-        q["$or"] = [{"concepto": rx}, {"numero_doc": rx}, {"proveedor_id": {"$in": ids}}, {"reembolsar_a_id": {"$in": ids}}]
+        y.append({"$or": [{"concepto": rx}, {"numero_doc": rx}, {"operacion": rx}, {"proveedor_id": {"$in": ids}},
+                          {"reembolsar_a_id": {"$in": ids}}]})
+    if not y:
+        del q["$and"]
     return q
+
+
+# La fecha que ordena todo es la de pago (decisión del usuario, 2026-12-13); lo que aún no se paga, por la del documento.
+_FECHA_ORDEN = {"$cond": [{"$gt": [{"$ifNull": ["$fecha_pago", ""]}, ""]}, "$fecha_pago", {"$ifNull": ["$fecha_documento", ""]}]}
+
+
+def _ordenados(q: dict, desc: bool = True, limite: int = 0) -> list[dict]:
+    d = -1 if desc else 1
+    etapas = [{"$match": q}, {"$addFields": {"_fecha_orden": _FECHA_ORDEN}}, {"$sort": {"_fecha_orden": d, "numero": d}}]
+    if limite:
+        etapas.append({"$limit": limite})
+    return list(egresos_col.aggregate(etapas))
 
 
 @router.get("/egresos")
 def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str = "", buscar: str = "", proveedor: str = ""):
     from webapp.app import templates, _ctx
     q = _filtro(vista, mes, categoria, buscar, proveedor)
-    filas = list(egresos_col.find(q).sort([("fecha_documento", -1), ("numero", -1)]).limit(500))
+    filas = _ordenados(q, desc=True, limite=500)
+    pagos_info = resumen_pagos(e.get("pago_id") for e in filas)   # cuántos egresos lleva cada N.º de operación
     provs = {str(p["_id"]): p for p in proveedores_col.find({}, {"nombre": 1, "ruc": 1, "banco": 1, "cci": 1})}
     for e in filas:
         e["_id"] = str(e["_id"])
@@ -509,11 +578,15 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
         **{k: contar(k) for k in (("por_aprobar",) if con_aprobacion() else ()) + ("por_pagar", "reembolsos", "revisar")},
         # Resumen: por mes y por categoría (pagados y por pagar), de los últimos 12 meses
         "resumen_mes": [
-            {"$match": {"estado": {"$in": ["aprobado", "pagado"]}, "fecha_documento": {"$gte": f"{date.today().year - 1}-{date.today().month:02d}"}}},
-            {"$group": {"_id": {"$substr": ["$fecha_documento", 0, 7]}, "total": {"$sum": "$monto"}, "n": {"$sum": 1}}},
+            {"$match": {"estado": {"$in": ["aprobado", "pagado"]}}},
+            {"$addFields": {"_f": _FECHA_ORDEN}},
+            {"$match": {"_f": {"$gte": f"{date.today().year - 1}-{date.today().month:02d}"}}},
+            {"$group": {"_id": {"$substr": ["$_f", 0, 7]}, "total": {"$sum": "$monto"}, "n": {"$sum": 1}}},
             {"$sort": {"_id": -1}}, {"$limit": 12}],
         "resumen_cat": [
-            {"$match": {"estado": {"$in": ["aprobado", "pagado"]}, **({"fecha_documento": {"$regex": f"^{mes}"}} if re.fullmatch(r"\d{4}-\d{2}", mes or "") else {})}},
+            {"$match": {"estado": {"$in": ["aprobado", "pagado"]}}},
+            {"$addFields": {"_f": _FECHA_ORDEN}},
+            {"$match": {"_f": {"$regex": f"^{mes}"}} if re.fullmatch(r"\d{4}-\d{2}", mes or "") else {}},
             {"$group": {"_id": "$categoria", "total": {"$sum": "$monto"}}}, {"$sort": {"total": -1}}],
         "reembolsos": [
             {"$match": {"estado": {"$in": ["registrado", "aprobado"]}, "reembolsar_a_id": {"$nin": ["", None]}}},
@@ -527,7 +600,7 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
     for r in reembolsos:
         r["nombre"] = (provs.get(r["_id"] or "") or {}).get("nombre") or "—"
     return templates.TemplateResponse(request, "egresos.html", _ctx(
-        request, filas=filas, vista=vista, mes=mes, categoria=categoria, buscar=buscar, proveedor=proveedor,
+        request, filas=filas, pagos_info=pagos_info, vista=vista, mes=mes, categoria=categoria, buscar=buscar, proveedor=proveedor,
         conteos=conteos, total=round(sum(e["monto"] for e in filas), 2), total_a_pagar=round(sum(e["a_pagar"] for e in filas), 2),
         resumen_mes=resumen_mes, resumen_cat=resumen_cat, reembolsos=reembolsos, puede_aprobar=puede_aprobar(request),
         tesoreros=tesoreros(), cargo_aprobador=cargo_aprobador(), cargos=list(dict.fromkeys(catalogos.get_catalogo("cargos_consejo"))),
@@ -641,6 +714,19 @@ async def guardar(request: Request):
     return _volver(f"/egresos/{nuevo_id}", ok=msg)
 
 
+@router.get("/egresos/api/operacion")
+def api_operacion(op: str = ""):
+    """Mientras se escribe el N.º de operación: ¿ya es un pago? (a quién, cuántos egresos y por cuánto)."""
+    from webapp import bancos_bcp
+    op_n = bancos_bcp.normal_operacion(str(op or "")[:40])
+    p = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente"}) if op_n else None
+    if not p:
+        return {"existe": False}
+    return {"existe": True, "id": str(p["_id"]), "numero": p.get("numero"), "operacion": p.get("operacion"),
+            "beneficiario": p.get("beneficiario") or "", "n": len(p.get("egreso_ids") or []),
+            "total": round((p.get("total") or 0) + (p.get("comision") or 0), 2), "fecha": p.get("fecha") or ""}
+
+
 @router.get("/egresos/api/comprobante-repetido")
 def api_comprobante_repetido(proveedor_id: str = "", numero_doc: str = "", id: str = ""):
     """Mientras se escribe: ¿ese comprobante del mismo proveedor ya está en otro egreso?"""
@@ -723,14 +809,26 @@ async def pagar(request: Request):
         pago = crear_pago(egresos, fecha, operacion, _usuario(request), cuenta, medio, comision)
     except ValueError as e:
         return _volver_a(_destino(form), error=str(e))
-    datos = {"estado": "pagado", "fecha_pago": fecha, "operacion": operacion, "cuenta_origen": cuenta,
-             "medio_pago": medio, "pagado_por_usuario": _usuario(request), "pagado_at": _ahora()}
+    datos = {"estado": "pagado", "fecha_pago": pago["fecha"], "operacion": pago["operacion"], "cuenta_origen": cuenta or pago.get("cuenta_origen") or "",
+             "medio_pago": medio or pago.get("medio_pago") or "", "pagado_por_usuario": _usuario(request), "pagado_at": _ahora()}
     egresos_col.update_many({"_id": {"$in": [e["_id"] for e in egresos]}, "estado": {"$in": pagables()}},
-                            {"$set": datos, "$push": {"historial": _hist("pagado", _usuario(request), operacion)}})
-    nuevos = len(egresos) - len(ya_pagados)
-    detalle = (f"{nuevos} marcado(s) como pagado(s)" if nuevos else "") + (" y " if nuevos and ya_pagados else "") +               (f"{len(ya_pagados)} que ya figuraba(n) pagado(s) recibieron la operación" if ya_pagados else "")
-    return _volver_a(_destino(form), ok=f"Pago N.º {pago['numero']} con la operación {operacion} "
-                                        f"(S/ {pago['total'] + pago['comision']:,.2f}): {detalle}.")
+                            {"$set": datos, "$push": {"historial": _hist("pagado", _usuario(request), pago["operacion"])}})
+    return _volver_a(_destino(form), ok=_mensaje_pago(pago, len(egresos) - len(ya_pagados), len(ya_pagados), fecha))
+
+
+def _mensaje_pago(pago: dict, nuevos: int, ya_pagados: int, fecha_pedida: str = "") -> str:
+    detalle = (f"{nuevos} marcado(s) como pagado(s)" if nuevos else "") + (" y " if nuevos and ya_pagados else "") + \
+              (f"{ya_pagados} que ya figuraba(n) pagado(s) recibieron la operación" if ya_pagados else "")
+    total = f"S/ {pago['total'] + (pago.get('comision') or 0):,.2f}"
+    if pago.get("sumado"):
+        msg = (f"La operación {pago['operacion']} ya era el pago N.º {pago['numero']}: se sumó a ese pago ({detalle}). "
+               f"Ahora tiene {len(pago['egreso_ids'])} egresos por {total}.")
+        if fecha_pedida and fecha_pedida != pago["fecha"]:
+            msg += f" Quedó con la fecha de ese pago ({pago['fecha'][8:10]}/{pago['fecha'][5:7]}/{pago['fecha'][:4]})."
+        if pago.get("soltado"):
+            msg += " Estaba conciliado con el banco: como cambió el monto, vuelve a ligarlo en Bancos."
+        return msg
+    return f"Pago N.º {pago['numero']} con la operación {pago['operacion']} ({total}): {detalle}."
 
 
 @router.post("/egresos/{egreso_id}/operacion")
@@ -751,7 +849,8 @@ async def registrar_operacion(request: Request, egreso_id: str):
                           str(form.get("cuenta_origen") or e.get("cuenta_origen") or "")[:40], e.get("medio_pago") or "", comision)
     except ValueError as ex:
         return _volver(volver, error=str(ex))
-    return _volver(volver, ok=f"Operación {pago['operacion']} registrada (pago de egresos N.º {pago['numero']}).")
+    return _volver(volver, ok=_mensaje_pago(pago, 0, 1, fecha) if pago.get("sumado")
+                   else f"Operación {pago['operacion']} registrada (pago de egresos N.º {pago['numero']}).")
 
 
 @router.post("/egresos/pagos/{pago_id}/editar")
@@ -970,7 +1069,7 @@ def exportar(request: Request, vista: str = "todos", mes: str = "", categoria: s
     ws.append(["N.º", "Fecha documento", "Concepto", "Categoría", "Proveedor", "RUC", "Tipo comprobante", "N.º comprobante",
                "Moneda", "Monto original", "Tipo de cambio", "Monto S/", "Retención S/", "A pagar S/", "Estado", "Fecha de pago",
                "Operación", "Reembolsar a", "Evento", "Archivos"])
-    for e in egresos_col.find(q).sort([("fecha_documento", 1), ("numero", 1)]):
+    for e in _ordenados(q, desc=False):
         p = provs.get(e.get("proveedor_id") or "", {})
         ws.append([e.get("numero"), e.get("fecha_documento"), e.get("concepto"), e.get("categoria"), p.get("nombre", ""), p.get("ruc", ""),
                    e.get("tipo_doc"), e.get("numero_doc"), e.get("moneda"), e.get("monto_original"), e.get("tipo_cambio"), e.get("monto"),

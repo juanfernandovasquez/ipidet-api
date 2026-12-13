@@ -7,6 +7,7 @@
 <a href="/egresos/nuevo" class="btn-primary text-sm"><i class="fa-solid fa-plus mr-1"></i> Registrar egreso</a>
 {% endblock %}
 {% block content %}
+{% from "_egresos_operacion.html" import campo_operacion %}
 {% include "_aviso_query.html" %}
 {% set volver = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
 
@@ -66,7 +67,7 @@
     <table class="w-full text-sm">
       <thead><tr class="text-left text-xs text-slate-500 border-b border-slate-100">
         <th class="px-3 py-2 w-8"><input type="checkbox" aria-label="Elegir todo" @change="$el.closest('form').querySelectorAll('input[name=id]').forEach(c => c.checked = $event.target.checked)"></th>
-        <th class="px-3 py-2 font-medium">N.º</th><th class="px-3 py-2 font-medium">Fecha</th><th class="px-3 py-2 font-medium">Concepto</th>
+        <th class="px-3 py-2 font-medium">N.º</th><th class="px-3 py-2 font-medium" title="Ordenado por fecha de pago; lo que aún no se paga, por la fecha del documento">Fecha de pago</th><th class="px-3 py-2 font-medium">Concepto</th>
         <th class="px-3 py-2 font-medium">Categoría</th><th class="px-3 py-2 font-medium text-right">Monto</th><th class="px-3 py-2 font-medium text-right">A pagar</th>
         <th class="px-3 py-2 font-medium">Estado</th><th class="px-3 py-2 w-8"><span class="sr-only">Eliminar</span></th></tr></thead>
       <tbody>
@@ -74,7 +75,8 @@
       <tr class="border-b border-slate-50 align-top hover:bg-slate-50/60">
         <td class="px-3 py-2"><input type="checkbox" name="id" value="{{ e._id }}" aria-label="Elegir egreso {{ e.numero }}"></td>
         <td class="px-3 py-2 font-mono text-xs"><a href="/egresos/{{ e._id }}" class="text-blue-700 hover:underline">{{ e.numero }}</a></td>
-        <td class="px-3 py-2 whitespace-nowrap">{{ e.fecha_documento | format_fecha }}</td>
+        <td class="px-3 py-2 whitespace-nowrap">{% if e.fecha_pago %}{{ e.fecha_pago | format_fecha }}{% else %}<span class="text-slate-400" title="Sin fecha de pago">—</span>{% endif %}
+          {% if e.fecha_documento %}<div class="text-[11px] text-slate-500" title="Fecha del documento">Doc. {{ e.fecha_documento | format_fecha }}</div>{% endif %}</td>
         <td class="px-3 py-2 min-w-[16rem]"><a href="/egresos/{{ e._id }}" class="text-slate-800 hover:underline">{{ e.concepto }}</a>
           {% if e.archivos %}<a href="{{ e.archivos[0] }}" target="_blank" rel="noopener noreferrer" class="text-blue-600 ml-1" title="Abrir el archivo en el Drive"><i class="fa-solid fa-paperclip"></i></a>{% else %}<span class="text-slate-300 ml-1" title="Sin enlace al Drive"><i class="fa-solid fa-paperclip"></i></span>{% endif %}
           <div class="text-xs text-slate-500">{{ e.proveedor.nombre or '' }}{% if e.tipo_doc %} · {{ e.tipo_doc }}{% endif %}{% if e.numero_doc %} {{ e.numero_doc }}{% endif %}{% if e.reembolso %} · reembolsar a {{ e.reembolso.nombre }}{% endif %}</div>
@@ -89,7 +91,11 @@
         <td class="px-3 py-2 text-right whitespace-nowrap">{{ e.monto | soles }}{% if e.moneda == 'USD' %}<div class="text-xs text-slate-500">US$ {{ '%.2f' | format(e.monto_original) }} × {{ e.tipo_cambio }}</div>{% endif %}</td>
         <td class="px-3 py-2 text-right whitespace-nowrap">{{ e.a_pagar | soles }}{% if e.retencion %}<div class="text-xs text-slate-500">ret. {{ e.retencion | soles }}</div>{% endif %}</td>
         <td class="px-3 py-2"><span class="badge badge-{{ estados[e.estado][1] }}">{{ estados[e.estado][0] }}</span>
-          {% if e.estado == 'pagado' and e.fecha_pago %}<div class="text-xs text-slate-500">{{ e.fecha_pago | format_fecha }}</div>{% endif %}
+          {% set pg = pagos_info.get(e.pago_id) if e.pago_id else None %}
+          {% if pg %}<a href="/egresos?vista=todos&buscar={{ pg.operacion | urlencode }}" class="block text-[11px] text-slate-600 hover:text-blue-700 whitespace-nowrap"
+             title="Pago N.º {{ pg.numero }}{% if pg.beneficiario %} a {{ pg.beneficiario }}{% endif %}: {{ pg.n }} egreso(s) con esta operación, {{ (pg.total + pg.comision) | soles }}. Clic para verlos.">
+            Op. <span class="font-mono">{{ pg.operacion }}</span>{% if pg.n > 1 %} · <span class="badge badge-blue">{{ pg.n }} egresos</span>{% endif %}</a>
+          {% elif e.operacion %}<span class="block text-[11px] text-slate-600">Op. <span class="font-mono">{{ e.operacion }}</span></span>{% endif %}
           {% if e.en_banco %}<a href="/bancos/{{ e.en_banco.estado_id }}" class="block text-[11px] text-brand-700 hover:underline" title="Conciliado con el estado de cuenta {{ e.en_banco.banco }} {{ e.en_banco.cuenta }}"><i class="fa-solid fa-building-columns mr-0.5" aria-hidden="true"></i>En el banco {{ e.en_banco.fecha | format_fecha }}</a>
           {% elif e.estado == 'pagado' %}<span class="block text-[11px] text-slate-400" title="Aún no se concilió con un estado de cuenta">Sin conciliar</span>{% endif %}</td>
         <td class="px-2 py-2 text-right">{% if e.eliminable %}
@@ -119,12 +125,12 @@
       <summary class="btn-ghost text-sm cursor-pointer list-none"><i class="fa-solid fa-money-bill-transfer mr-1"></i> Pago con N.º de operación…</summary>
       <div class="absolute z-10 mt-2 bg-white border border-slate-200 rounded-xl shadow-lg p-3 w-80 space-y-2">
         <label class="block text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" value="{{ hoy_iso | default('') }}" class="input w-full text-sm"></label>
-        <label class="block text-xs text-slate-600">N.º de operación del banco<input name="operacion" maxlength="40" required placeholder="p. ej. 410601" class="input w-full text-sm font-mono" title="Como sale en el estado de cuenta del banco. Es la llave con el banco y la que se usa en los cierres."></label>
+        {{ campo_operacion('block text-xs text-slate-600', 'input w-full text-sm font-mono') }}
         <label class="block text-xs text-slate-600">Comisión en el mismo cargo (S/)<input name="comision" inputmode="decimal" placeholder="0.00" class="input w-full text-sm" title="Solo si el banco la cobró en el mismo cargo (si sale en otra línea, no)."></label>
         <label class="block text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input w-full text-sm"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}{% if c.numero %} · {{ c.numero }}{% endif %}</option>{% endfor %}</select></label>
         <label class="block text-xs text-slate-600">Medio<select name="medio_pago" class="input w-full text-sm">{% for m in medios %}<option>{{ m }}</option>{% endfor %}</select></label>
         <button formaction="/egresos/pagar" class="btn-primary text-sm w-full">Guardar el pago</button>
-        <p class="text-[11px] text-slate-500">Todos los elegidos quedan en un mismo pago con ese N.º de operación: los por pagar pasan a pagados y los que ya figuraban pagados sin operación la reciben (conservan su fecha). Una operación es una transferencia a un solo beneficiario.{% if con_aprobacion %} Solo se pagan los aprobados por el tesorero.{% endif %}</p>
+        <p class="text-[11px] text-slate-500">Todos los elegidos quedan en un mismo pago con ese N.º de operación: los por pagar pasan a pagados y los que ya figuraban pagados sin operación la reciben (conservan su fecha). Una operación es una transferencia a un solo beneficiario; si esa operación ya está registrada (p. ej. un reembolso de varios gastos), los elegidos se suman a ese pago.{% if con_aprobacion %} Solo se pagan los aprobados por el tesorero.{% endif %}</p>
       </div>
     </details>
   </div>
