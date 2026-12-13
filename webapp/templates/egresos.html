@@ -56,7 +56,7 @@
 {% if vista == 'reembolsos' and reembolsos %}
 <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4">
   <h2 class="text-sm font-semibold text-slate-700 mb-2">Por reembolsar a cada persona</h2>
-  <ul class="text-sm space-y-1">{% for r in reembolsos %}<li><a class="text-blue-700 hover:underline" href="/egresos?vista=reembolsos&buscar={{ r._id | urlencode }}">{{ r._id }}</a> · {{ r.n }} gasto(s) · <strong>{{ r.total | soles }}</strong></li>{% endfor %}</ul>
+  <ul class="text-sm space-y-1">{% for r in reembolsos %}<li><a class="text-blue-700 hover:underline" href="/egresos?vista=reembolsos&proveedor={{ r._id | urlencode }}">{{ r.nombre }}</a> · {{ r.n }} gasto(s) · <strong>{{ r.total | soles }}</strong></li>{% endfor %}</ul>
 </div>
 {% endif %}
 
@@ -77,7 +77,7 @@
         <td class="px-3 py-2 whitespace-nowrap">{{ e.fecha_documento | format_fecha }}</td>
         <td class="px-3 py-2 min-w-[16rem]"><a href="/egresos/{{ e._id }}" class="text-slate-800 hover:underline">{{ e.concepto }}</a>
           {% if e.archivos %}<a href="{{ e.archivos[0] }}" target="_blank" rel="noopener noreferrer" class="text-blue-600 ml-1" title="Abrir el archivo en el Drive"><i class="fa-solid fa-paperclip"></i></a>{% else %}<span class="text-slate-300 ml-1" title="Sin enlace al Drive"><i class="fa-solid fa-paperclip"></i></span>{% endif %}
-          <div class="text-xs text-slate-500">{{ e.proveedor.nombre or '' }}{% if e.tipo_doc %} · {{ e.tipo_doc }}{% endif %}{% if e.numero_doc %} {{ e.numero_doc }}{% endif %}{% if e.reembolsar_a %} · reembolsar a {{ e.reembolsar_a }}{% endif %}</div>
+          <div class="text-xs text-slate-500">{{ e.proveedor.nombre or '' }}{% if e.tipo_doc %} · {{ e.tipo_doc }}{% endif %}{% if e.numero_doc %} {{ e.numero_doc }}{% endif %}{% if e.reembolso %} · reembolsar a {{ e.reembolso.nombre }}{% endif %}</div>
           <button type="button" class="mt-0.5 inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-blue-700 max-w-full text-left" data-nombre="{{ e.nombre_doc }}"
                   title="Nombre propuesto para el archivo en el Drive: clic para copiarlo"
                   @click="navigator.clipboard.writeText($el.dataset.nombre).then(() => avisar('Nombre copiado: ' + $el.dataset.nombre))">

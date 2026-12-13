@@ -12,7 +12,8 @@
   desde la cola de correos. Sin Telegram.
 - Retención (recibos por honorarios): campo `retencion`; se paga `monto - retencion`.
 - Moneda: lo pagado en dólares guarda `monto_original` y `tipo_cambio`; `monto` es siempre en soles.
-- Reembolsos: si lo pagó una persona, `reembolsar_a` y `cci_tercero`; la vista «Por reembolsar» los junta.
+- Reembolsos: si lo pagó una persona, `reembolsar_a_id` = FK a `proveedores` (tipo «persona», con su DNI o RUC y su
+  cuenta o CCI); la vista «Por reembolsar» los junta. Como con el proveedor, el egreso guarda solo el vínculo.
 
 Colecciones: `egresos` y `proveedores` (a quién paga IPIDET; distinto de `companies`, que son empleadoras).
 """
@@ -153,7 +154,8 @@ def nombre_documento(e: dict, proveedor: dict | None = None) -> str:
     doc = " ".join(x for x in (abrev, num) if x)
     if proveedor is None and e.get("proveedor_id"):
         proveedor = proveedores_col.find_one({"_id": _oid(e["proveedor_id"])}, {"nombre": 1})
-    quien = (proveedor or {}).get("nombre") or e.get("reembolsar_a") or e.get("concepto") or ""
+    reemb = proveedores_col.find_one({"_id": _oid(e["reembolsar_a_id"])}, {"nombre": 1}) if e.get("reembolsar_a_id") and not proveedor else None
+    quien = (proveedor or {}).get("nombre") or (reemb or {}).get("nombre") or e.get("concepto") or ""
     partes = [fecha, f"EG-{int(e.get('numero') or 0):03d}"] + ([doc] if doc else []) + ([quien.strip()] if quien.strip() else [])
     nombre = "_".join(partes)
     nombre = re.sub(r'[\\/:*?"<>|\n\r\t]+', " ", nombre)
@@ -190,10 +192,9 @@ def eliminar(ids: list, usuario: str) -> tuple[int, list[str]]:
 
 def beneficiario(e: dict) -> tuple[str, str]:
     """(clave, nombre) de a quién se le transfiere: el proveedor o la persona a reembolsar."""
-    if e.get("reembolsar_a"):
-        import unicodedata
-        t = unicodedata.normalize("NFKD", e["reembolsar_a"]).encode("ascii", "ignore").decode()
-        return "persona:" + " ".join(t.lower().split()), e["reembolsar_a"].strip()
+    if e.get("reembolsar_a_id"):
+        p = proveedores_col.find_one({"_id": _oid(e["reembolsar_a_id"])}, {"nombre": 1}) or {}
+        return "proveedor:" + str(e["reembolsar_a_id"]), p.get("nombre") or ""
     if e.get("proveedor_id"):
         p = proveedores_col.find_one({"_id": _oid(e["proveedor_id"])}, {"nombre": 1}) or {}
         return "proveedor:" + str(e["proveedor_id"]), p.get("nombre") or ""
@@ -331,16 +332,12 @@ def _limpio(f, previo: dict | None = None) -> dict:
     if not concepto:
         errores["concepto"] = "Escribe el concepto."
     moneda = f.get("moneda") if f.get("moneda") in MONEDAS else "PEN"
-    cci = re.sub(r"\D", "", str(f.get("cci_tercero") or ""))
-    if cci and len(cci) != 20:
-        errores["cci_tercero"] = f"El CCI tiene 20 dígitos (hay {len(cci)})."
     datos = {
         "concepto": concepto, "categoria": t("categoria", 80), "tipo_doc": t("tipo_doc", 60),
         "numero_doc": t("numero_doc", 60).upper(),
         "fecha_documento": campo("fecha_documento", lambda: _fecha(f.get("fecha_documento"), "Fecha del documento", obligatoria=True)),
         "moneda": moneda, "retencion": campo("retencion", lambda: _num(f.get("retencion"), "Retención")),
         "evento_id": t("evento_id", 24) if _oid(t("evento_id", 24)) else "",
-        "reembolsar_a": t("reembolsar_a", 120), "cci_tercero": cci,
         "notas": str(f.get("notas") or "").strip()[:2000],
     }
     if datos["categoria"] and datos["categoria"] not in catalogos.get_catalogo("categorias_egreso"):
@@ -359,6 +356,10 @@ def _limpio(f, previo: dict | None = None) -> dict:
     if prov and not (_oid(prov) and proveedores_col.find_one({"_id": _oid(prov)}, {"_id": 1})):
         errores["proveedor_id"] = "Ese proveedor ya no existe: elige otro."
     datos["proveedor_id"] = prov if "proveedor_id" not in errores else ""
+    reemb = t("reembolsar_a_id", 24)
+    if reemb and not (_oid(reemb) and proveedores_col.find_one({"_id": _oid(reemb)}, {"_id": 1})):
+        errores["reembolsar_a_id"] = "Esa persona ya no está en Proveedores: elige otra."
+    datos["reembolsar_a_id"] = reemb if "reembolsar_a_id" not in errores else ""
     archivos = []
     for u in f.getlist("archivo") if hasattr(f, "getlist") else []:
         u = str(u).strip()
@@ -385,7 +386,7 @@ def _ctx_comun() -> dict:
     return {"estados": estados(), "con_aprobacion": con_aprobacion(), "pagables": pagables(), "monedas": MONEDAS, "categorias": catalogos.get_catalogo("categorias_egreso"),
             "tipos_doc": catalogos.get_catalogo("tipos_comprobante_egreso"),
             "proveedores": [{**p, "_id": str(p["_id"])} for p in proveedores_col.find(
-                {}, {"nombre": 1, "ruc": 1, "banco": 1, "cuenta": 1, "cci": 1, "email": 1, "notas": 1}).sort("nombre", 1)],
+                {}, {"nombre": 1, "ruc": 1, "tipo": 1, "banco": 1, "cuenta": 1, "cci": 1, "email": 1, "notas": 1}).sort("nombre", 1)],
             "cuentas": [m for m in (db.config.find_one({"_id": "sitio_metodos_pago"}) or {}).get("valores") or []
                         if m.get("tipo") in ("deposito", "yape", "plin", "billetera")],
             "medios": catalogos.get_catalogo("medios_pago"),
@@ -401,14 +402,14 @@ def _datos_form(e: dict) -> dict:
     v = lambda k: "" if e.get(k) is None else e.get(k)  # noqa: E731
     return {"id": str(e.get("_id") or ""), "moneda": e.get("moneda") or "PEN",
             **{k: v(k) for k in ("concepto", "fecha_documento", "categoria", "proveedor_id", "evento_id", "tipo_doc",
-                                 "numero_doc", "reembolsar_a", "cci_tercero", "notas")},
+                                 "numero_doc", "reembolsar_a_id", "notas")},
             "monto": "" if usd else v("monto"), "monto_original": v("monto_original") if usd else "",
             "tipo_cambio": v("tipo_cambio") if usd else "", "retencion": e.get("retencion") or ""}
 
 
 def _personas_reembolso() -> list[str]:
-    """A quiénes ya se reembolsó: para elegir el mismo nombre y que los reembolsos se junten bien."""
-    return sorted({p.strip() for p in egresos_col.distinct("reembolsar_a") if p and p.strip()}, key=str.lower)
+    """Ids de quienes ya recibieron reembolsos: el buscador los muestra primero."""
+    return [str(x) for x in egresos_col.distinct("reembolsar_a_id") if x]
 
 
 # ── Lista ─────────────────────────────────────────────────────────────────────
@@ -422,7 +423,7 @@ def _filtro(vista: str, mes: str, categoria: str, buscar: str, proveedor: str) -
     elif vista == "pagados":
         q["estado"] = "pagado"
     elif vista == "reembolsos":
-        q.update(estado={"$in": ["registrado", "aprobado"]}, reembolsar_a={"$nin": ["", None]})
+        q.update(estado={"$in": ["registrado", "aprobado"]}, reembolsar_a_id={"$nin": ["", None]})
     elif vista == "revisar":
         q["observaciones.0"] = {"$exists": True}
         q["estado"] = {"$ne": "anulado"}
@@ -432,11 +433,12 @@ def _filtro(vista: str, mes: str, categoria: str, buscar: str, proveedor: str) -
         q["fecha_documento"] = {"$regex": f"^{mes}"}
     if categoria:
         q["categoria"] = categoria
-    if _oid(proveedor):
-        q["proveedor_id"] = proveedor
+    if _oid(proveedor):   # un proveedor o una persona: sus gastos y lo que se le reembolsa
+        q["$and"] = [{"$or": [{"proveedor_id": proveedor}, {"reembolsar_a_id": proveedor}]}]
     if buscar.strip():
         rx = {"$regex": re.escape(buscar.strip()[:80]), "$options": "i"}
-        q["$or"] = [{"concepto": rx}, {"numero_doc": rx}, {"reembolsar_a": rx}]
+        ids = [str(p["_id"]) for p in proveedores_col.find({"$or": [{"nombre": rx}, {"ruc": rx}]}, {"_id": 1})]
+        q["$or"] = [{"concepto": rx}, {"numero_doc": rx}, {"proveedor_id": {"$in": ids}}, {"reembolsar_a_id": {"$in": ids}}]
     return q
 
 
@@ -450,7 +452,8 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
         e["_id"] = str(e["_id"])
         e["a_pagar"] = a_pagar(e)
         e["proveedor"] = provs.get(e.get("proveedor_id") or "", {})
-        e["nombre_doc"] = nombre_documento(e, e["proveedor"])
+        e["reembolso"] = provs.get(e.get("reembolsar_a_id") or "", {})
+        e["nombre_doc"] = nombre_documento(e, e["proveedor"] or None)
         e["eliminable"] = e.get("estado") != "pagado" and not e.get("pago_id")
     from webapp import bancos
     bancos.marcar_en_banco(filas, "egreso")   # ¿ya aparece en un estado de cuenta conciliado?
@@ -467,14 +470,16 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
             {"$match": {"estado": {"$in": ["aprobado", "pagado"]}, **({"fecha_documento": {"$regex": f"^{mes}"}} if re.fullmatch(r"\d{4}-\d{2}", mes or "") else {})}},
             {"$group": {"_id": "$categoria", "total": {"$sum": "$monto"}}}, {"$sort": {"total": -1}}],
         "reembolsos": [
-            {"$match": {"estado": {"$in": ["registrado", "aprobado"]}, "reembolsar_a": {"$nin": ["", None]}}},
-            {"$group": {"_id": "$reembolsar_a", "total": {"$sum": {"$subtract": ["$monto", {"$ifNull": ["$retencion", 0]}]}}, "n": {"$sum": 1}}},
+            {"$match": {"estado": {"$in": ["registrado", "aprobado"]}, "reembolsar_a_id": {"$nin": ["", None]}}},
+            {"$group": {"_id": "$reembolsar_a_id", "total": {"$sum": {"$subtract": ["$monto", {"$ifNull": ["$retencion", 0]}]}}, "n": {"$sum": 1}}},
             {"$sort": {"total": -1}}],
         "reembolsos_n": contar("reembolsos"),
     }}]), {})
     conteos = {k: ((facetas.get(k if k != "reembolsos" else "reembolsos_n") or [{}])[0] or {}).get("n", 0)
                for k in (("por_aprobar",) if con_aprobacion() else ()) + ("por_pagar", "reembolsos", "revisar")}
     resumen_mes, resumen_cat, reembolsos = facetas.get("resumen_mes", []), facetas.get("resumen_cat", []), facetas.get("reembolsos", [])
+    for r in reembolsos:
+        r["nombre"] = (provs.get(r["_id"] or "") or {}).get("nombre") or "—"
     return templates.TemplateResponse(request, "egresos.html", _ctx(
         request, filas=filas, vista=vista, mes=mes, categoria=categoria, buscar=buscar, proveedor=proveedor,
         conteos=conteos, total=round(sum(e["monto"] for e in filas), 2), total_a_pagar=round(sum(e["a_pagar"] for e in filas), 2),
@@ -815,7 +820,8 @@ def _proveedor_limpio(form, pid=None) -> dict:
         errores["email"] = "Ese correo no parece válido."
     if errores:
         raise ErroresFormulario(errores)
-    return {"nombre": nombre, "ruc": ruc, "banco": t("banco", 60), "cuenta": cuenta, "cci": cci, "email": email,
+    tipo = "persona" if t("tipo", 10) == "persona" else "empresa"
+    return {"nombre": nombre, "ruc": ruc, "tipo": tipo, "banco": t("banco", 60), "cuenta": cuenta, "cci": cci, "email": email,
             "notas": t("notas", 500), "updated_at": _ahora()}
 
 
@@ -843,7 +849,7 @@ async def guardar_proveedor(request: Request):
         pid = proveedores_col.insert_one({**datos, "created_at": _ahora()}).inserted_id
     if json_:
         n = egresos_col.count_documents({"proveedor_id": str(pid), "estado": {"$ne": "anulado"}})
-        return {"ok": True, "proveedor": {"_id": str(pid), **{k: datos[k] for k in ("nombre", "ruc", "banco", "cuenta", "cci", "email", "notas")}},
+        return {"ok": True, "proveedor": {"_id": str(pid), **{k: datos[k] for k in ("nombre", "ruc", "tipo", "banco", "cuenta", "cci", "email", "notas")}},
                 "mensaje": "Proveedor guardado." + (f" Sus {n} egreso(s) ya muestran estos datos." if n else "")}
     return _volver("/egresos/proveedores/lista", ok="Proveedor guardado.")
 
@@ -884,7 +890,8 @@ def exportar(request: Request, vista: str = "todos", mes: str = "", categoria: s
         ws.append([e.get("numero"), e.get("fecha_documento"), e.get("concepto"), e.get("categoria"), p.get("nombre", ""), p.get("ruc", ""),
                    e.get("tipo_doc"), e.get("numero_doc"), e.get("moneda"), e.get("monto_original"), e.get("tipo_cambio"), e.get("monto"),
                    e.get("retencion") or 0, a_pagar(e), estados().get(e.get("estado"), (e.get("estado"),))[0], e.get("fecha_pago", ""),
-                   e.get("operacion", ""), e.get("reembolsar_a", ""), e.get("evento_id", ""), " ; ".join(e.get("archivos") or [])])
+                   e.get("operacion", ""), provs.get(e.get("reembolsar_a_id") or "", {}).get("nombre", ""), e.get("evento_id", ""),
+                   " ; ".join(e.get("archivos") or [])])
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)

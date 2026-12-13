@@ -263,16 +263,17 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
         if not e:
             return None
         prov = egresos.proveedores_col.find_one({"_id": _oid(e.get("proveedor_id"))}) if e.get("proveedor_id") else None
+        reemb = egresos.proveedores_col.find_one({"_id": _oid(e.get("reembolsar_a_id"))}) if e.get("reembolsar_a_id") else None
         base.update(monto=-egresos.a_pagar(e), fecha=e.get("fecha_pago") or e.get("fecha_documento") or "",
                     fecha_es_pago=bool(e.get("fecha_pago")),
                     etiqueta=f"Egreso N.º {e.get('numero')} — {e.get('concepto') or ''}",
-                    detalle=(prov or {}).get("nombre") or e.get("reembolsar_a") or "", url=f"/egresos/{rid}",
+                    detalle=(reemb or prov or {}).get("nombre") or "", url=f"/egresos/{rid}",
                     operacion=e.get("operacion") or "", claves=[base["clave"]],
                     grupos=([f"proveedor:{e['proveedor_id']}"] if e.get("proveedor_id") else [])
-                           + ([f"persona:{_clave_persona(e['reembolsar_a'])}"] if e.get("reembolsar_a") else []),
-                    dueno=(prov or {}).get("nombre") or e.get("reembolsar_a") or "",
+                           + ([f"proveedor:{e['reembolsar_a_id']}"] if e.get("reembolsar_a_id") else []),
+                    dueno=(reemb or prov or {}).get("nombre") or "",
                     cuentas_destino=[re.sub(r"\D", "", (prov or {}).get(k) or "") for k in ("cuenta", "cci")]
-                                    + [re.sub(r"\D", "", e.get("cci_tercero") or "")])
+                                    + [re.sub(r"\D", "", (reemb or {}).get(k) or "") for k in ("cuenta", "cci")])
         if e.get("estado") == "anulado":
             base.update(valido=False, motivo="El egreso está anulado.")
         elif e.get("pago_id"):
@@ -1171,7 +1172,7 @@ def buscar_registros(mov_id: str, q: str) -> list[dict]:
     else:
         provs = [str(p["_id"]) for p in egresos.proveedores_col.find({"nombre": rx}, {"_id": 1})]
         for e in egresos.egresos_col.find({"estado": {"$ne": "anulado"},
-                                           "$or": [{"concepto": rx}, {"proveedor_id": {"$in": provs}}, {"reembolsar_a": rx},
+                                           "$or": [{"concepto": rx}, {"proveedor_id": {"$in": provs}}, {"reembolsar_a_id": {"$in": provs}},
                                                    {"numero_doc": rx}] + ([{"numero": int(q)}] if q.isdigit() else [])},
                                           {"_id": 1}).sort("fecha_pago", -1).limit(20):
             out.append(registro("egreso", str(e["_id"]), cache=cache))

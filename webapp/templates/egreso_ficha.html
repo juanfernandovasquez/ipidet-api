@@ -22,10 +22,10 @@
 
 <form x-ref="form" method="post" action="/egresos/guardar" class="bg-white rounded-xl border border-slate-200 p-5 space-y-4" novalidate
       data-e='{{ form_datos | tojson }}'
-      data-archivos='{{ (e.archivos or []) | tojson }}' data-proveedores='{{ proveedores | tojson }}'
+      data-archivos='{{ (e.archivos or []) | tojson }}' data-proveedores='{{ proveedores | tojson }}' data-reembolsados='{{ personas_reembolso | tojson }}'
       data-estado="{{ e.estado or '' }}" data-tipos-numero='{{ tipos_con_numero | tojson }}' data-solo-lectura="{{ '1' if e.estado in ('pagado', 'anulado') else '' }}"
       x-data="egresoForm()" x-init="iniciar($el)"
-      @submit.prevent="guardar()" @proveedor-guardado.window="proveedorGuardado($event.detail.proveedor)">
+      @submit.prevent="guardar()" @proveedor-guardado.window="proveedorGuardado($event.detail.proveedor, $event.detail.destino)">
   <input type="hidden" name="id" :value="f.id">
   {% set solo_lectura = e.estado == 'pagado' %}
 
@@ -180,17 +180,46 @@
     {% if e.archivo_referencia %}<p class="text-xs text-slate-500 mt-1">Nombre del archivo en la hoja: {{ e.archivo_referencia }}</p>{% endif %}
   </div>
 
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-    <div>
-      <label for="eg-reemb" class="block text-xs font-medium text-slate-600 mb-1">Reembolsar a (si lo pagó una persona)</label>
-      <input id="eg-reemb" name="reembolsar_a" x-model="f.reembolsar_a" maxlength="120" class="input w-full" placeholder="Nombre" list="eg-personas">
-      <datalist id="eg-personas">{% for r in personas_reembolso %}<option value="{{ r }}">{% endfor %}</datalist>
-    </div>
-    <div>
-      <label for="eg-cci" class="block text-xs font-medium text-slate-600 mb-1">CCI de esa persona <span class="font-normal text-slate-400" x-show="f.cci_tercero" x-text="'(' + digitos(f.cci_tercero) + '/20)'"></span></label>
-      <input id="eg-cci" name="cci_tercero" x-model="f.cci_tercero" @input="f.cci_tercero = f.cci_tercero.replace(/[^\d-]/g, '')" @blur="tocar('cci_tercero')"
-             maxlength="30" inputmode="numeric" class="input w-full font-mono" :class="err('cci_tercero') && 'border-red-400'">
-      <p class="text-xs text-red-700 mt-1" x-show="err('cci_tercero')" x-text="err('cci_tercero')"></p>
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+    <div class="relative" @click.outside="listaReemb = false">
+      <label for="eg-reemb" class="block text-xs font-medium text-slate-600 mb-1">Reembolsar a (si lo pagó una persona por IPIDET)</label>
+      <input type="hidden" name="reembolsar_a_id" :value="f.reembolsar_a_id">
+      <template x-if="reembolso">
+        <div class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+          <div class="flex items-center gap-2">
+            <span class="font-medium text-slate-800 truncate" x-text="reembolso.nombre"></span>
+            <span class="font-mono text-xs text-slate-500" x-text="reembolso.ruc"></span>
+            {% if not solo_lectura %}
+            <button type="button" class="ml-auto text-xs text-blue-600 hover:underline" @click="editarReembolso()">Editar</button>
+            <button type="button" class="text-xs text-slate-500 hover:text-red-700" @click="f.reembolsar_a_id = ''">Quitar</button>
+            {% endif %}
+          </div>
+          <div class="text-xs text-slate-600 mt-0.5" x-show="reembolso.banco || reembolso.cuenta || reembolso.cci">
+            <span x-text="reembolso.banco"></span> <span class="font-mono" x-text="reembolso.cuenta"></span>
+            <template x-if="reembolso.cci"><span> · CCI <span class="font-mono" x-text="reembolso.cci"></span></span></template>
+          </div>
+          <div class="text-xs text-amber-700 mt-0.5" x-show="!reembolso.cci && !reembolso.cuenta">Sin cuenta bancaria: agrégala con «Editar» para poder reembolsarle.</div>
+        </div>
+      </template>
+      <template x-if="!reembolso">
+        <div>
+          <input id="eg-reemb" x-model="buscarReemb" @focus="listaReemb = true" @input="listaReemb = true" @keydown.enter.prevent="elegirReembPrimero()"
+                 placeholder="Busca por nombre o DNI… (vacío = no es reembolso)" class="input w-full" autocomplete="off" role="combobox"
+                 :aria-expanded="listaReemb" aria-controls="eg-reemb-lista" {% if solo_lectura %}disabled{% endif %}>
+          <ul id="eg-reemb-lista" x-show="listaReemb" x-cloak role="listbox"
+              class="absolute z-30 mt-1 w-full max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg text-sm">
+            <template x-for="p in reembolsosFiltrados" :key="p._id">
+              <li role="option"><button type="button" class="w-full text-left px-3 py-2 hover:bg-slate-50 flex gap-2" @click="elegirReemb(p)">
+                <span class="truncate" x-text="p.nombre"></span><span class="ml-auto font-mono text-xs text-slate-500" x-text="p.ruc"></span></button></li>
+            </template>
+            <li x-show="!reembolsosFiltrados.length" class="px-3 py-2 text-slate-500">Nadie con «<span x-text="buscarReemb"></span>».</li>
+            <li class="border-t border-slate-100"><button type="button" class="w-full text-left px-3 py-2 text-blue-700 hover:bg-blue-50" @click="nuevaPersona()">
+              <i class="fa-solid fa-plus mr-1" aria-hidden="true"></i><span x-text="buscarReemb.trim() ? 'Registrar a «' + buscarReemb.trim() + '»' : 'Registrar a una persona'"></span></button></li>
+          </ul>
+        </div>
+      </template>
+      <p class="text-xs text-red-700 mt-1" x-show="err('reembolsar_a_id')" x-text="err('reembolsar_a_id')"></p>
+      <p class="text-[11px] text-slate-500 mt-1">Se elige de Proveedores (con su cuenta o CCI): si cambias sus datos allí, se ven cambiados en todos sus reembolsos.</p>
     </div>
   </div>
   <div><label for="eg-notas" class="block text-xs font-medium text-slate-600 mb-1">Notas</label><textarea id="eg-notas" name="notas" x-model="f.notas" rows="2" class="input w-full text-sm"></textarea></div>
@@ -265,11 +294,12 @@ function egresoForm() {
   return {
     f: {}, archivos: [''], proveedores: [], tiposNumero: [], estadoInicial: '',
     tocado: {}, intento: false, servidor: {}, guardando: false, repetido: null, registrado: null, docElegido: false, subiendo: false,
-    buscarProv: '', listaProv: false,
+    buscarProv: '', listaProv: false, buscarReemb: '', listaReemb: false, yaReembolsados: [],
     iniciar(el) {
       this.f = JSON.parse(el.dataset.e);
       this.archivos = JSON.parse(el.dataset.archivos); if (!this.archivos.length) this.archivos.push('');
       this.proveedores = JSON.parse(el.dataset.proveedores);
+      this.yaReembolsados = JSON.parse(el.dataset.reembolsados || '[]');
       this.tiposNumero = JSON.parse(el.dataset.tiposNumero);
       this.estadoInicial = el.dataset.estado || '';
       // Lo que el servidor marcó se borra apenas se corrige el campo
@@ -287,7 +317,7 @@ function egresoForm() {
       let ab = abrev[tipo.toLowerCase()] || tipo;
       if (num && ab && num.toUpperCase().startsWith(ab.toUpperCase())) ab = '';
       const doc = [ab, num].filter(Boolean).join(' ');
-      const quien = ((this.proveedor && this.proveedor.nombre) || f.reembolsar_a || f.concepto || '').trim();
+      const quien = ((this.proveedor && this.proveedor.nombre) || (this.reembolso && this.reembolso.nombre) || f.concepto || '').trim();
       const numero = f.numero ? 'EG-' + String(f.numero).padStart(3, '0') : 'EG-nuevo';
       const partes = [d.length >= 10 ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : 'sin-fecha', numero, doc, quien].filter(Boolean);
       return partes.join('_').replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150);
@@ -311,6 +341,26 @@ function egresoForm() {
     get enSoles() { return this.f.moneda === 'USD' ? this.num(this.f.monto_original) * this.num(this.f.tipo_cambio) : this.num(this.f.monto); },
     get aPagar() { return Math.max(0, this.enSoles - this.num(this.f.retencion)); },
     get proveedor() { return this.proveedores.find(p => p._id === this.f.proveedor_id) || null; },
+    get reembolso() { return this.proveedores.find(p => p._id === this.f.reembolsar_a_id) || null; },
+    // Personas primero (y quienes ya recibieron reembolsos), luego el resto de proveedores
+    get reembolsosFiltrados() {
+      const q = sinTildes(this.buscarReemb.trim());
+      const orden = p => (this.yaReembolsados.includes(p._id) ? 0 : p.tipo === 'persona' ? 1 : 2);
+      return this.proveedores.filter(p => !q || sinTildes(p.nombre).includes(q) || String(p.ruc || '').includes(q))
+        .sort((a, b) => orden(a) - orden(b) || a.nombre.localeCompare(b.nombre)).slice(0, 12);
+    },
+    elegirReemb(p) { this.f.reembolsar_a_id = p._id; this.buscarReemb = ''; this.listaReemb = false; },
+    elegirReembPrimero() {
+      if (this.reembolsosFiltrados.length) this.elegirReemb(this.reembolsosFiltrados[0]);
+      else if (this.buscarReemb.trim()) this.nuevaPersona();
+    },
+    nuevaPersona() {
+      this.listaReemb = false;
+      const t = this.buscarReemb.trim();
+      window.dispatchEvent(new CustomEvent('proveedor-abrir', { detail: { destino: 'reembolso',
+        p: /^\d{8,11}$/.test(t) ? { ruc: t, tipo: 'persona' } : { nombre: t, tipo: 'persona' } } }));
+    },
+    editarReembolso() { window.dispatchEvent(new CustomEvent('proveedor-abrir', { detail: { destino: 'reembolso', p: { ...this.reembolso } } })); },
     get proveedoresFiltrados() {
       const q = sinTildes(this.buscarProv.trim());
       return this.proveedores.filter(p => !q || sinTildes(p.nombre).includes(q) || String(p.ruc || '').includes(q)).slice(0, 12);
@@ -326,8 +376,6 @@ function egresoForm() {
       } else if (this.num(f.monto) <= 0) e.monto = 'Escribe un monto mayor que cero.';
       if (this.num(f.retencion) < 0) e.retencion = 'La retención no puede ser negativa.';
       else if (this.enSoles > 0 && this.num(f.retencion) > this.enSoles) e.retencion = 'La retención no puede ser mayor que el monto.';
-      const cci = this.digitos(f.cci_tercero);
-      if (cci && cci !== 20) e.cci_tercero = `El CCI tiene 20 dígitos (van ${cci}).`;
       if (this.archivos.some(a => a && !/^https:\/\//.test(a))) e.archivo = 'Los enlaces deben empezar con https:// (enlace del Drive).';
       return e;
     },
@@ -357,10 +405,11 @@ function egresoForm() {
       window.dispatchEvent(new CustomEvent('proveedor-abrir', { detail: { p: /^\d{8,11}$/.test(t) ? { ruc: t } : { nombre: t } } }));
     },
     editarProveedor() { window.dispatchEvent(new CustomEvent('proveedor-abrir', { detail: { p: { ...this.proveedor } } })); },
-    proveedorGuardado(p) {
+    proveedorGuardado(p, destino) {
       const i = this.proveedores.findIndex(x => x._id === p._id);
       if (i >= 0) this.proveedores.splice(i, 1, p);
       else { this.proveedores.push(p); this.proveedores.sort((a, b) => a.nombre.localeCompare(b.nombre)); }
+      if (destino === 'reembolso') { this.f.reembolsar_a_id = p._id; this.buscarReemb = ''; return; }
       this.f.proveedor_id = p._id; this.buscarProv = '';
       this.revisarRepetido();
     },
@@ -405,7 +454,7 @@ function egresoForm() {
     },
     // Siguiente egreso: se conservan fecha, categoría, evento, moneda y a quién reembolsar (suelen repetirse)
     otro() {
-      const quedan = ['fecha_documento', 'categoria', 'evento_id', 'moneda', 'tipo_cambio', 'reembolsar_a', 'cci_tercero', 'tipo_doc'];
+      const quedan = ['fecha_documento', 'categoria', 'evento_id', 'moneda', 'tipo_cambio', 'reembolsar_a_id', 'tipo_doc'];
       for (const k of Object.keys(this.f)) if (!quedan.includes(k)) this.f[k] = '';
       this.f.moneda = this.f.moneda || 'PEN';
       this.archivos = [''];

@@ -9,10 +9,14 @@
           @submit.prevent="guardar()" novalidate>
       <div class="flex items-center gap-3 px-5 py-4 border-b border-slate-100">
         <i class="fa-solid fa-store text-slate-400" aria-hidden="true"></i>
-        <h2 id="prov-titulo" class="font-semibold text-slate-800" x-text="p._id ? 'Editar proveedor' : 'Nuevo proveedor'"></h2>
+        <h2 id="prov-titulo" class="font-semibold text-slate-800" x-text="(p._id ? 'Editar ' : 'Nuevo ') + (p.tipo === 'persona' ? 'proveedor (persona)' : 'proveedor')"></h2>
         <button type="button" class="ml-auto text-slate-400 hover:text-slate-700" @click="cerrar()" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <div class="px-5 py-4 grid grid-cols-1 md:grid-cols-6 gap-3">
+        <div class="md:col-span-6 flex gap-4 text-sm text-slate-700">
+          <label class="flex items-center gap-1.5"><input type="radio" value="empresa" x-model="p.tipo"> Empresa</label>
+          <label class="flex items-center gap-1.5"><input type="radio" value="persona" x-model="p.tipo"> Persona (p. ej. a quien se le reembolsa)</label>
+        </div>
         <div class="md:col-span-4">
           <label for="prov-nombre" class="block text-xs font-medium text-slate-600 mb-1">Nombre o razón social</label>
           <input id="prov-nombre" x-ref="nombre" x-model="p.nombre" @blur="tocado.nombre = true" maxlength="200" class="input w-full"
@@ -20,7 +24,7 @@
           <p class="text-xs text-red-700 mt-1" x-show="err('nombre')" x-text="err('nombre')"></p>
         </div>
         <div class="md:col-span-2">
-          <label for="prov-ruc" class="block text-xs font-medium text-slate-600 mb-1">RUC (o DNI)</label>
+          <label for="prov-ruc" class="block text-xs font-medium text-slate-600 mb-1" x-text="p.tipo === 'persona' ? 'DNI (o RUC si emite recibos)' : 'RUC (o DNI)'"></label>
           <input id="prov-ruc" x-model="p.ruc" @input="p.ruc = p.ruc.replace(/\D/g, '').slice(0, 11); revisarRuc()" @blur="tocado.ruc = true"
                  inputmode="numeric" class="input w-full font-mono" :class="err('ruc') && 'border-red-400'" :aria-invalid="!!err('ruc')">
           <p class="text-xs text-red-700 mt-1" x-show="err('ruc')" x-text="err('ruc')"></p>
@@ -79,9 +83,9 @@ function rucValido(ruc) {
   return dv === Number(ruc[10]);
 }
 function proveedorModal() {
-  const vacio = () => ({ _id: '', nombre: '', ruc: '', banco: '', cuenta: '', cci: '', email: '', notas: '' });
+  const vacio = () => ({ _id: '', nombre: '', ruc: '', tipo: 'empresa', banco: '', cuenta: '', cci: '', email: '', notas: '' });
   return {
-    abierto: false, p: vacio(), bancos: [], tocado: {}, intento: false, servidor: {}, rucServidor: '', guardando: false, _t: null,
+    abierto: false, p: vacio(), destino: 'proveedor', bancos: [], tocado: {}, intento: false, servidor: {}, rucServidor: '', guardando: false, _t: null,
     digitos(v) { return String(v || '').replace(/\D/g, '').length; },
     get errores() {
       const e = {}, p = this.p;
@@ -103,6 +107,8 @@ function proveedorModal() {
     },
     abrir(d) {
       this.p = Object.assign(vacio(), d.p || {});
+      if (!this.p.tipo) this.p.tipo = 'empresa';
+      this.destino = d.destino || 'proveedor';
       this.tocado = {}; this.intento = false; this.servidor = {}; this.rucServidor = ''; this.guardando = false;
       this.abierto = true;
       this.$nextTick(() => this.$refs.nombre.focus());
@@ -136,7 +142,7 @@ function proveedorModal() {
           avisar(this.servidor._ || d.detail || 'No se pudo guardar: revisa lo marcado.', 'error');
           return;
         }
-        window.dispatchEvent(new CustomEvent('proveedor-guardado', { detail: { proveedor: d.proveedor } }));
+        window.dispatchEvent(new CustomEvent('proveedor-guardado', { detail: { proveedor: d.proveedor, destino: this.destino } }));
         avisar(d.mensaje || 'Proveedor guardado.');
         this.abierto = false;
       } catch (e) {

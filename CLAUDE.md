@@ -96,6 +96,9 @@ python migrate_plantillas_cobranza.py --probar
 # Conecta el Google Drive de IPIDET para subir documentos de egresos (una vez; muestra las variables GOOGLE_DRIVE_* para Render)
 python conectar_drive.py ruta/al/cliente_oauth.json
 
+# Liga «Reembolsar a» (texto libre antiguo) con Proveedores, creando a la persona si no estaba (idempotente)
+python migrate_reembolsos_proveedores.py --probar
+
 # Pasa los pagos con estados eliminados (Pendiente, Por cobrar, Revisar, En revisión) a los que quedan (idempotente)
 python migrate_estados_pago.py --probar
 
@@ -2180,7 +2183,7 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 - **Quién aprueba (si se enciende):** quien ocupe HOY el cargo de tesorero en el consejo (`organizacion.quien_ocupa`, cargo en `config.egresos_config.cargo_aprobador`, por defecto «Tesorero»). La persona cambia cada cierto tiempo: se consulta en cada aprobación y nunca se guarda una lista. Aprueba con un usuario del panel cuyo correo esté en su ficha de socio (la pantalla avisa si le falta usuario o acceso a Finanzas). Cada aprobación guarda `aprobado_por_nombre`, `aprobado_cargo` y `aprobado_member_id` de ese día. Cargo vacante = aprueba un admin.
 - **Archivos:** enlaces al Drive (`archivos`). No se suben archivos ni XML, no se registra desde la cola de correos y no hay Telegram (lo pidió el usuario).
 - **Montos:** `monto` siempre en soles (en dólares: `monto_original` × `tipo_cambio`); `retencion` es un campo y se paga `monto - retencion`.
-- **Reembolsos:** `reembolsar_a` y `cci_tercero`; la pestaña «Por reembolsar» suma por persona.
+- **Reembolsos:** `reembolsar_a_id` = FK a `proveedores` (decisión del usuario, 2026-12-13: «que esté ligado a proveedores»). La persona se elige o se registra desde el egreso (buscador «Reembolsar a» + modal con tipo «Persona», DNI o RUC, cuenta y CCI); su nombre y cuenta se leen del proveedor al mostrar, nunca se copian. Los proveedores tienen `tipo` (empresa | persona). La pestaña «Por reembolsar» suma por persona y enlaza a sus egresos (`?proveedor=<id>`, que filtra gastos y reembolsos de ese proveedor). `migrate_reembolsos_proveedores.py` pasó el texto libre anterior a este vínculo.
 - **Para revisar:** `observaciones` (sin proveedor en factura o recibo, sin número, comprobante repetido del mismo proveedor, dólares que no cuadran). Nunca impiden guardar.
 - Catálogos `categorias_egreso` y `tipos_comprobante_egreso` (Configuración). Excel con los filtros de la lista para el contador.
 - **Importado de la hoja** (`migrate_egresos_hoja.py`): N.º = ID de la hoja; REALIZADO → pagado, PENDIENTE → por pagar, EN REVISIÓN → por aprobar; la diferencia entre monto y pagado en soles es retención; categoría y proveedores recurrentes asignados por palabras del concepto (`categoria_auto`, `proveedor_auto`: se muestran como «auto» para revisar). `archivo_referencia` guarda el nombre del archivo para enlazarlo al Drive.
@@ -2231,5 +2234,5 @@ Datos de un caso real, para no volver a descubrirlos. Los montos de ejemplo son 
 - **«Cargo anterior» / «Deuda inicial»** es una deuda con Niubiz (mensualidad u otros) que Niubiz descuenta del siguiente abono. La cobradora (Aval Perú, «REQUERIMIENTO DE PAGO NIUBIZ») puede seguir reclamándola después de descontada: antes de pagarla, mirar «Deuda pendiente» en Mis depósitos.
 - **Medios de pago con tarjeta en Cobranzas:** «Niubiz», «PAGO WEB» y «WooCommerce» (pedidos de WordPress, `pagado_por: WC#…`). Por eso la regla «neto» admite varios medios.
 - **Egresos importados de la hoja:** casi todos están «pagado» sin `fecha_pago` (solo `fecha_documento`). Antes de concluir que un cargo del banco no tiene egreso, buscarlo por fecha de documento (así pasó con dos líneas de Entel que sí estaban registradas).
-- **Reembolsos en grupo:** IPIDET reembolsa en una sola transferencia varios gastos a quien pagó por la institución (`reembolsar_a`). Un cargo del banco = varios egresos de esa persona (`_combinaciones`, grupo `persona:`).
+- **Reembolsos en grupo:** IPIDET reembolsa en una sola transferencia varios gastos a quien pagó por la institución (`reembolsar_a_id`). Un cargo del banco = un pago de egresos con todos los gastos de esa persona y un solo N.º de operación (el beneficiario es el proveedor de la persona: `egresos.beneficiario`).
 - **Buzón de administración en local:** el `.env` local no tiene `GMAIL_ADDRESS_2`; solo Render lee administracion@. Para revisar ese buzón desde Claude Code se usa el conector de Gmail.
