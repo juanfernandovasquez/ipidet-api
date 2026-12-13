@@ -267,6 +267,36 @@
     <button class="btn-primary text-sm">Marcar pagado ({{ e.a_pagar | soles }})</button>
   </form>
   {% endif %}
+  {% if pago %}
+  <div class="w-full bg-white border border-slate-200 rounded-xl p-3" x-data="{ editando: false }">
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+      <span class="font-semibold text-slate-700"><i class="fa-solid fa-money-bill-transfer mr-1 text-slate-400" aria-hidden="true"></i>Pago N.º {{ pago.numero }}</span>
+      <span>Operación <span class="font-mono">{{ pago.operacion }}</span></span>
+      <span>{{ pago.fecha | format_fecha }}</span>
+      <span>{{ (pago.total + (pago.comision or 0)) | soles }}{% if pago.comision %} <span class="text-xs text-slate-500">(incl. comisión {{ pago.comision | soles }})</span>{% endif %}</span>
+      {% if pago.beneficiario %}<span class="text-slate-600">a {{ pago.beneficiario }}</span>{% endif %}
+      {% if pago.en_banco %}<span class="badge badge-green"><i class="fa-solid fa-building-columns mr-1" aria-hidden="true"></i>Conciliado con el banco</span>{% endif %}
+      <button type="button" class="ml-auto btn-ghost text-xs" @click="editando = !editando" x-text="editando ? 'Cancelar' : 'Editar'"></button>
+    </div>
+    {% if pago.egresos | length > 1 %}
+    <p class="text-xs text-slate-500 mt-1">Incluye: {% for x in pago.egresos %}<a class="text-blue-700 hover:underline" href="/egresos/{{ x.id }}">N.º {{ x.numero }}</a> ({{ x.a_pagar | soles }}){{ ', ' if not loop.last }}{% endfor %}</p>
+    {% endif %}
+    <form method="post" action="/egresos/pagos/{{ pago._id }}/editar" x-show="editando" x-cloak class="mt-3 flex flex-wrap gap-2 items-end">
+      <input type="hidden" name="volver" value="/egresos/{{ e._id }}">
+      <label class="text-xs text-slate-600">Fecha de pago<input type="date" name="fecha" value="{{ pago.fecha }}" required class="input text-sm block"></label>
+      <label class="text-xs text-slate-600">N.º de operación del banco<input name="operacion" value="{{ pago.operacion }}" maxlength="40" required class="input text-sm block font-mono"></label>
+      <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" value="{{ pago.comision or '' }}" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28"></label>
+      <label class="text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input text-sm block"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}" {% if c.id == pago.cuenta_origen %}selected{% endif %}>{{ c.nombre }}</option>{% endfor %}</select></label>
+      <label class="text-xs text-slate-600">Medio<select name="medio_pago" class="input text-sm block"><option value="">—</option>{% for m in medios %}<option {% if m == pago.medio_pago %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+      <button class="btn-primary text-sm">Guardar cambios del pago</button>
+      <p class="w-full text-[11px] text-slate-500">Cambia el pago para todos sus egresos{% if pago.egresos | length > 1 %} ({{ pago.egresos | length }}){% endif %}.{% if pago.en_banco %} Está conciliado con el banco: si cambias la operación o la comisión, esa conciliación vuelve a pendiente.{% endif %}</p>
+    </form>
+    <form method="post" action="/egresos/{{ e._id }}/quitar-del-pago" x-show="editando" x-cloak class="mt-2"
+          data-confirm="¿Sacar el egreso N.º {{ e.numero }} del pago N.º {{ pago.numero }}? Seguirá pagado, sin N.º de operación.">
+      <button class="text-xs text-red-700 hover:underline"><i class="fa-solid fa-link-slash mr-1" aria-hidden="true"></i>Sacar este egreso del pago</button>
+    </form>
+  </div>
+  {% endif %}
   {% if e.estado == 'pagado' and not pago %}
   <form method="post" action="/egresos/{{ e._id }}/operacion" class="flex flex-wrap gap-2 items-end bg-amber-50/60 border border-amber-200 rounded-xl p-3">
     <p class="w-full text-xs text-slate-700"><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1" aria-hidden="true"></i>Figura pagado pero sin N.º de operación del banco: regístralo para ligarlo con el estado de cuenta.</p>

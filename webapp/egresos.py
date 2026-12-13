@@ -250,13 +250,59 @@ def quitar_de_pago(e: dict, usuario: str) -> None:
     if not e.get("pago_id"):
         return
     p = pagos_col.find_one({"_id": _oid(e["pago_id"])})
-    egresos_col.update_one({"_id": e["_id"]}, {"$unset": {"pago_id": ""}})
+    egresos_col.update_one({"_id": e["_id"]}, {"$unset": {"pago_id": "", "operacion": ""},
+                                               "$push": {"historial": _hist("fuera del pago", usuario, f"Pago N.º {(p or {}).get('numero', '?')}")}})
     if not p:
         return
+    _soltar_del_banco(p, "se sacó un egreso del pago")
     resto = [x for x in p.get("egreso_ids") or [] if x != str(e["_id"])]
     total = round(sum(a_pagar(x) for x in egresos_col.find({"_id": {"$in": [_oid(i) for i in resto]}})), 2)
     pagos_col.update_one({"_id": p["_id"]}, {"$set": {"egreso_ids": resto, "total": total,
                                                       **({} if resto else {"estado": "anulado"})}})
+
+
+def _soltar_del_banco(pago: dict, motivo: str) -> bool:
+    """Si el pago estaba conciliado con un movimiento del banco, esa conciliación vuelve a pendiente (ya no cuadraría):
+    se vuelve a ligar en Bancos, sola si la operación y el monto coinciden."""
+    from webapp import bancos
+    mov = db.bancos_movimientos.find_one({"claves": f"pago_egreso:{pago['_id']}"}, {"_id": 1})
+    if not mov:
+        return False
+    bancos.desconciliar(str(mov["_id"]), f"Egresos: {motivo}")
+    return True
+
+
+def editar_pago(pago_id: str, form, usuario: str) -> tuple[dict, bool]:
+    """Corrige fecha, N.º de operación, comisión, cuenta y medio de un pago de egresos. El cambio llega a sus egresos
+    (operación y la fecha que venía del pago). Si estaba conciliado y cambia la operación o el monto, la conciliación
+    vuelve a pendiente. Devuelve (pago, se soltó del banco)."""
+    from webapp import bancos_bcp
+    p = pagos_col.find_one({"_id": _oid(pago_id), "estado": "vigente"})
+    if not p:
+        raise ValueError("Ese pago ya no existe.")
+    fecha = _fecha(str(form.get("fecha") or ""), "Fecha de pago", obligatoria=True)
+    op = str(form.get("operacion") or "").strip()[:40]
+    op_n = bancos_bcp.normal_operacion(op)
+    if not op_n:
+        raise ValueError("Escribe el N.º de operación del banco.")
+    otro = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente", "_id": {"$ne": p["_id"]}}, {"numero": 1})
+    if otro:
+        raise ValueError(f"La operación {op} ya está en el pago N.º {otro['numero']}.")
+    comision = _num(form.get("comision") or 0, "Comisión") if str(form.get("comision") or "").strip() else 0.0
+    cambios = {"fecha": fecha, "operacion": op, "operacion_n": op_n, "comision": round(comision, 2),
+               "cuenta_origen": str(form.get("cuenta_origen") or "")[:40], "medio_pago": str(form.get("medio_pago") or "").strip()[:60],
+               "updated_at": _ahora()}
+    antes = {k: p.get(k) for k in ("fecha", "operacion", "comision")}
+    pagos_col.update_one({"_id": p["_id"]}, {"$set": cambios, "$push": {"historial": _hist("editado", usuario, f"antes: {antes}")}})
+    ids = [_oid(i) for i in p.get("egreso_ids") or []]
+    egresos_col.update_many({"_id": {"$in": ids}}, {"$set": {"operacion": op},
+                                                    "$push": {"historial": _hist("pago editado", usuario, f"Pago N.º {p['numero']} · operación {op}")}})
+    if fecha != p.get("fecha"):   # la fecha de cada egreso que venía de este pago
+        egresos_col.update_many({"_id": {"$in": ids}, "fecha_pago": p.get("fecha")}, {"$set": {"fecha_pago": fecha}})
+    soltado = False
+    if op_n != p.get("operacion_n") or abs(round(comision, 2) - float(p.get("comision") or 0)) >= 0.005:
+        soltado = _soltar_del_banco(p, f"se corrigió el pago N.º {p['numero']}")
+    return {**p, **cambios}, soltado
 
 
 class ErroresFormulario(ValueError):
@@ -521,7 +567,12 @@ def ficha(request: Request, egreso_id: str):
         raise HTTPException(404)
     e["_id"] = str(e["_id"])
     e["a_pagar"] = a_pagar(e)
-    pago = pagos_col.find_one({"_id": _oid(e["pago_id"])}, {"numero": 1, "egreso_ids": 1}) if e.get("pago_id") else None
+    pago = pagos_col.find_one({"_id": _oid(e["pago_id"])}) if e.get("pago_id") else None
+    if pago:
+        pago["_id"] = str(pago["_id"])
+        pago["egresos"] = [{"id": str(x["_id"]), "numero": x.get("numero"), "concepto": x.get("concepto") or "", "a_pagar": a_pagar(x)}
+                           for x in egresos_col.find({"_id": {"$in": [_oid(i) for i in pago.get("egreso_ids") or []]}}).sort("numero", 1)]
+        pago["en_banco"] = bool(db.bancos_movimientos.find_one({"claves": f"pago_egreso:{pago['_id']}"}, {"_id": 1}))
     from webapp import drive
     e["nombre_doc"] = nombre_documento(e)
     return templates.TemplateResponse(request, "egreso_ficha.html", _ctx(
@@ -688,6 +739,27 @@ async def registrar_operacion(request: Request, egreso_id: str):
     except ValueError as ex:
         return _volver(volver, error=str(ex))
     return _volver(volver, ok=f"Operación {pago['operacion']} registrada (pago de egresos N.º {pago['numero']}).")
+
+
+@router.post("/egresos/pagos/{pago_id}/editar")
+async def editar_pago_ruta(request: Request, pago_id: str):
+    form = await request.form()
+    volver = _destino(form)
+    try:
+        p, soltado = editar_pago(pago_id, form, _usuario(request))
+    except ValueError as ex:
+        return _volver_a(volver, error=str(ex))
+    return _volver_a(volver, ok=f"Pago N.º {p['numero']} corregido (operación {p['operacion']})."
+                                + (" Estaba conciliado con el banco: esa conciliación quedó pendiente para volver a ligarla." if soltado else ""))
+
+
+@router.post("/egresos/{egreso_id}/quitar-del-pago")
+async def quitar_del_pago_ruta(request: Request, egreso_id: str):
+    e = egresos_col.find_one({"_id": _oid(egreso_id)}) if _oid(egreso_id) else None
+    if not e or not e.get("pago_id"):
+        return _volver(f"/egresos/{egreso_id}", error="Este egreso no está en un pago.")
+    quitar_de_pago(e, _usuario(request))
+    return _volver(f"/egresos/{egreso_id}", ok="El egreso salió del pago: sigue pagado y sin N.º de operación (regístralo de nuevo si corresponde).")
 
 
 @router.post("/egresos/eliminar")
