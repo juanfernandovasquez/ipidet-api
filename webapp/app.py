@@ -1288,7 +1288,7 @@ def _puede_billing(request: Request) -> bool:
 
 @app.get("/api/facturacion/precio-socio")
 def api_precio_socio(member_id: str = "", producto_id: str = ""):
-    """Precio del producto y descuento ya registrado en el pago de ese socio (para Preparar comprobante)."""
+    """Precio del producto y descuento ya registrado en el pago de ese socio (para el constructor de comprobantes)."""
     from bson import ObjectId as _OId
     if not member_id or not _OId.is_valid(producto_id or ""):
         return {"precio": 0, "descuento": 0, "motivo": "", "a_cobrar": 0}
@@ -2518,26 +2518,10 @@ def billing_ingresos(
 
 # ── Comprobantes ──────────────────────────────────────────────────────────────
 
-@app.get("/comprobantes/preparar", response_class=HTMLResponse)
-def comprobantes_preparar(request: Request):
-    productos_raw = pdb.get_productos(solo_activos=True)
-    _cache_productos: dict = {}   # una sola consulta de productos para toda la lista
-    productos_json = [
-        {"id": str(p["_id"]), "nombre": p["nombre"], "precio": p.get("precio"),
-         "tipo": p.get("tipo", ""), "periodo": p.get("periodo", ""),
-         "codigo_sunat": p.get("codigo_sunat", ""),
-         "tipo_afectacion": tributos.por_defecto({"producto_id": str(p["_id"])}, _cache_productos)}
-        for p in productos_raw
-    ]
-    empresas = pdb.get_all_companies()
-    return templates.TemplateResponse(request, "comprobantes_preparar.html", _ctx(
-        request,
-        motivos_descuento = catalogos.get_catalogo("motivos_descuento"),
-        productos_json = productos_json,
-        empresas       = empresas,
-        afectaciones   = tributos.AFECTACIONES,
-        tasa_igv       = catalogos.get_facturacion()["tasa_igv"],
-    ))
+@app.get("/comprobantes/preparar")
+def comprobantes_preparar():
+    """«Preparar comprobante» se juntó con Comprobantes: el constructor se abre ahí (enlaces y marcadores viejos)."""
+    return RedirectResponse("/comprobantes?nuevo=1", status_code=302)
 
 
 @app.get("/comprobantes", response_class=HTMLResponse)
@@ -2597,6 +2581,7 @@ def comprobantes_list(
         pages          = pages,
         motivos_nc     = catalogos.MOTIVOS_NOTA_CREDITO,
         efectos_nc     = catalogos.EFECTOS_NOTA_CREDITO,
+        motivos_descuento = catalogos.get_catalogo("motivos_descuento"),
         afectaciones   = tributos.AFECTACIONES,
         tasa_igv       = catalogos.get_facturacion()["tasa_igv"],
     ))

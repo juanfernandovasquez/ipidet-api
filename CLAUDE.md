@@ -689,7 +689,7 @@ pagos_parciales    [{
 **Descuentos** (decisión del usuario, 2026-12-06): un socio puede pagar menos que el precio del producto (780 → 700). El descuento es un dato del pago, nunca cambia su estado (R3):
 - Se registra o confirma en Cobranzas (modal del pago → «Descuento»: monto, motivo del catálogo `motivos_descuento`, nota; `POST /api/billing/{id}/descuento`, permiso `billing`) con `db.set_descuento_pago` / `quitar_descuento_pago`.
 - Lo que vale el pago es `db.monto_a_cobrar` (= `monto_total` si es parcial, si no precio − descuento); `variables_correo.saldo_de_pago` lo usa, así que la deuda de los correos y el pago en la página web ya cobran con descuento.
-- Al sincronizar un comprobante (`sync_comprobante_to_payments`, solo por FK), si sus líneas cobran por un pago principal menos que el precio, `_detectar_descuento` lo deja con `origen: "comprobante"` y `confirmado: false` («por confirmar», ícono ámbar en Cobranzas). Nunca pisa uno puesto a mano; si se anula el comprobante (`_desvincular_pagos`) se va con él. Preparar comprobante propone el precio con el descuento del pago (`GET /api/facturacion/precio-socio`) y manda `descuento_motivo` por línea, que lo deja confirmado.
+- Al sincronizar un comprobante (`sync_comprobante_to_payments`, solo por FK), si sus líneas cobran por un pago principal menos que el precio, `_detectar_descuento` lo deja con `origen: "comprobante"` y `confirmado: false` («por confirmar», ícono ámbar en Cobranzas). Nunca pisa uno puesto a mano; si se anula el comprobante (`_desvincular_pagos`) se va con él. El constructor de comprobantes propone el precio con el descuento del pago (`GET /api/facturacion/precio-socio`) y manda `descuento_motivo` por línea, que lo deja confirmado.
 - A SUNAT y al PDF va el precio final de la línea (sin desglose del descuento).
 
 **Campos calculados** (no en BD, añadidos por `webapp/db.py::get_payments()`):
@@ -1017,7 +1017,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `rebotes.html` | `/comunicaciones/rebotes` | Emails rebotados (bounces de Brevo) |
 | `campanas.html` | `/comunicaciones/campanas` | Lista de campañas de email por lotes |
 | `campana_detalle.html` | `/comunicaciones/campanas/{id}` | Detalle + envío por lotes de una campaña |
-| `comprobantes_preparar.html` | `/comprobantes/preparar` | Pre-registro y completado de comprobantes SUNAT |
+| `_comprobante_editor.html` | `/comprobantes` (botón «Nuevo comprobante», clic en una fila, `?nuevo=1`) | Constructor único de comprobantes: crear (boleta, factura, recibo; portal SOL o plataforma) y editar. Reemplaza a «Preparar comprobante» (2026-12-13); `/comprobantes/preparar` redirige a `/comprobantes?nuevo=1` |
 | `publico.html` | `/publico` | CRM de prospectos: tabla con filtros en encabezados |
 | `publico_detalle.html` | `/publico/{id}` | Detalle de prospecto: tags, historial, su postulación, conversión |
 | `postulantes.html` | `/postulantes` | Postulantes: embudo por etapa, seguimiento, filtros, exportar |
@@ -1845,7 +1845,7 @@ create_cronograma_item(plataforma, titulo, descripcion, ...) → str
 
 ### Dos caminos que conviven: plataforma y portal SOL
 
-Decisión del usuario (2026-12-06): se sigue emitiendo por los dos lados, y cada comprobante dice por cuál (`origen_emision`, `catalogos.ORIGENES_EMISION`). Se elige al crearlo («¿Dónde se emite?» en Preparar y en Nuevo comprobante) y se filtra en la lista («Emitido en»).
+Decisión del usuario (2026-12-06): se sigue emitiendo por los dos lados, y cada comprobante dice por cuál (`origen_emision`, `catalogos.ORIGENES_EMISION`). Se elige al crearlo («¿Dónde se emite?» en el constructor de comprobantes) y se filtra en la lista («Emitido en»).
 
 | | Plataforma (APISPERU) | Portal SOL |
 |---|---|---|
@@ -1860,7 +1860,7 @@ Un XML importado es SOL salvo que su serie sea de la plataforma. Solo se importa
 
 ### Flujo de emisión (plataforma)
 
-1. Borrador con `origen_emision: "plataforma"` y sin número (Preparar o Nuevo comprobante → «Plataforma (SUNAT)»; luego se abre solo el envío con `/comprobantes?emitir=<id>`).
+1. Borrador con `origen_emision: "plataforma"` y sin número (constructor de Comprobantes → «Plataforma (SUNAT)»; al guardarlo se abre solo la ventana de envío).
 2. `GET /api/sunat/preflight/{comp_id}` → valida con el número que tendrá.
 3. `POST /comprobantes/{id}/sunat/emitir` → asigna el siguiente número de la serie y la fecha de hoy, queda `sunat_estado: "enviando"` y envía. Aceptado (CDR 0 o ≥ 4000) → `emitido`, `estado: "emitido"` y recién ahí marca los pagos.
 4. **Si se corta o SUNAT dice que ya lo tiene (1033):** consulta `/invoice/status` en el acto (`_verificar_en_sunat`). Si SUNAT lo tiene aceptado, queda emitido sin reenviar; si no se sabe, `por_verificar`: el número queda tomado (`get_ultimo_correlativo_info` lo cuenta), no se puede anular ni descartar, y el reintento pregunta a SUNAT antes de enviar. Nunca se concluye «no existe» por una respuesta ambigua.
@@ -1872,6 +1872,8 @@ Un XML importado es SOL salvo que su serie sea de la plataforma. Solo se importa
 
 **Control:** `/comprobantes/numeracion` (`db.numeracion_por_serie`) muestra por serie los números que faltan y los repetidos; las de la plataforma desde el 1. En una serie de la plataforma solo cuenta lo que salió por la plataforma: lo registrado a mano con ese número va aparte («registrados a mano») y lo emitido en homologación se marca «de prueba». `/comprobantes/numeracion/serie` (`db.correlativo_de_serie`) lista cada número con su estado (vigente, anulado, dado de baja, con nota de crédito) y los que faltan.
 
+**Un solo constructor** (`_comprobante_editor.html`, decisión del usuario 2026-12-13): crear y editar se hace en un panel dentro de Comprobantes, con la vista previa y el desglose para SOL, el DNI del destinatario, el comprador que no es socio, el descuento del socio (`/api/facturacion/precio-socio`), el vínculo con su pago (`/api/billing/find-payment`, solo para mostrarlo: el servidor lo resuelve igual), el crédito con cuotas, la fecha de pago y la edición. Guarda por `POST /comprobantes/add` y `POST /comprobantes/{id}/update` (el servidor no cambió). Se verificó que manda lo mismo que los dos constructores anteriores. Va en el bloque `fuera_del_contenido` de `base.html`: dentro de `#contenido` quedaría bajo el menú (su animación crea una capa propia). No volver a crear otra pantalla para armar comprobantes.
+
 **La lista se actualiza sola:** tras emitir, anular, verificar o registrar un cobro, `comprobantes.html` llama a `actualizarListaComprobantes()`, que trae la página con los mismos filtros y reemplaza solo `#comprobantes-lista` (contadores, tabla y paginación); los modales quedan abiertos y Alpine inicia las filas nuevas. No usar `location.reload()` ahí. `?emitir=<id>` abre la emisión una sola vez y se quita de la dirección (antes la recarga lo volvía a abrir).
 
 **Un pago, un comprobante:** `db.pagos_ya_facturados(items)` (por FK, R8) impide crear o emitir un comprobante para un pago o cuota que ya tiene otro comprobante o un borrador (`/comprobantes/add` → 409; emitir y preflight lo bloquean). Al importar un XML ya registrado, el borrador de ese mismo documento (sus pagos ya los cobra ese comprobante) se descarta solo (`_unir_borrador_de_duplicado`); si solo se parece, se avisa. `borradores_ya_emitidos` detecta primero por FK.
@@ -1880,7 +1882,7 @@ Un XML importado es SOL salvo que su serie sea de la plataforma. Solo se importa
 
 ### Pre-comprobantes (importación XML)
 
-`POST /comprobantes/import-xml` — importa un XML de comprobante ya emitido externamente (ej. factura de empresa pagadora). El `xml_parser.py` extrae número, tipo, fechas, RUC, montos. Se crea con estado `"pre_registrado"`. Luego `/comprobantes/preparar` permite completar la vinculación con payments.
+`POST /comprobantes/import-xml` — importa un XML de comprobante ya emitido externamente (ej. factura de empresa pagadora). El `xml_parser.py` extrae número, tipo, fechas, RUC, montos. Se crea con estado `"pre_registrado"`. Luego se completa la vinculación con los pagos editándolo en Comprobantes.
 
 ### IGV
 

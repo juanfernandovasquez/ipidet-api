@@ -109,7 +109,6 @@
       {{ nav('/billing', 'fa-solid fa-money-bill-wave', 'Cobranzas', ruta.startswith('/billing')) }}
       {% endif %}
       {{ nav('/comprobantes', 'fa-solid fa-receipt', 'Comprobantes', ruta == '/comprobantes') }}
-      {{ nav('/comprobantes/preparar', 'fa-solid fa-file-pen', 'Preparar comprobante', ruta == '/comprobantes/preparar') }}
       {% if is_admin or 'fraccionamientos' in p %}
       {{ nav('/fraccionamientos', 'fa-solid fa-calendar-days', 'Fraccionamientos', ruta.startswith('/fraccionamientos')) }}
       {% endif %}
@@ -221,6 +220,8 @@
       {% block content %}{% endblock %}
     </div>
   </main>
+  {# Paneles a pantalla completa: fuera de #contenido, cuya animación crea una capa propia y los dejaría bajo el menú #}
+  {% block fuera_del_contenido %}{% endblock %}
 
   <!-- Búsqueda global (Ctrl+K) -->
   <div x-data="buscador" x-show="abierto" x-cloak @abrir-buscador.window="abrir()" @keydown.escape.window="abierto && cerrar()"
