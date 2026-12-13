@@ -177,6 +177,7 @@
         "empresa_pagadora": p.get("empresa_pagadora") or "",
         "fecha_pago": p.get("fecha_pago") or "",
         "medio_pago": p.get("medio_pago") or "",
+        "operacion": p.get("operacion") or "",
         "banco_origen": p.get("banco_origen") or "",
         "num_comprobante": p.get("num_comprobante") or "",
         "tipo_comprobante": p.get("tipo_comprobante") or "",
@@ -429,6 +430,10 @@
               </select>
             </div>
             <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1" title="N.º de operación del banco (como sale en el estado de cuenta): liga el pago con el abono">N.º de operación</label>
+              <input type="text" x-model="form.operacion" maxlength="40" placeholder="p. ej. 410601" class="input text-sm w-full font-mono">
+            </div>
+            <div>
               <label class="block text-xs font-medium text-slate-600 mb-1">Banco origen</label>
               <select x-model="form.banco_origen" class="input text-sm w-full">
                 <option value="">— Banco —</option>
@@ -661,6 +666,10 @@
                         </select>
                       </div>
                       <div>
+                        <label class="block text-xs text-slate-500 mb-0.5" title="N.º de operación del banco (como sale en el estado de cuenta): liga el pago con el abono">N.º operación</label>
+                        <input type="text" x-model="editCuotaData.operacion" maxlength="40" class="input text-xs py-1 w-full font-mono">
+                      </div>
+                      <div>
                         <label class="block text-xs text-slate-500 mb-0.5">Banco</label>
                         <select x-model="editCuotaData.banco_origen" class="input text-xs py-1 w-full">
                           <option value="">— Banco —</option>
@@ -809,6 +818,10 @@
                         </select>
                       </div>
                       <div>
+                        <label class="block text-xs text-slate-500 mb-0.5" title="N.º de operación del banco (como sale en el estado de cuenta): liga el pago con el abono">N.º operación</label>
+                        <input type="text" x-model="editParcialData.operacion" maxlength="40" class="input text-xs py-1 w-full font-mono">
+                      </div>
+                      <div>
                         <label class="block text-xs text-slate-500 mb-0.5">Banco</label>
                         <select x-model="editParcialData.banco_origen" class="input text-xs py-1 w-full">
                           <option value="">— Banco —</option>
@@ -873,6 +886,10 @@
                     <option value="">— Medio —</option>
                     {% for m in medios_pago %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
                   </select>
+                </div>
+                <div>
+                  <label class="block text-xs text-slate-500 mb-0.5" title="N.º de operación del banco (como sale en el estado de cuenta): liga el pago con el abono">N.º operación</label>
+                  <input type="text" x-model="nuevoParcial.operacion" maxlength="40" class="input text-xs py-1 w-full font-mono">
                 </div>
                 <div>
                   <label class="block text-xs text-slate-500 mb-0.5">Banco</label>
@@ -941,7 +958,7 @@ function billingModal() {
     estado_socio: 'activo',
     form: {
       estado: '', fecha_pago: '', nc: '', tipoComp: '', fechaComp: '',
-      link_constancia: '', medio: '', banco_origen: '',
+      link_constancia: '', medio: '', banco_origen: '', operacion: '',
       tipoPagador: 'socio', empresa: '', comprobante_emitido: 'false',
       comprobante_id: null,
     },
@@ -956,7 +973,7 @@ function billingModal() {
     editParcial: -1,
     editParcialData: {},
     showAddParcial: false,
-    nuevoParcial: { monto: '', fecha_pago: '', medio: '', banco_origen: '', tipo_comprobante: '', num_comprobante: '', link_constancia: '' },
+    nuevoParcial: { monto: '', fecha_pago: '', medio: '', banco_origen: '', operacion: '', tipo_comprobante: '', num_comprobante: '', link_constancia: '' },
     companySuggestions: [], showSuggestions: false,
 
     get sumaCuotas() { return this.cuotas.reduce((s, c) => s + (parseFloat(c.monto) || 0), 0); },
@@ -981,6 +998,7 @@ function billingModal() {
         link_constancia:      d.link_constancia || '',
         medio:                d.medio_pago || '',
         banco_origen:         d.banco_origen || '',
+        operacion:            d.operacion || '',
         tipoPagador:          d.empresa_pagadora ? 'empresa' : 'socio',
         empresa:              d.empresa_pagadora || '',
         comprobante_emitido:  d.comprobante_emitido ? 'true' : 'false',
@@ -1037,6 +1055,7 @@ function billingModal() {
             link_constancia:           this.form.link_constancia || null,
             medio:                     this.form.medio || null,
             banco_origen:              this.form.banco_origen || null,
+            operacion:                 this.form.operacion || '',
             empresa:                   this.form.tipoPagador === 'empresa' ? (this.form.empresa || null) : null,
             comprobante_emitido:       this.form.comprobante_emitido === 'true',
             estado_socio:              this.estado_socio,
@@ -1099,6 +1118,7 @@ function billingModal() {
         num_comprobante:  q.num_comprobante || '',
         medio:           q.medio_pago || '',
         banco_origen:    q.banco_origen || '',
+        operacion:       q.operacion || '',
         link_constancia: q.link_constancia || '',
         comprobante_id:  q.comprobante_id || null,
       };
@@ -1116,6 +1136,7 @@ function billingModal() {
           num_comprobante:  d.num_comprobante || null,
           medio:           d.medio || null,
           banco_origen:    d.banco_origen || null,
+          operacion:       d.operacion || '',
           link_constancia: d.link_constancia || null,
           comprobante_id:  d.comprobante_id || null,
         }),
@@ -1132,6 +1153,7 @@ function billingModal() {
             num_comprobante:  d.num_comprobante || null,
             medio_pago:      d.medio || null,
             banco_origen:    d.banco_origen || null,
+            operacion:       d.operacion || null,
             link_constancia: d.link_constancia || null,
           });
         }
@@ -1190,7 +1212,7 @@ function billingModal() {
 
     /* ── Parciales ── */
     resetNuevoParcial() {
-      this.nuevoParcial = { monto: '', fecha_pago: '', medio: '', banco_origen: '', tipo_comprobante: '', num_comprobante: '', link_constancia: '', comprobante_id: null };
+      this.nuevoParcial = { monto: '', fecha_pago: '', medio: '', banco_origen: '', operacion: '', tipo_comprobante: '', num_comprobante: '', link_constancia: '', comprobante_id: null };
     },
     startEditParcial(pp) {
       this.editParcial = pp.numero;
@@ -1199,6 +1221,7 @@ function billingModal() {
         fecha_pago:      pp.fecha_pago || '',
         medio:           pp.medio_pago || '',
         banco_origen:    pp.banco_origen || '',
+        operacion:       pp.operacion || '',
         tipo_comprobante: pp.tipo_comprobante || '',
         num_comprobante:  pp.num_comprobante || '',
         link_constancia:  pp.link_constancia || '',
@@ -1214,6 +1237,7 @@ function billingModal() {
           fecha_pago:      d.fecha_pago || null,
           medio:           d.medio || null,
           banco_origen:    d.banco_origen || null,
+          operacion:       d.operacion || '',
           tipo_comprobante: d.tipo_comprobante || null,
           num_comprobante:  d.num_comprobante || null,
           link_constancia:  d.link_constancia || null,
@@ -1228,6 +1252,7 @@ function billingModal() {
             fecha_pago:      d.fecha_pago || null,
             medio_pago:      d.medio || null,
             banco_origen:    d.banco_origen || null,
+            operacion:       d.operacion || null,
             tipo_comprobante: d.tipo_comprobante || null,
             num_comprobante:  d.num_comprobante || null,
             link_constancia:  d.link_constancia || null,
@@ -1251,6 +1276,7 @@ function billingModal() {
           fecha_pago:      this.nuevoParcial.fecha_pago || null,
           medio:           this.nuevoParcial.medio || null,
           banco_origen:    this.nuevoParcial.banco_origen || null,
+          operacion:       this.nuevoParcial.operacion || null,
           tipo_comprobante: this.nuevoParcial.tipo_comprobante || null,
           num_comprobante:  this.nuevoParcial.num_comprobante || null,
           link_constancia:  this.nuevoParcial.link_constancia || null,

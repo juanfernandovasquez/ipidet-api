@@ -213,6 +213,7 @@
           <div class="flex flex-wrap items-center gap-1.5">
             <span class="badge badge-green"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>Conciliado</span>
             {% if c.origen == 'automatico' %}<span class="badge badge-blue" title="{{ c.nota }}"><i class="fa-solid fa-wand-magic-sparkles mr-1" aria-hidden="true"></i>Ligado solo</span>
+            {% elif c.origen == 'llave' %}<span class="badge badge-green" title="{{ c.nota }}"><i class="fa-solid fa-key mr-1" aria-hidden="true"></i>Por llave</span>
             {% elif c.origen == 'regla' %}<span class="badge badge-gray" title="{{ c.nota }}">Regla</span>{% endif %}
             {% if c.categoria %}<span class="badge badge-gray">{{ c.categoria }}</span>{% endif %}
           </div>

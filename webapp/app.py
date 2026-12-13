@@ -1254,6 +1254,7 @@ async def api_billing_update(payment_id: str, request: Request):
         comprobante_emitido       = comp_emit,
         fecha_emision_comprobante = data.get("fecha_emision_comprobante") or None,
         comprobante_id            = data.get("comprobante_id"),
+        operacion                 = data.get("operacion") if "operacion" in data else None,
     )
     estado_socio = data.get("estado_socio")
     if estado_socio:
@@ -1393,6 +1394,7 @@ async def api_billing_cuota_update(payment_id: str, numero: int, request: Reques
         monto            = monto_f,
         fecha_venc       = data.get("fecha_venc"),
         comprobante_id   = data.get("comprobante_id"),
+        operacion        = data.get("operacion") if "operacion" in data else None,
     )
     return JSONResponse({"ok": True})
 
@@ -1428,6 +1430,7 @@ async def api_billing_parciales_add(payment_id: str, request: Request):
         link_constancia  = data.get("link_constancia") or None,
         banco_origen     = data.get("banco_origen") or None,
         comprobante_id   = data.get("comprobante_id") or None,
+        operacion        = data.get("operacion") or None,
     )
     return JSONResponse({"ok": True, "parcial": parcial})
 
@@ -1446,6 +1449,7 @@ async def api_billing_parcial_update(payment_id: str, numero: int, request: Requ
         link_constancia  = data.get("link_constancia"),
         banco_origen     = data.get("banco_origen"),
         comprobante_id   = data.get("comprobante_id"),
+        operacion        = data.get("operacion") if "operacion" in data else None,
     )
     return JSONResponse({"ok": True})
 

@@ -177,6 +177,12 @@ def leer(raw: bytes) -> dict:
 
 
 # ── Pistas que el propio banco deja en la descripción ────────────────────────
+def normal_operacion(valor) -> str:
+    """El N.º de operación del banco, para comparar: sin espacios ni signos, en mayúsculas y sin ceros a la izquierda
+    («00410601» y «410601» son la misma operación). Es la llave entre el estado de cuenta y la plataforma."""
+    return re.sub(r"[^0-9A-Z]", "", str(valor or "").upper()).lstrip("0")
+
+
 def dni_depositante(descripcion: str) -> str:
     """«EFECTIVO00000012345678» → «12345678» (depósito en ventanilla con el DNI de quien depositó)."""
     m = re.match(r"EFECTIVO0*(\d{8})$", (descripcion or "").replace(" ", ""))

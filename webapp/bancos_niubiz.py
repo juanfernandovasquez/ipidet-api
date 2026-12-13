@@ -434,10 +434,26 @@ def _depositos(codigo: str) -> list[dict]:
     return res
 
 
+_TRANSACTION_ID = re.compile(r"Transaction ID:\s*(\d+)", re.I)
+
+
+def transaction_id_de_pedido(pedido_id) -> str:
+    """El «Transaction ID» que el complemento de Niubiz escribe en la nota del pedido de WordPress: es el «ID Operación»
+    del reporte de Niubiz. Solo lectura de WooCommerce."""
+    from webapp import wc_client
+    for n in wc_client._get(f"/orders/{pedido_id}/notes") or []:
+        m = _TRANSACTION_ID.search(n.get("note") or "")
+        if m:
+            return m.group(1)
+    return ""
+
+
 def enlazar_pedidos_wc(desde: str, hasta: str) -> int:
-    """Une cada venta sin pedido a su pedido de WordPress: el pago del pedido (`date_paid`) es la hora de la venta en
-    Niubiz, al segundo, y el total es el importe. Del pedido sale quién pagó (correo → socio). Solo lee WooCommerce."""
-    pendientes = list(ops_col.find({"es_venta": True, "wc": {"$exists": False},
+    """Une cada venta a su pedido de WordPress por una llave exacta: el Transaction ID de la nota del pedido es el ID
+    Operación de la venta (decisión del usuario, 2026-12-13: nada por hora ni monto). Un vínculo anterior que no tenga
+    esa llave se quita. Del pedido sale quién pagó (correo → socio), solo para mostrarlo.
+    WordPress se dejará de usar: las ventas de la página web propia se unen por `pasarela.transaccion` (bancos.py)."""
+    pendientes = list(ops_col.find({"es_venta": True, "wc.por": {"$ne": "transaction_id"},
                                     "fecha_operacion": {"$gte": desde, "$lte": hasta}}))
     if not pendientes:
         return 0
@@ -456,25 +472,74 @@ def enlazar_pedidos_wc(desde: str, hasta: str) -> int:
         logger.warning("Niubiz: no se pudieron leer los pedidos de WordPress: %s", e)
         return 0
     from webapp import db as pdb
-    correos = pdb.socios_por_email([(o.get("billing") or {}).get("email") or "" for o in pedidos])
+    por_id: dict = {}
+    for o in pedidos:
+        if (o.get("payment_method") or "").lower() != "niubiz":
+            continue
+        try:
+            tid = transaction_id_de_pedido(o["id"])
+        except Exception as e:  # noqa: BLE001 — sin nota legible: ese pedido queda sin llave
+            logger.warning("Niubiz: no se pudo leer la nota del pedido %s: %s", o.get("id"), e)
+            continue
+        if tid:
+            por_id[tid] = o
+    correos = pdb.socios_por_email([(o.get("billing") or {}).get("email") or "" for o in por_id.values()])
     unidos = 0
     for op in pendientes:
-        try:
-            t = datetime.fromisoformat(op["fecha_hora"])
-        except ValueError:
+        o = por_id.get(op.get("id_operacion") or "")
+        if not o:
+            if op.get("wc"):   # unido antes por hora y monto: sin llave no se sostiene
+                ops_col.update_one({"_id": op["_id"]}, {"$unset": {"wc": ""}})
             continue
-        cerca = [o for o in pedidos if abs(float(o.get("total") or 0) - op["importe"]) < 0.01
-                 and abs((datetime.fromisoformat(o["date_paid"]) - t).total_seconds()) <= 180]
-        if len(cerca) != 1:
-            continue   # ninguno o ambiguo: mejor no adivinar
-        o = cerca[0]
         b = o.get("billing") or {}
         email = (b.get("email") or "").strip().lower()
         ops_col.update_one({"_id": op["_id"]}, {"$set": {"wc": {
-            "pedido": o["id"], "email": email, "nombre": f"{b.get('first_name') or ''} {b.get('last_name') or ''}".strip(),
+            "pedido": o["id"], "por": "transaction_id", "email": email,
+            "nombre": f"{b.get('first_name') or ''} {b.get('last_name') or ''}".strip(),
             "productos": [li.get("name") for li in o.get("line_items") or []][:5], "member_id": correos.get(email, "")}}})
         unidos += 1
     return unidos
+
+
+def depositos_posibles(mov: dict) -> int:
+    """Cuántos depósitos de Niubiz (del reporte o del correo, sin repetir) tienen exactamente el monto de este abono
+    cerca de su fecha. Niubiz no comparte con el banco ningún número: el depósito se reconoce por su propio registro
+    (monto al céntimo y fecha), y solo si hay uno."""
+    d = date.fromisoformat(mov["fecha"])
+    return avisos_col.count_documents({"abonado": round(abs(mov["monto"]), 2), "reemplazado_por": {"$exists": False},
+                                       "fecha": {"$gte": (d - timedelta(days=3)).isoformat(),
+                                                 "$lte": (d + timedelta(days=3)).isoformat()}})
+
+
+def guardar_depositos(codigos) -> list[dict]:
+    """Rehace los depósitos de esos códigos de comercio y los guarda; el mismo depósito avisado por correo queda
+    reemplazado (y le pasa su correo y su movimiento del banco)."""
+    depositos = []
+    for codigo in codigos:
+        for dep in _depositos(codigo):
+            avisos_col.update_one({"clave": dep["clave"]}, {"$set": dep, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}}, upsert=True)
+            depositos.append(dep)
+            d = date.fromisoformat(dep["fecha"])
+            correo = avisos_col.find_one({"fuente": FUENTE, "abonado": dep["abonado"],
+                                          "fecha": {"$gte": (d - timedelta(days=3)).isoformat(), "$lte": (d + timedelta(days=3)).isoformat()}})
+            if correo:
+                avisos_col.update_one({"_id": correo["_id"]}, {"$set": {"reemplazado_por": dep["clave"]}})
+                pasar = {k: correo[k] for k in ("correo_id", "movimiento_id") if correo.get(k)}
+                if pasar:
+                    avisos_col.update_one({"clave": dep["clave"]}, {"$set": pasar})
+    return depositos
+
+
+def reenlazar(desde: str = "", hasta: str = "") -> dict:
+    """Vuelve a unir las ventas a sus pedidos por su ID de operación y rehace los depósitos (p. ej. tras cambiar la
+    regla de unión). Idempotente."""
+    q = {"es_venta": True}
+    fechas = sorted(o["fecha_operacion"] for o in ops_col.find(q, {"fecha_operacion": 1}) if o.get("fecha_operacion"))
+    if not fechas:
+        return {"unidos": 0, "depositos": 0}
+    unidos = enlazar_pedidos_wc(desde or fechas[0], hasta or fechas[-1])
+    deps = guardar_depositos(ops_col.distinct("codigo_comercio"))
+    return {"unidos": unidos, "depositos": len(deps)}
 
 
 def cargar_reporte(raw: bytes, nombre: str, usuario: str) -> dict:
@@ -488,41 +553,10 @@ def cargar_reporte(raw: bytes, nombre: str, usuario: str) -> dict:
         nuevas += int(bool(r.upserted_id))
     fechas_op = sorted(o["fecha_operacion"] for o in ops if o["es_venta"] and o["fecha_operacion"])
     pedidos = enlazar_pedidos_wc(fechas_op[0], fechas_op[-1]) if fechas_op else 0
-    depositos = []
-    for codigo in {o["codigo_comercio"] for o in ops}:
-        for dep in _depositos(codigo):
-            avisos_col.update_one({"clave": dep["clave"]}, {"$set": dep, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}}, upsert=True)
-            depositos.append(dep)
-            # El mismo depósito avisado por correo: queda reemplazado (y le pasa su correo y su movimiento del banco)
-            d = date.fromisoformat(dep["fecha"])
-            correo = avisos_col.find_one({"fuente": FUENTE, "abonado": dep["abonado"],
-                                          "fecha": {"$gte": (d - timedelta(days=3)).isoformat(), "$lte": (d + timedelta(days=3)).isoformat()}})
-            if correo:
-                avisos_col.update_one({"_id": correo["_id"]}, {"$set": {"reemplazado_por": dep["clave"]}})
-                pasar = {k: correo[k] for k in ("correo_id", "movimiento_id") if correo.get(k)}
-                if pasar:
-                    avisos_col.update_one({"clave": dep["clave"]}, {"$set": pasar})
+    depositos = guardar_depositos({o["codigo_comercio"] for o in ops})
     fechas = sorted(o["fecha_deposito"] for o in ops)
     return {"operaciones": len(ops), "nuevas": nuevas, "ventas": sum(1 for o in ops if o["es_venta"]), "pedidos_wc": pedidos,
             "depositos": len([x for x in depositos if fechas[0] <= x["fecha"] <= fechas[-1]]),
             "desde": fechas[0], "hasta": fechas[-1]}
 
 
-def emparejar_ventas(detalle: list[dict], cands: list[dict]) -> list[tuple[dict, dict | None]]:
-    """Cada venta del reporte con su pago en la plataforma: mismo monto y la fecha más cercana (hasta 3 días)."""
-    usados, pares = set(), []
-    for v in sorted(detalle, key=lambda x: x.get("fecha_hora") or ""):
-        mejor = None
-        for r in cands:
-            if r["clave"] in usados or abs(abs(r["monto"]) - v["importe"]) >= 0.005:
-                continue
-            try:
-                dist = abs((date.fromisoformat((r.get("fecha") or "")[:10]) - date.fromisoformat(v["fecha"])).days)
-            except ValueError:
-                continue
-            if dist <= 3 and (not mejor or dist < mejor[0]):
-                mejor = (dist, r)
-        if mejor:
-            usados.add(mejor[1]["clave"])
-        pares.append((v, mejor[1] if mejor else None))
-    return pares

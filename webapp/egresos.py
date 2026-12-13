@@ -31,6 +31,10 @@ from webapp import auth
 router = APIRouter()
 egresos_col = db.egresos
 proveedores_col = db.proveedores
+# Pago de egresos (lote): lo que sale del banco en UNA operación (un Telecrédito a un beneficiario, un pago de servicio).
+# Agrupa uno o varios egresos y guarda el N.º de operación del banco, que es la llave con el estado de cuenta y la que
+# se usa en los cierres (decisión del usuario, 2026-12-13).
+pagos_col = db.egresos_pagos
 
 ESTADOS = {
     "registrado": ("Por aprobar", "amber"),
@@ -47,7 +51,11 @@ def asegurar_indices() -> None:
                                   (egresos_col, [("estado", 1), ("fecha_documento", -1)], {}),
                                   (egresos_col, [("proveedor_id", 1)], {}),
                                   (egresos_col, [("origen.fila", 1)], {"unique": True, "sparse": True}),
-                                  (proveedores_col, [("ruc", 1)], {})):
+                                  (proveedores_col, [("ruc", 1)], {}),
+                                  (egresos_col, [("pago_id", 1)], {"sparse": True}),
+                                  (pagos_col, [("numero", 1)], {"unique": True}),
+                                  (pagos_col, [("operacion_n", 1)],
+                                   {"unique": True, "partialFilterExpression": {"estado": "vigente"}})):
         try:
             col.create_index(claves, **opciones)
         except Exception as e:  # noqa: BLE001
@@ -109,6 +117,76 @@ def siguiente_numero() -> int:
 
 def a_pagar(e: dict) -> float:
     return round(float(e.get("monto") or 0) - float(e.get("retencion") or 0), 2)
+
+
+def beneficiario(e: dict) -> tuple[str, str]:
+    """(clave, nombre) de a quién se le transfiere: el proveedor o la persona a reembolsar."""
+    if e.get("reembolsar_a"):
+        import unicodedata
+        t = unicodedata.normalize("NFKD", e["reembolsar_a"]).encode("ascii", "ignore").decode()
+        return "persona:" + " ".join(t.lower().split()), e["reembolsar_a"].strip()
+    if e.get("proveedor_id"):
+        p = proveedores_col.find_one({"_id": _oid(e["proveedor_id"])}, {"nombre": 1}) or {}
+        return "proveedor:" + str(e["proveedor_id"]), p.get("nombre") or ""
+    return "", ""
+
+
+def crear_pago(egresos: list[dict], fecha: str, operacion: str, usuario: str, cuenta_origen: str = "", medio: str = "",
+               comision: float = 0.0, origen: str = "egresos", movimiento_id: str = "") -> dict:
+    """Crea el pago de egresos (una operación del banco) y marca cada egreso con su `pago_id`, fecha y operación.
+    Valida antes de escribir: N.º de operación (la llave con el banco), un solo beneficiario (una transferencia va a
+    una cuenta) y que la operación no esté usada en otro pago. No cambia estados: eso lo hace quien llama (R3)."""
+    from webapp import bancos_bcp
+    op = str(operacion or "").strip()[:40]
+    op_n = bancos_bcp.normal_operacion(op)
+    if not op_n:
+        raise ValueError("Escribe el N.º de operación del banco: es lo que liga el pago con el estado de cuenta.")
+    if not egresos:
+        raise ValueError("Elige al menos un egreso.")
+    benef = {beneficiario(e) for e in egresos}
+    if len(benef) > 1:
+        nombres = ", ".join(sorted(n for _, n in benef if n)) or "varios"
+        raise ValueError(f"Cada transferencia va a una sola cuenta y tiene su propio N.º de operación: "
+                         f"paga por separado a cada beneficiario ({nombres}).")
+    ya = [e["numero"] for e in egresos if e.get("pago_id")]
+    if ya:
+        raise ValueError(f"El egreso N.º {ya[0]} ya está en otro pago.")
+    otro = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente"}, {"numero": 1})
+    if otro:
+        raise ValueError(f"La operación {op} ya está registrada en el pago N.º {otro['numero']}.")
+    clave, nombre = next(iter(benef))
+    ultimo = pagos_col.find_one({}, {"numero": 1}, sort=[("numero", -1)])
+    total = round(sum(a_pagar(e) for e in egresos), 2)
+    doc = {"numero": int((ultimo or {}).get("numero") or 0) + 1, "fecha": fecha, "operacion": op, "operacion_n": op_n,
+           "egreso_ids": [str(e["_id"]) for e in egresos], "total": total, "comision": round(float(comision or 0), 2),
+           "beneficiario": nombre, "beneficiario_clave": clave, "cuenta_origen": cuenta_origen, "medio_pago": medio,
+           "estado": "vigente", "origen": origen, "movimiento_id": movimiento_id, "usuario": usuario, "created_at": _ahora()}
+    doc["_id"] = pagos_col.insert_one(doc).inserted_id
+    for e in egresos:
+        cambios = {"pago_id": str(doc["_id"]), "operacion": op}
+        if not e.get("fecha_pago"):
+            cambios["fecha_pago"] = fecha
+        if cuenta_origen and not e.get("cuenta_origen"):
+            cambios["cuenta_origen"] = cuenta_origen
+        if medio and not e.get("medio_pago"):
+            cambios["medio_pago"] = medio
+        egresos_col.update_one({"_id": e["_id"]}, {"$set": cambios, "$push": {"historial": _hist(
+            "en pago", usuario, f"Pago N.º {doc['numero']} · operación {op}")}})
+    return doc
+
+
+def quitar_de_pago(e: dict, usuario: str) -> None:
+    """Saca un egreso (anulado) de su pago: el pago se recalcula y, si queda vacío, se anula."""
+    if not e.get("pago_id"):
+        return
+    p = pagos_col.find_one({"_id": _oid(e["pago_id"])})
+    egresos_col.update_one({"_id": e["_id"]}, {"$unset": {"pago_id": ""}})
+    if not p:
+        return
+    resto = [x for x in p.get("egreso_ids") or [] if x != str(e["_id"])]
+    total = round(sum(a_pagar(x) for x in egresos_col.find({"_id": {"$in": [_oid(i) for i in resto]}})), 2)
+    pagos_col.update_one({"_id": p["_id"]}, {"$set": {"egreso_ids": resto, "total": total,
+                                                      **({} if resto else {"estado": "anulado"})}})
 
 
 class ErroresFormulario(ValueError):
@@ -367,9 +445,10 @@ def ficha(request: Request, egreso_id: str):
         raise HTTPException(404)
     e["_id"] = str(e["_id"])
     e["a_pagar"] = a_pagar(e)
+    pago = pagos_col.find_one({"_id": _oid(e["pago_id"])}, {"numero": 1, "egreso_ids": 1}) if e.get("pago_id") else None
     return templates.TemplateResponse(request, "egreso_ficha.html", _ctx(
         request, e=e, form_datos=_datos_form(e), nuevo=False, eventos=_eventos_recientes(), puede_aprobar=puede_aprobar(request),
-        personas_reembolso=_personas_reembolso(),
+        personas_reembolso=_personas_reembolso(), pago=pago,
         **_ctx_comun()))
 
 
@@ -483,16 +562,26 @@ async def pagar(request: Request):
     except ValueError as e:
         return _volver_a(_destino(form), error=str(e))
     cuenta = str(form.get("cuenta_origen") or "")[:40]
-    datos = {"estado": "pagado", "fecha_pago": fecha, "operacion": str(form.get("operacion") or "").strip()[:40],
-             "cuenta_origen": cuenta, "medio_pago": str(form.get("medio_pago") or "").strip()[:60],
-             "pagado_por_usuario": _usuario(request), "pagado_at": _ahora()}
-    r = egresos_col.update_many({"_id": {"$in": ids}, "estado": "aprobado"},
-                                {"$set": datos, "$push": {"historial": _hist("pagado", _usuario(request), datos["operacion"])}})
-    faltan = len(ids) - r.modified_count
-    msg = f"{r.modified_count} egreso(s) marcados como pagados."
-    if faltan:
-        msg += f" {faltan} no: solo se paga lo aprobado por el tesorero."
-    return _volver_a(_destino(form), ok=msg)
+    medio = str(form.get("medio_pago") or "").strip()[:60]
+    operacion = str(form.get("operacion") or "").strip()[:40]
+    try:
+        comision = _num(form.get("comision") or 0, "Comisión") if str(form.get("comision") or "").strip() else 0.0
+    except ValueError as e:
+        return _volver_a(_destino(form), error=str(e))
+    egresos = list(egresos_col.find({"_id": {"$in": ids}}))
+    no_aprobados = [e["numero"] for e in egresos if e.get("estado") != "aprobado"]
+    if no_aprobados:
+        return _volver_a(_destino(form), error=f"Solo se paga lo aprobado por el tesorero (N.º {', '.join(map(str, no_aprobados[:5]))}).")
+    try:
+        pago = crear_pago(egresos, fecha, operacion, _usuario(request), cuenta, medio, comision)
+    except ValueError as e:
+        return _volver_a(_destino(form), error=str(e))
+    datos = {"estado": "pagado", "fecha_pago": fecha, "operacion": operacion, "cuenta_origen": cuenta,
+             "medio_pago": medio, "pagado_por_usuario": _usuario(request), "pagado_at": _ahora()}
+    egresos_col.update_many({"_id": {"$in": [e["_id"] for e in egresos]}, "estado": "aprobado"},
+                            {"$set": datos, "$push": {"historial": _hist("pagado", _usuario(request), operacion)}})
+    return _volver_a(_destino(form), ok=f"{len(egresos)} egreso(s) pagados en el pago N.º {pago['numero']} "
+                                        f"(operación {operacion}, S/ {pago['total'] + pago['comision']:,.2f}).")
 
 
 @router.post("/egresos/{egreso_id}/anular")
@@ -506,6 +595,7 @@ async def anular(request: Request, egreso_id: str):
         return _volver(f"/egresos/{egreso_id}", error="Un egreso pagado solo lo anula un administrador.")
     egresos_col.update_one({"_id": e["_id"]}, {"$set": {"estado": "anulado", "motivo_anulacion": motivo},
                                                "$push": {"historial": _hist("anulado", _usuario(request), motivo)}})
+    quitar_de_pago(e, _usuario(request))
     return _volver(f"/egresos/{egreso_id}", ok="Egreso anulado.")
 
 

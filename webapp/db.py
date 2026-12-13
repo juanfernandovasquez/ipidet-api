@@ -1249,7 +1249,7 @@ def update_payment(payment_id: str, estado: str, empresa: str = None,
                    link_constancia: str = None, banco_origen: str = None,
                    comprobante_emitido: bool = None,
                    fecha_emision_comprobante: str = None,
-                   comprobante_id: str = None):
+                   comprobante_id: str = None, operacion: str = None):
     estado = catalogos.ESTADOS_PAGO_RETIRADOS.get(estado, estado)   # un registro antiguo no rompe nada
     if estado not in catalogos.ESTADOS_PAGO:
         raise ValueError(f"Estado de pago desconocido: «{estado}».")
@@ -1289,6 +1289,8 @@ def update_payment(payment_id: str, estado: str, empresa: str = None,
         fields["fecha_emision_comprobante"] = fecha_emision_comprobante or None
     if comprobante_id is not None:
         fields["comprobante_id"] = comprobante_id or None
+    if operacion is not None:   # N.º de operación del banco: la llave con el estado de cuenta (Bancos)
+        fields["operacion"] = str(operacion).strip()[:40] or None
     payments_col.update_one(
         {"_id": ObjectId(payment_id)},
         {"$set": fields, "$unset": {"factura_credito_id": ""}},
@@ -1446,7 +1448,7 @@ def update_cuota(payment_id: str, numero: int, estado: str, fecha_pago: str = No
                  medio_pago: str = None, num_comprobante: str = None,
                  tipo_comprobante: str = None, link_constancia: str = None,
                  banco_origen: str = None, monto: float = None,
-                 fecha_venc: str = None, comprobante_id: str = None):
+                 fecha_venc: str = None, comprobante_id: str = None, operacion: str = None):
     set_fields = {
         "cuotas.$[el].estado":    estado,
         "cuotas.$[el].fecha_pago": fecha_pago or None,
@@ -1467,6 +1469,8 @@ def update_cuota(payment_id: str, numero: int, estado: str, fecha_pago: str = No
         set_fields["cuotas.$[el].banco_origen"] = banco_origen or None
     if comprobante_id is not None:
         set_fields["cuotas.$[el].comprobante_id"] = comprobante_id or None
+    if operacion is not None:
+        set_fields["cuotas.$[el].operacion"] = str(operacion).strip()[:40] or None
     payments_col.update_one(
         {"_id": ObjectId(payment_id)},
         {"$set": set_fields},
@@ -1514,7 +1518,7 @@ def set_monto_total(payment_id: str, monto_total: float):
 def add_pago_parcial(payment_id: str, monto: float, fecha_pago: str = None,
                      medio: str = None, num_comprobante: str = None,
                      tipo_comprobante: str = None, link_constancia: str = None,
-                     banco_origen: str = None, comprobante_id: str = None):
+                     banco_origen: str = None, comprobante_id: str = None, operacion: str = None):
     doc = payments_col.find_one({"_id": ObjectId(payment_id)}, {"pagos_parciales": 1})
     parciales = doc.get("pagos_parciales", []) if doc else []
     numero = max((p.get("numero", 0) for p in parciales), default=0) + 1
@@ -1528,6 +1532,7 @@ def add_pago_parcial(payment_id: str, monto: float, fecha_pago: str = None,
         "link_constancia":  link_constancia,
         "banco_origen":     banco_origen,
         "comprobante_id":   comprobante_id or None,
+        "operacion":        (str(operacion).strip()[:40] or None) if operacion else None,
     }
     payments_col.update_one(
         {"_id": ObjectId(payment_id)},
@@ -1541,7 +1546,7 @@ def update_pago_parcial(payment_id: str, numero: int, monto: float = None,
                         fecha_pago: str = None, medio: str = None,
                         num_comprobante: str = None, tipo_comprobante: str = None,
                         link_constancia: str = None, banco_origen: str = None,
-                        comprobante_id: str = None):
+                        comprobante_id: str = None, operacion: str = None):
     set_fields = {}
     if monto is not None:
         set_fields["pagos_parciales.$[el].monto"] = monto
@@ -1559,6 +1564,8 @@ def update_pago_parcial(payment_id: str, numero: int, monto: float = None,
         set_fields["pagos_parciales.$[el].banco_origen"] = banco_origen or None
     if comprobante_id is not None:
         set_fields["pagos_parciales.$[el].comprobante_id"] = comprobante_id or None
+    if operacion is not None:
+        set_fields["pagos_parciales.$[el].operacion"] = str(operacion).strip()[:40] or None
     if set_fields:
         payments_col.update_one(
             {"_id": ObjectId(payment_id)},

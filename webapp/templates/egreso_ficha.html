@@ -9,7 +9,7 @@
 <div class="flex flex-wrap items-center gap-2 mb-4">
   <span class="badge badge-{{ estados[e.estado][1] }}">{{ estados[e.estado][0] }}</span>
   {% if e.aprobado_por %}<span class="text-xs text-slate-500">Aprobado por {{ e.aprobado_por_nombre or e.aprobado_por }}{% if e.aprobado_cargo %} ({{ e.aprobado_cargo }}){% endif %}{% if e.aprobado_at %} el {{ e.aprobado_at.strftime('%Y-%m-%d') if e.aprobado_at.strftime is defined else e.aprobado_at }}{% endif %}</span>{% endif %}
-  {% if e.estado == 'pagado' %}<span class="text-xs text-slate-500">Pagado el {{ e.fecha_pago | format_fecha }}{% if e.operacion %} · op. {{ e.operacion }}{% endif %}</span>{% endif %}
+  {% if e.estado == 'pagado' %}<span class="text-xs text-slate-500">Pagado el {{ e.fecha_pago | format_fecha }}{% if e.operacion %} · op. {{ e.operacion }}{% endif %}{% if pago %} · pago N.º {{ pago.numero }}{% if pago.egreso_ids | length > 1 %} (con {{ pago.egreso_ids | length - 1 }} egreso(s) más){% endif %}{% endif %}</span>{% endif %}
   {% if e.observacion_tesorero and e.estado == 'registrado' %}<span class="badge badge-red">Tesorero: {{ e.observacion_tesorero }}</span>{% endif %}
 </div>
 {% if e.observaciones %}
@@ -212,7 +212,8 @@
   <form method="post" action="/egresos/pagar" class="flex flex-wrap gap-2 items-end bg-white border border-slate-200 rounded-xl p-3">
     <input type="hidden" name="id" value="{{ e._id }}"><input type="hidden" name="volver" value="/egresos/{{ e._id }}">
     <label class="text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" required class="input text-sm block"></label>
-    <label class="text-xs text-slate-600">N.º de operación<input name="operacion" maxlength="40" class="input text-sm block"></label>
+    <label class="text-xs text-slate-600">N.º de operación del banco<input name="operacion" maxlength="40" required placeholder="p. ej. 410601" class="input text-sm block font-mono" title="Como sale en el estado de cuenta del banco. Es la llave con el banco y la que se usa en los cierres."></label>
+    <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28" title="Solo si el banco la cobró en el mismo cargo (si sale en otra línea, no)."></label>
     <label class="text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input text-sm block"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}</option>{% endfor %}</select></label>
     <label class="text-xs text-slate-600">Medio<select name="medio_pago" class="input text-sm block">{% for m in medios %}<option>{{ m }}</option>{% endfor %}</select></label>
     <button class="btn-primary text-sm">Marcar pagado ({{ e.a_pagar | soles }})</button>

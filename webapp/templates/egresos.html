@@ -97,11 +97,12 @@
       <summary class="btn-ghost text-sm cursor-pointer list-none"><i class="fa-solid fa-money-bill-transfer mr-1"></i> Marcar como pagados…</summary>
       <div class="absolute z-10 mt-2 bg-white border border-slate-200 rounded-xl shadow-lg p-3 w-80 space-y-2">
         <label class="block text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" value="{{ hoy_iso | default('') }}" class="input w-full text-sm"></label>
-        <label class="block text-xs text-slate-600">N.º de operación<input name="operacion" maxlength="40" class="input w-full text-sm"></label>
+        <label class="block text-xs text-slate-600">N.º de operación del banco<input name="operacion" maxlength="40" required placeholder="p. ej. 410601" class="input w-full text-sm font-mono" title="Como sale en el estado de cuenta del banco. Es la llave con el banco y la que se usa en los cierres."></label>
+        <label class="block text-xs text-slate-600">Comisión en el mismo cargo (S/)<input name="comision" inputmode="decimal" placeholder="0.00" class="input w-full text-sm" title="Solo si el banco la cobró en el mismo cargo (si sale en otra línea, no)."></label>
         <label class="block text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input w-full text-sm"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}{% if c.numero %} · {{ c.numero }}{% endif %}</option>{% endfor %}</select></label>
         <label class="block text-xs text-slate-600">Medio<select name="medio_pago" class="input w-full text-sm">{% for m in medios %}<option>{{ m }}</option>{% endfor %}</select></label>
         <button formaction="/egresos/pagar" class="btn-primary text-sm w-full">Marcar pagados</button>
-        <p class="text-[11px] text-slate-500">Solo se marcan los aprobados por el tesorero.</p>
+        <p class="text-[11px] text-slate-500">Una operación = un pago a un solo beneficiario. Solo se marcan los aprobados por el tesorero.</p>
       </div>
     </details>
   </div>

@@ -14,9 +14,12 @@ liga a lo que ya está en la plataforma, para cuadrar la caja. Reglas:
   y un pedido web los suyos, para no contar dos veces el mismo dinero.
 - **Siempre sincronizado**: si después se anula lo ligado (comprobante, egreso, pedido) o el pago deja de estar pagado,
   la conciliación lo muestra como «por revisar»; no se corrige sola.
-- **Sugerencias**: el banco deja pistas (DNI en los depósitos en efectivo, cuenta destino en los pagos Telecrédito,
-  número de operación). Se ligan solas solo las coincidencias seguras (origen «automatico», para revisar); el resto se
-  confirma con un clic. Las reglas de descripción (`config.bancos_config.reglas`) clasifican comisiones solas.
+- **Solo por llaves exactas, nunca adivinando** (decisión del usuario, 2026-12-13). Se liga solo (origen «llave»):
+  el N.º de operación del banco guardado en el pago, la cuota, el pago parcial, el pedido web o el pago de egresos,
+  con el monto al céntimo; y el depósito de Niubiz cuyas ventas tienen todas su llave (ID Operación → pedido de la
+  página web o de WordPress → pago → comprobante). Lo demás lo liga una persona; las sugerencias (DNI, cuenta destino,
+  fechas) solo ordenan la lista. Al ligar a mano, la plataforma copia del banco la operación y la fecha que falten
+  (`_completar_desde_banco`): así la próxima vez hay llave. Las reglas de descripción clasifican comisiones solas.
 
 Colecciones: `bancos_estados` (un documento por estado de cuenta) y `bancos_movimientos` (uno por movimiento).
 """
@@ -41,6 +44,7 @@ movimientos_col = db.bancos_movimientos
 TIPOS_VINCULO = {
     "pago": "Pago de socio", "cuota": "Cuota de fraccionamiento", "parcial": "Pago parcial",
     "comprobante": "Comprobante", "orden": "Pedido de la página web", "egreso": "Egreso",
+    "pago_egreso": "Pago de egresos",
 }
 _INGRESO = ("pago", "cuota", "parcial", "comprobante", "orden")
 TOLERANCIA = 0.005
@@ -199,7 +203,7 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
             if str(p.get("periodo") or "") not in producto:
                 producto += f" {p.get('periodo')}"
             base.update(monto=pdb.monto_a_cobrar(p, cache), fecha=p.get("fecha_pago") or "",
-                        etiqueta=f"{nombre} — {producto}", medio=p.get("medio_pago") or "")
+                        etiqueta=f"{nombre} — {producto}", medio=p.get("medio_pago") or "", operacion=p.get("operacion") or "")
             if p.get("estado") != "pagado":
                 base.update(valido=False, motivo="El pago ya no figura como pagado en Cobranzas.")
         else:
@@ -210,7 +214,7 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
                         "valido": False, "motivo": "Esa cuota o pago parcial ya no existe.", "claves": [base["clave"]]}
             base.update(monto=round(float(fila.get("monto") or 0), 2), fecha=fila.get("fecha_pago") or "",
                         etiqueta=f"{nombre} — {TIPOS_VINCULO[tipo].lower()} {numero} ({p.get('periodo')})",
-                        medio=fila.get("medio_pago") or "")
+                        medio=fila.get("medio_pago") or "", operacion=fila.get("operacion") or "")
             if tipo == "cuota" and fila.get("estado") != "pagado":
                 base.update(valido=False, motivo="La cuota ya no figura como pagada.")
         base["claves"] = [base["clave"]]
@@ -271,8 +275,27 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
                                     + [re.sub(r"\D", "", e.get("cci_tercero") or "")])
         if e.get("estado") == "anulado":
             base.update(valido=False, motivo="El egreso está anulado.")
+        elif e.get("pago_id"):
+            pg = egresos.pagos_col.find_one({"_id": _oid(e["pago_id"])}, {"numero": 1}) or {}
+            base.update(valido=False, motivo=f"Está en el pago de egresos N.º {pg.get('numero', '?')}: liga ese pago.")
         elif e.get("estado") != "pagado":
             base["motivo"] = "En Egresos aún no está marcado como pagado."
+        return base
+    if tipo == "pago_egreso":
+        from webapp import egresos
+        pg = egresos.pagos_col.find_one({"_id": oid})
+        if not pg:
+            return None
+        ids = pg.get("egreso_ids") or []
+        base.update(monto=-round(float(pg.get("total") or 0) + float(pg.get("comision") or 0), 2), fecha=pg.get("fecha") or "",
+                    fecha_es_pago=True, operacion=pg.get("operacion") or "",
+                    etiqueta=f"Pago de egresos N.º {pg.get('numero')} — {pg.get('beneficiario') or ''}".strip(" —"),
+                    detalle=f"Operación {pg.get('operacion')} · {len(ids)} egreso(s)"
+                            + (f" · comisión {float(pg['comision']):,.2f}" if pg.get("comision") else ""),
+                    url=f"/egresos/{ids[0]}" if ids else "/egresos", claves=[base["clave"]] + [clave_vinculo("egreso", i) for i in ids],
+                    grupos=[pg["beneficiario_clave"]] if pg.get("beneficiario_clave") else [], dueno=pg.get("beneficiario") or "")
+        if pg.get("estado") != "vigente":
+            base.update(valido=False, motivo="El pago de egresos está anulado.")
         return base
     return None
 
@@ -318,23 +341,69 @@ def _candidatos(mov: dict, regla: dict | None = None, cache: dict | None = None)
                 out.append(registro("comprobante", str(c["_id"]), cache=cache))
             for o in db.web_ordenes.find({"estado": "confirmada", "fecha_pago": {"$gte": desde, "$lte": hasta}}, {"_id": 1}):
                 out.append(registro("orden", str(o["_id"]), cache=cache))
+        out += _por_operacion_ingresos(mov, cache)
     else:
         from webapp import egresos
         # Sin fecha de pago (importados de la hoja o por reembolsar): el documento es anterior a la transferencia,
         # a veces por semanas (se reembolsa en grupo a quien pagó por IPIDET)
         doc_desde, doc_hasta = _rango(mov["fecha"], DIAS_DOCUMENTO, 3)
-        for e in egresos.egresos_col.find({"estado": {"$ne": "anulado"},
+        for e in egresos.egresos_col.find({"estado": {"$ne": "anulado"}, "pago_id": {"$exists": False},
                                            "$or": [{"fecha_pago": {"$gte": desde, "$lte": hasta}},
                                                    {"fecha_pago": {"$in": [None, ""]},
                                                     "fecha_documento": {"$gte": doc_desde, "$lte": doc_hasta}},
                                                    {"estado": "aprobado"}]}, {"_id": 1}):
             out.append(registro("egreso", str(e["_id"]), cache=cache))
+        op = bancos_bcp.normal_operacion(mov.get("operacion"))
+        for pg in egresos.pagos_col.find({"estado": "vigente", "$or": [{"fecha": {"$gte": desde, "$lte": hasta}}]
+                                          + ([{"operacion_n": op}] if op else [])}, {"_id": 1}):
+            out.append(registro("pago_egreso", str(pg["_id"]), cache=cache))
     out = [r for r in out if r and r["valido"] and r["monto"]]
     if neto and regla.get("medio"):   # uno o varios medios separados por comas (p. ej. «Niubiz, PAGO WEB»)
         medios = [x.strip().lower() for x in regla["medio"].split(",") if x.strip()]
         out = [r for r in out if any(x in (r.get("medio") or "").lower() for x in medios)]
-    usadas = _ya_conciliadas([k for r in out for k in r["claves"]], excepto=mov.get("_id"))
-    return [r for r in out if not (set(r["claves"]) & usadas)]
+    vistos, unicos = set(), []
+    for r in out:   # un mismo registro puede llegar por la fecha y por la operación
+        if r["clave"] not in vistos:
+            vistos.add(r["clave"])
+            unicos.append(r)
+    usadas = _ya_conciliadas([k for r in unicos for k in r["claves"]], excepto=mov.get("_id"))
+    return [r for r in unicos if not (set(r["claves"]) & usadas)]
+
+
+def _por_operacion_ingresos(mov: dict, cache: dict | None) -> list[dict]:
+    """Pagos, cuotas, pagos parciales y pedidos web que guardan el N.º de operación de este abono (sin importar la
+    fecha): la llave exacta con el estado de cuenta."""
+    from webapp import db as pdb
+    op = bancos_bcp.normal_operacion(mov.get("operacion"))
+    if not op:
+        return []
+    rx = {"$regex": f"^[^0-9A-Za-z]*0*{re.escape(op)}$", "$options": "i"}
+    out = []
+    for p in pdb.payments_col.find({"$or": [{"operacion": rx}, {"cuotas.operacion": rx}, {"pagos_parciales.operacion": rx}]},
+                                   {"operacion": 1, "cuotas": 1, "pagos_parciales": 1}):
+        pid = str(p["_id"])
+        if bancos_bcp.normal_operacion(p.get("operacion")) == op:
+            out.append(registro("pago", pid, cache=cache))
+        for tipo, lista in (("cuota", p.get("cuotas") or []), ("parcial", p.get("pagos_parciales") or [])):
+            out += [registro(tipo, pid, c.get("numero"), cache) for c in lista if bancos_bcp.normal_operacion(c.get("operacion")) == op]
+    for o in db.web_ordenes.find({"estado": "confirmada", "operacion": rx}, {"_id": 1}):
+        out.append(registro("orden", str(o["_id"]), cache=cache))
+    return [r for r in out if r]
+
+
+def _por_llave(mov: dict, cands: list[dict]) -> dict | None:
+    """La sugerencia que sale de una llave exacta: los registros con el N.º de operación del movimiento. Vale solo si
+    suman el monto del banco al céntimo; si no, no hay llave (lo ve una persona)."""
+    op = bancos_bcp.normal_operacion(mov.get("operacion"))
+    if not op:
+        return None
+    regs = [r for r in cands if bancos_bcp.normal_operacion(r.get("operacion")) == op]
+    contenidas = {k for r in regs for k in r["claves"][1:]}   # el pago de egresos ya incluye sus egresos
+    regs = [r for r in regs if r["clave"] not in contenidas]
+    if not regs or abs(round(sum(abs(r["monto"]) for r in regs), 2) - abs(mov["monto"])) >= TOLERANCIA:
+        return None
+    return {"vinculos": regs, "puntaje": 100, "por_llave": True, "diferencia": 0.0, "categoria": "",
+            "razones": [f"N.º de operación {mov.get('operacion')} guardado en la plataforma, mismo monto"]}
 
 
 def _puntaje(mov: dict, r: dict, neto: bool) -> tuple[int, list[str]]:
@@ -387,8 +456,11 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
     neto = bool(regla and regla["accion"] == "neto")
     cands = _candidatos(mov, regla, cache)
     aviso = bancos_niubiz.aviso_de(mov, cache) if neto else None
-    if aviso:   # con el correo de Niubiz se sabe la venta bruta: se busca exacta, sin adivinar la comisión
+    if aviso:   # con el reporte o el correo de Niubiz se sabe la venta bruta: sin adivinar la comisión
         return _sugerencias_con_aviso(mov, cands, regla, aviso, cache)[:maximo]
+    llave = _por_llave(mov, cands)
+    if llave:
+        return [llave]
     res = []
     for r in cands:
         pts, razones = _puntaje(mov, r, neto)
@@ -412,9 +484,16 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
 
 
 def _registros_de_venta(v: dict, cache: dict | None) -> list[dict]:
-    """Los pagos de la plataforma que pueden ser una venta de Niubiz: primero los marcados con su pedido de
-    WordPress (`pagado_por: WC#…`); si no hay, los del socio que pagó ese pedido con el mismo monto."""
+    """El registro de una venta de Niubiz, solo por llaves exactas (nunca por socio, fecha o monto parecido):
+    1. Página web propia: el pedido cuya pasarela guarda ese ID Operación (`pasarela.transaccion`).
+    2. WordPress (mientras exista): el pago marcado con su pedido (`pagado_por: WC#…`); el pedido se unió a la venta por
+       su Transaction ID. Si ese pago tiene comprobante por el mismo monto, se liga el comprobante (lo que entró)."""
     from webapp import db as pdb
+    if v.get("id_operacion"):
+        o = db.web_ordenes.find_one({"pasarela.transaccion": v["id_operacion"]}, {"_id": 1})
+        if o:
+            r = registro("orden", str(o["_id"]), cache=cache)
+            return [r] if r and r["valido"] else []
     out = []
     proy = {"pagado_por": 1, "cuotas": 1, "pagos_parciales": 1, "estado": 1}
     def agregar(p, tag=None):
@@ -426,15 +505,16 @@ def _registros_de_venta(v: dict, cache: dict | None) -> list[dict]:
                     out.append(registro(tipo, str(p["_id"]), c.get("numero"), cache))
     if v.get("wc_pedido"):
         tag = f"WC#{v['wc_pedido']}"
+        proy["comprobante_id"] = 1
         for p in pdb.payments_col.find({"$or": [{"pagado_por": tag}, {"cuotas.pagado_por": tag},
                                                 {"pagos_parciales.pagado_por": tag}]}, proy):
+            antes = len(out)
             agregar(p, tag)
-    if not out and v.get("member_id"):
-        for p in pdb.payments_col.find({"member_id": v["member_id"]}, proy):
-            agregar(p)
-        # Del mismo monto; primero los ya marcados como pagados y los de fecha más cercana a la venta
-        out = sorted([r for r in out if r and abs(abs(r["monto"]) - v["importe"]) < TOLERANCIA],
-                     key=lambda r: (bool(r.get("motivo")), _dias(v["fecha"], r.get("fecha") or "")))
+            # El comprobante de ese pago dice lo que entró (p. ej. 780 aunque el producto del pago valga 350)
+            if p.get("comprobante_id") and len(out) == antes + 1 and out[-1] and out[-1]["tipo"] == "pago":
+                c = registro("comprobante", p["comprobante_id"], cache=cache)
+                if c and c["valido"] and abs(abs(c["monto"]) - v["importe"]) < TOLERANCIA:
+                    out[-1] = c
     return [r for r in out if r and r["valido"]]
 
 
@@ -442,7 +522,8 @@ def pista_venta(v: dict, cache: dict | None) -> dict:
     """Para una venta de Niubiz sin pago en la plataforma: qué hay que corregir y dónde ({texto, url})."""
     from webapp import db as pdb
     if not v.get("wc_pedido"):
-        return {"texto": "No se encontró su pedido en WordPress (hora y monto).", "url": "/wc-orders"}
+        return {"texto": f"Ningún pedido (de la página web o de WordPress) guarda el ID de operación {v.get('id_operacion') or '—'}.",
+                "url": "/sitio/pagos"}
     if not v.get("member_id"):
         quien = v.get("wc_nombre") or v.get("wc_email") or "quien pagó"
         return {"texto": f"Pedido #{v['wc_pedido']} de {quien} ({v.get('wc_email') or 'sin correo'}): ese correo no está en ninguna ficha de socio.",
@@ -462,12 +543,14 @@ def pista_venta(v: dict, cache: dict | None) -> dict:
         return {"texto": f"Pedido #{v['wc_pedido']} de {socio} ({productos}): pagó {v['importe']:,.2f} y en Cobranzas el pago "
                          f"{r.get('detalle', '').split('período ')[-1]} figura por {abs(r['monto']):,.2f}. Si fue con descuento "
                          f"(p. ej. pronto pago), regístralo en el pago.", "url": url}
-    return {"texto": f"Pedido #{v['wc_pedido']} de {socio}: su pago ya está conciliado con otro movimiento o no figura como pagado.", "url": url}
+    return {"texto": f"Pedido #{v['wc_pedido']} de {socio}: ningún pago de Cobranzas está marcado con ese pedido (WC#{v['wc_pedido']}), "
+                     f"ya está conciliado con otro movimiento o no figura como pagado. Vincula el pedido en Pedidos de WordPress.",
+            "url": "/wc-orders"}
 
 
 def pares_de_aviso(mov: dict, aviso: dict, cands: list, cache: dict | None) -> list[tuple[dict, dict | None]]:
-    """Cada venta del reporte de Niubiz con su pago: por su pedido de WordPress, por el socio que pagó o, si no,
-    por fecha y monto entre los candidatos del movimiento."""
+    """Cada venta del reporte de Niubiz con su registro, solo por llaves (`_registros_de_venta`). La que no tiene llave
+    queda sin registro: lo resuelve una persona (nada por fecha ni monto)."""
     conciliadas = _ya_conciliadas([k for v in aviso.get("detalle") or [] for r in _registros_de_venta(v, cache) for k in r["claves"]]
                                   + [k for r in cands for k in r["claves"]], excepto=mov.get("_id"))
     usados, pares = set(), []
@@ -477,11 +560,6 @@ def pares_de_aviso(mov: dict, aviso: dict, cands: list, cache: dict | None) -> l
         if r:
             usados.add(r["clave"])
         pares.append([v, r])
-    faltan = [par for par in pares if not par[1]]
-    if faltan:
-        libres = [c for c in cands if c["clave"] not in usados and not (set(c["claves"]) & conciliadas)]
-        for (v, r), par in zip(bancos_niubiz.emparejar_ventas([p[0] for p in faltan], libres), faltan):
-            par[1] = r
     return [tuple(p) for p in pares]
 
 
@@ -509,10 +587,14 @@ def _sugerencias_con_aviso(mov: dict, cands: list, regla: dict, aviso: dict, cac
         if pares and all(r for _, r in pares):
             combo = [r for _, r in pares]
             total = round(sum(abs(r["monto"]) for r in combo), 2)
-            return [{"vinculos": combo, "puntaje": 100, "aviso_id": aviso["_id"], "categoria": regla["categoria"],
+            unico = bancos_niubiz.depositos_posibles(mov) == 1
+            return [{"vinculos": combo, "puntaje": 100 if unico else 80, "por_llave": unico and abs(total - aviso["ventas"]) < TOLERANCIA,
+                     "aviso_id": aviso["_id"], "categoria": regla["categoria"],
                      "diferencia": round(total - abs(mov["monto"]), 2),
-                     "razones": [f"cada venta del reporte de Niubiz ({len(combo)}) tiene su pago (por su pedido de WordPress o su fecha y monto)",
-                                 f"depósito del {aviso['fecha'][8:]}/{aviso['fecha'][5:7]}: {aviso['texto']}"]}]
+                     "razones": [f"cada venta del reporte de Niubiz ({len(combo)}) tiene su registro por su ID de operación",
+                                 f"depósito del {aviso['fecha'][8:]}/{aviso['fecha'][5:7]}: {aviso['texto']}"]
+                                + ([] if unico else ["hay más de un depósito de Niubiz con ese monto: confírmalo"])}]
+        return []   # alguna venta sin llave: lo resuelve una persona (la pantalla dice qué corregir)
     out = [sugerencia([r], 100, "la venta coincide con el aviso") for r in cands if exacto(abs(r["monto"]))]
     cercanos = sorted(cands, key=lambda r: _dias(ref, r.get("fecha") or ""))[:14]
     for combo, _ in _subconjuntos(cercanos, exacto, max_tam=6)[:4]:
@@ -672,7 +754,45 @@ def conciliar(mov_id: str, vinculos: list[dict], categoria: str = "", nota: str 
         raise ValueError(f"Lo ligado suma {total:,.2f} y el banco dice {abs(mov['monto']):,.2f}: "
                          "elige una categoría para la diferencia (p. ej. comisión) o corrige los registros.")
     _guardar_conciliacion(mov, regs, categoria, nota, origen, usuario)
+    if origen == "manual":
+        _completar_desde_banco(mov, regs, categoria, usuario)
     return movimientos_col.find_one({"_id": mov["_id"]})
+
+
+def _completar_desde_banco(mov: dict, regs: list[dict], categoria: str, usuario: str) -> None:
+    """Lo que una persona ligó a mano queda con su llave para siempre: se copia del banco el N.º de operación y la fecha
+    que le falten al registro (nunca su estado, R3). Varios egresos ligados a un cargo forman su pago de egresos."""
+    from webapp import db as pdb, egresos
+    op, fecha = (mov.get("operacion") or "").strip(), mov["fecha"]
+    if not bancos_bcp.normal_operacion(op):
+        return
+    for r in regs:
+        oid = _oid(r["id"])
+        if r["tipo"] == "pago":
+            pdb.payments_col.update_one({"_id": oid, "operacion": {"$in": [None, ""]}}, {"$set": {"operacion": op}})
+            pdb.payments_col.update_one({"_id": oid, "fecha_pago": {"$in": [None, ""]}}, {"$set": {"fecha_pago": fecha}})
+        elif r["tipo"] in ("cuota", "parcial"):
+            campo = "cuotas" if r["tipo"] == "cuota" else "pagos_parciales"
+            for k, v in (("operacion", op), ("fecha_pago", fecha)):
+                pdb.payments_col.update_one({"_id": oid}, {"$set": {f"{campo}.$[el].{k}": v}},
+                                            array_filters=[{"el.numero": int(r["numero"]), f"el.{k}": {"$in": [None, ""]}}])
+        elif r["tipo"] == "comprobante":
+            pdb.comprobantes_col.update_one({"_id": oid, "fecha_pago": {"$in": [None, ""]}}, {"$set": {"fecha_pago": fecha}})
+            pdb.comprobantes_col.update_one({"_id": oid}, {"$set": {"operacion_banco": op}})
+    sueltos = [r for r in regs if r["tipo"] == "egreso"]
+    if sueltos and len(sueltos) == len(regs):
+        docs = list(egresos.egresos_col.find({"_id": {"$in": [_oid(r["id"]) for r in sueltos]}}))
+        total = round(sum(egresos.a_pagar(e) for e in docs), 2)
+        comision = round(abs(mov["monto"]) - total, 2) if categoria and abs(mov["monto"]) > total else 0.0
+        try:
+            pago = egresos.crear_pago(docs, fecha, op, usuario or "equipo", medio="", comision=comision,
+                                      origen="banco", movimiento_id=str(mov["_id"]))
+        except ValueError:
+            return   # p. ej. varios beneficiarios en un cargo: quedan ligados uno por uno
+        r = registro("pago_egreso", str(pago["_id"]))
+        if r:   # el cargo queda ligado a su pago (que reserva sus egresos)
+            _guardar_conciliacion(mov, [r], "" if comision else categoria, (mov.get("conciliacion") or {}).get("nota", ""),
+                                  "manual", usuario)
 
 
 def desconciliar(mov_id: str, usuario: str = "") -> None:
@@ -696,33 +816,22 @@ def auto_conciliar(estado_id) -> dict:
             _guardar_conciliacion(m, [], regla["categoria"], f"Regla: «{regla['contiene'].strip()}»", "regla", "automático")
             hechos["reglas"] += 1
             continue
-        sug = sugerencias(m, cache)
-        if sug and sug[0].get("aviso_id"):
-            # Con el correo de Niubiz la cuenta es exacta: se liga solo si una sola venta (o combinación) cuadra
-            exactas = [s for s in sug if s["puntaje"] >= 90]
-            if len(exactas) == 1 and regla and regla["categoria"] in catalogos.get_catalogo("categorias_movimiento_banco"):
-                try:
-                    conciliar(str(m["_id"]), [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")} for v in exactas[0]["vinculos"]],
-                              categoria=regla["categoria"], nota="Sugerido por: " + ", ".join(exactas[0]["razones"]),
-                              usuario="automático", origen="automatico")
-                    hechos["ligados"] += 1
-                except ValueError:
-                    pass
+        # Solo por llave exacta (N.º de operación, o el depósito de Niubiz con todas sus ventas por su ID de operación).
+        # Nada por monto, fecha, DNI ni «monto único»: eso lo decide una persona.
+        llaves = [s for s in sugerencias(m, cache) if s.get("por_llave")]
+        if len(llaves) != 1:
             continue
-        if not sug or abs(sug[0]["diferencia"]) >= TOLERANCIA:
-            continue   # con diferencia (comisión) sin aviso de Niubiz lo confirma una persona
-        mejor, otro = sug[0], (sug[1]["puntaje"] if len(sug) > 1 else -999)
-        seguro = mejor["puntaje"] >= 90 and otro < mejor["puntaje"] - 30
-        # Monto único en el mes, mismo monto exacto, a 3 días o menos y un solo candidato con ese monto
-        unico = (montos.get(round(m["monto"], 2)) == 1 and len(sug) == 1 and len(mejor["vinculos"]) == 1
-                 and mejor["puntaje"] >= 44)
-        if seguro or unico:
-            try:
-                conciliar(str(m["_id"]), [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")} for v in mejor["vinculos"]],
-                          nota="Sugerido por: " + ", ".join(mejor["razones"]), usuario="automático", origen="automatico")
-                hechos["ligados"] += 1
-            except ValueError:
-                pass
+        s = llaves[0]
+        categoria = s.get("categoria") or ""
+        if abs(s["diferencia"]) >= TOLERANCIA and categoria not in catalogos.get_catalogo("categorias_movimiento_banco"):
+            continue
+        try:
+            conciliar(str(m["_id"]), [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")} for v in s["vinculos"]],
+                      categoria=categoria if abs(s["diferencia"]) >= TOLERANCIA else "",
+                      nota="Por llave: " + ", ".join(s["razones"]), usuario="automático", origen="llave")
+            hechos["ligados"] += 1
+        except ValueError:
+            pass
     return hechos
 
 
@@ -1215,6 +1324,81 @@ def eliminar_estado(request: Request, estado_id: str):
     return _volver("/bancos", ok="Estado de cuenta eliminado con sus movimientos y conciliaciones.")
 
 
+COLUMNAS_CAJA = ["Fecha", "Descripción operación", "Monto", "Saldo", "Operación - Número", "Tipo de movimiento",
+                  "Ingresos: receptor · Egresos: motivo", "Tipo de comprobante", "N.º de comprobante / pago de egresos",
+                  "Fecha de emisión", "Método de pago", "Monto original", "Comisiones"]
+
+
+def libro_caja(estado_id: str) -> list[list]:
+    """Libro Caja y Bancos del mes: una fila por movimiento del estado de cuenta, con lo que está ligado (receptor o
+    motivo, comprobante, pago de egresos, monto original y comisión). Mismas columnas que la hoja CAJA-BANCOS con que
+    el equipo cerraba el mes; sale solo de lo conciliado (lo pendiente va marcado)."""
+    from webapp import db as pdb, egresos
+    e = estados_col.find_one({"_id": _oid(estado_id)})
+    if not e:
+        return []
+    filas = []
+    for m in movimientos_col.find({"estado_id": e["_id"]}).sort([("fecha", -1), ("orden", -1)]):
+        c = m.get("conciliacion") or {}
+        vinc = c.get("vinculos") or []
+        receptor, tipos, numeros, emision, metodo = [], [], [], [], []
+        for v in vinc:
+            oid = _oid(v.get("id"))
+            if v["tipo"] == "comprobante":
+                d = pdb.comprobantes_col.find_one({"_id": oid}) or {}
+                receptor.append(d.get("empresa") or d.get("destinatario_nombre") or "")
+                tipos.append({"boleta": "Boleta de Venta", "factura": "Factura"}.get(d.get("tipo"), (d.get("tipo") or "").capitalize()))
+                numeros.append(d.get("numero") or "")
+                emision.append(d.get("fecha_emision") or "")
+            elif v["tipo"] in ("pago", "cuota", "parcial"):
+                p = pdb.payments_col.find_one({"_id": oid}) or {}
+                receptor.append((v.get("etiqueta") or "").split(" — ")[0])
+                fila = p if v["tipo"] == "pago" else next((x for x in p.get("cuotas" if v["tipo"] == "cuota" else "pagos_parciales") or []
+                                                           if str(x.get("numero")) == str(v.get("numero"))), {})
+                tipos.append((fila.get("tipo_comprobante") or "").capitalize())
+                numeros.append(fila.get("num_comprobante") or "")
+                emision.append(p.get("fecha_emision_comprobante") or "")
+                metodo.append(fila.get("medio_pago") or "")
+            elif v["tipo"] == "orden":
+                o = db.web_ordenes.find_one({"_id": oid}) or {}
+                receptor.append(o.get("nombre") or o.get("email") or "")
+                numeros.append(f"Pedido web {o.get('codigo') or ''}".strip())
+                metodo.append("Página web")
+            elif v["tipo"] in ("egreso", "pago_egreso"):
+                if v["tipo"] == "pago_egreso":
+                    pg = egresos.pagos_col.find_one({"_id": oid}) or {}
+                    docs = list(egresos.egresos_col.find({"_id": {"$in": [_oid(i) for i in pg.get("egreso_ids") or []]}}).sort("numero", 1))
+                    numeros.append(f"Pago N.º {pg.get('numero')}: egresos " + ", ".join(str(x.get("numero")) for x in docs))
+                    metodo.append(pg.get("medio_pago") or "Transferencia")
+                else:
+                    docs = [egresos.egresos_col.find_one({"_id": oid}) or {}]
+                    numeros.append(f"Egreso {docs[0].get('numero', '')}")
+                    metodo.append(docs[0].get("medio_pago") or "")
+                receptor += [x.get("concepto") or "" for x in docs]
+                tipos += [x.get("tipo_doc") or "" for x in docs]
+                emision += [x.get("fecha_documento") or "" for x in docs]
+        original = round(sum(abs(v.get("monto") or 0) for v in vinc), 2) if vinc else None
+        # Comisión como costo (negativa), igual que la hoja del equipo: abono 752.96 de ventas 780 → -27.04
+        comision = (round(abs(m["monto"]) - original, 2) * (1 if m["monto"] > 0 else -1)) if vinc else 0
+        if vinc:
+            tipo = "Ingreso" if m["monto"] > 0 else "Egreso"
+        elif c.get("estado") == "conciliado":
+            tipo = "Comisión" if re.search(r"comisi|impuesto|itf|mantenim", (c.get("categoria") or "").lower()) else (c.get("categoria") or "")
+        else:
+            tipo = "Pendiente de conciliar"
+        if c.get("aviso"):
+            metodo = ["Niubiz"]
+        elif not any(metodo):   # lo dice el propio banco en la descripción
+            desc = (m.get("descripcion") or "").upper()
+            metodo = (["Depósito en efectivo"] if desc.startswith("EFECTIVO") else ["Transferencia"] if desc.startswith(("TRANSF", "A ", "DE "))
+                      else metodo)
+        unir = lambda xs: " ; ".join(dict.fromkeys(x for x in xs if x))  # noqa: E731
+        filas.append([m["fecha"], m.get("descripcion") or "", m["monto"], m.get("saldo"), m.get("operacion") or "", tipo,
+                      unir(receptor) or (c.get("categoria") or ""), unir(tipos), unir(numeros), unir(emision),
+                      unir(metodo), original, comision or 0])
+    return filas
+
+
 @router.get("/bancos/{estado_id}/excel")
 def exportar(estado_id: str):
     import openpyxl
@@ -1223,8 +1407,14 @@ def exportar(estado_id: str):
         return _volver("/bancos", error="Estado de cuenta no encontrado.")
     e = d["estado"]
     wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Movimientos"
+    caja = wb.active
+    caja.title = "Caja y Bancos"
+    for fila in (["Cuenta", f"{e['cuenta']} ({e['banco']})"], ["Moneda", e["moneda"]], ["Período", f"{e['desde']} al {e['hasta']}"], []):
+        caja.append(fila)
+    caja.append(COLUMNAS_CAJA)
+    for fila in libro_caja(estado_id):
+        caja.append(fila)
+    ws = wb.create_sheet("Movimientos")
     ws.append(["Fecha", "Descripción", "Operación", "Abono", "Cargo", "Saldo", "Estado", "Ligado a", "Categoría",
                "Diferencia", "Origen", "Nota"])
     for m in d["movimientos"]:
@@ -1274,9 +1464,13 @@ async def api_conciliar(request: Request, mov_id: str):
 @router.post("/bancos/movimientos/{mov_id}/confirmar")
 def api_confirmar(request: Request, mov_id: str):
     """Da por bueno lo que se ligó solo (deja de estar «para revisar»)."""
-    movimientos_col.update_one({"_id": _oid(mov_id), "conciliacion.origen": "automatico"},
-                               {"$set": {"conciliacion.origen": "manual", "conciliacion.usuario": _usuario(request),
-                                         "conciliacion.fecha": _ahora()}})
+    r = movimientos_col.update_one({"_id": _oid(mov_id), "conciliacion.origen": "automatico"},
+                                   {"$set": {"conciliacion.origen": "manual", "conciliacion.usuario": _usuario(request),
+                                             "conciliacion.fecha": _ahora()}})
+    if r.modified_count:
+        mov = movimientos_col.find_one({"_id": _oid(mov_id)})
+        regs = [x for x in (registro(v["tipo"], v["id"], v.get("numero")) for v in (mov.get("conciliacion") or {}).get("vinculos") or []) if x]
+        _completar_desde_banco(mov, regs, (mov.get("conciliacion") or {}).get("categoria") or "", _usuario(request))
     return {"ok": True}
 
 
