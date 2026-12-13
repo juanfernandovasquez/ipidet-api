@@ -27,6 +27,7 @@ import hashlib
 import io
 import itertools
 import re
+from urllib.parse import quote
 from datetime import date, datetime, timedelta, timezone
 
 from bson import ObjectId
@@ -293,7 +294,8 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
                     etiqueta=f"Pago de egresos N.º {pg.get('numero')} — {pg.get('beneficiario') or ''}".strip(" —"),
                     detalle=f"Operación {pg.get('operacion')} · {len(ids)} egreso(s)"
                             + (f" · comisión {float(pg['comision']):,.2f}" if pg.get("comision") else ""),
-                    url=f"/egresos/{ids[0]}" if ids else "/egresos", claves=[base["clave"]] + [clave_vinculo("egreso", i) for i in ids],
+                    url=(f"/egresos/{ids[0]}" if len(ids) == 1 else f"/egresos?vista=todos&buscar={quote(str(pg.get('operacion') or ''))}"),
+                    claves=[base["clave"]] + [clave_vinculo("egreso", i) for i in ids],
                     grupos=[pg["beneficiario_clave"]] if pg.get("beneficiario_clave") else [], dueno=pg.get("beneficiario") or "")
         if pg.get("estado") != "vigente":
             base.update(valido=False, motivo="El pago de egresos está anulado.")
@@ -927,6 +929,19 @@ def _revisar_vinculos(mov: dict, cache: dict) -> list[str]:
     return avisos
 
 
+def _egresos_del_pago(pago_id: str, cache: dict) -> list[dict]:
+    """Los egresos que forman un pago de egresos (una operación del banco), para mostrarlos bajo el movimiento."""
+    k = ("egresos_del_pago", pago_id)
+    if k not in cache:
+        from webapp import egresos
+        pg = egresos.pagos_col.find_one({"_id": _oid(pago_id)}, {"egreso_ids": 1}) or {}
+        cache[k] = [{"numero": x.get("numero"), "concepto": x.get("concepto") or "", "monto": egresos.a_pagar(x),
+                     "url": f"/egresos/{x['_id']}"}
+                    for x in egresos.egresos_col.find({"_id": {"$in": [_oid(i) for i in pg.get("egreso_ids") or []]}},
+                                                      {"numero": 1, "concepto": 1, "monto": 1, "retencion": 1}).sort("numero", 1)]
+    return cache[k]
+
+
 def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None:
     e = estados_col.find_one({"_id": _oid(estado_id)})
     if not e:
@@ -941,6 +956,8 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
         for v in conc.get("vinculos") or []:
             r = registro(v["tipo"], v["id"], v.get("numero"), cache)
             v["url"] = (r or {}).get("url", "")
+            if v["tipo"] == "pago_egreso":
+                v["egresos"] = _egresos_del_pago(v["id"], cache)
     resumen = _resumen_conciliacion(movs)
     filtrados = [m for m in movs
                  if (not ver or (ver == "pendientes" and not m["conciliado"]) or (ver == "conciliados" and m["conciliado"])
@@ -959,6 +976,9 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
             m["sugerencias"] = sugerencias({**m, "_id": _oid(m["_id"])}, cache)
             for s in m["sugerencias"]:
                 s["para_ligar"] = [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")} for v in s["vinculos"]]
+                for v in s["vinculos"]:
+                    if v["tipo"] == "pago_egreso":
+                        v["egresos"] = _egresos_del_pago(v["id"], cache)
         m["pistas"] = [p for p in (("DNI " + bancos_bcp.dni_depositante(m["descripcion"])) if bancos_bcp.dni_depositante(m["descripcion"]) else "",
                                    ("Cuenta " + "-".join(bancos_bcp.cuenta_destino(m["descripcion"]))) if bancos_bcp.cuenta_destino(m["descripcion"]) else "")
                        if p]

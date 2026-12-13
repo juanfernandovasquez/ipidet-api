@@ -19,6 +19,15 @@
 {% endblock %}
 
 {% block content %}
+{# Los egresos que forman un pago de egresos (una operación del banco, p. ej. un reembolso de varios gastos) #}
+{% macro egresos_del_pago(v) %}{% if v.egresos %}
+<details class="ml-6 mt-0.5 text-xs text-slate-600" {% if v.egresos | length <= 3 %}open{% endif %}>
+  <summary class="cursor-pointer select-none">{{ v.egresos | length }} egreso{{ 's' if v.egresos | length != 1 }} con esta operación</summary>
+  <ul class="mt-0.5 space-y-0.5">{% for x in v.egresos %}
+    <li class="flex items-center gap-2"><a href="{{ x.url }}" class="truncate hover:text-blue-700">N.º {{ x.numero }} · {{ x.concepto }}</a>
+      <span class="ml-auto tabular-nums whitespace-nowrap">{{ x.monto | soles }}</span></li>{% endfor %}
+  </ul>
+</details>{% endif %}{% endmacro %}
 {% include "_aviso_query.html" %}
 {% set r = resumen %}
 <div class="space-y-6 max-w-6xl" x-data="conciliador()">
@@ -221,6 +230,7 @@
           <a href="{{ v.url or '#' }}" class="mt-1.5 flex items-center gap-2 text-sm text-slate-700 hover:text-blue-700">
             <i class="fa-solid {{ 'fa-money-bill-transfer' if v.tipo == 'egreso' else 'fa-receipt' if v.tipo == 'comprobante' else 'fa-globe' if v.tipo == 'orden' else 'fa-user' }} text-slate-400 w-4 text-center" aria-hidden="true"></i>
             <span class="truncate">{{ v.etiqueta }}</span><span class="ml-auto text-xs tabular-nums text-slate-500 whitespace-nowrap">{{ v.monto | abs | soles }}</span></a>
+          {{ egresos_del_pago(v) }}
           {% endfor %}
           {% if c.diferencia %}<p class="text-xs text-slate-500 mt-1">Diferencia de {{ c.diferencia | abs | soles }}{% if c.categoria %} como «{{ c.categoria }}»{% endif %}{% if c.aviso and c.aviso.desglose %}: {% for d in c.aviso.desglose %}{{ d.concepto | lower }} {{ d.monto | soles }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}.</p>{% endif %}
           {% if c.aviso and c.vinculos and not c.aviso.cuadra %}<p class="text-xs text-amber-700 mt-1"><i class="fa-solid fa-triangle-exclamation mr-1" aria-hidden="true"></i>Lo ligado no suma las ventas del aviso de Niubiz ({{ c.aviso.ventas | soles }}).</p>{% endif %}
@@ -271,6 +281,7 @@
             <div class="text-[11px] uppercase tracking-wide text-brand-800 font-semibold mb-1"><i class="fa-solid fa-lightbulb mr-1" aria-hidden="true"></i>Sugerencia</div>
             {% for v in s.vinculos %}
             <div class="flex items-center gap-2 text-sm text-slate-800"><span class="truncate">{{ v.etiqueta }}</span><span class="ml-auto tabular-nums text-xs text-slate-600 whitespace-nowrap">{{ v.monto | abs | soles }}</span></div>
+            {{ egresos_del_pago(v) }}
             {% endfor %}
             <div class="text-xs text-slate-600 mt-1">{{ s.razones | join(' · ') }}{% if s.diferencia %} · diferencia {{ s.diferencia | abs | soles }} como «{{ s.categoria }}»{% endif %}</div>
             <div class="flex flex-wrap gap-2 mt-2">
