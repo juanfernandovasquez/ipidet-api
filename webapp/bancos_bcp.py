@@ -42,7 +42,10 @@ def _iso(ddmmyyyy: str) -> str:
 
 
 def _texto(raw: bytes) -> list[str]:
-    import pymupdf
+    try:
+        import pymupdf   # requirements.txt: sin ella Render daba «Internal Server Error» al cargar (2026-12-13)
+    except ImportError:
+        raise ErrorEstado("El servidor no tiene instalado el lector de PDF (pymupdf). Avísale a quien mantiene la plataforma.")
     i = raw.find(b"%PDF")
     if i < 0 or i > 1024:
         raise ErrorEstado("El archivo no es un PDF.")
