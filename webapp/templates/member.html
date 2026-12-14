@@ -960,7 +960,7 @@ function memberPage() {
         {# Nota informativa #}
         <div class="text-xs text-slate-400 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
           <i class="fa-solid fa-circle-info mr-1"></i>
-          El número de constancia se asignará automáticamente. El PDF se adjuntará al email.
+          El PDF se adjuntará al email, siempre con copia a {{ org.email or 'el correo de IPIDET' }}.
         </div>
 
       </div>

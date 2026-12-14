@@ -494,6 +494,12 @@ def copia_comprobantes() -> str:
     return (get_facturacion().get("copia_comprobantes") or get_organizacion().get("email") or "").strip().lower()
 
 
+def copia_constancias() -> str:
+    """Copia de toda constancia enviada a un socio: el correo de IPIDET y consejo, hoy administración
+    (decisión del usuario, 2026-12-14: «tiene que estar siempre en copia administracion@»)."""
+    return (get_organizacion().get("email") or "").strip().lower()
+
+
 def set_facturacion(campos: dict) -> None:
     _config.update_one({"_id": "facturacion"}, {"$set": campos}, upsert=True)
     invalidar()

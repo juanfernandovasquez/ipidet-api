@@ -726,6 +726,11 @@ async def enviar_constancia(
         f"<p>Atentamente,<br>Secretaría — IPIDET</p>"
     )
 
+    # Siempre con copia a administración (correo de IPIDET y consejo; decisión del usuario, 2026-12-14).
+    copia = catalogos.copia_constancias()
+    if not copia:
+        raise HTTPException(status_code=400, detail="Falta el correo de IPIDET en IPIDET y consejo: "
+                                                    "la constancia siempre va con copia a ese correo.")
     try:
         await mailer.send_email(
             email_dest,
@@ -736,6 +741,7 @@ async def enviar_constancia(
                 "data": pdf_bytes,
                 "mime": "application/pdf",
             }],
+            cc=[copia] if copia != email_dest.strip().lower() else None,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Error al enviar email: {exc}")
