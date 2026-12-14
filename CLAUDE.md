@@ -2010,7 +2010,7 @@ Un solo lugar para las `{{variables}}` del envío directo, las campañas por lot
 
 `webapp/constancia.py` — genera constancias en PDF (fpdf2) que acreditan la membresía activa del socio.
 
-- `POST /members/{id}/constancia/enviar` — genera el PDF y lo envía por email al socio.
+- `POST /members/{id}/constancia/enviar` — genera el PDF y lo envía por email al socio, **siempre con copia** a `catalogos.copia_constancias()` (el correo de IPIDET y consejo, hoy administracion@; decisión del usuario, 2026-12-14). Sin ese correo no se envía.
 - **Un solo camino:** `constancia.generar_de_socio(member_id, tratamiento)` arma el PDF con la fecha de hoy; lo usan el panel (para enviarlo) y la página web (Mi cuenta → Constancias: `POST /web/api/constancia` → `/web/constancia/{senor|senora}.pdf`, solo socios activos). **No hay historial de constancias** (decisión del usuario, 2026-11-29): no se guardan ni se listan.
 
 ---
