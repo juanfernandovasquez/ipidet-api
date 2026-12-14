@@ -389,7 +389,11 @@ def members_list(
     page:          int = 1,
     sort:          str = "nombre",
     sort_dir:      str = "asc",
+    vista:         str = "",
 ):
+    if vista == "graficos":
+        from webapp import estadisticas_socios
+        return templates.TemplateResponse(request, "members_graficos.html", _ctx(request, st=estadisticas_socios.calcular()))
     docs, total = pdb.get_members(
         search, estado, pago, ubicacion, page=page,
         sort=sort, sort_dir=sort_dir,

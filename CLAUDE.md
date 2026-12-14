@@ -1006,6 +1006,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `_tabs_cobranzas.html` | — | Pestañas compartidas de cobranzas |
 | `dashboard.html` | `/` | Inicio: avance de cobranza, lo que requiere atención, próximos eventos |
 | `members.html` | `/members` | Padrón paginado con filtros |
+| `members_graficos.html` | `/members?vista=graficos` | Estadísticas del padrón (`webapp/estadisticas_socios.py`, caché 2 min): año de ingreso (barras) y crecimiento acumulado, antigüedad, edad, profesión, centros de trabajo, dónde ejercen, cuotas por estado, cumpleaños del mes y qué tan completo está el padrón |
 | `member.html` | `/members/{id}` | Detalle de socio: emails, comentarios, eventos (`db.eventos_de_socio`: inscritos y Zoom por `member_id`) y pagos. Cada período se despliega con el pago y sus comprobantes (`db.detalle_comprobantes_de_pagos`, solo por FK) |
 | `billing.html` | `/billing` | Cobranzas: tabla, edición inline, cuotas, parciales |
 | `fraccionamientos.html` | `/fraccionamientos` | Fraccionamientos agrupados por socio; períodos como sub-filas; modal de cuotas por período |

@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% block title %}Socios: estadísticas — IPIDET{% endblock %}
+{% block heading %}Socios{% endblock %}
+{% block header_actions %}
+<a href="/members" class="btn-ghost text-sm"><i class="fa-solid fa-list mr-1" aria-hidden="true"></i> Lista</a>
+<span class="btn-primary text-sm pointer-events-none"><i class="fa-solid fa-chart-column mr-1" aria-hidden="true"></i> Estadísticas</span>
+{% endblock %}
+
+{# Barra horizontal: una sola serie, en verde de marca; el número va al lado en tinta (no en color). #}
+{% macro barras(filas, maximo=None, enlace=None, gris=('Sin dato',)) %}
+{% set maximo = maximo or ((filas | map(attribute=1) | max) if filas else 1) %}
+<ul class="space-y-2.5">
+  {% for etiqueta, n in filas %}
+  <li title="{{ etiqueta }}: {{ n }} socio{{ '' if n == 1 else 's' }} ({{ (100 * n / st.total) | round | int }} %)">
+    <div class="flex justify-between gap-3 text-sm"><span class="text-slate-700 truncate">{{ etiqueta }}</span><span class="tabular-nums text-slate-600 shrink-0">{{ n }} <span class="text-slate-400 text-xs">· {{ (100 * n / st.total) | round | int }} %</span></span></div>
+    <div class="mt-1 h-2 rounded-full bg-slate-100"><div class="h-2 rounded-full {{ 'bg-slate-400' if etiqueta in gris else 'bg-brand-700' }}" style="width: {{ (100 * n / maximo) | round(1) }}%"></div></div>
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{% block content %}
+{# Cifras clave #}
+<div class="grid grid-cols-2 lg:grid-cols-6 gap-3 mb-5">
+  {% for etiqueta, valor, nota in (
+      ('Asociados activos', '{:,}'.format(st.total), 'en el padrón'),
+      ('Nuevos en ' ~ st.hoy[:4], st.nuevos_anio, st.nuevos_anterior ~ ' en ' ~ ((st.hoy[:4] | int) - 1)),
+      ('Antigüedad promedio', (st.antiguedad_media ~ ' años') if st.antiguedad_media is not none else '—', 'mediana: ' ~ st.antiguedad_mediana ~ ' años'),
+      ('Pueden ser proponentes', st.pueden_avalar, st.minimo_aval ~ ' años o más en IPIDET'),
+      ('Edad promedio', (st.edad_media ~ ' años') if st.edad_media else '—', 'de ' ~ st.con_edad ~ ' con fecha de nacimiento'),
+      ('Fuera de Lima', st.fuera_de_lima, (100 * st.fuera_de_lima / st.total) | round | int ~ ' % del padrón')) %}
+  <div class="bg-white rounded-xl border border-slate-200 p-4">
+    <div class="text-[11px] text-slate-500 uppercase tracking-wide mb-1">{{ etiqueta }}</div>
+    <div class="text-2xl font-bold text-slate-800 tabular-nums">{{ valor }}</div>
+    <div class="text-xs text-slate-500 mt-0.5">{{ nota }}</div>
+  </div>
+  {% endfor %}
+</div>
+
+{# Año de ingreso #}
+<section class="bg-white rounded-2xl border border-slate-200 p-5 mb-5">
+  <div class="flex flex-wrap items-baseline gap-x-3">
+    <h2 class="font-semibold text-slate-800 text-sm">Año de ingreso de los asociados activos</h2>
+    {% if st.pico %}<span class="text-xs text-slate-500">El año con más ingresos fue {{ st.pico.anio }} ({{ st.pico.n }}). El asociado activo más antiguo ingresó en {{ st.fundadores }}.</span>{% endif %}
+  </div>
+  {% set maxa = (st.por_anio | map(attribute='n') | max) if st.por_anio else 0 %}
+  {% if maxa %}
+  <div class="mt-4 flex items-end gap-[3px] h-56 border-b border-slate-200" role="img" aria-label="Asociados activos por año de ingreso">
+    {% for f in st.por_anio %}
+    <div class="flex-1 h-full flex flex-col justify-end items-center group min-w-0" title="{{ f.anio }}: {{ f.n }} asociado{{ '' if f.n == 1 else 's' }} que siguen activos">
+      <span class="text-[10px] text-slate-600 tabular-nums mb-0.5 {{ 'opacity-0 group-hover:opacity-100' if f.n < maxa * 0.6 }}">{{ f.n if f.n }}</span>
+      <div class="w-full rounded-t-[3px] {{ 'bg-brand-800' if f.anio == st.pico.anio else 'bg-brand-700' }} group-hover:bg-brand-900 transition-colors" style="height: {{ (100 * f.n / maxa) | round(1) }}%{% if f.n %}; min-height: 2px{% endif %}"></div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="flex gap-[3px] mt-1">
+    {% for f in st.por_anio %}<div class="flex-1 text-center text-[10px] text-slate-500 min-w-0">{{ f.anio if (f.anio % 5 == 0 or (loop.last and f.anio % 5 >= 3)) else '' }}</div>{% endfor %}
+  </div>
+  {% if st.sin_fecha_ingreso %}<p class="text-xs text-slate-400 mt-2">{{ st.sin_fecha_ingreso }} asociado{{ '' if st.sin_fecha_ingreso == 1 else 's' }} sin fecha de ingreso en su ficha.</p>{% endif %}
+
+  {# Crecimiento acumulado: otro gráfico (nunca dos ejes en uno) #}
+  {% set maxc = st.acumulado[-1] if st.acumulado else 0 %}
+  {% if maxc %}
+  <h3 class="font-semibold text-slate-700 text-sm mt-6">Cómo se formó el padrón actual</h3>
+  <p class="text-xs text-slate-500">Asociados que hoy están activos, sumados según el año en que ingresaron.</p>
+  {% set n = st.acumulado | length %}
+  <svg viewBox="0 0 1000 160" class="w-full h-40 mt-2" role="img" aria-label="Asociados activos acumulados por año de ingreso" preserveAspectRatio="none">
+    <line x1="0" y1="150" x2="1000" y2="150" stroke="#e2e8f0" stroke-width="1"/>
+    <polyline fill="none" stroke="#146c3b" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"
+      points="{% for v in st.acumulado %}{{ (1000 * loop.index0 / ((n - 1) or 1)) | round(1) }},{{ (150 - 140 * v / maxc) | round(1) }} {% endfor %}"/>
+    {% for v in st.acumulado %}{% if loop.last or st.por_anio[loop.index0].anio % 10 == 0 %}
+    <circle cx="{{ (1000 * loop.index0 / ((n - 1) or 1)) | round(1) }}" cy="{{ (150 - 140 * v / maxc) | round(1) }}" r="4" fill="#146c3b" stroke="#fff" stroke-width="2" vector-effect="non-scaling-stroke"><title>Hasta {{ st.por_anio[loop.index0].anio }}: {{ v }} asociados</title></circle>
+    {% endif %}{% endfor %}
+  </svg>
+  <div class="flex justify-between text-[10px] text-slate-500"><span>{{ st.por_anio[0].anio }}</span><span>{{ st.por_anio[-1].anio }} · {{ maxc }}</span></div>
+  {% endif %}
+  {% else %}<p class="text-sm text-slate-400 mt-4">No hay fechas de ingreso registradas.</p>{% endif %}
+</section>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-5">
+  <section class="bg-white rounded-2xl border border-slate-200 p-5">
+    <h2 class="font-semibold text-slate-800 text-sm mb-1">Antigüedad en IPIDET</h2>
+    <p class="text-xs text-slate-500 mb-4">{{ st.veteranos }} asociados llevan 20 años o más.</p>
+    {% set filas = [] %}{% for f in st.antiguedad %}{% set _ = filas.append((f.tramo, f.n)) %}{% endfor %}
+    {{ barras(filas) }}
+  </section>
+  <section class="bg-white rounded-2xl border border-slate-200 p-5">
+    <h2 class="font-semibold text-slate-800 text-sm mb-1">Edad</h2>
+    <p class="text-xs text-slate-500 mb-4">Promedio: {{ st.edad_media }} años · {{ st.con_edad }} de {{ st.total }} tienen fecha de nacimiento.</p>
+    {% set filas = [] %}{% for f in st.edad %}{% set _ = filas.append((f.tramo, f.n)) %}{% endfor %}
+    {{ barras(filas) }}
+  </section>
+  <section class="bg-white rounded-2xl border border-slate-200 p-5">
+    <h2 class="font-semibold text-slate-800 text-sm mb-4">Profesión</h2>
+    {{ barras(st.profesiones) }}
+  </section>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
+  <section class="bg-white rounded-2xl border border-slate-200 p-5">
+    <h2 class="font-semibold text-slate-800 text-sm mb-1">Dónde trabajan</h2>
+    <p class="text-xs text-slate-500 mb-4">Los 12 centros de trabajo con más asociados. Si una firma sale dos veces escrita distinto, carga su razón social en <a class="text-blue-700 hover:underline" href="/empresas">Empresas</a> y se unen.</p>
+    {{ barras(st.centros) }}
+  </section>
+  <section class="bg-white rounded-2xl border border-slate-200 p-5">
+    <h2 class="font-semibold text-slate-800 text-sm mb-1">Dónde ejercen</h2>
+    <p class="text-xs text-slate-500 mb-4">{{ st.lima }} en Lima y {{ st.fuera_de_lima }} en otras regiones o países.</p>
+    {{ barras(st.ubicaciones) }}
+  </section>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-5">
+  {# Cuotas: barras apiladas al 100 % con los colores de estado (con leyenda: nunca solo color) #}
+  <section class="bg-white rounded-2xl border border-slate-200 p-5 lg:col-span-2">
+    <h2 class="font-semibold text-slate-800 text-sm mb-4">Cuotas de los asociados activos</h2>
+    {% set colores = {'green': 'bg-green-600', 'red': 'bg-red-500', 'amber': 'bg-amber-400', 'blue': 'bg-blue-500', 'gray': 'bg-slate-300', 'slate': 'bg-slate-500'} %}
+    <div class="space-y-5">
+      {% for c in st.cuotas %}
+      <div>
+        <div class="flex justify-between text-sm mb-1"><a class="font-medium text-slate-700 hover:text-blue-700" href="/billing">Cuota {{ c.periodo }}</a>
+          <span class="text-slate-600">{% if c.al_dia_pct is not none %}<strong class="tabular-nums">{{ c.al_dia_pct }} %</strong> al día{% endif %}{% if c.sin_registro %} · {{ c.sin_registro }} sin registro{% endif %}</span></div>
+        <div class="flex h-4 rounded-full overflow-hidden bg-slate-100 gap-[2px]">
+          {% for p in c.partes %}<div class="{{ colores.get(p.color, 'bg-slate-300') }}" style="width: {{ (100 * p.n / c.total) | round(2) }}%" title="{{ p.etiqueta }}: {{ p.n }}"></div>{% endfor %}
+        </div>
+        <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-slate-600">
+          {% for p in c.partes %}<span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm {{ colores.get(p.color, 'bg-slate-300') }}"></span>{{ p.etiqueta }} <span class="tabular-nums">{{ p.n }}</span></span>{% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  <section class="bg-white rounded-2xl border border-slate-200 p-5">
+    <h2 class="font-semibold text-slate-800 text-sm mb-1"><i class="fa-solid fa-cake-candles text-slate-400 mr-1" aria-hidden="true"></i> Cumpleaños de {{ st.mes }}</h2>
+    <p class="text-xs text-slate-500 mb-3">Un saludo a tiempo también hace comunidad.</p>
+    <ul class="divide-y divide-slate-100 text-sm max-h-72 overflow-y-auto">
+      {% for c in st.cumpleanos %}
+      <li class="py-1.5 flex gap-3 {{ 'font-semibold' if c.hoy }}"><span class="tabular-nums text-slate-500 w-6 text-right">{{ c.dia }}</span><a class="text-slate-700 hover:text-blue-700 truncate" href="/members/{{ c.member_id }}">{{ c.nombre }}</a>{% if c.hoy %}<span class="badge badge-green ml-auto">Hoy</span>{% endif %}</li>
+      {% else %}<li class="py-1.5 text-slate-400">Nadie cumple años este mes (o falta su fecha de nacimiento).</li>{% endfor %}
+    </ul>
+  </section>
+</div>
+
+{# Calidad de los datos #}
+<section class="bg-white rounded-2xl border border-slate-200 p-5 mb-5">
+  <h2 class="font-semibold text-slate-800 text-sm mb-1">¿Qué tan completo está el padrón?</h2>
+  <p class="text-xs text-slate-500 mb-4">Porcentaje de asociados activos con cada dato. {{ st.en_directorio }} aparecen en el directorio de la página web y {{ st.con_cv }} tienen su CV en línea.</p>
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-3">
+    {% for c in st.calidad %}
+    <div title="{{ c.campo }}: {{ c.n }} de {{ st.total }}">
+      <div class="flex justify-between text-sm"><span class="text-slate-700">{{ c.campo }}</span><span class="tabular-nums text-slate-600">{{ c.pct }} %</span></div>
+      <div class="mt-1 h-2 rounded-full bg-slate-100"><div class="h-2 rounded-full {{ 'bg-brand-700' if c.pct >= 80 else 'bg-amber-400' }}" style="width: {{ c.pct }}%"></div></div>
+      {% if c.enlace and c.pct < 100 %}<a class="text-xs text-blue-700 hover:underline" href="{{ c.enlace }}">Ver a quiénes les falta ({{ st.total - c.n }})</a>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}
