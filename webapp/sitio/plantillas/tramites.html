@@ -2,7 +2,22 @@
 {% from "_macros.html" import i, heroe %}
 {% block titulo %}Admisión — IPIDET{% endblock %}
 {% block contenido %}
-{{ heroe('Admisión', 'Asóciate a IPIDET', 'Cuatro pasos, todos los documentos en un solo lugar y alguien del equipo para acompañarte.', 'portada-tramites.jpg') }}
+{{ heroe('Admisión', 'Asóciate a IPIDET, 100 % en línea', 'Llena tu solicitud, arma tu CV y consigue las firmas digitales de tus proponentes sin imprimir ni escanear nada. Y si no conoces asociados, te ayudamos.', 'portada-tramites.jpg') }}
+
+<section class="seccion seccion--blanca" id="en-linea"><div class="contenedor">
+  <div class="cabeza cabeza--centro aparece"><span class="etiqueta">Nuevo</span><h2>Postula desde tu celular o tu computadora</h2></div>
+  <div class="rejilla rejilla--4 pasos-linea" data-escalonar>
+    <div class="tarjeta"><div class="tarjeta__icono">{{ i('usuario') }}</div><h3>1. Regístrate gratis</h3><p>Solo con tu correo: te enviamos un código. Sin contraseñas.</p></div>
+    <div class="tarjeta"><div class="tarjeta__icono">{{ i('archivo') }}</div><h3>2. Tu solicitud y tu CV</h3><p>Completa el formulario y tu CV en línea. Guarda y sigue cuando quieras.</p></div>
+    <div class="tarjeta"><div class="tarjeta__icono">{{ i('personas') }}</div><h3>3. Firmas digitales</h3><p>Invita a dos asociados: firman con un clic desde su cuenta. ¿No conoces a nadie? Te ayudamos.</p></div>
+    <div class="tarjeta"><div class="tarjeta__icono">{{ i('premio') }}</div><h3>4. Entrevista y admisión</h3><p>Sigue tu avance en Mi cuenta: entrevista, Asamblea y resultados.</p></div>
+  </div>
+  <div class="acciones acciones--centro aparece">
+    {% if persona and persona.socio %}<a class="btn btn--primario" href="{{ B }}/cuenta#firmas">Ver mis firmas como proponente {{ i('flecha') }}</a>
+    {% elif persona %}<a class="btn btn--primario" href="{{ B }}/postulacion">{{ 'Continuar mi postulación' if postulacion_abierta else 'Empezar mi postulación' }} {{ i('flecha') }}</a>
+    {% else %}<a class="btn btn--laton" href="{{ B }}/ingresar?nueva=1&next={{ B }}/postulacion">{{ i('estrella') }} Regístrate gratis y postula</a>{% endif %}
+  </div>
+</div></section>
 {% if convocatoria %}{% set ce = convocatoria.estado %}
 <section class="seccion" id="cronograma"><div class="contenedor">
   <div class="cabeza aparece"><span class="etiqueta">{{ convocatoria.conv.nombre }}</span><h2>Cronograma de admisión</h2>
@@ -21,7 +36,7 @@
     {% endfor %}
   </ol>
   {% if convocatoria.conv.nota_web %}<p class="suave espacio-chico">{{ convocatoria.conv.nota_web }}</p>{% endif %}
-  {% if ce.abierta %}<p class="suave espacio-chico">Envía tu documentación a {% for e in convocatoria.correos %}<a class="enlace" href="mailto:{{ e }}">{{ e }}</a>{{ ' o ' if not loop.last }}{% endfor %}.</p>{% endif %}
+  {% if ce.abierta %}<p class="suave espacio-chico">Postula en línea desde <a class="enlace" href="{{ B }}/postulacion">tu postulación</a>. Si lo prefieres, también puedes enviar tu documentación a {% for e in convocatoria.correos %}<a class="enlace" href="mailto:{{ e }}">{{ e }}</a>{{ ' o ' if not loop.last }}{% endfor %}.</p>{% endif %}
 </div></section>
 {% endif %}
 
@@ -49,11 +64,11 @@
         {% if persona and persona.socio %}
           <a class="btn btn--primario" href="{{ B }}/cuenta#cuotas">Pagar mi cuota {{ i('flecha') }}</a>
         {% elif postulacion_abierta %}
-          <a class="btn btn--primario" href="{{ B }}/cuenta">Ver mi postulación {{ i('flecha') }}</a>
+          <a class="btn btn--primario" href="{{ B }}/postulacion">Continuar mi postulación {{ i('flecha') }}</a>
         {% elif persona and persona.registrada %}
-          <button class="btn btn--primario" type="button" data-post="{{ B }}/api/postular">{{ 'Quiero asociarme' if recibe else 'Avísame en la próxima convocatoria' }} {{ i('flecha') }}</button>
+          <button class="btn btn--primario" type="button" data-post="{{ B }}/api/postular">{{ 'Empezar mi postulación' if recibe else 'Avísame en la próxima convocatoria' }} {{ i('flecha') }}</button>
         {% else %}
-          <a class="btn btn--primario" href="{{ B }}/ingresar?next={{ B }}/tramites">{{ 'Crear cuenta y postular' if recibe else 'Crear cuenta y recibir el aviso' }} {{ i('flecha') }}</a>
+          <a class="btn btn--laton" href="{{ B }}/ingresar?nueva=1&next={{ B }}/postulacion">{{ i('estrella') }} {{ 'Regístrate gratis y postula' if recibe else 'Regístrate gratis y recibe el aviso' }}</a>
         {% endif %}
       </div>
       <p class="estado-form" role="status"></p>

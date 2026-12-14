@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_macros.html" import i, heroe %}
+{% from "_cv.html" import ver_cv %}
+{% block titulo %}{{ perfil.nombre }} — Directorio IPIDET{% endblock %}
+{% block contenido %}
+{{ heroe('Directorio', perfil.nombre, perfil.titulo ~ (' · asociado desde ' ~ perfil.desde if perfil.desde else ''), compacto=true) }}
+<section class="seccion"><div class="contenedor angosto">
+  <div class="tarjeta paso-post socio-perfil">
+    <div class="socio-tarjeta__cabeza">
+      {% if perfil.foto_at %}<img class="socio-tarjeta__foto socio-tarjeta__foto--grande" src="{{ B }}/directorio/{{ perfil.member_id | urlencode }}/foto?v={{ perfil.foto_at }}" alt="Foto de {{ perfil.nombre }}">
+      {% else %}<span class="socio-tarjeta__foto socio-tarjeta__foto--grande socio-tarjeta__foto--letra">{{ perfil.nombre[:1] }}</span>{% endif %}
+      <div>
+        <h2>{{ perfil.nombre }}</h2>
+        {% if perfil.trabajo %}<p>{{ i('maletin') }} {{ perfil.trabajo }}{% if perfil.ciudad %} · {{ perfil.ciudad }}{% endif %}</p>{% endif %}
+        <div class="acciones">
+          {% if perfil.correo %}<a class="btn btn--primario btn--chico" href="mailto:{{ perfil.correo }}">{{ i('correo') }} Escribirle</a>{% endif %}
+          {% if perfil.linkedin %}<a class="btn btn--borde btn--chico" href="{{ perfil.linkedin }}" target="_blank" rel="noopener noreferrer">{{ i('linkedin') }} LinkedIn</a>{% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="tarjeta paso-post">
+    <h2>Perfil profesional</h2>
+    {% if perfil.cv.resumen or perfil.cv.formacion or perfil.cv.experiencia %}{{ ver_cv(perfil.cv, cv_secciones) }}
+    {% else %}<p class="suave">Todavía no completó su CV.</p>{% endif %}
+  </div>
+  <p><a class="enlace" href="{{ B }}/directorio">{{ i('izquierda') }} Volver al directorio</a></p>
+</div></section>
+{% endblock %}

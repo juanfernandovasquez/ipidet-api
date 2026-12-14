@@ -100,6 +100,18 @@
 </section>
 {% endfor %}
 
+<section class="bg-white rounded-2xl border border-slate-200 p-5">
+  <h2 class="font-semibold text-slate-800 mb-1"><i class="fa-solid fa-signature text-slate-400 mr-1" aria-hidden="true"></i> Firmas digitales de proponentes</h2>
+  <p class="text-sm text-slate-500 mb-3 max-w-3xl">En la página web, el postulante invita a asociados y ellos firman desde su cuenta. La plataforma revisa el padrón al invitar y otra vez al firmar: solo firma un asociado activo que cumpla estas reglas.</p>
+  <form method="post" action="/postulantes/convocatorias/reglas-firmas" class="flex flex-wrap items-end gap-4 text-sm">
+    <label class="block">Antigüedad mínima (años)<input class="input block w-28 mt-1" type="number" min="0" max="50" name="antiguedad_minima" value="{{ reglas_web.antiguedad_minima }}"></label>
+    <label class="block">Firmas necesarias<input class="input block w-28 mt-1" type="number" min="1" max="5" name="firmas_necesarias" value="{{ reglas_web.firmas_necesarias }}"></label>
+    <label class="block">Invitaciones por postulante<input class="input block w-28 mt-1" type="number" min="1" max="20" name="max_invitaciones" value="{{ reglas_web.max_invitaciones }}"></label>
+    <label class="flex items-center gap-2 pb-2"><input type="checkbox" name="exigir_al_dia" value="1" {% if reglas_web.exigir_al_dia %}checked{% endif %}> Sin deudas de años anteriores</label>
+    <button class="btn-primary text-sm">Guardar reglas</button>
+  </form>
+</section>
+
 <details class="bg-white rounded-2xl border border-slate-200 p-5" {% if not filas %}open{% endif %}>
   <summary class="cursor-pointer text-sm font-medium"><i class="fa-solid fa-plus text-slate-400 mr-1" aria-hidden="true"></i> Nueva convocatoria</summary>
   <div class="mt-4">{{ formulario({'hitos': [

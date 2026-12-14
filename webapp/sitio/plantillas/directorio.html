@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_macros.html" import i, heroe %}
+{% block titulo %}Directorio de asociados — IPIDET{% endblock %}
+{% block contenido %}
+{{ heroe('Directorio', 'Directorio de asociados', 'Encuentra a colegas de IPIDET por su nombre, su empresa o su especialidad.', compacto=true) }}
+<section class="seccion"><div class="contenedor">
+{% if solo_socios %}
+  <div class="tarjeta angosto aparece">
+    <div class="tarjeta__icono">{{ i('candado') }}</div>
+    <h2>Exclusivo para asociados</h2>
+    <p>El directorio reúne a los asociados de IPIDET que eligieron compartir su perfil profesional. Es uno de los beneficios de ser parte del Instituto.</p>
+    <div class="acciones"><a class="btn btn--primario" href="{{ B }}/tramites">Quiero asociarme {{ i('flecha') }}</a></div>
+  </div>
+{% else %}
+  {% if not mis_preferencias.visible %}
+  <div class="aviso">{{ i('usuario') }} Tú no apareces en el directorio. Puedes activarlo en <a class="enlace" href="{{ B }}/cuenta#datos">Mi cuenta → Mis datos</a>.</div>
+  {% endif %}
+  <form class="buscador directorio__buscar" method="get" role="search">
+    <label class="sr" for="dir-q">Buscar</label>
+    <input id="dir-q" name="q" value="{{ q }}" maxlength="80" placeholder="Nombre, empresa, ciudad o especialidad">
+    <button class="btn btn--primario" type="submit">{{ i('buscar') }} Buscar</button>
+  </form>
+  <p class="suave">{{ socios | length }} asociado{{ 's' if socios | length != 1 }}{% if q %} para «{{ q }}» · <a class="enlace" href="{{ B }}/directorio">ver todos</a>{% endif %}</p>
+  <div class="rejilla rejilla--3 directorio" data-escalonar>
+    {% for s in socios %}
+    <a class="tarjeta tarjeta--viva socio-tarjeta" href="{{ B }}/directorio/{{ s.member_id | urlencode }}">
+      <div class="socio-tarjeta__cabeza">
+        {% if s.foto_at %}<img class="socio-tarjeta__foto" src="{{ B }}/directorio/{{ s.member_id | urlencode }}/foto?v={{ s.foto_at }}" alt="" loading="lazy">
+        {% else %}<span class="socio-tarjeta__foto socio-tarjeta__foto--letra">{{ s.nombre[:1] }}</span>{% endif %}
+        <div><h3>{{ s.nombre }}</h3><small>{{ s.titulo }}{% if s.desde %} · asociado desde {{ s.desde }}{% endif %}</small></div>
+      </div>
+      {% if s.trabajo %}<p>{{ i('maletin') }} {{ s.trabajo }}{% if s.ciudad %} · {{ s.ciudad }}{% endif %}</p>{% endif %}
+      {% if s.especialidades %}<p class="suave">{{ s.especialidades }}</p>{% endif %}
+      <span class="enlace">Ver perfil {{ i('flecha') }}</span>
+    </a>
+    {% else %}
+    <p class="suave">No encontramos asociados con esa búsqueda.</p>
+    {% endfor %}
+  </div>
+{% endif %}
+</div></section>
+{% endblock %}

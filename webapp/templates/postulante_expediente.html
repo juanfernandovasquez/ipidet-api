@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Solicitud de admisión — {{ nombre }}</title>
+  <link rel="icon" type="image/png" href="/static/isotipo.png">
+  {% include "_head.html" %}
+  <style>
+    @media print { .no-imprimir { display: none !important; } body { background: #fff !important; } .hoja { box-shadow: none !important; border: 0 !important; } }
+    .hoja h2 { font-family: 'Newsreader', serif; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans">
+<div class="no-imprimir max-w-3xl mx-auto px-4 pt-4 flex gap-2">
+  <a class="btn-ghost text-sm" href="/postulantes/{{ pos._id }}"><i class="fa-solid fa-arrow-left mr-1" aria-hidden="true"></i> Volver a la ficha</a>
+  <button class="btn-primary text-sm" type="button" onclick="window.print()"><i class="fa-solid fa-print mr-1" aria-hidden="true"></i> Imprimir o guardar en PDF</button>
+</div>
+<main class="hoja max-w-3xl mx-auto my-4 bg-white rounded-2xl border border-slate-200 shadow-sm p-8 text-sm">
+  <div class="flex items-center justify-between border-b border-slate-200 pb-4 mb-5">
+    <img src="/org/logo" alt="IPIDET" class="h-10">
+    <div class="text-right"><h1 class="text-xl font-semibold">Solicitud de Admisión</h1>
+      <p class="text-slate-500">{% if web.enviada_at %}Enviada en línea el {{ web.enviada_at | format_fecha }}{% else %}Aún no enviada{% endif %}</p></div>
+  </div>
+
+  {% for titulo, campos in web.bloques %}
+  <h2 class="text-base font-semibold text-slate-700 mt-4 mb-2">{{ ['I', 'II', 'III'][loop.index0] }}. {{ titulo }}</h2>
+  <dl class="grid grid-cols-2 gap-x-6 gap-y-1.5">
+    {% for c, etq, _, _ in campos %}<div><dt class="text-xs text-slate-500">{{ etq }}</dt><dd class="font-medium">{{ web.solicitud.get(c) or '—' }}</dd></div>{% endfor %}
+  </dl>
+  {% endfor %}
+
+  <h2 class="text-base font-semibold text-slate-700 mt-5 mb-2">IV. Currículum</h2>
+  {% if web.cv.resumen %}<p class="mb-2">{{ web.cv.resumen }}</p>{% endif %}
+  {% for clave, titulo, campos in web.cv_secciones if web.cv[clave] %}
+  <h3 class="font-semibold mt-2">{{ titulo }}</h3>
+  <ul class="list-disc pl-5">{% for f in web.cv[clave] %}<li>{% for campo, _, _ in campos if f[campo] %}{{ f[campo] }}{{ ' · ' if not loop.last }}{% endfor %}</li>{% endfor %}</ul>
+  {% endfor %}
+
+  <h2 class="text-base font-semibold text-slate-700 mt-5 mb-2">V. Documentación adjunta</h2>
+  <ul class="list-disc pl-5">{% for a in web.archivos %}<li>{{ a.etiqueta }}: {{ a.nombre }}</li>{% else %}<li>—</li>{% endfor %}</ul>
+
+  <h2 class="text-base font-semibold text-slate-700 mt-5 mb-2">VI. Presentado por</h2>
+  <div class="grid grid-cols-2 gap-4">
+    {% for f in web.proponentes if f.estado == 'firmado' %}
+    <div class="border border-slate-200 rounded-xl p-3 {{ 'opacity-60' if f.version_anterior }}">
+      <p class="font-semibold">{{ f.nombre }}</p>
+      <p class="text-xs text-slate-500">Asociado {{ f.member_id }}</p>
+      <p class="text-xs mt-1">Firmado digitalmente el {{ f.firma.fecha | format_fecha }} {{ (f.firma.fecha | string)[11:16] }} UTC desde su cuenta ({{ f.firma.cuenta }}).</p>
+      <p class="text-xs italic mt-1">«{{ f.firma.declaracion }}»</p>
+      {% if f.version_anterior %}<p class="text-xs text-amber-700 mt-1">Firmó una versión anterior de la solicitud.</p>{% endif %}
+    </div>
+    {% else %}<p class="text-slate-500">Sin firmas digitales todavía.</p>{% endfor %}
+  </div>
+  <p class="text-xs text-slate-500 mt-4">Cada firma se verificó contra el padrón de IPIDET al momento de firmar ({{ reglas_texto }}). Huella de la solicitud: <span class="font-mono">{{ web.huella[:16] or '—' }}</span></p>
+</main>
+</body>
+</html>

@@ -2,12 +2,22 @@
 {% from "_macros.html" import i, heroe %}
 {% block titulo %}Ingresar — IPIDET{% endblock %}
 {% block contenido %}
-{{ heroe('Mi cuenta', 'Ingresa o crea tu cuenta', 'Sin contraseñas: te enviamos un código a tu correo.', compacto=true) }}
-<section class="seccion"><div class="contenedor acceso" data-acceso>
+{{ heroe('Mi cuenta', 'Crea tu cuenta gratis' if nueva else 'Ingresa o crea tu cuenta gratis', 'Sin contraseñas: te enviamos un código a tu correo. En un minuto estás dentro.', compacto=true) }}
+<section class="seccion"><div class="contenedor acceso acceso--con-beneficios" data-acceso>
+  <aside class="beneficios aparece">
+    <span class="etiqueta">Gratis y sin compromiso</span>
+    <h2>Con tu cuenta de IPIDET</h2>
+    <ul class="lista-check">
+      <li>{{ i('check') }} <span><strong>Inscríbete a eventos</strong> en segundos y recibe los enlaces en tu correo.</span></li>
+      <li>{{ i('check') }} <span><strong>Mira grabaciones y la biblioteca</strong> abiertas a personas registradas.</span></li>
+      <li>{{ i('check') }} <span><strong>Arma tu CV</strong> profesional en línea.</span></li>
+      <li>{{ i('check') }} <span><strong>Postula a IPIDET</strong> 100 % en línea, con firmas digitales de tus proponentes.</span></li>
+    </ul>
+  </aside>
   <form class="tarjeta" data-json="{{ B }}/api/codigo" data-paso="correo" novalidate>
     <div class="tarjeta__icono">{{ i('correo') }}</div>
     <h3>¿Cuál es tu correo?</h3>
-    <p class="suave">Si eres asociado, usa el correo de tu ficha y te reconoceremos. Si no, crearás una cuenta gratuita.</p>
+    <p class="suave">Si eres asociado, usa el correo de tu ficha y te reconoceremos. Si no, crearás tu cuenta gratuita al instante.</p>
     <div class="formulario una">
       <div><label for="a-email">Correo</label><input class="campo" id="a-email" type="email" name="email" maxlength="120" autocomplete="email" required autofocus></div>
       <p class="estado-form" role="status"></p>

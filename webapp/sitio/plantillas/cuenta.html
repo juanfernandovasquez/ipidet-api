@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import i, heroe %}
+{% from "_cv.html" import formulario_cv %}
 {% block titulo %}Mi cuenta — IPIDET{% endblock %}
 {% macro renglon(icono, titulo, detalle='') %}
 <div class="renglon"><span class="renglon__icono">{{ i(icono) }}</span><span class="renglon__texto"><strong>{{ titulo }}</strong>{% if detalle %}<small>{{ detalle }}</small>{% endif %}</span>{% if caller %}{{ caller() }}{% endif %}</div>
@@ -22,7 +23,8 @@
       {% if persona.socio %}
         <button class="btn btn--borde" type="button" data-ir-pestana="p-constancias">{{ i('premio') }} Mi constancia</button>
       {% else %}
-        {% if not (postulacion and postulacion.abierta) %}<a class="btn btn--borde" href="{{ B }}/tramites">{{ i('personas') }} Quiero asociarme</a>{% endif %}
+        {% if mi_pos %}<a class="btn btn--primario" href="{{ B }}/postulacion">{{ i('archivo') }} Mi postulación</a>
+        {% elif not (postulacion and postulacion.abierta) %}<a class="btn btn--borde" href="{{ B }}/tramites">{{ i('personas') }} Quiero asociarme</a>{% endif %}
       {% endif %}
       {% if empresa %}<a class="btn btn--primario" href="{{ B }}/empresa">{{ i('edificio') }} {{ empresa.grupo }}: socios y pagos</a>{% endif %}
       <button class="btn btn--borde" type="button" data-post="{{ B }}/api/salir">{{ i('salir') }} Salir</button>
@@ -31,7 +33,7 @@
   </aside>
 
   <div class="tarjeta">
-    {% set tabs = [('resumen', 'Resumen'), ('eventos', 'Mis eventos')] + ([('cuotas', 'Cuotas'), ('constancias', 'Constancias')] if persona.socio else []) + [('comprobantes', 'Comprobantes'), ('datos', 'Mis datos')] %}
+    {% set tabs = [('resumen', 'Resumen'), ('eventos', 'Mis eventos')] + ([('cuotas', 'Cuotas'), ('constancias', 'Constancias'), ('firmas', 'Firmas' ~ (' (' ~ firmas.pendientes | length ~ ')' if firmas and firmas.pendientes else ''))] if persona.socio else []) + [('cv', 'Mi CV'), ('comprobantes', 'Comprobantes'), ('datos', 'Mis datos')] %}
     <div class="pestanas" role="tablist" aria-label="Mi cuenta">
       {% for k, texto in tabs %}<button role="tab" id="t-{{ k }}" aria-controls="p-{{ k }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ texto }}</button>{% endfor %}
     </div>
@@ -47,8 +49,15 @@
         {% if postulacion.abierta and postulacion.estado and postulacion.estado.siguiente %}
         <p class="suave">Próxima fecha: {{ postulacion.estado.siguiente.nombre }} · {{ postulacion.estado.siguiente.texto }}</p>
         {% endif %}
+        {% if mi_pos and postulacion.abierta %}
+        <div class="avance-mini" aria-label="Avance de tu postulación">{% for texto, hecho in mi_pos.pasos %}<span class="{{ 'hecho' if hecho }}">{% if hecho %}{{ i('check') }}{% endif %}{{ texto }}</span>{% endfor %}</div>
+        <a class="btn btn--primario btn--chico" href="{{ B }}/postulacion">{{ 'Continuar mi postulación' if mi_pos.hechos < mi_pos.total else 'Ver mi postulación' }} {{ i('flecha') }}</a>
+        {% endif %}
         <a class="enlace" href="{{ B }}/tramites#cronograma">Ver el cronograma y los requisitos {{ i('flecha') }}</a>
       </div>
+      {% endif %}
+      {% if firmas and firmas.pendientes %}
+        {% call renglon('archivo', firmas.pendientes | length ~ (' persona te pide' if firmas.pendientes | length == 1 else ' personas te piden') ~ ' tu firma como proponente', 'Revisa su solicitud y firma en línea.') %}<button class="btn btn--primario btn--chico" type="button" data-ir-pestana="p-firmas">Ver</button>{% endcall %}
       {% endif %}
       {% if ingreso %}
       <div class="postulacion">
@@ -147,6 +156,26 @@
     </div>
     {% endif %}
 
+    {% if persona.socio %}
+    <div role="tabpanel" id="p-firmas" aria-labelledby="t-firmas" class="panel-pestana" hidden>
+      <p class="suave">Quienes postulan a IPIDET necesitan la firma de asociados que los presenten. Aquí respondes sus pedidos y ves en qué va cada persona que avalaste.</p>
+      {% for f in firmas.pendientes %}
+        {% call renglon('archivo', f.postulante, [f.profesion, f.trabajo] | select | join(' · ')) %}<a class="btn btn--primario btn--chico" href="{{ B }}/firmas/{{ f.inv }}">{{ 'Revisar y firmar' if f.lista else 'Ver' }}</a>{% endcall %}
+      {% else %}<p>{{ i('check') }} No tienes firmas pendientes.</p>{% endfor %}
+      {% if firmas.historial %}<h3 class="espacio-chico">Personas que avalaste</h3>{% endif %}
+      {% for f in firmas.historial %}
+        {% call renglon('check' if f.estado == 'firmado' else 'cerrar', f.postulante, [('Firmaste el ' ~ ((f.respondido_at | string)[:10] | fecha).larga) if f.estado == 'firmado' else 'No firmaste', f.profesion] | select | join(' · ')) %}
+          {% if f.estado == 'firmado' %}<span class="estado {% if f.etapa not in ('aprobado', 'socio') %}estado--pendiente{% endif %}">{{ f.etapa_texto }}</span>{% endif %}
+        {% endcall %}
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div role="tabpanel" id="p-cv" aria-labelledby="t-cv" class="panel-pestana" hidden>
+      <p class="suave">{% if persona.socio %}Tu perfil profesional. Si eliges aparecer en el directorio de asociados, tus colegas lo verán.{% else %}Tu perfil profesional. Es el CV que usarás si postulas a IPIDET.{% endif %}</p>
+      {{ formulario_cv(cv, cv_secciones, grados) }}
+    </div>
+
     <div role="tabpanel" id="p-comprobantes" aria-labelledby="t-comprobantes" class="panel-pestana" hidden>
       {% for k in comprobantes %}
         {% call renglon('recibo', k.tipo | capitalize ~ ' ' ~ k.numero, [(k.fecha | fecha).larga, k.detalle] | select | join(' · ')) %}
@@ -182,6 +211,19 @@
           <div class="ancho"><button class="btn btn--primario" type="submit">Guardar</button></div>
         </div>
       </form>
+      {% if persona.socio %}{% set dp = ficha.directorio or {} %}
+      <form class="espacio" data-json="{{ B }}/api/directorio" data-sin-ir novalidate>
+        <h3>Directorio de asociados</h3>
+        <p class="suave">Elige si los demás asociados pueden encontrarte. Solo lo ven asociados con su cuenta; nunca mostramos tu DNI, celular ni pagos. <a class="enlace" href="{{ B }}/directorio">Ver el directorio</a></p>
+        <div class="formulario una">
+          <label class="casilla"><input type="checkbox" name="visible" {% if dp.visible %}checked{% endif %}> <span><strong>Mostrar mi perfil en el directorio</strong> (nombre, foto, título, centro de trabajo, ciudad y mi CV)</span></label>
+          <label class="casilla"><input type="checkbox" name="mostrar_correo" {% if dp.mostrar_correo %}checked{% endif %}> <span>Mostrar mi correo para que me escriban</span></label>
+          <label class="casilla"><input type="checkbox" name="mostrar_linkedin" {% if dp.mostrar_linkedin %}checked{% endif %}> <span>Mostrar mi LinkedIn</span></label>
+          <p class="estado-form" role="status"></p>
+          <div><button class="btn btn--primario" type="submit">Guardar mi preferencia</button></div>
+        </div>
+      </form>
+      {% endif %}
       {% set fc = persona.facturacion %}
       <form class="espacio" data-json="{{ B }}/api/facturacion" data-sin-ir data-ok="Guardamos tus datos para comprobantes." novalidate>
         <h3>Datos para tus comprobantes</h3>

@@ -3,7 +3,8 @@ import re
 import base64 as _b64
 from markupsafe import Markup, escape
 from html import escape as _html_escape
-from fastapi import FastAPI, Request, Form, Query, UploadFile, File, HTTPException
+from fastapi import FastAPI, Request, Form, Query, UploadFile, File, HTTPException, BackgroundTasks
+from bson import ObjectId
 from typing import List
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, StreamingResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -330,6 +331,8 @@ async def _startup():
         _im.asegurar_indices()
         from webapp.sitio import empresas as _e
         _e.asegurar_indices()
+        from webapp.sitio import admision as _adm
+        _adm.asegurar_indices()
         _egresos.asegurar_indices()
         _bancos.asegurar_indices()
     asyncio.get_running_loop().run_in_executor(None, _indices_sitio)
@@ -6890,7 +6893,91 @@ def postulante_detalle(request: Request, postulante_id: str):
         estados_correo=catalogos.ESTADOS_CORREO, hoy=_date_cls.today().isoformat(),
         convocatorias=_convocatorias.listar(),
         conv_estado=(lambda c: _convocatorias.estado(c) if c else None)(_convocatorias.por_id(d.get("convocatoria_id") or "")),
+        web=_expediente_web(postulante_id),
     ))
+
+
+def _expediente_web(postulante_id: str) -> dict:
+    from webapp.sitio import admision
+    crudo = pdb.postulantes_col.find_one({"_id": ObjectId(postulante_id)}) if ObjectId.is_valid(postulante_id) else None
+    return {**admision.resumen_panel(crudo), "bloques": admision.SOLICITUD, "cv_secciones": admision.CV_SECCIONES,
+            "estados_firma": admision.ESTADOS_FIRMA} if crudo else {}
+
+
+def _pos_crudo(postulante_id: str) -> dict:
+    d = pdb.postulantes_col.find_one({"_id": ObjectId(postulante_id)}) if ObjectId.is_valid(postulante_id) else None
+    if not d:
+        raise HTTPException(404, "Postulación no encontrada")
+    return d
+
+
+@app.get("/postulantes/{postulante_id}/expediente", response_class=HTMLResponse)
+def postulante_expediente(request: Request, postulante_id: str):
+    """Solicitud, CV, documentos y firmas digitales en una hoja para imprimir o guardar en PDF (reemplaza el papel)."""
+    from webapp.sitio import admision
+    d = _pos_crudo(postulante_id)
+    return templates.TemplateResponse(request, "postulante_expediente.html", _ctx(request,
+        pos=pdb.get_postulante(postulante_id), web=_expediente_web(postulante_id),
+        nombre=admision.nombre_postulante(d), reglas_texto=admision.texto_reglas()))
+
+
+@app.get("/postulantes/{postulante_id}/archivos/{archivo_id}")
+def postulante_archivo(postulante_id: str, archivo_id: str):
+    from webapp.sitio import admision
+    a = admision.archivo(postulante_id, archivo_id)
+    if not a:
+        raise HTTPException(404)
+    return Response(a["datos"], media_type=a["mime"], headers={
+        "Content-Disposition": f'attachment; filename="{a["nombre"]}"', "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox", "Cache-Control": "private, no-store"})
+
+
+@app.get("/postulantes/{postulante_id}/avales")
+def postulante_avales(postulante_id: str, q: str = ""):
+    """Para invitar desde el panel: asociados que hoy pueden firmar."""
+    from webapp.sitio import admision
+    d = _pos_crudo(postulante_id)
+    ya = {f["member_id"] for f in d.get("proponentes") or [] if f["estado"] in ("invitado", "firmado")}
+    return {"ok": True, "resultados": admision.buscar_avales(q[:80], ya, limite=10)}
+
+
+@app.post("/postulantes/{postulante_id}/proponentes")
+async def postulante_invitar(request: Request, postulante_id: str, tareas: BackgroundTasks):
+    from webapp.sitio import admision, avisos as avisos_web
+    data = await request.json()
+    d = _pos_crudo(postulante_id)
+    try:
+        inv = admision.invitar(d, str(data.get("member_id") or "")[:40], "equipo", _usuario(request))
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    tareas.add_task(avisos_web.invitacion_firma, inv["member_id"], admision.nombre_postulante(d), inv["id"])
+    return JSONResponse({"ok": True, "nombre": inv["nombre"]}, background=tareas)
+
+
+@app.post("/postulantes/{postulante_id}/proponentes/{inv_id}/retirar")
+def postulante_retirar(request: Request, postulante_id: str, inv_id: str):
+    from webapp.sitio import admision
+    try:
+        admision.retirar(_pos_crudo(postulante_id), inv_id, _usuario(request))
+    except ValueError as e:
+        return RedirectResponse(f"/postulantes/{postulante_id}?error=" + _quote(str(e)), status_code=303)
+    return RedirectResponse(f"/postulantes/{postulante_id}?ok=" + _quote("Invitación retirada") + "#expediente-web", status_code=303)
+
+
+@app.post("/postulantes/{postulante_id}/solicitud/reabrir")
+def postulante_reabrir(request: Request, postulante_id: str, tareas: BackgroundTasks, motivo: str = Form("")):
+    from webapp.sitio import admision, avisos as avisos_web
+    try:
+        d = admision.reabrir_solicitud(postulante_id, motivo, _usuario(request))
+    except ValueError as e:
+        return RedirectResponse(f"/postulantes/{postulante_id}?error=" + _quote(str(e)), status_code=303)
+    email = (pdb.publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}, {"email": 1}) or {}).get("email")
+    if email:
+        tareas.add_task(avisos_web.correo, email, "Corrige tu solicitud de admisión a IPIDET", [
+            "El equipo de IPIDET revisó tu solicitud y te pide corregir lo siguiente:", motivo.strip()[:500],
+            "Entra a tu postulación, corrige y vuelve a enviarla. Si el contenido cambia, tus proponentes deberán firmar otra vez."],
+            ("Ir a mi postulación", "/postulacion"))
+    return RedirectResponse(f"/postulantes/{postulante_id}?ok=" + _quote("Solicitud devuelta para corregir"), status_code=303)
 
 
 @app.post("/postulantes/{postulante_id}/actualizar")

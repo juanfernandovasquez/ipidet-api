@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "_macros.html" import i, heroe %}
+{% from "_cv.html" import ver_cv %}
+{% block titulo %}Firmar como proponente — IPIDET{% endblock %}
+{% block contenido %}
+{{ heroe('Firmas', 'Solicitud de admisión de ' ~ nombre, 'Revisa su solicitud y su CV. Tu firma digital queda registrada con la fecha y tu cuenta de asociado.', compacto=true) }}
+<section class="seccion"><div class="contenedor angosto">
+  <div class="tarjeta paso-post">
+    <h2>Solicitud</h2>
+    <dl class="datos">{% for titulo, campos in bloques %}{% for c, etq, _, _ in campos if c not in privados and sol.get(c) %}<div><dt>{{ etq }}</dt><dd>{{ sol[c] }}</dd></div>{% endfor %}{% endfor %}</dl>
+    <p class="ayuda">Por privacidad no mostramos su DNI, domicilio ni celular.</p>
+  </div>
+  <div class="tarjeta paso-post">
+    <h2>CV</h2>
+    {{ ver_cv(cv, cv_secciones) }}
+  </div>
+
+  <div class="tarjeta paso-post" id="firmar">
+    {% if inv.estado == 'firmado' %}
+      <p>{{ i('check') }} Firmaste esta solicitud. ¡Gracias por respaldar a {{ nombre }}!</p>
+    {% elif inv.estado == 'rechazado' %}
+      <p>Indicaste que no puedes firmar esta solicitud.</p>
+    {% elif inv.estado == 'retirado' or not abierta %}
+      <p>Esta invitación ya no está vigente.</p>
+    {% elif not lista %}
+      <p>La solicitud se está corrigiendo. Te avisaremos cuando esté lista para firmar.</p>
+    {% elif not puede %}
+      <div class="aviso">Según nuestro padrón aún no puedes firmar como proponente: {{ por_que }}. Para firmar se requiere ser {{ texto_reglas }}. Si crees que es un error, escríbenos.</div>
+      <form data-json="{{ B }}/api/firmas/{{ inv.id }}" novalidate>
+        <input type="hidden" name="accion" value="declinar">
+        <input type="hidden" name="motivo" value="No cumple los requisitos para firmar">
+        <p class="estado-form" role="status"></p>
+        <button class="btn btn--borde" type="submit">Avisarle que no puedo firmar</button>
+      </form>
+    {% else %}
+      <h2>Tu firma</h2>
+      <form data-json="{{ B }}/api/firmas/{{ inv.id }}" novalidate>
+        <input type="hidden" name="accion" value="firmar">
+        <label class="casilla"><input type="checkbox" name="declara" required> <span>{{ declaracion }}</span></label>
+        <p class="estado-form" role="status"></p>
+        <button class="btn btn--primario" type="submit">{{ i('check') }} Firmar como proponente</button>
+      </form>
+      <details class="espacio-chico"><summary>No puedo firmar</summary>
+        <form data-json="{{ B }}/api/firmas/{{ inv.id }}" novalidate>
+          <input type="hidden" name="accion" value="declinar">
+          <div class="formulario una"><div><label for="f-motivo">Cuéntale por qué <span class="ayuda">(opcional, lo verá la persona)</span></label>
+            <input class="campo" id="f-motivo" name="motivo" maxlength="300"></div></div>
+          <p class="estado-form" role="status"></p>
+          <button class="btn btn--borde" type="submit">Enviar respuesta</button>
+        </form>
+      </details>
+    {% endif %}
+  </div>
+</div></section>
+{% endblock %}
+{% block flotante %}{% endblock %}

@@ -377,7 +377,26 @@ def ver(request: Request, editar: str = ""):
         filas.append({"c": c, "estado": estado(c, hoy), "n": n})
     return templates.TemplateResponse(request, "convocatorias.html", _ctx(
         request, filas=filas, tipos_hito=TIPOS_HITO, editar=editar, sin_conv=sin_convocatoria(),
-        org_email=catalogos.get_organizacion().get("email", ""), anio_sugerido=str(date.today().year)))
+        org_email=catalogos.get_organizacion().get("email", ""), anio_sugerido=str(date.today().year),
+        reglas_web=_admision_web().reglas()))
+
+
+def _admision_web():
+    from webapp.sitio import admision
+    return admision
+
+
+@router.post("/postulantes/convocatorias/reglas-firmas")
+async def guardar_reglas_firmas(request: Request):
+    """Quién puede firmar como proponente en la web (R10: dato del negocio, editable)."""
+    from urllib.parse import quote
+    form = await request.form()
+    try:
+        _admision_web().guardar_reglas({k: form.get(k) for k in ("antiguedad_minima", "firmas_necesarias", "max_invitaciones")}
+                                       | {"exigir_al_dia": form.get("exigir_al_dia") == "1"})
+    except ValueError as e:
+        return RedirectResponse("/postulantes/convocatorias?error=" + quote(str(e)), status_code=303)
+    return RedirectResponse("/postulantes/convocatorias?ok=" + quote("Reglas de firmas guardadas"), status_code=303)
 
 
 def _datos_form(form) -> dict:
@@ -430,8 +449,8 @@ def eliminar_ruta(request: Request, cid: str):
 
 # Cómo ve la persona cada etapa (sin la jerga interna del equipo).
 ETAPAS_PARA_LA_PERSONA = {
-    "consulta":   "Recibimos tu interés. Revisa los requisitos y envía tu documentación.",
-    "documentos": "Estamos recibiendo tus documentos.",
+    "consulta":   "Recibimos tu interés. Completa tu solicitud, tu CV y tus documentos en línea, desde tu postulación.",
+    "documentos": "Estamos recibiendo tus documentos. Si te faltan las firmas de tus proponentes, invítalos desde tu postulación.",
     "evaluacion": "Tu expediente está completo: lo evalúa el Comité Calificador.",
     "aprobado":   "¡Fuiste admitido! Te escribiremos para el pago de las cuotas y la ceremonia de incorporación.",
     "socio":      "Ya eres asociado de IPIDET.",

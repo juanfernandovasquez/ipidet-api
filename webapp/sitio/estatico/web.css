@@ -147,3 +147,79 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 
 /* La foto de fondo de la portada suele ser un flyer con texto: más tenue y difusa para que no compita con el título */
 .heroe__foto { opacity: .1; filter: grayscale(.6) blur(7px); }
+
+/* Cabecera: ingresar como enlace y «Regístrate gratis» como botón (para quien aún no tiene cuenta) */
+.enlace-ingresar { font-weight: 600; color: var(--verde-800); text-decoration: none; margin-right: .35rem; }
+.enlace-ingresar:hover { text-decoration: underline; }
+@media (max-width: 720px) { .cabecera__acciones .enlace-ingresar { display: none; } }
+.cajon__panel .btn + .btn { margin-top: .5rem; }
+
+/* Ingresar con beneficios de registrarse */
+.acceso--con-beneficios { max-width: 1040px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+@media (max-width: 860px) { .acceso--con-beneficios { grid-template-columns: 1fr; } }
+.beneficios h2 { margin: .4rem 0 1rem; }
+.beneficios .lista-check li { align-items: flex-start; }
+
+/* Inicio: banda «Regístrate gratis» */
+.registro-gratis { background: var(--verde-950); color: #fff; }
+.registro-gratis__caja { display: grid; grid-template-columns: 1.6fr 1fr; gap: 28px; align-items: center; }
+.registro-gratis h2 { color: #fff; margin: .4rem 0 .6rem; }
+.registro-gratis p { color: rgba(236, 246, 239, .82); }
+.registro-gratis__accion { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; }
+.registro-gratis__accion small { color: rgba(236, 246, 239, .7); }
+@media (max-width: 760px) { .registro-gratis__caja { grid-template-columns: 1fr; } }
+.acciones--centro { justify-content: center; margin-top: 1.6rem; }
+
+/* Postulación en línea */
+.avance { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0 0 18px; }
+.avance__paso a { display: inline-flex; align-items: center; gap: .45rem; padding: .45rem .85rem; border-radius: 999px; border: 1px solid var(--linea); background: #fff; color: var(--tinta); text-decoration: none; font-weight: 600; font-size: .9rem; }
+.avance__punto { width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; background: var(--verde-50); color: var(--verde-800); font-size: .8rem; }
+.avance__punto svg { width: 12px; height: 12px; }
+.avance__paso--hecho a { border-color: var(--verde-700); }
+.avance__paso--hecho .avance__punto { background: var(--verde-700); color: #fff; }
+.paso-post { margin-bottom: 18px; scroll-margin-top: 90px; }
+.paso-post h2 { display: flex; align-items: center; gap: .6rem; font-size: 1.35rem; margin-bottom: .6rem; }
+.paso-post__n { width: 30px; height: 30px; border-radius: 999px; background: var(--verde-700); color: #fff; display: grid; place-items: center; font-size: .95rem; font-family: var(--sans, inherit); }
+.seccion-cv { border: 0; padding: 0; margin: 18px 0 8px; }
+.seccion-cv legend { font-weight: 700; color: var(--verde-800); margin-bottom: .6rem; }
+.filas { display: grid; gap: 10px; margin-bottom: 10px; }
+.fila-cv { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; padding: 12px 40px 12px 12px; border: 1px solid var(--linea); border-radius: 10px; background: #fbfdfc; }
+.fila-cv__celda { display: block; font-size: .8rem; color: var(--gris); }
+.fila-cv__celda span { display: block; margin-bottom: .2rem; font-weight: 600; }
+.fila-cv__celda--descripcion { grid-column: 1 / -1; }
+.fila-cv__celda--anio, .fila-cv__celda--desde, .fila-cv__celda--hasta { max-width: 140px; }
+.fila-cv__quitar { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 999px; border: 1px solid var(--linea); background: #fff; color: var(--gris); cursor: pointer; display: grid; place-items: center; }
+.fila-cv__quitar:hover { color: #b91c1c; border-color: #fca5a5; }
+.fila-cv__quitar svg { width: 12px; height: 12px; }
+.datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 20px; margin: 0; }
+.datos dt { font-size: .8rem; color: var(--gris); }
+.datos dd { margin: 0; font-weight: 600; }
+.cv-ver h4 { margin: 1rem 0 .4rem; color: var(--verde-800); }
+.lista-cv { margin: 0; padding-left: 1.1rem; }
+.lista-cv li { margin: .25rem 0; }
+.lista-cv__titulo, .lista-cv__cargo, .lista-cv__nombre, .lista-cv__curso { font-weight: 600; }
+.firmas-cuenta { font-size: 1.05rem; margin: .4rem 0 .8rem; }
+.firmas-cuenta .num { font-size: 1.6rem; color: var(--verde-700); }
+.buscar-aval__fila { display: flex; gap: 8px; margin-top: .35rem; }
+.buscar-aval__fila .campo { flex: 1; }
+.buscar-aval__lista { list-style: none; padding: 0; margin: .6rem 0 0; display: grid; gap: 8px; }
+.buscar-aval__lista li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--linea); border-radius: 10px; }
+.buscar-aval__lista small { color: var(--gris); }
+.ayuda-aval { margin-top: 1rem; padding: 12px 14px; border-radius: 10px; background: var(--verde-50); }
+.postular-ya .lista-check { margin: 1rem 0 1.4rem; }
+.avance-mini { display: flex; flex-wrap: wrap; gap: 6px; margin: .5rem 0 .8rem; }
+.avance-mini span { font-size: .78rem; padding: .2rem .6rem; border-radius: 999px; background: #fff; border: 1px solid var(--linea); color: var(--gris); }
+.avance-mini span.hecho { border-color: var(--verde-700); color: var(--verde-800); }
+.avance-mini svg { width: 10px; height: 10px; margin-right: 3px; }
+
+/* Directorio de asociados */
+.directorio__buscar { display: flex; gap: 8px; margin-bottom: .8rem; max-width: 640px; }
+.directorio__buscar input { flex: 1; }
+.socio-tarjeta__cabeza { display: flex; gap: 14px; align-items: center; margin-bottom: .6rem; }
+.socio-tarjeta__cabeza h3 { margin: 0; font-size: 1.08rem; }
+.socio-tarjeta__cabeza small { color: var(--gris); }
+.socio-tarjeta__foto { width: 56px; height: 56px; border-radius: 999px; object-fit: cover; flex: none; }
+.socio-tarjeta__foto--grande { width: 96px; height: 96px; }
+.socio-tarjeta__foto--letra { display: grid; place-items: center; background: var(--verde-700); color: #fff; font-weight: 700; font-size: 1.4rem; }
+.socio-tarjeta p svg { width: 14px; height: 14px; vertical-align: -2px; }
+.socio-perfil h2 { margin: 0 0 .3rem; }

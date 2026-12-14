@@ -20,7 +20,7 @@ from config import catalogos
 from webapp import db as pdb
 from webapp import fotos, organizacion, tributos
 from webapp import seguridad
-from webapp.sitio import avisos, biblioteca, config, cuentas, empresas, eventos, imagenes, niubiz, ordenes, pagos
+from webapp.sitio import admision, avisos, biblioteca, config, cuentas, empresas, eventos, imagenes, niubiz, ordenes, pagos
 from webapp.web_publica import _TEMAS_CONTACTO, _ficha_publico, _ip, dato_persona, email_valido
 
 logger = logging.getLogger(__name__)
@@ -353,13 +353,13 @@ def ver_grabacion(request: Request, evento_id: str):
 # ── Cuenta ────────────────────────────────────────────────────────────────────
 
 @router.get("/ingresar")
-def ingresar(request: Request, next: str = ""):
+def ingresar(request: Request, next: str = "", nueva: str = ""):
     destino, p = _siguiente(next), cuentas.persona(request)
     if p:
         if p["registrada"]:
             return RedirectResponse(destino, status_code=303)
         return RedirectResponse(f"{BASE}/completar?next={quote(destino, safe='')}", status_code=303)
-    return _pagina(request, "ingresar.html", "cuenta", siguiente=destino, minutos=cuentas.MINUTOS_CODIGO)
+    return _pagina(request, "ingresar.html", "cuenta", siguiente=destino, minutos=cuentas.MINUTOS_CODIGO, nueva=bool(nueva))
 
 
 @router.get("/completar")
@@ -478,7 +478,7 @@ def cuenta(request: Request):
     from webapp.sitio import perfil_socio
     ficha = pdb.members_col.find_one({"member_id": p["member_id"]}, {"dni": 1, "sexo": 1, "fecha_nacimiento": 1, "celular": 1,
                                                                      "linkedin": 1, "centro_trabajo": 1, "emails": 1,
-                                                                     "nombres": 1, "apellidos": 1}) if p.get("member_id") else None
+                                                                     "nombres": 1, "apellidos": 1, "directorio": 1}) if p.get("member_id") else None
     return _pagina(request, "cuenta.html", "cuenta", periodos=periodos, por_pagar=por_pagar,
                    ficha=ficha or {}, sexos=perfil_socio.SEXOS,
                    alterno=perfil_socio.correo_alternativo(ficha or {}), tratamiento=perfil_socio.tratamiento_de(ficha),
@@ -487,7 +487,22 @@ def cuenta(request: Request):
                    mis_eventos=_eventos_cuenta(p, mias), comprobantes=comprobantes,
                    postulacion=None if p.get("socio") else convocatorias_mod.de_la_persona(p["email"]),
                    ingreso=_ingreso_de(p, mias),
-                   estados=ordenes.ESTADOS)
+                   estados=ordenes.ESTADOS,
+                   cv=admision.cv_de(admision.titular_de(p)), cv_secciones=admision.CV_SECCIONES, grados=admision.GRADOS,
+                   firmas=admision.de_socio(p["member_id"]) if p.get("member_id") else None,
+                   mi_pos=None if p.get("socio") else _avance_postulacion(p))
+
+
+def _avance_postulacion(p: dict) -> dict | None:
+    """Para el resumen de Mi cuenta: cuánto le falta a su postulación en línea."""
+    pos = admision.postulacion_de(p)
+    if not pos:
+        return None
+    web, necesarias = pos.get("web") or {}, admision.reglas()["firmas_necesarias"]
+    pasos = [("Solicitud", bool(web.get("solicitud"))), ("CV", admision.cv_completo(admision.cv_de(admision.titular_de(p)))),
+             ("Documentos", bool(admision.archivos_de(str(pos["_id"])))), ("Envío", admision.enviada(pos)),
+             (f"{necesarias} firmas", len(admision.firmas_validas(pos)) >= necesarias)]
+    return {"pasos": pasos, "hechos": sum(1 for _, h in pasos if h), "total": len(pasos)}
 
 
 @router.get("/cuenta/foto")
@@ -864,15 +879,256 @@ def api_postular(request: Request, tareas: BackgroundTasks):
         return _error("Tu correo ya figura en nuestro padrón. Escríbenos y revisamos tu situación.")
     if creada:
         tareas.add_task(avisos.equipo, f"📝 Quiere asociarse (web)\n{p['nombre_completo']} <{p['email']}>")
+    # Todo se completa en línea: solicitud, CV, documentos y firmas de los proponentes.
+    return JSONResponse({"ok": True, "ir": f"{BASE}/postulacion"}, background=tareas)
+
+
+# ── Postulación en línea (solicitud, CV, documentos y firmas digitales) ───────
+
+def _mi_postulacion(request: Request) -> tuple[dict, dict]:
+    p = _con_cuenta(request)
+    if p.get("socio"):
+        raise HTTPException(403, "Ya eres asociado de IPIDET.")
+    pos = admision.postulacion_de(p)
+    if not pos:
+        raise HTTPException(409, "Primero empieza tu postulación.")
+    return p, pos
+
+
+def _invalido(e: Exception) -> JSONResponse:
+    return _error(str(e))
+
+
+@router.get("/postulacion")
+def postulacion(request: Request):
     from webapp import convocatorias
+    p = cuentas.persona(request)
+    if not p:
+        return _a_ingresar(request)
+    if not p["registrada"]:
+        return RedirectResponse(f"{BASE}/completar?next={quote(f'{BASE}/postulacion', safe='')}", status_code=303)
+    if p.get("socio"):
+        return RedirectResponse(f"{BASE}/cuenta#firmas", status_code=303)
+    pos = admision.postulacion_de(p)
+    titular = admision.titular_de(p)
+    cv = admision.cv_de(titular)
     w = convocatorias.para_la_web()
-    if w and not w["estado"]["abierta"] and w["estado"]["fecha_limite"] < config.hoy():
-        # Fuera de plazo: queda registrado para la próxima convocatoria.
-        mensaje = (f"Recibimos tu pedido. La recepción de la {w['conv']['nombre']} cerró el "
-                   f"{convocatorias.fecha_larga(w['estado']['fecha_limite'], False)}: te escribiremos cuando abra la siguiente.")
-    else:
-        mensaje = "Recibimos tu pedido. El equipo te escribirá con los siguientes pasos."
-    return JSONResponse({"ok": True, "mensaje": mensaje}, background=tareas)
+    ctx = {"pos": pos, "cv": cv, "cv_secciones": admision.CV_SECCIONES, "grados": admision.GRADOS,
+           "convocatoria": w, "seguimiento": convocatorias.de_la_persona(p["email"]), "reglas": admision.reglas(),
+           "texto_reglas": admision.texto_reglas(), "tipos_archivo": admision.TIPOS_ARCHIVO,
+           "bloques": admision.SOLICITUD, "estados_firma": admision.ESTADOS_FIRMA}
+    if pos:
+        sol = (pos.get("web") or {}).get("solicitud") or {}
+        if not sol:   # se propone lo que ya sabemos de la persona
+            sol = {"nombres": p["nombre"], "apellidos": p["apellido"], "celular": p["celular"],
+                   "centro_trabajo": p["empresa"]}
+        ctx.update(sol=sol, enviada=admision.enviada(pos), archivos=admision.archivos_de(str(pos["_id"])),
+                   faltan=admision.faltantes(pos, cv), proponentes=pos.get("proponentes") or [],
+                   validas=len(admision.firmas_validas(pos)), web=pos.get("web") or {}, sede=pos.get("sede") or "lima")
+    return _pagina(request, "postulacion.html", "tramites", **ctx)
+
+
+@router.post("/api/postulacion/solicitud")
+def api_solicitud(request: Request, datos: dict = Body(...)):
+    p, pos = _mi_postulacion(request)
+    _limite(f"solicitud:{p['id']}", 60)
+    try:
+        admision.guardar_solicitud(pos, datos)
+    except admision.Invalido as e:
+        return _invalido(e)
+    return _bien(mensaje="Guardamos tu solicitud. Puedes seguir completándola cuando quieras.")
+
+
+@router.post("/api/cv")
+def api_cv(request: Request, datos: dict = Body(...)):
+    """Socios y no socios: su CV en la web. Un postulante que ya envió su solicitud conserva la copia enviada."""
+    p = _con_cuenta(request)
+    _limite(f"cv:{p['id']}", 60)
+    try:
+        admision.guardar_cv(admision.titular_de(p), datos, p["email"])
+    except admision.Invalido as e:
+        return _invalido(e)
+    return _bien(mensaje="Tu CV quedó guardado.")
+
+
+@router.post("/api/postulacion/archivo")
+def api_archivo(request: Request, tipo: str = Form(""), archivo: UploadFile | None = File(None)):
+    p, pos = _mi_postulacion(request)
+    _limite(f"archivo:{p['id']}", 30)
+    crudo = archivo.file.read(admision.MAX_ARCHIVO + 1) if archivo and archivo.filename else b""
+    try:
+        admision.guardar_archivo(pos, tipo, archivo.filename if archivo else "", crudo)
+    except admision.Invalido as e:
+        return _invalido(e)
+    return _bien(ir=f"{BASE}/postulacion")
+
+
+@router.post("/api/postulacion/archivo/{archivo_id}/quitar")
+def api_archivo_quitar(request: Request, archivo_id: str):
+    _, pos = _mi_postulacion(request)
+    try:
+        admision.quitar_archivo(pos, archivo_id)
+    except admision.Invalido as e:
+        return _invalido(e)
+    return _bien(ir=f"{BASE}/postulacion")
+
+
+@router.get("/postulacion/archivo/{archivo_id}")
+def ver_archivo(request: Request, archivo_id: str):
+    p = cuentas.persona(request)
+    pos = admision.postulacion_de(p) if p and not p.get("socio") else None
+    a = admision.archivo(str(pos["_id"]), archivo_id) if pos else None
+    if not a:
+        raise HTTPException(404)
+    return Response(a["datos"], media_type=a["mime"], headers={
+        "Content-Disposition": f'attachment; filename="{a["nombre"]}"', "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox", "Cache-Control": "private, no-store"})
+
+
+@router.post("/api/postulacion/enviar")
+def api_enviar_solicitud(request: Request, tareas: BackgroundTasks):
+    p, pos = _mi_postulacion(request)
+    _limite(f"enviar-sol:{p['id']}", 10)
+    if admision.enviada(pos):
+        return _error("Tu solicitud ya fue enviada.")
+    try:
+        pos = admision.enviar_solicitud(pos, admision.titular_de(p))
+    except admision.Invalido as e:
+        return _invalido(e)
+    tareas.add_task(avisos.equipo, f"📨 Solicitud de admisión enviada desde la web\n{admision.nombre_postulante(pos)} <{p['email']}>\n"
+                                   "Revísala en Postulantes.")
+    tareas.add_task(avisos.solicitud_enviada, p["email"], admision.nombre_postulante(pos))
+    return JSONResponse({"ok": True, "ir": f"{BASE}/postulacion#proponentes"}, background=tareas)
+
+
+@router.post("/api/postulacion/buscar")
+def api_buscar_aval(request: Request, datos: dict = Body(...)):
+    p, pos = _mi_postulacion(request)
+    _limite(f"buscar-aval:{p['id']}", 40)
+    ya = {f["member_id"] for f in pos.get("proponentes") or [] if f["estado"] in ("invitado", "firmado")}
+    return _bien(resultados=admision.buscar_avales(str(datos.get("q") or "")[:80], ya))
+
+
+@router.post("/api/postulacion/invitar")
+def api_invitar(request: Request, tareas: BackgroundTasks, datos: dict = Body(...)):
+    p, pos = _mi_postulacion(request)
+    _limite(f"invitar:{p['id']}", 10, 86400)
+    try:
+        inv = admision.invitar(pos, str(datos.get("member_id") or "")[:40], "postulante", p["email"])
+    except admision.Invalido as e:
+        return _invalido(e)
+    tareas.add_task(avisos.invitacion_firma, inv["member_id"], admision.nombre_postulante(pos), inv["id"])
+    return JSONResponse({"ok": True, "ir": f"{BASE}/postulacion#proponentes"}, background=tareas)
+
+
+@router.post("/api/postulacion/retirar")
+def api_retirar(request: Request, datos: dict = Body(...)):
+    p, pos = _mi_postulacion(request)
+    try:
+        admision.retirar(pos, str(datos.get("inv") or "")[:40], p["email"])
+    except admision.Invalido as e:
+        return _invalido(e)
+    return _bien(ir=f"{BASE}/postulacion#proponentes")
+
+
+@router.post("/api/postulacion/ayuda")
+def api_ayuda(request: Request, tareas: BackgroundTasks):
+    p, pos = _mi_postulacion(request)
+    _limite(f"ayuda:{p['id']}", 3, 86400)
+    admision.pedir_ayuda(pos)
+    tareas.add_task(avisos.equipo, f"🤝 Pide ayuda con sus proponentes\n{admision.nombre_postulante(pos)} <{p['email']}>\n"
+                                   "Invita a dos asociados desde su ficha en Postulantes.")
+    return JSONResponse({"ok": True, "mensaje": "Listo: el equipo de IPIDET te ayudará a conseguir a tus proponentes y te avisaremos."},
+                        background=tareas)
+
+
+@router.get("/firmas/{inv_id}")
+def ver_firma(request: Request, inv_id: str):
+    """El asociado invitado revisa la solicitud antes de firmar (sin DNI, domicilio ni celular del postulante)."""
+    p = cuentas.persona(request)
+    if not p:
+        return _a_ingresar(request)
+    pos, inv = admision.invitacion(inv_id)
+    if not inv or inv["member_id"] != p.get("member_id"):
+        raise HTTPException(404)
+    web = pos.get("web") or {}
+    sol = {k: v for k, v in (web.get("solicitud") or {}).items() if k not in admision.PRIVADOS}
+    ok, por_que = admision.puede_avalar(inv["member_id"])
+    return _pagina(request, "firma.html", "cuenta", inv=inv, pos=pos, sol=sol, cv=web.get("cv_enviado") or {},
+                   cv_secciones=admision.CV_SECCIONES, bloques=admision.SOLICITUD, privados=admision.PRIVADOS,
+                   nombre=admision.nombre_postulante(pos), lista=admision.enviada(pos),
+                   declaracion=admision.DECLARACION.format(nombre=admision.nombre_postulante(pos)),
+                   puede=ok, por_que=por_que, texto_reglas=admision.texto_reglas(),
+                   abierta=pos.get("etapa") in catalogos.ETAPAS_POSTULANTE_ABIERTAS)
+
+
+@router.post("/api/firmas/{inv_id}")
+def api_firmar(request: Request, inv_id: str, tareas: BackgroundTasks, datos: dict = Body(...)):
+    p = _con_cuenta(request)
+    if not p.get("member_id"):
+        raise HTTPException(403, "Solo un asociado puede firmar como proponente.")
+    _limite(f"firmar:{p['id']}", 20)
+    firma = datos.get("accion") == "firmar"
+    try:
+        pos, inv = admision.responder(inv_id, p, firma, str(datos.get("motivo") or ""), _ip(request),
+                                      bool(datos.get("declara")))
+    except admision.Invalido as e:
+        return _invalido(e)
+    nombre = admision.nombre_postulante(pos)
+    tareas.add_task(avisos.firma_respondida, pos, inv, nombre)
+    tareas.add_task(avisos.equipo, f"{'✍️' if firma else '🚫'} {inv['nombre']} {'firmó' if firma else 'no puede firmar'} "
+                                   f"la solicitud de {nombre}" + (f"\nMotivo: {inv.get('motivo')}" if inv.get("motivo") else "")
+                                   + f"\nFirmas válidas: {len(admision.firmas_validas(pos))} de {admision.reglas()['firmas_necesarias']}")
+    return JSONResponse({"ok": True, "ir": f"{BASE}/cuenta#firmas"}, background=tareas)
+
+
+# ── Directorio de asociados (solo socios; cada uno elige si aparece) ──────────
+
+@router.get("/directorio")
+def ver_directorio(request: Request, q: str = ""):
+    from webapp.sitio import directorio
+    p = cuentas.persona(request)
+    if not p:
+        return _a_ingresar(request)
+    if not p.get("socio"):
+        return _pagina(request, "directorio.html", "directorio", solo_socios=True)
+    yo = pdb.members_col.find_one({"member_id": p["member_id"]}, {"directorio": 1})
+    return _pagina(request, "directorio.html", "directorio", socios=directorio.listar(q[:80]), q=q[:80],
+                   mis_preferencias=directorio.preferencias(yo))
+
+
+@router.get("/directorio/{member_id}")
+def ver_perfil(request: Request, member_id: str):
+    from webapp.sitio import directorio
+    p = cuentas.persona(request)
+    if not p:
+        return _a_ingresar(request)
+    if not p.get("socio"):
+        return RedirectResponse(f"{BASE}/directorio", status_code=303)
+    perfil = directorio.perfil(member_id)
+    if not perfil:
+        raise HTTPException(404)
+    return _pagina(request, "perfil_socio.html", "directorio", perfil=perfil, cv_secciones=admision.CV_SECCIONES)
+
+
+@router.get("/directorio/{member_id}/foto")
+def foto_directorio(request: Request, member_id: str):
+    from webapp.sitio import directorio
+    p = cuentas.persona(request)
+    if not p or not p.get("socio") or not directorio.es_visible(member_id):
+        raise HTTPException(404)
+    return fotos.respuesta(member_id, "private, max-age=3600")
+
+
+@router.post("/api/directorio")
+def api_directorio(request: Request, datos: dict = Body(...)):
+    from webapp.sitio import directorio
+    p = _con_cuenta(request)
+    if not p.get("member_id"):
+        raise HTTPException(403, "El directorio es para asociados.")
+    pref = directorio.guardar(p["member_id"], datos, p["email"])
+    return _bien(mensaje="Listo: ahora apareces en el directorio de asociados." if pref["visible"]
+                 else "Listo: no apareces en el directorio.")
 
 
 @router.post("/api/constancia")

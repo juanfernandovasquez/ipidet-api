@@ -59,6 +59,53 @@ def codigo(para: str, numero: str, minutos: int) -> bool:
     ], destacado=numero)
 
 
+def _correo_de_socio(member_id: str) -> str:
+    from config.mongo_client import db
+    m = db.members.find_one({"member_id": member_id}, {"emails": 1}) or {}
+    correos = [e for e in m.get("emails") or [] if e.get("estado") == "habilitado"]
+    return next((e["email"] for e in correos if e.get("principal")), correos[0]["email"] if correos else "")
+
+
+def invitacion_firma(member_id: str, postulante: str, inv_id: str) -> None:
+    """Al asociado que invitan a firmar como proponente. La firma se hace en Mi cuenta (con su propio ingreso)."""
+    para = _correo_de_socio(member_id)
+    if para:
+        correo(para, f"{postulante} te pide que firmes su solicitud de admisión a IPIDET", [
+            f"{postulante} está postulando a IPIDET y te eligió como uno de sus asociados proponentes.",
+            "Revisa su solicitud y su CV en la web y, si lo conoces y respaldas su postulación, firma con un clic. "
+            "Si no puedes, también puedes indicarlo.",
+            "Entra con tu correo de asociado: te enviaremos un código de ingreso. No necesitas contraseña.",
+        ], ("Revisar y firmar", f"/firmas/{inv_id}"))
+
+
+def firma_respondida(pos: dict, inv: dict, postulante: str) -> None:
+    """Al postulante: un proponente firmó o no puede firmar."""
+    from config.mongo_client import db
+    from bson import ObjectId
+    ficha = db.publico.find_one({"_id": ObjectId(pos["prospecto_id"])}, {"email": 1}) if ObjectId.is_valid(pos.get("prospecto_id", "")) else None
+    if not ficha:
+        return
+    if inv["estado"] == "firmado":
+        correo(ficha["email"], f"{inv['nombre']} firmó tu solicitud de admisión", [
+            f"Hola, {postulante.split(' ')[0]}: {inv['nombre']} firmó tu solicitud como proponente.",
+            "Puedes ver en qué va tu postulación en la web.",
+        ], ("Ver mi postulación", "/postulacion"))
+    else:
+        correo(ficha["email"], f"{inv['nombre']} no podrá firmar tu solicitud", [
+            f"Hola, {postulante.split(' ')[0]}: {inv['nombre']} indicó que no puede firmar tu solicitud como proponente.",
+            *([f"Comentario: {inv['motivo']}"] if inv.get("motivo") else []),
+            "Puedes invitar a otro asociado o pedirle ayuda al equipo de IPIDET desde tu postulación.",
+        ], ("Ver mi postulación", "/postulacion"))
+
+
+def solicitud_enviada(para: str, postulante: str) -> None:
+    correo(para, "Recibimos tu solicitud de admisión a IPIDET", [
+        f"Hola, {postulante.split(' ')[0]}: recibimos tu solicitud de admisión con tu CV y tus documentos.",
+        "Ahora invita a tus asociados proponentes desde tu postulación: ellos firman en línea. "
+        "Si no conoces asociados, pídenos ayuda ahí mismo.",
+    ], ("Ir a mi postulación", "/postulacion"))
+
+
 def de_orden(orden: dict) -> None:
     """Le cuenta a la persona en qué quedó su inscripción o su pago."""
     que = orden.get("descripcion", "")

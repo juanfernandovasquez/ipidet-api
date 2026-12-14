@@ -1,0 +1,58 @@
+{% from "_macros.html" import i %}
+{# CV en la web: una fila por estudio, trabajo, curso… con una casilla por parte («Agregar» y ✕). #}
+{% macro celda(seccion, n, campo, etiqueta, largo, valor, grados) %}
+  {% set nombre = seccion ~ '__' ~ n ~ '__' ~ campo %}
+  <label class="fila-cv__celda fila-cv__celda--{{ campo }}"><span>{{ etiqueta }}</span>
+  {% if campo == 'grado' %}
+    <select class="campo" name="{{ nombre }}"><option value="">Elige…</option>{% for g in grados %}<option {% if valor == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select>
+  {% elif campo == 'descripcion' %}
+    <textarea class="campo" name="{{ nombre }}" maxlength="{{ largo }}" rows="2">{{ valor }}</textarea>
+  {% else %}
+    <input class="campo" name="{{ nombre }}" maxlength="{{ largo }}" value="{{ valor }}" {% if campo in ('anio', 'desde') %}inputmode="numeric" placeholder="2019"{% elif campo == 'hasta' %}placeholder="2023 o actual"{% endif %}>
+  {% endif %}</label>
+{% endmacro %}
+
+{% macro fila(clave, n, campos, valores, grados) %}
+<div class="fila-cv">
+  {% for campo, etq, largo in campos %}{{ celda(clave, n, campo, etq, largo, valores.get(campo, ''), grados) }}{% endfor %}
+  <button class="fila-cv__quitar" type="button" data-quitar-fila aria-label="Quitar esta fila">{{ i('cerrar') }}</button>
+</div>
+{% endmacro %}
+
+{% macro formulario_cv(cv, secciones, grados, boton='Guardar mi CV') %}
+<form class="cv" data-json="{{ B }}/api/cv" data-sin-ir novalidate>
+  <div class="formulario">
+    <div class="ancho"><label for="cv-resumen">Resumen profesional</label>
+      <textarea class="campo" id="cv-resumen" name="resumen" rows="3" maxlength="1200" placeholder="En dos o tres líneas: a qué te dedicas y en qué temas tributarios tienes experiencia.">{{ cv.resumen }}</textarea></div>
+    <div><label for="cv-esp">Especialidades</label><input class="campo" id="cv-esp" name="especialidades" maxlength="200" placeholder="IGV, precios de transferencia, litigio tributario…" value="{{ cv.especialidades }}"></div>
+    <div><label for="cv-li">LinkedIn <span class="ayuda">(opcional)</span></label><input class="campo" id="cv-li" name="linkedin" type="url" maxlength="300" placeholder="https://www.linkedin.com/in/…" value="{{ cv.linkedin }}"></div>
+  </div>
+  {% for clave, titulo, campos in secciones %}
+  <fieldset class="seccion-cv">
+    <legend>{{ titulo }}{% if clave in ('formacion', 'experiencia') %} <span class="ayuda">· necesario para postular</span>{% endif %}</legend>
+    <div class="filas" data-filas data-siguiente="{{ [cv[clave] | length, 1] | max }}">
+      <template data-plantilla>{{ fila(clave, '__N__', campos, {}, grados) }}</template>
+      {% for valores in cv[clave] %}{{ fila(clave, loop.index0, campos, valores, grados) }}
+      {% else %}{{ fila(clave, 0, campos, {}, grados) }}{% endfor %}
+    </div>
+    <button class="btn btn--borde btn--chico" type="button" data-agregar-fila>+ Agregar</button>
+  </fieldset>
+  {% endfor %}
+  <p class="estado-form" role="status"></p>
+  <button class="btn btn--primario" type="submit">{{ boton }}</button>
+</form>
+{% endmacro %}
+
+{# CV de solo lectura (lo que ve el asociado que firma y el resumen enviado). #}
+{% macro ver_cv(cv, secciones) %}
+<div class="cv-ver">
+  {% if cv.resumen %}<p>{{ cv.resumen }}</p>{% endif %}
+  {% if cv.especialidades %}<p class="suave"><strong>Especialidades:</strong> {{ cv.especialidades }}</p>{% endif %}
+  {% for clave, titulo, campos in secciones if cv[clave] %}
+  <h4>{{ titulo }}</h4>
+  <ul class="lista-cv">
+    {% for f in cv[clave] %}<li>{% for campo, etq, _ in campos if f[campo] %}<span class="lista-cv__{{ campo }}">{{ f[campo] }}</span>{{ ' · ' if not loop.last }}{% endfor %}</li>{% endfor %}
+  </ul>
+  {% endfor %}
+</div>
+{% endmacro %}

@@ -1,0 +1,78 @@
+{# Expediente que el postulante armó en la página web: solicitud, CV, documentos y firmas digitales. #}
+{% if web %}
+<section id="expediente-web" class="bg-white rounded-2xl border border-slate-200 scroll-mt-20">
+  <div class="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
+    <h2 class="font-semibold text-slate-800 flex-1"><i class="fa-solid fa-globe text-slate-400 mr-1" aria-hidden="true"></i> Expediente en la página web</h2>
+    {% if web.estado == 'enviada' %}<span class="badge badge-green">Solicitud enviada {{ web.enviada_at | format_fecha }}</span>
+    {% elif web.estado == 'borrador' %}<span class="badge badge-amber">Completando en la web</span>
+    {% else %}<span class="badge badge-gray">Aún no empieza en la web</span>{% endif %}
+    {% if web.estado %}<a class="btn-ghost text-sm" href="/postulantes/{{ pos._id }}/expediente" target="_blank"><i class="fa-solid fa-print mr-1" aria-hidden="true"></i> Ver e imprimir</a>{% endif %}
+  </div>
+  <div class="p-5 space-y-5 text-sm">
+    {% if web.observacion and web.estado != 'enviada' %}<p class="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Devuelta para corregir: {{ web.observacion }}</p>{% endif %}
+
+    {# Firmas #}
+    <div>
+      <h3 class="font-semibold text-slate-700 mb-2">Firmas de proponentes · {{ web.firmas_validas }} de {{ web.reglas.firmas_necesarias }}</h3>
+      {% if web.pide_proponentes and web.firmas_validas < web.reglas.firmas_necesarias %}
+      <p class="text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 mb-2"><i class="fa-solid fa-hand mr-1" aria-hidden="true"></i> Pidió ayuda para conseguir proponentes: invita a asociados aquí abajo.</p>
+      {% endif %}
+      <ul class="divide-y divide-slate-100">
+        {% for f in web.proponentes if f.estado != 'retirado' %}
+        <li class="py-2 flex flex-wrap items-center gap-2">
+          <a class="font-medium text-blue-700 hover:underline" href="/members/{{ f.member_id }}">{{ f.nombre }}</a>
+          <span class="badge {{ 'badge-green' if f.estado == 'firmado' and not f.version_anterior else 'badge-red' if f.estado == 'rechazado' else 'badge-amber' }}">{{ 'Firmó una versión anterior' if f.version_anterior else f.estado_texto }}</span>
+          <span class="text-slate-500">{% if f.estado == 'firmado' %}{{ f.firma.fecha | format_fecha }} · {{ f.firma.cuenta }}{% else %}invitado {{ f.invitado_at | format_fecha }}{% if f.por == 'equipo' %} por el equipo{% endif %}{% endif %}{% if f.motivo %} · {{ f.motivo }}{% endif %}</span>
+          {% if f.estado == 'invitado' %}
+          <form class="ml-auto" method="post" action="/postulantes/{{ pos._id }}/proponentes/{{ f.id }}/retirar" data-confirm="¿Retirar la invitación a {{ f.nombre }}?"><button class="btn-ghost text-xs">Retirar</button></form>
+          {% endif %}
+        </li>
+        {% else %}<li class="py-2 text-slate-500">Nadie invitado todavía.</li>{% endfor %}
+      </ul>
+      {% if web.estado == 'enviada' and pos.etapa in abiertas and web.firmas_validas < web.reglas.firmas_necesarias %}
+      <div class="mt-3" x-data="{ q: '', res: [], msg: '', t: null,
+            buscar() { clearTimeout(this.t); this.t = setTimeout(async () => {
+              if (this.q.trim().split(/\s+/).filter(p => p.length >= 3).length < 2) { this.res = []; this.msg = ''; return; }
+              const r = await fetch(this.$el.dataset.avales + '?q=' + encodeURIComponent(this.q)); const j = await r.json();
+              this.res = j.resultados || []; this.msg = this.res.length ? '' : 'Nadie que pueda firmar con ese nombre.'; }, 350) },
+            async invitar(s) {
+              const r = await fetch(this.$el.dataset.invitar, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({member_id: s.member_id})});
+              const j = await r.json().catch(() => ({}));
+              if (!r.ok || j.ok === false) { avisar(j.error || 'No se pudo invitar', 'error'); return; }
+              location.reload(); } }"
+           data-avales="/postulantes/{{ pos._id }}/avales" data-invitar="/postulantes/{{ pos._id }}/proponentes">
+        <label class="text-xs text-slate-600">Invitar a un asociado (le llega un correo para firmar)</label>
+        <input class="input text-sm block w-full sm:w-96 mt-1" x-model="q" @input="buscar()" placeholder="Nombre y apellido del asociado">
+        <p class="text-xs text-slate-500 mt-1">Solo aparecen quienes hoy pueden firmar: asociado activo{% if web.reglas.antiguedad_minima %}, {{ web.reglas.antiguedad_minima }} años o más{% endif %}{% if web.reglas.exigir_al_dia %}, sin deudas de años anteriores{% endif %}.</p>
+        <ul class="mt-2 space-y-1">
+          <template x-for="s in res" :key="s.member_id">
+            <li class="flex items-center gap-2"><span x-text="s.nombre + (s.desde ? ' · desde ' + s.desde : '')"></span>
+              <button type="button" class="btn-primary text-xs" @click="invitar(s)">Invitar a firmar</button></li>
+          </template>
+        </ul>
+        <p class="text-xs text-slate-500" x-text="msg"></p>
+      </div>
+      {% elif web.estado != 'enviada' %}<p class="text-slate-500 mt-2">Se podrá invitar cuando envíe su solicitud.</p>{% endif %}
+    </div>
+
+    {# Documentos #}
+    <div>
+      <h3 class="font-semibold text-slate-700 mb-2">Documentos</h3>
+      {% for a in web.archivos %}
+      <a class="flex items-center gap-2 py-1 text-blue-700 hover:underline" href="/postulantes/{{ pos._id }}/archivos/{{ a.id }}"><i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> {{ a.etiqueta }} · {{ a.nombre }} <span class="text-slate-400">({{ (a.tamano / 1024) | round | int }} KB)</span></a>
+      {% else %}<p class="text-slate-500">Sin documentos.</p>{% endfor %}
+    </div>
+
+    {% if web.estado == 'enviada' %}
+    <details>
+      <summary class="text-blue-700 cursor-pointer">Devolver la solicitud para corregir</summary>
+      <form method="post" action="/postulantes/{{ pos._id }}/solicitud/reabrir" class="mt-2 flex flex-wrap gap-2 items-end" data-confirm="¿Devolverla? Le llegará un correo con tu comentario.">
+        <label class="flex-1 min-w-[240px]"><span class="text-xs text-slate-600">Qué debe corregir</span><input class="input text-sm block w-full mt-1" name="motivo" maxlength="500" required></label>
+        <button class="btn-ghost text-sm">Devolver</button>
+      </form>
+      <p class="text-xs text-slate-500 mt-1">Las firmas ya hechas siguen valiendo si el contenido vuelve a ser el mismo; si cambia, los proponentes deben firmar otra vez.</p>
+    </details>
+    {% endif %}
+  </div>
+</section>
+{% endif %}

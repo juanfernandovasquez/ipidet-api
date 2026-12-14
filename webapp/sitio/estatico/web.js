@@ -268,13 +268,18 @@
         }
         let zona = null;
         for (let caja = b.parentElement; caja && !zona && caja.id !== "contenido"; caja = caja.parentElement) zona = $(".estado-form", caja);
-        const cuerpo = b.dataset.payment ? { payment_id: b.dataset.payment, cuota_numero: b.dataset.cuota } : {};
+        let cuerpo = b.dataset.payment ? { payment_id: b.dataset.payment, cuota_numero: b.dataset.cuota } : {};
+        if (b.dataset.cuerpo) { try { cuerpo = JSON.parse(b.dataset.cuerpo); } catch (_) { cuerpo = {}; } }
         b.disabled = true;
         try {
           const j = await enviar(b.dataset.post, cuerpo);
           if (j.ir) {
             // Una acción que termina en la misma página la vuelve a cargar.
-            if (j.ir === location.pathname) location.reload(); else irA(j.ir);
+            const destino = new URL(j.ir, location.href);
+            if (destino.pathname === location.pathname && destino.origin === location.origin) {
+              if (destino.hash) location.hash = destino.hash;
+              location.reload();
+            } else irA(j.ir);
             return;
           }
           decir(zona, j.mensaje || "Listo.", "ok");
@@ -400,7 +405,73 @@
     }));
   }
 
-  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, comprobante, empresa, medioDePago, galeria].forEach((f) => f());
+  /* Filas del CV: «Agregar» copia la plantilla con el siguiente número; ✕ quita la fila. */
+  function filas() {
+    $$("[data-agregar-fila]").forEach((b) => b.addEventListener("click", () => {
+      const caja = $("[data-filas]", b.parentElement);
+      const plantilla = $("template[data-plantilla]", caja);
+      if (!caja || !plantilla) return;
+      const n = Number(caja.dataset.siguiente || 0);
+      caja.dataset.siguiente = String(n + 1);
+      const tmp = document.createElement("div");
+      tmp.innerHTML = plantilla.innerHTML.replaceAll("__N__", String(n));
+      const fila = tmp.firstElementChild;
+      caja.appendChild(fila);
+      $("input, select, textarea", fila)?.focus();
+    }));
+    document.addEventListener("click", (e) => {
+      const q = e.target.closest("[data-quitar-fila]");
+      if (!q) return;
+      const fila = q.closest(".fila-cv");
+      const caja = fila?.parentElement;
+      // La última fila no se borra: se vacía (así siempre hay dónde escribir).
+      if (caja && $$(".fila-cv", caja).length > 1) fila.remove();
+      else $$("input, select, textarea", fila).forEach((x) => { x.value = ""; });
+    });
+  }
+
+  /* Proponentes: se busca por nombre y se invita con un clic. El servidor decide quién puede firmar. */
+  function proponentes() {
+    const form = $("form[data-buscar-aval]");
+    if (!form) return;
+    const lista = $("[data-resultados]", form), zona = $(".estado-form", form);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = form.elements.q.value.trim();
+      lista.replaceChildren();
+      if (q.split(/\s+/).filter((p) => p.length >= 3).length < 2) {
+        decir(zona, "Escribe al menos un nombre y un apellido.", "error");
+        return;
+      }
+      decir(zona, "Buscando…");
+      try {
+        const j = await enviar(form.dataset.buscarAval, { q });
+        decir(zona, j.resultados.length ? "" : "No encontramos a un asociado que pueda firmar con ese nombre. Revisa cómo se escribe o pídenos ayuda.", j.resultados.length ? "" : "error");
+        j.resultados.forEach((r) => {
+          const li = document.createElement("li");
+          const nombre = document.createElement("span");
+          nombre.innerHTML = "<strong></strong><small></small>";
+          nombre.firstChild.textContent = r.nombre;
+          nombre.lastChild.textContent = r.desde ? ` · asociado desde ${r.desde}` : "";
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn btn--primario btn--chico";
+          b.textContent = "Invitar a firmar";
+          b.addEventListener("click", async () => {
+            b.disabled = true;
+            try {
+              const k = await enviar(form.dataset.invitar, { member_id: r.member_id });
+              if (k.ir) { location.hash = "proponentes"; location.reload(); }
+            } catch (err) { decir(zona, err.message, "error"); b.disabled = false; }
+          });
+          li.append(nombre, b);
+          lista.appendChild(li);
+        });
+      } catch (err) { decir(zona, err.message, "error"); }
+    });
+  }
+
+  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, comprobante, empresa, medioDePago, galeria, filas, proponentes].forEach((f) => f());
 })();
 
 // Copiar el número de cuenta, el celular del Yape o el CCI (para pagar desde el mismo celular, sin escanear el QR).

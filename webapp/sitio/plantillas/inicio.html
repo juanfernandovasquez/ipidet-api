@@ -11,7 +11,8 @@
     <p class="heroe__texto">{{ cfg.lema }}</p>
     <div class="heroe__acciones">
       {% if persona and persona.socio %}<a class="btn btn--laton" href="{{ B }}/cuenta">Mi cuenta {{ i('flecha', 'icono--flecha') }}</a>
-      {% else %}<a class="btn btn--laton" href="{{ B }}/tramites">Quiero asociarme {{ i('flecha', 'icono--flecha') }}</a>{% endif %}
+      {% elif persona %}<a class="btn btn--laton" href="{{ B }}/postulacion">Quiero asociarme {{ i('flecha', 'icono--flecha') }}</a>
+      {% else %}<a class="btn btn--laton" href="{{ B }}/ingresar?nueva=1">{{ i('estrella') }} Regístrate gratis</a>{% endif %}
       <a class="btn btn--claro" href="#agenda">{{ i('calendario') }} Ver eventos</a>
     </div>
   </div>
@@ -55,6 +56,20 @@
     {% endif %}
   </div>
 </div></section>
+
+{% if not persona %}
+<section class="registro-gratis seccion"><div class="contenedor registro-gratis__caja aparece">
+  <div>
+    <span class="etiqueta" style="color:var(--laton-claro)">Gratis · en un minuto</span>
+    <h2>Únete a la comunidad tributaria de IPIDET</h2>
+    <p>Crea tu cuenta sin contraseñas y accede a eventos, grabaciones y la biblioteca. Y si quieres ser asociado, postula 100 % en línea: tu solicitud, tu CV y las firmas de tus proponentes, sin papeles.</p>
+  </div>
+  <div class="registro-gratis__accion">
+    <a class="btn btn--laton" href="{{ B }}/ingresar?nueva=1">{{ i('estrella') }} Regístrate gratis</a>
+    <small>Solo necesitas tu correo.</small>
+  </div>
+</div></section>
+{% endif %}
 
 <section class="seccion seccion--libro" id="agenda"><div class="contenedor {% if cfg.comunicados %}agenda{% endif %}">
   <div>
