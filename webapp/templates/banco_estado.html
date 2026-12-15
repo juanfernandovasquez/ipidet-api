@@ -366,7 +366,10 @@
       <div class="px-6 py-4 space-y-3 overflow-y-auto">
         <label class="block text-xs font-medium text-slate-600" x-text="mov.monto > 0 ? 'Socio, N.º de comprobante, empresa o pedido web' : 'Concepto, proveedor, persona o N.º de egreso'">Buscar</label>
         <input type="search" x-model="q" @input.debounce.350ms="buscar()" x-ref="q" class="input w-full text-sm" placeholder="Escribe al menos 2 letras…">
-        <p class="text-xs text-slate-500">Puedes marcar varios: un depósito puede pagar varios años o cuotas de un socio, y un cargo, varias facturas. Lo que elijas queda en la suma de abajo.</p>
+        <p class="text-xs text-slate-500">Puedes marcar varios: un depósito puede pagar varios años o cuotas de un socio, y un cargo, varias facturas. Lo que elijas queda en la suma de abajo, aunque cambies la búsqueda.</p>
+        <button type="button" x-show="mov.monto > 0" class="btn-ghost text-sm" @click="tarjeta()">
+          <i class="fa-regular fa-credit-card mr-1" aria-hidden="true"></i> Ventas con tarjeta cerca de esta fecha</button>
+        <p x-show="vista_tarjeta" class="text-xs text-slate-500">Pagos con tarjeta sin conciliar de los 20 días anteriores. Marca los que forman este abono; la diferencia suele ser la comisión.</p>
         <ul class="divide-y divide-slate-100 border border-slate-200 rounded-xl max-h-72 overflow-y-auto" x-show="resultados.length">
           <template x-for="r in resultados" :key="r.tipo + r.id + (r.numero || '')">
             <li>
@@ -441,10 +444,20 @@ function conciliador() {
         this._hecho(`/bancos/movimientos/${this.fila(el).id}/quitar`, {}, 'Vuelve a estar pendiente');
     },
     abrirBuscar(el) {
-      this.mov = this.fila(el); this.q = ''; this.resultados = []; this.elegidos = []; this.categoria = ''; this.nota = '';
+      this.mov = this.fila(el); this.q = ''; this.resultados = []; this.elegidos = []; this.categoria = ''; this.nota = ''; this.vista_tarjeta = false;
       this.modal = true; this.$nextTick(() => this.$refs.q.focus());
     },
+    vista_tarjeta: false,
+    async tarjeta() {
+      this.q = ''; this.cargando = true; this.vista_tarjeta = true;
+      try {
+        const r = await fetch(`/bancos/movimientos/${this.mov.id}/tarjeta`);
+        this.resultados = (await r.json()).registros || [];
+        if (!this.resultados.length) avisar('No hay ventas con tarjeta sin conciliar en esos días.', 'error');
+      } finally { this.cargando = false; }
+    },
     async buscar() {
+      this.vista_tarjeta = false;
       if (this.q.trim().length < 2) { this.resultados = []; return; }
       this.cargando = true;
       try {

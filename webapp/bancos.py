@@ -1465,6 +1465,25 @@ def exportar(estado_id: str):
                              headers={"Content-Disposition": f"attachment; filename=banco_{e['cuenta']}_{e['periodo']}.xlsx"})
 
 
+def ventas_con_tarjeta(mov_id: str) -> list[dict]:
+    """Para un abono que junta varias ventas con tarjeta (Niubiz u otra marca que liquida por separado): los pagos
+    con tarjeta sin conciliar de los 20 días anteriores. Los medios salen de las reglas «abono neto» (R10).
+    Solo lista: quien concilia marca cuáles son (nunca se adivina)."""
+    mov = movimientos_col.find_one({"_id": _oid(mov_id)})
+    if not mov or mov["monto"] <= 0:
+        return []
+    medios = sorted({m.strip() for r in get_reglas() if r.get("accion") == "neto"
+                     for m in (r.get("medio") or "").split(",") if m.strip()}) or ["Niubiz"]
+    cands = _candidatos(mov, {"accion": "neto", "medio": ", ".join(medios)}, {})
+    return sorted(cands, key=lambda r: r.get("fecha") or "", reverse=True)[:40]
+
+
+@router.get("/bancos/movimientos/{mov_id}/tarjeta")
+def api_tarjeta(mov_id: str):
+    return {"registros": [{k: r.get(k) for k in ("tipo", "id", "numero", "monto", "fecha", "etiqueta", "detalle", "valido",
+                                                  "motivo")} | {"ya_conciliado": False} for r in ventas_con_tarjeta(mov_id)]}
+
+
 @router.get("/bancos/movimientos/{mov_id}/buscar")
 def api_buscar(mov_id: str, q: str = ""):
     return {"registros": [{k: r.get(k) for k in ("tipo", "id", "numero", "monto", "fecha", "etiqueta", "detalle", "valido",
