@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Comprobantes y banco — IPIDET{% endblock %}
+{% block heading %}Comprobantes y banco{% endblock %}
+{% block header_actions %}
+<a href="/bancos" class="btn-ghost flex items-center gap-2"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Bancos</a>
+<form method="get" class="flex items-center gap-2">
+  <label class="text-sm text-slate-500" for="anio">Año</label>
+  <select id="anio" name="anio" class="input text-sm" onchange="this.form.submit()">{% for a in ctl.anios %}<option {% if a == ctl.anio %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+</form>
+{% endblock %}
+
+{% macro tabla(clave, filas) %}
+{% set nombre, ayuda, color = ctl.info[clave] %}
+<section class="bg-white rounded-2xl border border-slate-200" id="g-{{ clave }}">
+  <div class="px-5 py-3 border-b border-slate-100 flex flex-wrap items-baseline gap-2">
+    <h2 class="font-semibold text-slate-800">{{ nombre }}</h2>
+    <span class="badge badge-{{ color }}">{{ filas | length }}</span>
+    <span class="text-sm text-slate-500">{{ ayuda }}</span>
+  </div>
+  {% if filas %}
+  <div class="overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead class="text-xs text-slate-500 uppercase tracking-wide bg-slate-50"><tr>
+      <th class="text-left px-5 py-2">Comprobante</th><th class="text-left px-3 py-2">Cobro</th><th class="text-left px-3 py-2">Cliente</th>
+      <th class="text-right px-3 py-2">Monto</th><th class="text-left px-5 py-2">{{ 'Qué hacer' if clave == 'sin_deposito' else 'Detalle' }}</th></tr></thead>
+    <tbody class="divide-y divide-slate-100">
+    {% for f in filas %}
+    <tr class="align-top">
+      <td class="px-5 py-2"><a class="font-mono text-blue-700 hover:underline" href="/comprobantes?search={{ f.numero | urlencode }}">{{ f.numero }}</a>
+        <div class="text-xs text-slate-400">{{ f.tipo | capitalize }} · emitido {{ f.emision | format_fecha }}</div></td>
+      <td class="px-3 py-2 whitespace-nowrap">{{ f.fecha | format_fecha }}</td>
+      <td class="px-3 py-2">{{ f.cliente }}</td>
+      <td class="px-3 py-2 text-right tabular-nums">{{ f.monto | soles }}</td>
+      <td class="px-5 py-2">
+        {% if clave == 'sin_deposito' %}
+          <div class="flex flex-wrap gap-2 items-center">
+            <a class="btn-primary text-xs" href="/bancos/{{ f.estado_id }}"><i class="fa-solid fa-link mr-1" aria-hidden="true"></i>Ligar en el banco</a>
+            <form method="post" action="/bancos/comprobantes/{{ f.id }}/marcar"><input type="hidden" name="tipo" value="pendiente"><input type="hidden" name="anio" value="{{ ctl.anio }}">
+              <button class="btn-ghost text-xs" title="Se emitió antes de cobrarse: queda en «Por cobrar» hasta que llegue al banco">Aún no se cobra</button></form>
+            <details class="w-full">
+              <summary class="text-xs text-blue-700 cursor-pointer">Se cobró fuera del banco</summary>
+              <form method="post" action="/bancos/comprobantes/{{ f.id }}/marcar" class="mt-2 flex flex-wrap gap-2 items-end">
+                <input type="hidden" name="tipo" value="fuera"><input type="hidden" name="anio" value="{{ ctl.anio }}">
+                <select name="motivo" class="input text-xs" required><option value="">Motivo…</option>{% for m in motivos %}<option>{{ m }}</option>{% endfor %}</select>
+                <input name="nota" class="input text-xs flex-1 min-w-[140px]" maxlength="300" placeholder="Nota (opcional)">
+                <button class="btn-ghost text-xs">Guardar</button>
+              </form>
+            </details>
+          </div>
+        {% elif clave == 'en_banco' %}
+          <a class="text-blue-700 hover:underline text-xs" href="/bancos/{{ f.en_banco.estado_id }}">En el banco el {{ f.en_banco.fecha | format_fecha }}</a>
+        {% elif clave == 'fuera' %}
+          <span class="text-xs">{{ f.fuera.motivo }}{% if f.fuera.nota %} · {{ f.fuera.nota }}{% endif %} <span class="text-slate-400">({{ f.fuera.usuario }})</span></span>
+          <form method="post" action="/bancos/comprobantes/{{ f.id }}/desmarcar" class="inline"><input type="hidden" name="anio" value="{{ ctl.anio }}"><button class="text-xs text-blue-700 hover:underline ml-2">Quitar</button></form>
+        {% elif clave == 'por_cobrar' %}
+          {% if f.credito %}<span class="text-xs">Factura al crédito con cuotas por cobrar</span>
+          {% else %}<span class="text-xs">Marcado «aún no se cobra» <span class="text-slate-400">({{ f.pendiente.usuario }})</span></span>
+            <form method="post" action="/bancos/comprobantes/{{ f.id }}/desmarcar" class="inline"><input type="hidden" name="anio" value="{{ ctl.anio }}"><button class="text-xs text-blue-700 hover:underline ml-2">Quitar</button></form>{% endif %}
+        {% else %}
+          <span class="text-xs text-slate-500">Sube el estado de cuenta de {{ f.fecha[:7] }}</span>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="px-5 py-4 text-sm text-slate-400">{{ '¡Ninguno! Todo lo cobrado está en el banco o explicado.' if clave == 'sin_deposito' else 'Ninguno.' }}</p>{% endif %}
+</section>
+{% endmacro %}
+
+{% block content %}
+{% include "_aviso_query.html" %}
+<div class="space-y-5 max-w-6xl">
+  <p class="text-sm text-slate-500 max-w-3xl">Cada comprobante vigente de {{ ctl.anio }} está en un solo grupo. Lo cobrado tiene que estar en el banco o tener escrito por qué no: la meta es que <strong>«Sin depósito»</strong> quede en cero al cerrar cada mes.</p>
+
+  <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+    {% for clave in ('sin_deposito', 'por_cobrar', 'fuera', 'en_banco', 'sin_estado') %}
+    {% set nombre, ayuda, color = ctl.info[clave] %}{% set t = ctl.totales[clave] %}
+    <a href="#g-{{ clave }}" class="bg-white rounded-xl border {{ 'border-red-300' if clave == 'sin_deposito' and t.n else 'border-slate-200' }} p-4 hover:border-slate-300">
+      <div class="text-[11px] text-slate-500 uppercase tracking-wide mb-1">{{ nombre }}</div>
+      <div class="text-2xl font-bold tabular-nums {{ 'text-red-700' if clave == 'sin_deposito' and t.n else 'text-slate-800' }}">{{ t.n }}</div>
+      <div class="text-xs text-slate-500 mt-0.5 tabular-nums">{{ t.monto | soles }}</div>
+    </a>
+    {% endfor %}
+  </div>
+
+  {{ tabla('sin_deposito', ctl.grupos.sin_deposito) }}
+  {{ tabla('por_cobrar', ctl.grupos.por_cobrar) }}
+  {{ tabla('fuera', ctl.grupos.fuera) }}
+  <details class="bg-white rounded-2xl border border-slate-200 p-1"><summary class="px-4 py-2 cursor-pointer text-sm font-medium">En el banco ({{ ctl.totales.en_banco.n }})</summary>{{ tabla('en_banco', ctl.grupos.en_banco) }}</details>
+  <details class="bg-white rounded-2xl border border-slate-200 p-1" {% if ctl.totales.sin_estado.n and not ctl.totales.en_banco.n %}open{% endif %}><summary class="px-4 py-2 cursor-pointer text-sm font-medium">Sin estado de cuenta ({{ ctl.totales.sin_estado.n }}) · sube esos meses en Bancos para verificarlos</summary>{{ tabla('sin_estado', ctl.grupos.sin_estado) }}</details>
+</div>
+{% endblock %}

@@ -3,6 +3,7 @@
 {% block heading %}Bancos y conciliación{% endblock %}
 
 {% block header_actions %}
+<a href="/bancos/comprobantes" class="btn-ghost flex items-center gap-2"><i class="fa-solid fa-file-invoice" aria-hidden="true"></i> Comprobantes y banco</a>
 <a href="/bancos/niubiz" class="btn-ghost flex items-center gap-2"><i class="fa-solid fa-credit-card" aria-hidden="true"></i> Abonos de Niubiz</a>
 <button type="button" class="btn-primary flex items-center gap-2" onclick="document.getElementById('subir-eecc').scrollIntoView({behavior: 'smooth'}); document.getElementById('archivo-eecc').click()">
   <i class="fa-solid fa-file-arrow-up" aria-hidden="true"></i> Subir estado de cuenta

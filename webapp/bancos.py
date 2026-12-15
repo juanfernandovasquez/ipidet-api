@@ -909,6 +909,10 @@ def marcar_en_banco(docs: list, tipo: str) -> None:
                     claves.append(clave_vinculo("pago", pid))
                 elif pid and tp in ("cuota", "parcial") and it.get("cuota_numero") is not None:
                     claves.append(clave_vinculo(tp, pid, it.get("cuota_numero")))
+                if it.get("orden_id"):
+                    claves.append(clave_vinculo("orden", it["orden_id"]))
+            if d.get("orden_id"):
+                claves.append(clave_vinculo("orden", d["orden_id"]))
         por_doc[id(d)] = claves
     hallados = estado_de_registros([k for ks in por_doc.values() for k in ks])
     for d in docs:
@@ -1304,6 +1308,109 @@ def revisar_avisos_niubiz(todo: str = Form("")):
     if h["errores"]:
         msg += " Un buzón no respondió: " + "; ".join(h["errores"])[:200]
     return _volver("/bancos/niubiz", ok=msg)
+
+
+# ── Comprobantes ↔ banco: que ningún comprobante quede «al aire» ─────────────
+
+GRUPOS_COBRO = {
+    "sin_deposito": ("Sin depósito", "Cobrado según la plataforma, pero no aparece en el banco: ligarlo o explicar por qué.", "red"),
+    "por_cobrar":   ("Por cobrar", "Factura al crédito pendiente, o emitida antes de cobrarse.", "amber"),
+    "fuera":        ("Cobrado fuera del banco", "Efectivo, otra cuenta o compensación, con su motivo.", "gray"),
+    "en_banco":     ("En el banco", "Ligado a un depósito (él, su pago o su pedido web).", "green"),
+    "sin_estado":   ("Sin estado de cuenta", "Su mes aún no tiene estado de cuenta cargado: no se puede verificar.", "slate"),
+}
+
+
+def _fecha_cobro(d: dict) -> str:
+    from webapp import forma_pago
+    pagadas = [c["fecha_pago"] for c in forma_pago.cuotas_de(d) if c.get("fecha_pago")]
+    return d.get("fecha_pago") or (max(pagadas) if pagadas else "") or d.get("fecha_emision") or ""
+
+
+def control_comprobantes(anio: str = "") -> dict:
+    """Cada comprobante vigente del año en un solo grupo (GRUPOS_COBRO). Meta: «Sin depósito» en cero.
+    Solo lectura: lo marcan las personas (ligar en el banco, «por cobrar» o «cobrado fuera del banco»)."""
+    from webapp import db as pdb, forma_pago
+    anio = anio if re.fullmatch(r"\d{4}", anio or "") else _ahora().strftime("%Y")
+    meses = [(e["desde"], e["hasta"], str(e["_id"])) for e in estados_col.find({}, {"desde": 1, "hasta": 1})]
+    docs = list(pdb.comprobantes_col.find(
+        {"tipo": {"$ne": "nota_credito"}, "estado": {"$nin": ["anulado", "pre_registrado"]}, "numero": {"$nin": [None, ""]},
+         "anulado_por_nc": {"$ne": True},
+         "$or": [{"fecha_emision": {"$regex": f"^{anio}"}}, {"fecha_pago": {"$regex": f"^{anio}"}}]},
+        {"numero": 1, "tipo": 1, "fecha_emision": 1, "fecha_pago": 1, "monto_total": 1, "empresa": 1,
+         "destinatario_nombre": 1, "items": 1, "orden_id": 1, "cuotas_credito": 1, "fecha_vencimiento": 1,
+         "estado_credito": 1, "fecha_cobro": 1, "cobro_fuera_banco": 1, "cobro_pendiente": 1, "socios": 1,
+         "monto_acreditado": 1}))
+    marcar_en_banco(docs, "comprobante")
+    grupos = {k: [] for k in GRUPOS_COBRO}
+    for d in docs:
+        fecha = _fecha_cobro(d)
+        credito_pendiente = forma_pago.es_credito(d) and any(c["estado"] != "pagado" for c in forma_pago.cuotas_de(d))
+        mes = next((m for m in meses if m[0] <= fecha <= m[1]), None)
+        if d.get("en_banco"):
+            g = "en_banco"
+        elif d.get("cobro_fuera_banco"):
+            g = "fuera"
+        elif credito_pendiente or d.get("cobro_pendiente"):
+            g = "por_cobrar"
+        elif mes:
+            g = "sin_deposito"
+        else:
+            g = "sin_estado"
+        monto = round(float(d.get("monto_total") or 0) - float(d.get("monto_acreditado") or 0), 2)
+        grupos[g].append({"id": str(d["_id"]), "numero": d["numero"], "tipo": d.get("tipo", ""), "fecha": fecha,
+                          "emision": d.get("fecha_emision", ""), "monto": monto,
+                          "cliente": d.get("empresa") or d.get("destinatario_nombre") or ", ".join(d.get("socios") or []),
+                          "en_banco": d.get("en_banco"), "fuera": d.get("cobro_fuera_banco"),
+                          "pendiente": d.get("cobro_pendiente"), "credito": credito_pendiente,
+                          "estado_id": mes[2] if mes else ""})
+    for filas in grupos.values():
+        filas.sort(key=lambda f: f["fecha"])
+    anios = sorted({str(e["desde"])[:4] for e in estados_col.find({}, {"desde": 1})} | {anio}, reverse=True)
+    return {"anio": anio, "grupos": grupos, "info": GRUPOS_COBRO, "total": len(docs), "anios": anios,
+            "totales": {k: {"n": len(v), "monto": round(sum(f["monto"] for f in v), 2)} for k, v in grupos.items()}}
+
+
+def marcar_cobro(comp_id: str, tipo: str, motivo: str, nota: str, usuario: str) -> None:
+    """«fuera» = cobrado fuera del banco (motivo del catálogo); «pendiente» = aún no se cobra. No toca pagos (R3)."""
+    from webapp import db as pdb
+    if tipo not in ("fuera", "pendiente"):
+        raise ValueError("Acción no válida.")
+    if tipo == "fuera" and motivo not in catalogos.get_catalogo("motivos_cobro_fuera_banco"):
+        raise ValueError("Elige el motivo.")
+    campo = "cobro_fuera_banco" if tipo == "fuera" else "cobro_pendiente"
+    dato = {"motivo": motivo if tipo == "fuera" else "", "nota": (nota or "").strip()[:300], "usuario": usuario,
+            "fecha": _ahora()}
+    if not pdb.comprobantes_col.update_one({"_id": _oid(comp_id)}, {"$set": {campo: dato}}).matched_count:
+        raise ValueError("Comprobante no encontrado.")
+
+
+def quitar_marca_cobro(comp_id: str) -> None:
+    from webapp import db as pdb
+    pdb.comprobantes_col.update_one({"_id": _oid(comp_id)}, {"$unset": {"cobro_fuera_banco": "", "cobro_pendiente": ""}})
+
+
+@router.get("/bancos/comprobantes", response_class=HTMLResponse)
+def ver_control_comprobantes(request: Request, anio: str = ""):
+    from webapp.app import templates, _ctx
+    return templates.TemplateResponse(request, "bancos_comprobantes.html", _ctx(
+        request, ctl=control_comprobantes(anio), motivos=catalogos.get_catalogo("motivos_cobro_fuera_banco")))
+
+
+@router.post("/bancos/comprobantes/{comp_id}/marcar")
+def api_marcar_cobro(request: Request, comp_id: str, tipo: str = Form(""), motivo: str = Form(""), nota: str = Form(""),
+                     anio: str = Form("")):
+    try:
+        marcar_cobro(comp_id, tipo, motivo, nota, _usuario(request))
+    except ValueError as e:
+        return _volver(f"/bancos/comprobantes?anio={anio}", error=str(e))
+    return _volver(f"/bancos/comprobantes?anio={anio}", ok="Comprobante marcado")
+
+
+@router.post("/bancos/comprobantes/{comp_id}/desmarcar")
+def api_desmarcar_cobro(comp_id: str, anio: str = Form("")):
+    quitar_marca_cobro(comp_id)
+    return _volver(f"/bancos/comprobantes?anio={anio}", ok="Marca quitada")
 
 
 @router.get("/bancos/{estado_id}", response_class=HTMLResponse)

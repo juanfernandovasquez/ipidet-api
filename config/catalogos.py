@@ -93,6 +93,10 @@ CATALOGOS: dict[str, dict] = {
                                          "Universidad Nacional de Trujillo", "Universidad Nacional Pedro Ruiz Gallo",
                                          "Universidad Católica Sedes Sapientiae", "Universidad Continental",
                                          "Universidad César Vallejo", "Universidad Científica del Sur"]},
+    "motivos_cobro_fuera_banco": {"titulo": "Cobros fuera del banco", "formato": "texto",
+                             "ayuda": "Por qué un comprobante cobrado no tiene depósito en el banco (Bancos → Comprobantes y banco).",
+                             "inicial": ["Efectivo (caja)", "Depósito en otra cuenta", "Compensación o canje",
+                                         "Lo pagó la empresa en otra factura", "Otro"]},
     "requisitos_admision":  {"titulo": "Requisitos de admisión",   "formato": "id_label", "corto": True,
                              "ayuda": "Lo que se marca en la ficha de cada postulante (documentos, entrevista, pago de ingreso…). "
                                       "El nombre corto es el título de su columna en la lista de Postulantes."},
