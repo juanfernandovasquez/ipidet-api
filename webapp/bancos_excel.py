@@ -105,7 +105,8 @@ def _documentos(m: dict, cache: dict) -> list[dict]:
                              "fecha": x.get("fecha_documento"), "quien": prov.get("nombre") or "", "doc_id": prov.get("ruc") or "",
                              "concepto": x.get("concepto") or "", "monto": round(egresos.a_pagar(x), 2),
                              "medio": x.get("medio_pago") or "", "egreso": x.get("numero"), "pago": pago_txt,
-                             "categoria": x.get("categoria") or "", "reembolso": reemb.get("nombre") or ""})
+                             "categoria": x.get("categoria") or "", "reembolso": reemb.get("nombre") or "",
+                             "archivo": egresos.nombre_documento(x, proveedor=prov or reemb or {})})
     return docs
 
 
@@ -233,7 +234,8 @@ def _hoja_movimientos(wb, d: dict, ingresos: bool) -> tuple[str, int]:
     else:
         cols = [("Fecha", 11), ("N.º de operación", 13), ("Descripción en el banco", 30), ("Monto en el banco", 14),
                 ("Pago / Egreso", 15), ("Documento", 15), ("N.º", 14), ("Fecha del doc.", 11), ("Proveedor", 30),
-                ("RUC", 13), ("Concepto", 36), ("Categoría", 22), ("Reembolso a", 18), ("Monto", 14), ("Comisión / diferencia", 14)]
+                ("RUC", 13), ("Concepto", 34), ("Nombre del documento", 44), ("Categoría", 22), ("Reembolso a", 18),
+                ("Monto", 14), ("Comisión / diferencia", 14)]
     n = len(cols)
     signo = 1 if ingresos else -1
     movs = [m for m in d["movs"] if m["conciliado"] and m["docs"] and (m["monto"] > 0) == ingresos]
@@ -268,11 +270,12 @@ def _hoja_movimientos(wb, d: dict, ingresos: bool) -> tuple[str, int]:
                            x["concepto"], x["medio"], x["monto"], None]
             else:
                 valores = [None, None, None, None, f"Egreso N.º {x.get('egreso')}" if x.get("egreso") else "", x["tipo"],
-                           x["numero"], _fecha(x["fecha"]), x["quien"], x["doc_id"], x["concepto"], x.get("categoria", ""),
-                           x.get("reembolso", ""), x["monto"], None]
+                           x["numero"], _fecha(x["fecha"]), x["quien"], x["doc_id"], x["concepto"], x.get("archivo", ""),
+                           x.get("categoria", ""), x.get("reembolso", ""), x["monto"], None]
             for col, v in enumerate(valores, 1):
                 fmt = FECHA if isinstance(v, date) else (MONEDA if col == col_doc and v is not None else None)
-                _celda(ws, fila, col, v, fmt, envolver=col in (8, 9, 10, 11), sangria=1 if col == 5 else 0)
+                _celda(ws, fila, col, v, fmt, envolver=col in ((8, 9, 10, 11) if ingresos else (9, 11, 12, 13)),
+                       sangria=1 if col == 5 else 0)
             ws.row_dimensions[fila].outline_level = 1
             fila += 1
     ultima = fila - 1
