@@ -32,6 +32,7 @@
       </nav>
       <div class="cabecera__acciones">
         {% if persona %}<a class="btn btn--primario btn--chico" href="{{ B }}/cuenta">{{ i('usuario') }} Mi cuenta</a>
+        <button class="salir-cabecera" type="button" data-post="{{ B }}/api/salir" title="Cerrar sesión">{{ i('salir') }}<span>Salir</span></button>
         {% else %}<a class="enlace-ingresar" href="{{ B }}/ingresar">Ingresar</a><a class="btn btn--laton btn--chico" href="{{ B }}/ingresar?nueva=1">{{ i('estrella') }} Regístrate gratis</a>{% endif %}
         <button class="boton-menu" type="button" aria-label="Abrir menú" aria-expanded="false" aria-controls="cajon">{{ i('menu') }}</button>
       </div>
@@ -44,6 +45,7 @@
         <button class="redondo" type="button" aria-label="Cerrar menú" data-cerrar-menu>{{ i('cerrar') }}</button></div>
       {% for k, href, texto in menu %}<a class="item" href="{{ href }}" {% if k == activa %}aria-current="page"{% endif %}>{{ texto }}{{ i('derecha') }}</a>{% endfor %}
       {% if persona %}<a class="btn btn--primario" href="{{ B }}/cuenta">{{ i('usuario') }} Mi cuenta</a>
+      <button class="btn btn--borde" type="button" data-post="{{ B }}/api/salir">{{ i('salir') }} Cerrar sesión</button>
       {% else %}<a class="btn btn--laton" href="{{ B }}/ingresar?nueva=1">{{ i('estrella') }} Regístrate gratis</a><a class="btn btn--borde" href="{{ B }}/ingresar">Ingresar</a>{% endif %}
     </nav>
   </div>

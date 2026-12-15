@@ -236,3 +236,9 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .directorio-pref .postulacion__cabeza { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between; }
 .postulacion__cabeza svg { width: 1rem; height: 1rem; vertical-align: -2px; }
 .panel-pestana > .postulacion:first-child { margin-bottom: 20px; }
+
+/* Cerrar sesión siempre a mano, en la cabecera */
+.salir-cabecera { display: inline-flex; align-items: center; gap: .35rem; margin-left: .25rem; padding: .5rem .7rem; border: 1px solid var(--linea); border-radius: 999px; background: #fff; color: var(--gris); font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer; }
+.salir-cabecera:hover { color: #b91c1c; border-color: #fca5a5; }
+.salir-cabecera svg { width: 15px; height: 15px; }
+@media (max-width: 720px) { .salir-cabecera span { display: none; } }

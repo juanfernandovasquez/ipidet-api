@@ -28,7 +28,7 @@
         {% elif not (postulacion and postulacion.abierta) %}<a class="btn btn--borde" href="{{ B }}/tramites">{{ i('personas') }} Quiero asociarme</a>{% endif %}
       {% endif %}
       {% if empresa %}<a class="btn btn--primario" href="{{ B }}/empresa">{{ i('edificio') }} {{ empresa.grupo }}: socios y pagos</a>{% endif %}
-      <button class="btn btn--borde" type="button" data-post="{{ B }}/api/salir">{{ i('salir') }} Salir</button>
+      <button class="btn btn--borde" type="button" data-post="{{ B }}/api/salir">{{ i('salir') }} Cerrar sesión</button>
       <p class="estado-form" role="status"></p>
     </div>
   </aside>
