@@ -191,17 +191,22 @@
     </div>
 
     <div role="tabpanel" id="p-datos" aria-labelledby="t-datos" class="panel-pestana" hidden>
-      {% if persona.socio %}{% set dp = ficha.directorio or {} %}
+      {% if persona.socio %}
       <form class="postulacion directorio-pref" id="directorio-pref" data-json="{{ B }}/api/directorio" data-sin-ir novalidate>
         <div class="postulacion__cabeza"><strong>{{ i('personas') }} Directorio de asociados</strong>
-          <span class="estado {% if not dp.visible %}estado--pendiente{% endif %}">{{ 'Apareces en el directorio' if dp.visible else 'No apareces' }}</span></div>
-        <p class="suave">Elige si los demás asociados pueden encontrarte. Solo lo ven asociados con su cuenta; nunca mostramos tu DNI, celular ni pagos. <a class="enlace" href="{{ B }}/directorio">Ver el directorio</a></p>
-        <div class="formulario una">
-          <label class="casilla"><input type="checkbox" name="visible" {% if dp.visible %}checked{% endif %}> <span><strong>Mostrar mi perfil en el directorio</strong> (nombre, foto, título, centro de trabajo, ciudad y mi CV)</span></label>
-          <label class="casilla"><input type="checkbox" name="mostrar_correo" {% if dp.mostrar_correo %}checked{% endif %}> <span>Mostrar mi correo para que me escriban</span></label>
-          <label class="casilla"><input type="checkbox" name="mostrar_linkedin" {% if dp.mostrar_linkedin %}checked{% endif %}> <span>Mostrar mi LinkedIn</span></label>
-          <p class="estado-form" role="status"></p>
-          <div><button class="btn btn--primario btn--chico" type="submit">Guardar mi preferencia</button></div>
+          <span class="estado {% if not dir_pref.visible %}estado--pendiente{% endif %}">{{ 'Apareces en el directorio' if dir_pref.visible else 'No apareces' }}</span></div>
+        <p class="suave">Solo lo ven asociados con su cuenta. Tú decides qué se muestra; nunca mostramos tu DNI, tu fecha de nacimiento ni tus pagos.</p>
+        <label class="casilla casilla--grande"><input type="checkbox" name="visible" data-activa-grupo="dir-campos" {% if dir_pref.visible %}checked{% endif %}> <span><strong>Aparecer en el directorio</strong> (tu nombre siempre se ve)</span></label>
+        <fieldset class="dir-campos" id="dir-campos" {% if not dir_pref.visible %}disabled{% endif %}>
+          <legend>Elige qué más mostrar</legend>
+          <div class="dir-campos__rejilla">
+            {% for k, etq, _ in campos_directorio %}<label class="casilla"><input type="checkbox" name="mostrar_{{ k }}" {% if dir_pref.mostrar[k] %}checked{% endif %}> <span>{{ etq }}</span></label>{% endfor %}
+          </div>
+        </fieldset>
+        <p class="estado-form" role="status"></p>
+        <div class="acciones">
+          <button class="btn btn--primario btn--chico" type="submit">Guardar mi preferencia</button>
+          <a class="btn btn--borde btn--chico" href="{{ B }}/directorio/{{ persona.member_id | urlencode }}">Ver cómo me ven</a>
         </div>
       </form>
       {% else %}

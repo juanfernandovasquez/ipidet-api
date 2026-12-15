@@ -242,3 +242,8 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .salir-cabecera:hover { color: #b91c1c; border-color: #fca5a5; }
 .salir-cabecera svg { width: 15px; height: 15px; }
 @media (max-width: 720px) { .salir-cabecera span { display: none; } }
+.casilla--grande { font-size: 1rem; color: var(--tinta); margin: .4rem 0 .6rem; }
+.dir-campos { border: 1px solid var(--linea); border-radius: 10px; padding: 10px 14px 12px; margin: 0 0 12px; background: #fff; }
+.dir-campos legend { font-size: .85rem; font-weight: 700; color: var(--verde-800); padding: 0 .3rem; }
+.dir-campos__rejilla { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 16px; }
+.dir-campos:disabled { opacity: .5; }

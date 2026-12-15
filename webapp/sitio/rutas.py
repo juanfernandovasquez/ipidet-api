@@ -490,7 +490,13 @@ def cuenta(request: Request):
                    estados=ordenes.ESTADOS,
                    cv=admision.cv_de(admision.titular_de(p)), cv_secciones=admision.CV_SECCIONES, grados=admision.GRADOS,
                    firmas=admision.de_socio(p["member_id"]) if p.get("member_id") else None,
+                   dir_pref=_directorio_mod().preferencias(ficha), campos_directorio=_directorio_mod().CAMPOS,
                    mi_pos=None if p.get("socio") else _avance_postulacion(p))
+
+
+def _directorio_mod():
+    from webapp.sitio import directorio
+    return directorio
 
 
 def _avance_postulacion(p: dict) -> dict | None:
@@ -1066,17 +1072,21 @@ def ver_perfil(request: Request, member_id: str):
         return _a_ingresar(request)
     if not p.get("socio"):
         return RedirectResponse(f"{BASE}/directorio", status_code=303)
-    perfil = directorio.perfil(member_id)
+    propio = member_id == p.get("member_id")
+    perfil = directorio.perfil(member_id, propio=propio)
     if not perfil:
         raise HTTPException(404)
-    return _pagina(request, "perfil_socio.html", "directorio", perfil=perfil, cv_secciones=admision.CV_SECCIONES)
+    return _pagina(request, "perfil_socio.html", "directorio", perfil=perfil, cv_secciones=admision.CV_SECCIONES,
+                   propio=propio)
 
 
 @router.get("/directorio/{member_id}/foto")
 def foto_directorio(request: Request, member_id: str):
     from webapp.sitio import directorio
     p = cuentas.persona(request)
-    if not p or not p.get("socio") or not directorio.es_visible(member_id):
+    if not p or not p.get("socio"):
+        raise HTTPException(404)
+    if member_id != p.get("member_id") and not directorio.es_visible(member_id, "foto"):
         raise HTTPException(404)
     return fotos.respuesta(member_id, "private, max-age=3600")
 

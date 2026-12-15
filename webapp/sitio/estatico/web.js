@@ -276,6 +276,11 @@
       const caja = e.target.closest(".con-error");
       if (caja && e.target.value) { caja.classList.remove("con-error"); $(".error-campo", caja)?.remove(); }
     });
+    // Una casilla que habilita un grupo (p. ej. «Aparecer en el directorio» → qué mostrar).
+    $$("[data-activa-grupo]").forEach((c) => c.addEventListener("change", () => {
+      const grupo = document.getElementById(c.dataset.activaGrupo);
+      if (grupo) grupo.disabled = !c.checked;
+    }));
     // «Otra»: aparece la casilla para escribirla.
     $$("select[data-con-otra]").forEach((sel) => {
       const otro = sel.form && $(`[data-otro-de="${CSS.escape(sel.name)}"]`, sel.form);
