@@ -22,7 +22,6 @@
     <div class="acciones acciones--columna">
       {% if persona.socio %}
         <button class="btn btn--borde" type="button" data-ir-pestana="p-constancias">{{ i('premio') }} Mi constancia</button>
-        <a class="btn btn--borde" href="{{ B }}/directorio">{{ i('personas') }} Directorio de asociados</a>
       {% else %}
         {% if mi_pos %}<a class="btn btn--primario" href="{{ B }}/postulacion">{{ i('archivo') }} Mi postulación</a>
         {% elif not (postulacion and postulacion.abierta) %}<a class="btn btn--borde" href="{{ B }}/tramites">{{ i('personas') }} Quiero asociarme</a>{% endif %}
@@ -94,7 +93,7 @@
         {{ renglon('check', 'No tienes cuotas pendientes') }}
       {% endif %}
       {% if persona.socio and not (ficha.directorio or {}).get('visible') %}
-        {% call renglon('personas', 'Aún no apareces en el directorio de asociados', 'Elige si tus colegas pueden encontrarte.') %}<button class="btn btn--borde btn--chico" type="button" data-ir-pestana="p-datos">Elegir</button>{% endcall %}
+        {% call renglon('personas', 'Aún no apareces en el directorio de asociados', 'Elige si tus colegas pueden encontrarte.') %}<button class="btn btn--borde btn--chico" type="button" data-ir-pestana="p-datos" data-ir-a="directorio-pref">Elegir</button>{% endcall %}
       {% endif %}
       {% if not tramites and not persona.socio and not postulacion %}
         {{ renglon('estrella', 'Tu cuenta está lista', 'Inscríbete a eventos y mira las grabaciones abiertas a personas registradas.') }}
@@ -191,34 +190,7 @@
     </div>
 
     <div role="tabpanel" id="p-datos" aria-labelledby="t-datos" class="panel-pestana" hidden>
-      {% if persona.socio %}
-      <form class="postulacion directorio-pref" id="directorio-pref" data-json="{{ B }}/api/directorio" data-sin-ir novalidate>
-        <div class="postulacion__cabeza"><strong>{{ i('personas') }} Directorio de asociados</strong>
-          <span class="estado {% if not dir_pref.visible %}estado--pendiente{% endif %}">{{ 'Apareces en el directorio' if dir_pref.visible else 'No apareces' }}</span></div>
-        <p class="suave">Solo lo ven asociados con su cuenta. Tú decides qué se muestra; nunca mostramos tu DNI, tu fecha de nacimiento ni tus pagos.</p>
-        <label class="casilla casilla--grande"><input type="checkbox" name="visible" data-activa-grupo="dir-campos" {% if dir_pref.visible %}checked{% endif %}> <span><strong>Aparecer en el directorio</strong> (tu nombre siempre se ve)</span></label>
-        <fieldset class="dir-campos" id="dir-campos" {% if not dir_pref.visible %}disabled{% endif %}>
-          <legend>Elige qué más mostrar</legend>
-          <div class="dir-campos__rejilla">
-            {% for k, etq, _ in campos_directorio %}<label class="casilla"><input type="checkbox" name="mostrar_{{ k }}" {% if dir_pref.mostrar[k] %}checked{% endif %}> <span>{{ etq }}</span></label>{% endfor %}
-          </div>
-        </fieldset>
-        <p class="estado-form" role="status"></p>
-        <div class="acciones">
-          <button class="btn btn--primario btn--chico" type="submit">Guardar mi preferencia</button>
-          <a class="btn btn--borde btn--chico" href="{{ B }}/directorio/{{ persona.member_id | urlencode }}">Ver cómo me ven</a>
-        </div>
-      </form>
-      {% else %}
-      <div class="postulacion postulacion--cerrada">
-        <div class="postulacion__cabeza"><strong>{{ i('personas') }} Directorio de asociados</strong></div>
-        {% if persona.socio_detectado %}
-        <p>Tu correo es de un asociado: completa y guarda tus datos aquí abajo para activar tu acceso de asociado y elegir si apareces en el directorio.</p>
-        {% else %}
-        <p>El directorio es exclusivo para asociados de IPIDET. Si eres asociado, entra con el correo que figura en tu ficha (cierra sesión e ingresa con ese correo) y aquí podrás elegir si apareces.</p>
-        {% endif %}
-      </div>
-      {% endif %}
+      <h3>Tus datos personales</h3>
       <form data-json="{{ B }}/api/perfil" data-sin-ir data-ok="Tus datos quedaron guardados." novalidate>
         <div class="formulario">
           {% if persona.socio %}
@@ -263,6 +235,34 @@
           <div class="ancho"><button class="btn btn--primario" type="submit">Guardar datos para comprobantes</button></div>
         </div>
       </form>
+      {% if persona.socio %}
+      <form class="postulacion directorio-pref espacio" id="directorio-pref" data-json="{{ B }}/api/directorio" data-sin-ir novalidate>
+        <div class="postulacion__cabeza"><strong>{{ i('personas') }} Directorio de asociados</strong>
+          <span class="estado {% if not dir_pref.visible %}estado--pendiente{% endif %}">{{ 'Apareces en el directorio' if dir_pref.visible else 'No apareces' }}</span></div>
+        <p class="suave">Solo lo ven asociados con su cuenta. Tú decides qué se muestra; nunca mostramos tu DNI, tu fecha de nacimiento ni tus pagos.</p>
+        <label class="casilla casilla--grande"><input type="checkbox" name="visible" data-activa-grupo="dir-campos" {% if dir_pref.visible %}checked{% endif %}> <span><strong>Aparecer en el directorio</strong> (tu nombre siempre se ve)</span></label>
+        <fieldset class="dir-campos" id="dir-campos" {% if not dir_pref.visible %}disabled{% endif %}>
+          <legend>Elige qué más mostrar</legend>
+          <div class="dir-campos__rejilla">
+            {% for k, etq, _ in campos_directorio %}<label class="casilla"><input type="checkbox" name="mostrar_{{ k }}" {% if dir_pref.mostrar[k] %}checked{% endif %}> <span>{{ etq }}</span></label>{% endfor %}
+          </div>
+        </fieldset>
+        <p class="estado-form" role="status"></p>
+        <div class="acciones">
+          <button class="btn btn--primario btn--chico" type="submit">Guardar mi preferencia</button>
+          <a class="btn btn--borde btn--chico" href="{{ B }}/directorio/{{ persona.member_id | urlencode }}">Ver cómo me ven</a>
+        </div>
+      </form>
+      {% else %}
+      <div class="postulacion postulacion--cerrada espacio">
+        <div class="postulacion__cabeza"><strong>{{ i('personas') }} Directorio de asociados</strong></div>
+        {% if persona.socio_detectado %}
+        <p>Tu correo es de un asociado: completa y guarda tus datos aquí abajo para activar tu acceso de asociado y elegir si apareces en el directorio.</p>
+        {% else %}
+        <p>El directorio es exclusivo para asociados de IPIDET. Si eres asociado, entra con el correo que figura en tu ficha (cierra sesión e ingresa con ese correo) y aquí podrás elegir si apareces.</p>
+        {% endif %}
+      </div>
+      {% endif %}
       {% if persona.socio %}
       <form data-multipart="{{ B }}/api/foto" class="foto-perfil" novalidate>
         <div class="foto-perfil__vista">{% if persona.socio.foto_at %}<img src="{{ B }}/cuenta/foto?v={{ persona.socio.foto_at }}" alt="Tu foto de perfil">{% else %}<span>{{ persona.nombre[:1] }}</span>{% endif %}</div>

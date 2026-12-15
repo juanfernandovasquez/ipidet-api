@@ -114,6 +114,7 @@
     $$("[data-ir-pestana]").forEach((b) => b.addEventListener("click", () => {
       const t = tabs.find((x) => x.getAttribute("aria-controls") === b.dataset.irPestana);
       if (t) activar(t);
+      if (b.dataset.irA) document.getElementById(b.dataset.irA)?.scrollIntoView({ behavior: quieto ? "auto" : "smooth", block: "start" });
     }));
     const inicial = tabs.find((x) => `#${x.id.slice(2)}` === location.hash);
     if (inicial) activar(inicial, false);
