@@ -2888,6 +2888,9 @@ async def comprobante_add(request: Request):
         cuotas_credito       = cuotas_credito or None,
         origen_emision       = origen,
     )
+    oc = str(data.get("orden_compra") or "").strip()[:20]
+    if oc:
+        pdb.update_comprobante(comp_id, {"orden_compra": oc})
 
     # Only sync payments when we have a real numero
     cruce: list = []
@@ -3448,6 +3451,9 @@ async def comprobante_update(comprobante_id: str, request: Request):
         "cuotas_credito":    cuotas_credito,
         "items":             items,
     }
+    # La orden de compra va en el XML: una vez en SUNAT no se cambia.
+    if "orden_compra" in data and not emitido:
+        fields["orden_compra"] = str(data.get("orden_compra") or "").strip()[:20]
     if not cuotas_credito:
         fields["estado_credito"] = ""
     if items:
@@ -3835,8 +3841,9 @@ async def sunat_verificar(comp_id: str, request: Request):
 
 
 @app.get("/comprobantes/{comp_id}/pdf")
-def comprobante_pdf(comp_id: str, request: Request):
-    """Genera y devuelve el PDF del comprobante para visualizar/descargar."""
+def comprobante_pdf(comp_id: str, request: Request, previa: str = ""):
+    """Genera y devuelve el PDF del comprobante para visualizar/descargar. Con `previa=1`, un borrador de la
+    plataforma se ve con el número y la fecha que tendrá al emitirlo hoy, marcado «VISTA PREVIA» (nada se guarda)."""
     from fastapi.responses import Response as _FResp
     from webapp.pdf_builder import build_comprobante_pdf
 
@@ -3847,6 +3854,12 @@ def comprobante_pdf(comp_id: str, request: Request):
     if not comp:
         raise HTTPException(404, "Comprobante no encontrado")
 
+    if previa and not (comp.get("numero") or "").strip() and comp.get("tipo") in _series_plataforma():
+        from webapp.sunat_client import hoy_lima as _hoy_lima
+        comp = {**comp, "numero": _siguiente_numero_plataforma(comp["tipo"]), "fecha_emision": _hoy_lima(),
+                "_vista_previa": True}
+    elif previa:
+        comp = {**comp, "_vista_previa": comp.get("sunat_estado") not in ("emitido", "anulado_sunat")}
     info = pdb.get_comprobante_email_info(comp_id) or {}
     socios_info = info.get("socios_info") or []
     pdf_bytes = build_comprobante_pdf(comp, socios_info)

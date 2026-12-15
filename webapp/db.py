@@ -4558,7 +4558,7 @@ def update_comprobante(comprobante_id: str, fields: dict) -> None:
                "estado_credito", "fecha_cobro", "cuotas_credito",
                "sunat_estado", "sunat_xml", "sunat_hash", "sunat_cdr_code",
                "sunat_cdr_desc", "sunat_accepted", "sunat_error", "sunat_emitido_at",
-               "origen_emision", "sunat_baja", "sunat_verificacion"}
+               "origen_emision", "sunat_baja", "sunat_verificacion", "orden_compra"}
     update = {k: v for k, v in fields.items() if k in allowed}
     if update.get("items"):
         tributos.sellar(update["items"], historico=True)

@@ -142,6 +142,15 @@ def build_comprobante_pdf(
     pdf = FPDF(orientation="P", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=18)
     pdf.add_page()
+    if comp.get("_vista_previa"):   # vista previa antes de emitir: no es un comprobante válido
+        pdf.set_font("Helvetica", "B", 54)
+        pdf.set_text_color(226, 232, 240)
+        with pdf.rotation(35, pdf.w / 2, pdf.h / 2):
+            pdf.text(pdf.w / 2 - 95, pdf.h / 2, "VISTA PREVIA")
+        pdf.set_font("Helvetica", "", 8)
+        pdf.set_text_color(185, 28, 28)
+        pdf.text(10, 8, "Vista previa: aún no se emitió a SUNAT. El número y la fecha son los que tendrá al emitirlo hoy.")
+        pdf.set_text_color(0, 0, 0)
 
     LM = 20
     RM = 20
@@ -381,6 +390,8 @@ def build_comprobante_pdf(
     medio_pago = (comp.get("medio_pago") or "").strip()
     pdf.ln(3)
     _dato("Forma de pago:", "Crédito" if cuotas else "Contado")
+    if (comp.get("orden_compra") or "").strip():
+        _dato("Orden de compra:", comp["orden_compra"].strip())
     if cuotas:
         _dato("Monto neto pendiente de pago:", f"S/ {forma_pago.pendiente(comp):.2f}")
         pdf.set_x(LM)

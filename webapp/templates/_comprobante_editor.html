@@ -408,6 +408,11 @@
           <label class="block text-xs font-medium text-slate-600 mb-1">Concepto / notas</label>
           <input type="text" x-model="form.concepto" placeholder="Descripción adicional (opcional)" class="input w-full text-sm">
         </div>
+        <div class="mt-3" x-show="form.tipo === 'factura'" x-cloak>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Orden de compra del cliente <span class="text-slate-400 font-normal">(opcional)</span></label>
+          <input type="text" x-model="form.orden_compra" maxlength="20" placeholder="Si la empresa la exige (p. ej. OC 632869)" class="input w-full text-sm font-mono">
+          <p class="text-[11px] text-slate-400 mt-1">Va en el XML de SUNAT y en el PDF. Algunas empresas no pagan una factura sin su N.º de orden de compra.</p>
+        </div>
         <p x-show="editId && form.fecha_carga" x-cloak class="text-[11px] text-slate-400 mt-2" x-text="'Cargado en la plataforma el ' + fechaPe(form.fecha_carga)"></p>
       </div>
     </div>
@@ -622,7 +627,7 @@
 function editorComprobante() {
   const nuevoForm = () => ({
     tipo: 'boleta', fecha: hoyLocal(), fecha_pago: '', fecha_carga: '',
-    empresa: '', empresa_id: '', ruc: '', numero: '', medio_pago: '', concepto: '',
+    empresa: '', empresa_id: '', ruc: '', numero: '', medio_pago: '', concepto: '', orden_compra: '',
     origen: 'sol', modalidad: 'contado', cuotas: [], fecha_vencimiento: '',
   });
   return {
@@ -685,7 +690,7 @@ function editorComprobante() {
         numero: comp.numero || '', tipo: comp.tipo || 'boleta', fecha: comp.fecha_emision || '',
         fecha_pago: comp.fecha_pago || '', fecha_carga: comp.fecha_carga || '',
         empresa: comp.empresa || '', empresa_id: comp.empresa_id || '', ruc: comp.ruc_empresa || '',
-        concepto: comp.concepto || '', medio_pago: comp.medio_pago || '',
+        concepto: comp.concepto || '', medio_pago: comp.medio_pago || '', orden_compra: comp.orden_compra || '',
         fecha_vencimiento: comp.fecha_vencimiento || '',
         modalidad: (comp.cuotas_credito || []).length || comp.fecha_vencimiento ? 'credito' : 'contado',
         cuotas: (comp.cuotas_credito || []).map(c => ({ monto: Number(c.monto).toFixed(2), fecha_venc: c.fecha_venc })),
@@ -982,7 +987,7 @@ function editorComprobante() {
         return { numero: this.form.numero.trim(), tipo: this.form.tipo, fecha_emision: this.form.fecha,
                  fecha_pago: this.form.fecha_pago, empresa: this.form.empresa, concepto: this.form.concepto,
                  medio_pago: this.form.medio_pago, fecha_vencimiento: this.es_credito ? this.form.fecha_vencimiento : '',
-                 items, monto_total: this.total, ...credito };
+                 items, monto_total: this.total, orden_compra: this.form.tipo === 'factura' ? this.form.orden_compra : '', ...credito };
       }
       const conDestinatario = this.form.tipo !== 'factura' && !this.form.empresa;
       return {
@@ -999,6 +1004,7 @@ function editorComprobante() {
         destinatario_nombre: conDestinatario ? (this.destinatario.nombre || '') : '',
         destinatario_dni: conDestinatario ? (this.destinatario.dni || '') : '',
         concepto: this.form.concepto || '',
+        orden_compra: this.form.tipo === 'factura' ? (this.form.orden_compra || '').trim() : '',
         items,
         monto_total: this.total,
         ...credito,

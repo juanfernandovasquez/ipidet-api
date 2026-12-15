@@ -264,6 +264,9 @@ def _build_invoice_payload(comprobante: dict, tipo_sunat: str, client: dict) -> 
     }
     if cuotas:
         payload["cuotas"] = cuotas
+    oc = (comprobante.get("orden_compra") or "").strip()
+    if oc and tipo_sunat == "01":   # orden de compra del cliente (cac:OrderReference); la piden empresas como la PUCP
+        payload["compra"] = oc[:20]
     return payload
 
 
