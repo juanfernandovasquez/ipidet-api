@@ -3088,6 +3088,34 @@ def _unir_borrador_de_duplicado(data: dict, existente: dict, usuario: str) -> di
     return {"msg": f"Ya estaba registrado. Hay un borrador de {cliente} sin completar: revísalo en Comprobantes."}
 
 
+def _credito_del_xml(data: dict) -> dict:
+    """Forma de pago del XML (lo que SUNAT aceptó): cuotas, vencimiento y un texto para el resultado.
+    Al crédito, el comprobante queda «por cobrar» igual que si se registrara a mano con sus cuotas."""
+    cuotas = forma_pago.limpiar(data.get("cuotas") or [], data.get("monto_total")) if data.get("forma_pago") == "credito" else []
+    if data.get("forma_pago") == "credito" and not cuotas:
+        cuotas = forma_pago.limpiar([{"monto": data.get("monto_pendiente") or data.get("monto_total"),
+                                      "fecha_venc": data.get("fecha_vencimiento") or ""}], data.get("monto_total"))
+    if cuotas:
+        ultima = cuotas[-1]["fecha_venc"]
+        texto = (f"Crédito · {len(cuotas)} cuota{'s' if len(cuotas) != 1 else ''}"
+                 + (f" (última vence el {ultima[8:10]}/{ultima[5:7]}/{ultima[:4]})" if ultima else ""))
+    else:
+        texto = "Contado" if data.get("forma_pago") == "contado" else ""
+    if data.get("orden_compra"):
+        texto += (" · " if texto else "") + f"OC {data['orden_compra']}"
+    return {"cuotas": cuotas, "fecha_vencimiento": cuotas[-1]["fecha_venc"] if cuotas else "", "texto": texto}
+
+
+def _extras_del_xml(data: dict) -> dict:
+    """Orden de compra y observaciones del XML (solo si vienen)."""
+    extra = {}
+    if data.get("orden_compra"):
+        extra["orden_compra"] = data["orden_compra"][:60]
+    if data.get("notas"):
+        extra["observaciones_xml"] = [n[:500] for n in data["notas"][:5]]
+    return extra
+
+
 @app.post("/comprobantes/import-xml")
 async def comprobantes_import_xml(
     request: Request,
@@ -3148,6 +3176,12 @@ async def comprobantes_import_xml(
             fila = {"filename": fname, "numero": numero, "status": "duplicado",
                     "tipo": data["tipo"], "empresa": data["razon_social"], "monto": data["monto_total"]}
             fila.update(_unir_borrador_de_duplicado(data, existente, _usuario(request)))
+            cred = _credito_del_xml(data)
+            fila["forma_pago_texto"] = cred["texto"]
+            reg = pdb.comprobantes_col.find_one({"_id": existente["_id"]}, {"cuotas_credito": 1, "fecha_vencimiento": 1})
+            if cred["cuotas"] and not forma_pago.es_credito(reg or {}):
+                fila["msg"] = ((fila.get("msg") or "") + " El XML dice que es al crédito, pero el registro figura al contado: "
+                               "corrígelo en el comprobante (Editar → crédito y cuotas).").strip()
             results.append(fila)
             continue
 
@@ -3180,6 +3214,12 @@ async def comprobantes_import_xml(
             )
             if origen_xml != "sol":
                 pdb.update_comprobante(pre_comp_id, {"origen_emision": origen_xml})
+            cred = _credito_del_xml(data)
+            extra = _extras_del_xml(data)
+            if cred["cuotas"]:
+                extra.update(cuotas_credito=cred["cuotas"], fecha_vencimiento=cred["fecha_vencimiento"], estado_credito="pendiente")
+            if extra:
+                pdb.comprobantes_col.update_one({"_id": pre_match["_id"]}, {"$set": extra})
             pdb.vincular_notas_pendientes(pre_comp_id, numero)
             items = list(pre_match.get("items") or data["items"])
             if not items:
@@ -3210,9 +3250,12 @@ async def comprobantes_import_xml(
                 medio_pago     = pre_match.get("medio_pago", ""),
                 fecha_pago     = pre_match.get("fecha_pago", ""),
             )
+            if cred["cuotas"]:
+                pdb.sync_comp_credito_to_payments(pre_comp_id, "debe")   # igual que al registrarlo a mano al crédito
             cruce_ok     = sum(1 for r in cruce if r["status"] == "ok")
             cruce_alerts = sum(1 for r in cruce if r["status"] not in ("ok", "ya_pagado"))
             results.append({
+                "forma_pago_texto": cred["texto"],
                 "filename":        fname,
                 "numero":          numero,
                 "tipo":            xml_tipo,
@@ -3260,6 +3303,7 @@ async def comprobantes_import_xml(
         concepto    = "" if user_items else "; ".join(descs[:3])
 
         socios = list({it["member_id"] for it in items if it.get("member_id")})
+        cred = _credito_del_xml(data)
 
         comp_id = pdb.create_comprobante(
             numero          = numero,
@@ -3275,7 +3319,12 @@ async def comprobantes_import_xml(
             xml_raw         = content.decode("utf-8", errors="replace"),
             tributos_xml    = data.get("tributos"),
             origen_emision  = origen_xml,
+            fecha_vencimiento = cred["fecha_vencimiento"],
+            estado_credito  = "pendiente" if cred["cuotas"] else "",
+            cuotas_credito  = cred["cuotas"] or None,
         )
+        if _extras_del_xml(data):
+            pdb.comprobantes_col.update_one({"_id": _oid(comp_id)}, {"$set": _extras_del_xml(data)})
         pdb.vincular_notas_pendientes(comp_id, numero)
 
         cruce = pdb.sync_comprobante_to_payments(
@@ -3288,10 +3337,13 @@ async def comprobantes_import_xml(
             medio_pago     = "",
             fecha_pago     = "",
         )
+        if cred["cuotas"]:
+            pdb.sync_comp_credito_to_payments(comp_id, "debe")   # igual que al registrarlo a mano al crédito
         cruce_ok     = sum(1 for r in cruce if r["status"] == "ok")
         cruce_alerts = sum(1 for r in cruce if r["status"] not in ("ok", "ya_pagado"))
 
         results.append({
+            "forma_pago_texto": cred["texto"],
             "filename":        fname,
             "numero":          numero,
             "tipo":            data["tipo"],

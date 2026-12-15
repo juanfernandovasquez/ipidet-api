@@ -1142,6 +1142,9 @@ async function actualizarListaComprobantes() {
                           <span x-show="r.destinatario_doc" class="text-[10px] text-slate-400 font-mono" x-text="'DNI ' + r.destinatario_doc"></span>
                         </span>
                       </template>
+                      <span x-show="r.forma_pago_texto" class="block text-[10px] mt-0.5"
+                            :class="(r.forma_pago_texto || '').startsWith('Crédito') ? 'text-amber-700 font-medium' : 'text-slate-500'"
+                            x-text="r.forma_pago_texto"></span>
                     </td>
                     <td class="px-3 py-2 text-center">
                       <template x-if="r.socios_count > 0">

@@ -1894,7 +1894,7 @@ Un XML importado es SOL salvo que su serie sea de la plataforma. Solo se importa
 
 ### Pre-comprobantes (importación XML)
 
-`POST /comprobantes/import-xml` — importa un XML de comprobante ya emitido externamente (ej. factura de empresa pagadora). El `xml_parser.py` extrae número, tipo, fechas, RUC, montos. Se crea con estado `"pre_registrado"`. Luego se completa la vinculación con los pagos editándolo en Comprobantes.
+`POST /comprobantes/import-xml` — importa un XML de comprobante ya emitido externamente (ej. factura de empresa pagadora). El `xml_parser.py` extrae número, tipo, fechas, RUC, montos, la **forma de pago** (`cac:PaymentTerms` «FormaPago»: Contado, o Credito con su monto pendiente y cada «Cuota00N» con monto y vencimiento), la orden de compra (`cac:OrderReference`) y las observaciones (`cbc:Note`, sin el monto en letras). Al crédito, el comprobante se guarda con `cuotas_credito`, `fecha_vencimiento` y `estado_credito: pendiente`, y sus pagos pasan a «debe» a cargo de la empresa (`sync_comp_credito_to_payments`), igual que al registrarlo a mano (`_credito_del_xml`). Un XML duplicado no cambia el registro: si dice crédito y el registro figura al contado, el resultado lo avisa para corregirlo a mano (2026-12-15). Se crea con estado `"pre_registrado"`. Luego se completa la vinculación con los pagos editándolo en Comprobantes.
 
 ### IGV
 

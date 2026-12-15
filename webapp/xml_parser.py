@@ -151,7 +151,38 @@ def parse_sunat_xml(content: bytes) -> dict:
                     'valor_venta': round(monto_total - igv_total, 2), 'total': round(monto_total, 2),
                     'tasa': next(iter(tasas)) if len(tasas) == 1 else None}
 
+    # Forma de pago (RS 193-2020): cac:PaymentTerms con cbc:ID «FormaPago». «Contado», o «Credito» (monto neto
+    # pendiente) más una «Cuota001», «Cuota002»… con su monto y fecha de vencimiento.
+    forma_pago, pendiente, cuotas = '', None, []
+    for pt in root.findall('cac:PaymentTerms', _NS):
+        if _txt(pt, 'cbc:ID').lower() != 'formapago':
+            continue
+        medio = _txt(pt, 'cbc:PaymentMeansID')
+        if medio.lower() == 'contado':
+            forma_pago = 'contado'
+        elif medio.lower() == 'credito':
+            forma_pago = 'credito'
+            pendiente = _float(_txt(pt, 'cbc:Amount'))
+        elif medio.lower().startswith('cuota'):
+            cuotas.append({'numero': int(re.sub(r'\D', '', medio) or len(cuotas) + 1),
+                           'monto': _float(_txt(pt, 'cbc:Amount')), 'fecha_venc': _txt(pt, 'cbc:PaymentDueDate')})
+    cuotas.sort(key=lambda c: (c['numero'], c['fecha_venc']))
+    if cuotas and not forma_pago:
+        forma_pago = 'credito'
+
+    # Otros datos que trae el documento
+    orden_compra = _txt(root, 'cac:OrderReference/cbc:ID')
+    notas = [n.text.strip() for n in root.findall('cbc:Note', _NS)
+             if n.text and n.text.strip() and n.get('languageLocaleID') != '1000']   # 1000 = monto en letras
+
     return {
+        'forma_pago':    forma_pago,
+        'monto_pendiente': pendiente,
+        'cuotas':        cuotas,
+        'fecha_vencimiento': _txt(root, 'cbc:DueDate') or (cuotas[-1]['fecha_venc'] if cuotas else ''),
+        'moneda':        _txt(root, 'cbc:DocumentCurrencyCode') or 'PEN',
+        'orden_compra':  orden_compra,
+        'notas':         notas,
         'tributos':      tributos,
         'numero':        numero,
         'tipo':          tipo,
