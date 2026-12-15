@@ -4337,6 +4337,12 @@ def get_comprobantes_unified(
         all_docs.sort(key=lambda d: (d.get("empresa") or "").lower(), reverse=rev)
     elif sort_by == "numero":
         all_docs.sort(key=lambda d: d.get("numero") or "", reverse=rev)
+    elif sort_by in ("fecha_pago", "fecha_vencimiento"):
+        # Sin esa fecha van al final en los dos sentidos
+        con = [d for d in all_docs if d.get(sort_by) or (sort_by == "fecha_pago" and d.get("fecha_cobro"))]
+        sin = [d for d in all_docs if d not in con]
+        con.sort(key=lambda d: d.get(sort_by) or d.get("fecha_cobro") or "", reverse=rev)
+        all_docs = con + sin
     else:
         all_docs.sort(key=lambda d: d.get("fecha_emision") or "", reverse=rev)
 

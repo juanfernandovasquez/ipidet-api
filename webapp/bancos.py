@@ -1327,6 +1327,24 @@ def _fecha_cobro(d: dict) -> str:
     return d.get("fecha_pago") or (max(pagadas) if pagadas else "") or d.get("fecha_emision") or ""
 
 
+def estado_cobro(d: dict, meses: list) -> str:
+    """El grupo de un comprobante frente al banco (el mismo de `control_comprobantes`), para la lista de Comprobantes.
+    Vacío si no aplica (notas de crédito, anulados, borradores, facturas de crédito antiguas). Usa `en_banco`
+    ya calculado por `marcar_en_banco`."""
+    from webapp import forma_pago
+    if d.get("_tipo_doc") not in (None, "comprobante") or d.get("tipo") == "nota_credito" \
+            or d.get("estado") in ("anulado", "pre_registrado") or d.get("anulado_por_nc") or not d.get("numero"):
+        return ""
+    if d.get("en_banco"):
+        return "conciliado"
+    if d.get("cobro_fuera_banco"):
+        return "fuera"
+    if d.get("cobro_pendiente") or (forma_pago.es_credito(d) and any(c["estado"] != "pagado" for c in forma_pago.cuotas_de(d))):
+        return "por_cobrar"
+    fecha = _fecha_cobro(d)
+    return "sin_deposito" if any(a <= fecha <= b for a, b in meses) else "sin_estado"
+
+
 def control_comprobantes(anio: str = "") -> dict:
     """Cada comprobante vigente del año en un solo grupo (GRUPOS_COBRO). Meta: «Sin depósito» en cero.
     Solo lectura: lo marcan las personas (ligar en el banco, «por cobrar» o «cobrado fuera del banco»)."""

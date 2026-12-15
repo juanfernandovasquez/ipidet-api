@@ -2563,6 +2563,9 @@ def comprobantes_list(
     for d in docs:
         d["impuestos"] = tributos.resumen(d, _cache_productos) if d.get("tipo") in ("boleta", "factura", "nota_credito") else None
     _bancos.marcar_en_banco(docs, "comprobante")   # ¿su dinero ya aparece en un estado de cuenta conciliado?
+    _meses_banco = [(e["desde"], e["hasta"]) for e in _bancos.estados_col.find({}, {"desde": 1, "hasta": 1})]
+    for d in docs:
+        d["banco_estado"] = _bancos.estado_cobro(d, _meses_banco)
     stats         = pdb.get_comprobante_stats()
     empresas      = pdb.get_all_companies()
     productos_raw = pdb.get_productos_list()

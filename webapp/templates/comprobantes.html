@@ -162,43 +162,58 @@
       <thead class="bg-slate-50 border-b border-slate-200">
         <tr>
           <th class="w-8 px-3 py-3"></th>
-          {{ sort_th("N°", "numero") }}
-          {{ sort_th("Tipo doc.", "tipo") }}
-          <th class="text-left px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Modalidad</th>
-          {{ sort_th("Fecha emisión", "fecha_emision") }}
-          {{ sort_th("Vencimiento", "fecha_carga") }}
-          {{ sort_th("Empresa", "empresa") }}
-          <th class="text-left px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Socios / Concepto</th>
+          {{ sort_th("Comprobante", "numero") }}
+          {{ sort_th("Cliente", "empresa") }}
+          {{ sort_th("Emisión", "fecha_emision") }}
+          {{ sort_th("Pago", "fecha_pago") }}
+          <th class="text-left px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Forma de pago</th>
           {{ sort_th("Monto", "monto", align='right') }}
           <th class="text-left px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Estado</th>
-          <th class="text-left px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">SUNAT</th>
-          <th class="px-3 py-3"></th>
+          <th class="text-left px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Banco</th>
+          <th class="px-3 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide">Acciones</th>
         </tr>
       </thead>
+
+      {# Menú «⋯» de cada fila: fijo en pantalla (la tabla tiene desplazamiento horizontal y lo cortaría) #}
+      {% macro menu_boton() %}
+      <button type="button" @click.stop="abrirMenu($event)" title="Más acciones" aria-label="Más acciones"
+              class="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-transparent hover:border-slate-200">
+        <i class="fa-solid fa-ellipsis"></i></button>
+      {% endmacro %}
+      {% macro menu_inicio() %}
+      <div x-show="menu" x-cloak @click.outside="menu = false" @scroll.window="menu = false" @keydown.escape.window="menu = false"
+           class="fixed z-50 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1 text-left text-sm"
+           :style="'top:' + menuPos.top + 'px;left:' + menuPos.left + 'px'" @click.stop>
+      {% endmacro %}
+      {% macro menu_titulo(texto) %}<p class="px-3 pt-2 pb-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wide">{{ texto }}</p>{% endmacro %}
+      {% set item = "w-full flex items-center gap-2.5 px-3 py-1.5 text-slate-700 hover:bg-slate-50" %}
+      {% set item_rojo = "w-full flex items-center gap-2.5 px-3 py-1.5 text-red-600 hover:bg-red-50" %}
+      {% set menu_js = "menu: false, menuPos: {top: 0, left: 0}, abrirMenu(ev) { const r = ev.currentTarget.getBoundingClientRect(); const alto = 360; this.menuPos = {top: (window.innerHeight - r.bottom < alto ? Math.max(8, r.top - alto) : r.bottom + 4), left: Math.max(8, r.right - 256)}; this.menu = !this.menu; }," %}
 
       {% for c in comprobantes %}
 
       {# ── Fila NOTA DE CRÉDITO ─────────────────────────────────────────────── #}
       {% if c._tipo_doc == 'comprobante' and c.tipo == 'nota_credito' %}
-      <tbody>
-      <tr class="border-t border-slate-100 hover:bg-slate-50">
+      <tbody x-data="{ {{ menu_js }} }">
+      <tr class="border-t border-slate-100 hover:bg-slate-50 align-top">
         <td class="px-3 py-3 text-center text-slate-300"><i class="fa-solid fa-file-circle-minus text-[11px]"></i></td>
-        <td class="px-3 py-3 font-mono text-slate-800 text-sm font-semibold">{{ c.numero or '—' }}</td>
-        <td class="px-3 py-3"><span class="badge badge-red whitespace-nowrap">Nota de crédito</span></td>
-        <td class="px-3 py-3 text-xs text-slate-500 whitespace-nowrap">
-          Modifica
-          <a href="/comprobantes?search={{ c.doc_ref_numero | urlencode }}" class="font-mono text-blue-600 hover:underline">{{ c.doc_ref_numero or '—' }}</a>
+        <td class="px-3 py-3">
+          <div class="font-mono text-slate-800 text-sm font-semibold">{{ c.numero or '—' }}</div>
+          <span class="badge badge-red mt-1 whitespace-nowrap">Nota de crédito</span>
+          <div class="text-[11px] text-slate-500 mt-0.5">Modifica <a href="/comprobantes?search={{ c.doc_ref_numero | urlencode }}" class="font-mono text-blue-600 hover:underline">{{ c.doc_ref_numero or '—' }}</a></div>
         </td>
-        <td class="px-3 py-3 text-slate-500 text-xs font-mono">{{ c.fecha_emision | format_fecha }}</td>
-        <td class="px-3 py-3 text-xs text-slate-300">—</td>
-        <td class="px-3 py-3 text-slate-600 text-sm">{{ c.empresa or '—' }}</td>
-        <td class="px-3 py-3 text-sm text-slate-700">
-          <div>{{ motivos_nc.get(c.motivo_codigo, c.motivo_codigo or '—') }}</div>
+        <td class="px-3 py-3">
+          <div class="text-slate-700">{{ c.empresa or '—' }}</div>
+          <div class="text-[11px] text-slate-500">{{ motivos_nc.get(c.motivo_codigo, c.motivo_codigo or '') }}</div>
           {% if c.motivo and c.motivo | upper != motivos_nc.get(c.motivo_codigo, '') | upper %}<div class="text-[11px] text-slate-400 truncate max-w-56" title="{{ c.motivo }}">{{ c.motivo }}</div>{% endif %}
-          {% set si = c.socios_info %}{% if si %}<div class="text-[11px] text-slate-500">{% for s in si[:2] %}{{ s.nombre }}{% if not loop.last %}, {% endif %}{% endfor %}{% if si | length > 2 %}, +{{ si | length - 2 }}{% endif %}</div>{% endif %}
+          {% set si = c.socios_info %}{% if si %}<div class="text-[11px] text-slate-400">{% for s in si[:2] %}{{ s.nombre }}{% if not loop.last %}, {% endif %}{% endfor %}{% if si | length > 2 %}, +{{ si | length - 2 }}{% endif %}</div>{% endif %}
         </td>
+        <td class="px-3 py-3 text-slate-600 text-xs font-mono whitespace-nowrap">{{ c.fecha_emision | format_fecha }}</td>
+        <td class="px-3 py-3 text-xs text-slate-300">—</td>
+        <td class="px-3 py-3 text-xs text-slate-300">—</td>
         <td class="px-3 py-3 text-right font-semibold text-red-700 whitespace-nowrap">−{{ c.monto_total | soles }}</td>
         <td class="px-3 py-3">
+          <div class="flex flex-col items-start gap-1">
           {% if c.efecto_pago == 'devolucion' %}<span class="badge badge-red" title="{{ efectos_nc.devolucion[1] }}">Pago devuelto</span>
           {% elif c.efecto_pago == 'reemplazo' %}<span class="badge badge-amber" title="{{ efectos_nc.reemplazo[1] }}">Pago sin comprobante</span>
           {% elif c.efecto_pago == 'ninguno' %}<span class="badge badge-gray">Sin cambio en cobranza</span>
@@ -209,25 +224,19 @@
             <i class="fa-solid fa-hand-pointer text-[9px] mr-1"></i>Definir efecto
           </button>
           {% endif %}
-          {% if c.pagos_afectados %}<div class="text-[10px] text-slate-400 mt-0.5">{{ c.pagos_afectados | length }} pago(s) cambiados</div>{% endif %}
+          {% if c.sunat_estado == 'emitido' %}<span class="badge badge-green"><i class="fa-solid fa-stamp text-[9px] mr-1"></i>SUNAT aceptado</span>{% endif %}
+          {% if c.pagos_afectados %}<span class="text-[10px] text-slate-400">{{ c.pagos_afectados | length }} pago(s) cambiados</span>{% endif %}
+          </div>
         </td>
-        <td class="px-3 py-3">
-          {% if c.sunat_estado == 'emitido' %}<span class="badge badge-green"><i class="fa-solid fa-stamp text-[9px] mr-1"></i>Emitido</span>
-          {% else %}<span class="text-[11px] text-slate-400">Portal SUNAT</span>{% endif %}
-        </td>
-        <td class="px-3 py-3 text-right">
-          <div class="flex items-center justify-end gap-1">
-            {% if c.sunat_estado == 'emitido' %}
-            <a href="/comprobantes/{{ c._id }}/sunat/xml" title="Descargar XML SUNAT"
-               class="inline-flex items-center gap-1 text-xs font-medium text-sky-600 hover:text-sky-800 hover:bg-sky-50 px-2 py-1 rounded-lg">
-              <i class="fa-solid fa-file-code"></i><span>XML</span>
-            </a>
-            {% endif %}
-            <button type="button" title="Quitar la nota de la plataforma"
-                    class="text-slate-300 hover:text-red-500 transition-colors p-1"
+        <td class="px-3 py-3 text-xs text-slate-300">—</td>
+        <td class="px-3 py-3 text-right whitespace-nowrap" onclick="event.stopPropagation()">
+          {{ menu_boton() }}
+          {{ menu_inicio() }}
+            {% if c.sunat_estado == 'emitido' %}<a href="/comprobantes/{{ c._id }}/sunat/xml" class="{{ item }}"><i class="fa-solid fa-file-code w-4 text-sky-600"></i>Descargar XML</a>{% endif %}
+            <div class="border-t border-slate-100 my-1"></div>
+            <button type="button" class="{{ item_rojo }}"
                     onclick="(async () => { if (!await confirmar('¿Quitar la nota de crédito {{ c.numero }} de la plataforma? Los pagos que cambió no se restauran: corrígelos en Cobranzas. Si ya la emitiste en SUNAT, sigue vigente allá.')) return; const r = await fetch('/comprobantes/{{ c._id }}/delete', {method: 'POST'}); if (r.ok) actualizarListaComprobantes(); })()">
-              <i class="fa-solid fa-trash-can text-xs"></i>
-            </button>
+              <i class="fa-solid fa-trash-can w-4"></i>Quitar la nota de la plataforma</button>
           </div>
         </td>
       </tr>
@@ -235,8 +244,13 @@
 
       {# ── Fila COMPROBANTE (boleta / factura / recibo) ─────────────────────── #}
       {% elif c._tipo_doc == 'comprobante' %}
-      {% set comp_data = {"id": c._id|string, "numero": c.numero or "", "tipo": c.tipo or "boleta", "fecha_emision": c.fecha_emision or "", "fecha_pago": c.fecha_pago or "", "fecha_carga": c.fecha_carga or "", "empresa": c.empresa or "", "concepto": c.concepto or "", "medio_pago": c.medio_pago or "", "fecha_vencimiento": c.fecha_vencimiento or "", "estado_credito": c.estado_credito or "", "cuotas_credito": c.cuotas_vista or [], "items": c.lineas, "socios_info": c.socios_info or [], "empresa_id": c.empresa_id or "", "ruc_empresa": c.ruc_empresa or "", "origen_emision": c.origen_emision or "", "sunat_estado": c.sunat_estado or "", "destinatario_id": c.destinatario_id or "", "destinatario_nombre": c.destinatario_nombre or "", "destinatario_dni": c.destinatario_dni or ""} %}
+      {% set comp_data = {"id": c._id|string, "numero": c.numero or "", "tipo": c.tipo or "boleta", "fecha_emision": c.fecha_emision or "", "fecha_pago": c.fecha_pago or "", "fecha_carga": c.fecha_carga or "", "empresa": c.empresa or "", "concepto": c.concepto or "", "medio_pago": c.medio_pago or "", "fecha_vencimiento": c.fecha_vencimiento or "", "estado_credito": c.estado_credito or "", "cuotas_credito": c.cuotas_vista or [], "items": c.lineas, "socios_info": c.socios_info or [], "empresa_id": c.empresa_id or "", "ruc_empresa": c.ruc_empresa or "", "origen_emision": c.origen_emision or "", "sunat_estado": c.sunat_estado or "", "destinatario_id": c.destinatario_id or "", "destinatario_nombre": c.destinatario_nombre or "", "destinatario_dni": c.destinatario_dni or "", "orden_compra": c.orden_compra or ""} %}
+      {% set puede_emitir = c.sunat_estado != 'emitido' and c.estado != 'anulado' and c.tipo in ('boleta', 'factura') and c.origen_emision != 'sol'
+                            and (c.estado == 'pre_registrado' or c.sunat_estado or (c.numero or '')[:4] in series_plataforma) %}
+      {% set credito_pendiente = c.fecha_vencimiento and c.estado_credito != 'cobrado' and c.estado != 'anulado' and not c.anulado_por_nc %}
+      {% set anulado = c.estado == 'anulado' or c.anulado_por_nc or c.sunat_estado == 'anulado_sunat' %}
       <tbody x-data="{
+        {{ menu_js }}
         sincronizando: false,
         cobrando: false,
         emitandoSunat: false,
@@ -246,10 +260,13 @@
           const d = await r.json();
           this.sincronizando = false;
           if (d.cruce_ok > 0) actualizarListaComprobantes();
-          else alert('Sin pagos que vincular (' + (d.cruce_items||[]).map(i=>i.status).join(', ') + ')');
+          else avisar('Sin pagos que vincular (' + (d.cruce_items||[]).map(i=>i.status).join(', ') + ')', 'error');
         },
         cobrar() {
           window.dispatchEvent(new CustomEvent('credito-cobrar', {detail: JSON.parse(this.$root.querySelector('tr[data-comp]').dataset.comp)}));
+        },
+        editar() {
+          window.dispatchEvent(new CustomEvent('comp-editar', {detail: JSON.parse(this.$root.querySelector('tr[data-comp]').dataset.comp)}));
         },
         async emitirSunat() {
           window.dispatchEvent(new CustomEvent('sunat-abrir', {detail: '{{ c._id | string }}'}));
@@ -282,181 +299,122 @@
         },
         verificando: false
       }">
-      <tr class="border-t border-slate-100 hover:bg-slate-50 cursor-pointer"
+      <tr class="border-t border-slate-100 hover:bg-slate-50 cursor-pointer align-top {{ 'opacity-60' if anulado }}"
           data-comp='{{ comp_data | tojson }}'
           onclick="window.dispatchEvent(new CustomEvent('comp-editar', {detail: JSON.parse(this.dataset.comp)}))">
-        <td class="px-3 py-3 text-center text-slate-400">
+        <td class="px-3 py-3 text-center text-slate-400" title="Abrir el comprobante">
           <i class="fa-solid fa-up-right-from-square text-[10px]"></i>
         </td>
-        <td class="px-3 py-3 font-mono text-slate-800 text-sm font-semibold">{{ c.numero or '—' }}
-          {% if c.origen_emision %}<div class="font-sans text-[10px] font-normal {{ 'text-emerald-700' if c.origen_emision == 'plataforma' else 'text-slate-400' }}" title="{{ origenes[c.origen_emision][1] }}">{{ origenes[c.origen_emision][0] }}</div>
-          {% elif c.estado == 'pre_registrado' %}<div class="font-sans text-[10px] font-normal text-slate-400">Borrador</div>{% endif %}
-        </td>
+        {# Comprobante: N.º, tipo y dónde se emitió #}
         <td class="px-3 py-3">
-          {% if c.tipo == 'boleta' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-file-lines text-[9px]"></i> Boleta
-          </span>
-          {% elif c.tipo == 'factura' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-violet-50 text-violet-700 border border-violet-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-file-invoice text-[9px]"></i> Factura
-          </span>
-          {% else %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-file text-[9px]"></i> Recibo
-          </span>
-          {% endif %}
+          <div class="font-mono text-slate-800 text-sm font-semibold whitespace-nowrap">{{ c.numero or 'Borrador' }}</div>
+          <div class="flex flex-wrap items-center gap-1 mt-1">
+            {% if c.tipo == 'boleta' %}<span class="text-[10px] font-medium bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.5 rounded">Boleta</span>
+            {% elif c.tipo == 'factura' %}<span class="text-[10px] font-medium bg-violet-50 text-violet-700 border border-violet-200 px-1.5 py-0.5 rounded">Factura</span>
+            {% else %}<span class="text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200 px-1.5 py-0.5 rounded">Recibo</span>{% endif %}
+            {% if c.origen_emision %}<span class="text-[10px] {{ 'text-emerald-700' if c.origen_emision == 'plataforma' else 'text-slate-400' }}" title="{{ origenes[c.origen_emision][1] }}">{{ origenes[c.origen_emision][0] }}</span>{% endif %}
+          </div>
         </td>
+        {# Cliente: empresa o persona, y sus socios #}
+        <td class="px-3 py-3 max-w-64">
+          <div class="text-slate-800 font-medium truncate" title="{{ c.empresa or c.destinatario_nombre or '' }}">{{ c.empresa or c.destinatario_nombre or '—' }}</div>
+          {% set si = c.socios_info %}
+          {% if si %}<div class="text-[11px] text-slate-500 truncate">{% for s in si[:2] %}<a href="/members/{{ s.member_id }}" class="hover:text-blue-600 hover:underline" onclick="event.stopPropagation()">{{ s.nombre }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if si | length > 2 %}, +{{ si | length - 2 }} más{% endif %}</div>
+          {% elif c.destinatario_nombre and not c.empresa %}<div class="text-[11px] text-slate-400">no socio</div>{% endif %}
+        </td>
+        <td class="px-3 py-3 text-slate-700 text-xs font-mono whitespace-nowrap">{{ c.fecha_emision | format_fecha }}</td>
+        <td class="px-3 py-3 text-xs font-mono whitespace-nowrap {{ 'text-slate-700' if c.fecha_pago else 'text-slate-300' }}">{{ c.fecha_pago | format_fecha if c.fecha_pago else '—' }}</td>
+        {# Forma de pago; el vencimiento solo existe al crédito #}
         <td class="px-3 py-3">
           {% if c.fecha_vencimiento %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-building-columns text-[9px]"></i> Crédito{% if c.cuotas_vista and c.cuotas_vista | length > 1 %} · {{ c.cuotas_vista | length }} cuotas{% endif %}
-          </span>
-          {% set _pend = (c.cuotas_vista or []) | selectattr('estado', 'ne', 'pagado') | list %}
-          {% if _pend and c.cuotas_vista | length > 1 %}<div class="text-[11px] text-slate-500 mt-0.5">{{ (c.cuotas_vista | length) - (_pend | length) }} de {{ c.cuotas_vista | length }} pagadas</div>{% endif %}
+            {% set _pend = (c.cuotas_vista or []) | selectattr('estado', 'ne', 'pagado') | list %}
+            <span class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full border whitespace-nowrap
+                         {{ 'bg-red-50 text-red-700 border-red-200' if c.estado_credito == 'vencido' else 'bg-green-50 text-green-700 border-green-200' if c.estado_credito == 'cobrado' else 'bg-amber-50 text-amber-700 border-amber-200' }}">
+              {% if c.estado_credito == 'vencido' %}<i class="fa-solid fa-triangle-exclamation text-[9px]"></i>{% endif %}
+              Crédito{% if c.estado_credito == 'vencido' %} · vencido{% elif c.estado_credito == 'cobrado' %} · cobrado{% endif %}
+            </span>
+            {% if c.cuotas_vista and c.cuotas_vista | length > 1 %}<div class="text-[11px] text-slate-500 mt-0.5">{{ (c.cuotas_vista | length) - (_pend | length) }} de {{ c.cuotas_vista | length }} cuotas pagadas</div>{% endif %}
+            {% if c.estado_credito != 'cobrado' %}<div class="text-[11px] mt-0.5 font-mono {{ 'text-red-600 font-medium' if c.estado_credito == 'vencido' else 'text-slate-500' }}">vence {{ (_pend[0].fecha_venc if _pend else c.fecha_vencimiento) | format_fecha }}</div>{% endif %}
           {% else %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-money-bill text-[9px]"></i> Contado
-          </span>
+            <span class="inline-flex items-center gap-1 text-xs font-medium bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded-full">Contado</span>
           {% endif %}
+          {% if c.orden_compra %}<div class="text-[10px] text-slate-400 mt-0.5 font-mono" title="Orden de compra del cliente">OC {{ c.orden_compra }}</div>{% endif %}
         </td>
-        <td class="px-3 py-3 text-slate-500 text-xs font-mono">{{ c.fecha_emision | format_fecha }}</td>
-        <td class="px-3 py-3 text-xs font-mono {% if c.fecha_vencimiento and c.estado_credito == 'vencido' %}text-red-600 font-medium{% else %}text-slate-300{% endif %}">{{ c.fecha_vencimiento | format_fecha }}</td>
-        <td class="px-3 py-3 text-slate-600 text-sm">{{ c.empresa or '—' }}</td>
-        <td class="px-3 py-3 text-sm text-slate-700">
-          {% set si = c.socios_info %}{% if si %}{% for s in si[:2] %}<a href="/members/{{ s.member_id }}" class="hover:text-blue-600 hover:underline">{{ s.nombre }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if si | length > 2 %}<span class="text-slate-400 text-xs">, +{{ si | length - 2 }} más</span>{% endif %}{% elif c.destinatario_nombre %}{{ c.destinatario_nombre }} <span class="text-slate-400 text-xs">no socio</span>{% else %}<span class="text-slate-300 text-xs">—</span>{% endif %}
-        </td>
-        <td class="px-3 py-3 text-right font-semibold text-slate-800 whitespace-nowrap">
-          {% if c.monto_total %}{{ c.monto_total | soles }}{% else %}—{% endif %}
-          {% if c.en_banco %}<a href="/bancos/{{ c.en_banco.estado_id }}" class="block text-[11px] font-normal text-brand-700 hover:underline" title="Conciliado con el estado de cuenta {{ c.en_banco.banco }} {{ c.en_banco.cuenta }}"><i class="fa-solid fa-building-columns mr-0.5" aria-hidden="true"></i>En el banco {{ c.en_banco.fecha | format_fecha }}</a>{% endif %}
+        <td class="px-3 py-3 text-right whitespace-nowrap">
+          <div class="font-semibold text-slate-800">{% if c.monto_total %}{{ c.monto_total | soles }}{% else %}—{% endif %}</div>
           {% if c.impuestos and c.estado != 'anulado' %}
-            {% if c.impuestos.sin_definir %}<div class="mt-0.5"><span class="badge badge-amber">IGV por definir</span></div>
-            {% elif c.impuestos.igv %}<div class="text-[11px] font-normal text-slate-500">IGV {{ c.impuestos.igv | soles }}</div>{% endif %}
+            {% if c.impuestos.sin_definir %}<span class="badge badge-amber mt-0.5">IGV por definir</span>
+            {% elif c.impuestos.igv %}<div class="text-[11px] text-slate-400">IGV {{ c.impuestos.igv | soles }}</div>{% endif %}
           {% endif %}
         </td>
+        {# Estado: del documento y en SUNAT, en una sola columna #}
         <td class="px-3 py-3">
-          {% if c.estado == 'pre_registrado' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-clock text-[9px]"></i> Pre-reg.
-          </span>
-          {% elif c.estado == 'anulado' %}
-          <span class="badge badge-red whitespace-nowrap"><i class="fa-solid fa-ban text-[9px] mr-1"></i>Anulado</span>
-          {% elif c.fecha_vencimiento and c.estado_credito == 'cobrado' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-green-50 text-green-700 border border-green-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-check text-[9px]"></i> Cobrado
-          </span>
-          {% elif c.fecha_vencimiento and c.estado_credito == 'vencido' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-triangle-exclamation text-[9px]"></i> Vencido
-          </span>
-          {% elif c.fecha_vencimiento %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-hourglass-half text-[9px]"></i> Pendiente
-          </span>
-          {% elif not c.notas_credito %}
-          <span class="text-xs text-slate-300">—</span>
-          {% endif %}
-          {% if c.notas_credito %}
-          <div class="{{ 'mt-1' if c.fecha_vencimiento or c.estado == 'pre_registrado' else '' }}"
-               title="{% for n in c.notas_credito %}{{ n.numero }}: −{{ n.monto | soles }}{% if not loop.last %} · {% endif %}{% endfor %}">
-            {% if c.anulado_por_nc %}<span class="badge badge-red whitespace-nowrap">Anulado con NC</span>
-            {% else %}<span class="badge badge-amber whitespace-nowrap">NC −{{ c.monto_acreditado | soles }}</span>{% endif %}
+          <div class="flex flex-col items-start gap-1">
+          {% if c.estado == 'pre_registrado' %}<span class="badge badge-amber whitespace-nowrap"><i class="fa-solid fa-pen-to-square text-[9px] mr-1"></i>Borrador</span>
+          {% elif c.estado == 'anulado' %}<span class="badge badge-red whitespace-nowrap"><i class="fa-solid fa-ban text-[9px] mr-1"></i>Anulado</span>
+          {% elif c.anulado_por_nc %}<span class="badge badge-red whitespace-nowrap" title="{% for n in c.notas_credito %}{{ n.numero }}{% if not loop.last %} · {% endif %}{% endfor %}">Anulado con NC</span>
+          {% elif c.sunat_estado == 'emitido' %}<span class="badge badge-green whitespace-nowrap"><i class="fa-solid fa-stamp text-[9px] mr-1"></i>SUNAT aceptado</span>
+          {% elif c.sunat_estado == 'error' %}<span class="badge badge-red whitespace-nowrap" title="{{ c.sunat_error or '' }}"><i class="fa-solid fa-triangle-exclamation text-[9px] mr-1"></i>Error en SUNAT</span>
+          {% elif c.sunat_estado in ('por_verificar', 'enviando') %}<span class="badge badge-amber whitespace-nowrap" title="{{ c.sunat_error or 'No sabemos si SUNAT lo recibió' }}"><i class="fa-solid fa-circle-question text-[9px] mr-1"></i>Por verificar</span>
+          {% elif c.sunat_estado == 'anulado_sunat' %}<span class="badge badge-gray whitespace-nowrap"><i class="fa-solid fa-ban text-[9px] mr-1"></i>Baja en SUNAT</span>
+          {% else %}<span class="badge badge-gray whitespace-nowrap"><i class="fa-solid fa-check text-[9px] mr-1"></i>Emitido</span>{% endif %}
+          {% if c.notas_credito and not c.anulado_por_nc %}<span class="badge badge-amber whitespace-nowrap" title="{% for n in c.notas_credito %}{{ n.numero }}: −{{ n.monto | soles }}{% if not loop.last %} · {% endif %}{% endfor %}">NC −{{ c.monto_acreditado | soles }}</span>{% endif %}
+          {% if c.sunat_baja and c.sunat_baja.estado == 'en_proceso' %}<span class="text-[10px] text-amber-700">Baja en proceso</span>{% endif %}
           </div>
-          {% endif %}
         </td>
-        <td class="px-3 py-3">
-          {% if c.sunat_estado == 'emitido' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-stamp text-[9px]"></i> Emitido
-          </span>
-          {% elif c.sunat_estado == 'error' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full" title="{{ c.sunat_error or '' }}">
-            <i class="fa-solid fa-triangle-exclamation text-[9px]"></i> Error
-          </span>
-          {% elif c.sunat_estado in ('por_verificar', 'enviando') %}
-          <span class="badge badge-amber" title="{{ c.sunat_error or 'No sabemos si SUNAT lo recibió' }}"><i class="fa-solid fa-circle-question text-[9px] mr-1"></i>Por verificar</span>
-          {% elif c.sunat_estado == 'anulado_sunat' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-slate-100 text-slate-500 border border-slate-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-ban text-[9px]"></i> Anulado
-          </span>
+        {# Banco: los mismos grupos que «Comprobantes y banco» #}
+        <td class="px-3 py-3" onclick="event.stopPropagation()">
+          {% set be = c.banco_estado %}
+          {% if be == 'conciliado' %}
+          <a href="/bancos/{{ c.en_banco.estado_id }}" class="inline-flex flex-col group" title="Conciliado con el estado de cuenta {{ c.en_banco.banco }} {{ c.en_banco.cuenta }}">
+            <span class="inline-flex items-center gap-1 text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full group-hover:bg-emerald-100 whitespace-nowrap"><i class="fa-solid fa-building-columns text-[9px]"></i> Conciliado</span>
+            <span class="text-[10px] text-slate-400 mt-0.5 font-mono">{{ c.en_banco.fecha | format_fecha }} · {{ c.en_banco.banco }}</span>
+          </a>
+          {% elif be == 'por_cobrar' %}<a href="/bancos/comprobantes#g-por_cobrar" class="inline-flex items-center gap-1 text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full whitespace-nowrap">Por cobrar</a>
+          {% elif be == 'fuera' %}<span class="inline-flex items-center gap-1 text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full whitespace-nowrap" title="{{ c.cobro_fuera_banco.motivo }}{% if c.cobro_fuera_banco.nota %} · {{ c.cobro_fuera_banco.nota }}{% endif %}">Fuera del banco</span>
+          {% elif be == 'sin_deposito' %}<a href="/bancos/comprobantes#g-sin_deposito" class="inline-flex items-center gap-1 text-xs font-medium text-slate-500 border border-dashed border-slate-300 px-2 py-0.5 rounded-full hover:border-slate-400 whitespace-nowrap" title="Cobrado según la plataforma, pero no aparece en el banco: ligarlo o explicar por qué"><i class="fa-regular fa-circle text-[9px]"></i> Sin depósito</a>
+          {% elif be == 'sin_estado' %}<span class="text-[11px] text-slate-300" title="Ese mes aún no tiene estado de cuenta cargado en Bancos">Sin estado de cuenta</span>
+          {% else %}<span class="text-xs text-slate-300">—</span>{% endif %}
+        </td>
+        {# Acciones: una principal con texto y el resto en «⋯» #}
+        <td class="px-3 py-3 text-right whitespace-nowrap" onclick="event.stopPropagation()">
+          <div class="inline-flex items-center gap-1">
+          {% if puede_emitir and c.estado == 'pre_registrado' %}
+            <button type="button" @click="emitirSunat()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-brand-700 hover:bg-brand-800 px-2.5 py-1.5 rounded-lg"><i class="fa-solid fa-stamp"></i>Emitir</button>
+          {% elif credito_pendiente %}
+            <button type="button" @click="cobrar()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1.5 rounded-lg"><i class="fa-solid fa-sack-dollar"></i>Cobrar cuota</button>
           {% else %}
-          <span class="text-xs text-slate-300">—</span>
+            <a href="/comprobantes/{{ c._id }}/pdf" target="_blank" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-lg"><i class="fa-solid fa-file-pdf text-rose-600"></i>PDF</a>
           {% endif %}
-        </td>
-        <td class="px-3 py-3 text-right" onclick="event.stopPropagation()">
-          <div class="flex items-center justify-end gap-1">
-            <button @click="sincronizar()" :disabled="sincronizando"
-                    title="Vincular pagos automáticamente"
-                    class="text-slate-300 hover:text-blue-500 transition-colors p-1 disabled:opacity-40">
-              <i class="fa-solid text-xs" :class="sincronizando ? 'fa-circle-notch fa-spin' : 'fa-rotate'"></i>
-            </button>
-            {% if c.fecha_vencimiento and c.estado_credito != 'cobrado' %}
-            <button @click="cobrar()" :disabled="cobrando"
-                    title="Registrar el cobro de una cuota"
-                    class="text-slate-300 hover:text-amber-500 transition-colors p-1 disabled:opacity-40">
-              <i class="fa-solid fa-sack-dollar text-xs"></i>
-            </button>
-            {% endif %}
-            <a href="/comprobantes/{{ c._id }}/pdf" target="_blank"
-               title="Ver PDF"
-               class="inline-flex items-center gap-1 text-xs font-medium text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-2 py-1 rounded-lg transition-colors">
-              <i class="fa-solid fa-file-pdf"></i>
-              <span>PDF</span>
-            </a>
-            {% if c.sunat_estado == 'emitido' %}
-            <a href="/comprobantes/{{ c._id }}/sunat/xml"
-               title="Descargar XML SUNAT"
-               class="inline-flex items-center gap-1 text-xs font-medium text-sky-600 hover:text-sky-800 hover:bg-sky-50 px-2 py-1 rounded-lg transition-colors">
-              <i class="fa-solid fa-file-code"></i>
-              <span>XML</span>
-            </a>
-            {% if c.sunat_baja and c.sunat_baja.estado == 'en_proceso' %}
-            <button @click="consultarBaja()" :disabled="verificando" title="SUNAT está procesando la baja: consultar"
-                    class="inline-flex items-center gap-1 text-xs font-medium text-amber-600 hover:text-amber-800 hover:bg-amber-50 px-2 py-1 rounded-lg">
-              <i class="fa-solid" :class="verificando ? 'fa-circle-notch fa-spin' : 'fa-hourglass-half'"></i><span>Consultar baja</span>
-            </button>
-            {% elif c.tipo == 'factura' and c.estado == 'emitido' and not c.notas_credito %}
-            <button onclick="window.dispatchEvent(new CustomEvent('sunat-anular',{detail:'{{ c._id | string }}'}));event.stopPropagation()"
-                    title="Comunicación de baja en SUNAT (hasta 7 días desde la emisión, si no se entregó al cliente)"
-                    class="inline-flex items-center gap-1 text-xs font-medium text-red-400 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded-lg transition-colors">
-              <i class="fa-solid fa-ban"></i>
-              <span>Baja</span>
-            </button>
-            {% endif %}
-            {% elif c.estado != 'anulado' and c.tipo in ('boleta', 'factura') and c.origen_emision != 'sol'
-                   and (c.estado == 'pre_registrado' or c.sunat_estado or (c.numero or '')[:4] in series_plataforma) %}
-            <button @click="emitirSunat()" :disabled="emitandoSunat"
-                    title="Emitir a SUNAT"
-                    class="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 px-2 py-1 rounded-lg transition-colors disabled:opacity-40">
-              <i class="fa-solid" :class="emitandoSunat ? 'fa-circle-notch fa-spin' : 'fa-stamp'"></i>
-              <span>SUNAT</span>
-            </button>
-            {% endif %}
-            {% if c.tipo in ('boleta', 'factura') and c.estado == 'emitido' and not c.anulado_por_nc %}
-            <button type="button"
-                    onclick="window.dispatchEvent(new CustomEvent('nc-abrir', {detail: {id: '{{ c._id }}'}}))"
-                    title="Nota de crédito: anular, corregir o descontar este comprobante"
-                    class="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded-lg transition-colors">
-              <i class="fa-solid fa-file-circle-minus"></i>
-              <span>NC</span>
-            </button>
-            {% endif %}
+          {{ menu_boton() }}
+          </div>
+          {{ menu_inicio() }}
+            {{ menu_titulo('Ver y enviar') }}
+            <a href="/comprobantes/{{ c._id }}/pdf" target="_blank" class="{{ item }}"><i class="fa-solid fa-file-pdf w-4 text-rose-600"></i>Ver PDF</a>
+            {% if c.sunat_estado == 'emitido' %}<a href="/comprobantes/{{ c._id }}/sunat/xml" class="{{ item }}"><i class="fa-solid fa-file-code w-4 text-sky-600"></i>Descargar XML de SUNAT</a>{% endif %}
+            <button type="button" class="{{ item }}" onclick="window.dispatchEvent(new CustomEvent('comp-enviar', {detail: '{{ c._id }}'}))" @click="menu = false"><i class="fa-solid fa-envelope w-4 text-emerald-600"></i>Enviar por correo</button>
+            {% if credito_pendiente %}<button type="button" class="{{ item }}" @click="menu = false; cobrar()"><i class="fa-solid fa-sack-dollar w-4 text-amber-600"></i>Registrar el cobro de una cuota</button>{% endif %}
+            {% if puede_emitir or (c.numero and c.estado != 'pre_registrado' and (c.origen_emision == 'plataforma' or c.sunat_estado)) or (c.sunat_estado == 'emitido' and ((c.sunat_baja and c.sunat_baja.estado == 'en_proceso') or (c.tipo == 'factura' and c.estado == 'emitido' and not c.notas_credito))) %}
+            <div class="border-t border-slate-100 my-1"></div>
+            {{ menu_titulo('SUNAT') }}
+            {% if puede_emitir %}<button type="button" class="{{ item }}" @click="menu = false; emitirSunat()"><i class="fa-solid fa-stamp w-4 text-emerald-600"></i>Emitir a SUNAT (con vista previa)</button>{% endif %}
             {% if c.numero and c.estado != 'pre_registrado' and (c.origen_emision == 'plataforma' or c.sunat_estado) %}
-            <button @click="verificar()" :disabled="verificando" title="Verificar en SUNAT que existe y está aceptado"
-                    class="text-slate-300 hover:text-sky-600 transition-colors p-1 disabled:opacity-40">
-              <i class="fa-solid text-xs" :class="verificando ? 'fa-circle-notch fa-spin' : 'fa-magnifying-glass-chart'"></i>
-            </button>
+            <button type="button" class="{{ item }}" @click="menu = false; verificar()" :disabled="verificando"><i class="fa-solid w-4 text-sky-600" :class="verificando ? 'fa-circle-notch fa-spin' : 'fa-magnifying-glass-chart'"></i>Verificar en SUNAT</button>{% endif %}
+            {% if c.sunat_estado == 'emitido' and c.sunat_baja and c.sunat_baja.estado == 'en_proceso' %}
+            <button type="button" class="{{ item }}" @click="menu = false; consultarBaja()"><i class="fa-solid fa-hourglass-half w-4 text-amber-600"></i>Consultar la baja</button>
+            {% elif c.sunat_estado == 'emitido' and c.tipo == 'factura' and c.estado == 'emitido' and not c.notas_credito %}
+            <button type="button" class="{{ item }}" @click="menu = false" onclick="window.dispatchEvent(new CustomEvent('sunat-anular',{detail:'{{ c._id | string }}'}))" title="Hasta 7 días desde la emisión, si no se entregó al cliente"><i class="fa-solid fa-ban w-4 text-red-500"></i>Comunicar baja (factura)</button>
             {% endif %}
-            <button onclick="window.dispatchEvent(new CustomEvent('comp-enviar', {detail: '{{ c._id }}'}))"
-                    title="Enviar por correo"
-                    class="text-slate-300 hover:text-emerald-500 transition-colors p-1">
-              <i class="fa-solid fa-envelope text-xs"></i>
-            </button>
+            {% endif %}
+            <div class="border-t border-slate-100 my-1"></div>
+            {{ menu_titulo('Corregir') }}
+            <button type="button" class="{{ item }}" @click="menu = false; editar()"><i class="fa-solid fa-pen w-4 text-slate-500"></i>Abrir y editar</button>
+            {% if c.tipo in ('boleta', 'factura') and c.estado == 'emitido' and not c.anulado_por_nc %}
+            <button type="button" class="{{ item }}" @click="menu = false" onclick="window.dispatchEvent(new CustomEvent('nc-abrir', {detail: {id: '{{ c._id }}'}}))"><i class="fa-solid fa-file-circle-minus w-4 text-red-500"></i>Nota de crédito</button>{% endif %}
+            <button type="button" class="{{ item }}" @click="menu = false; sincronizar()" :disabled="sincronizando"><i class="fa-solid w-4 text-blue-500" :class="sincronizando ? 'fa-circle-notch fa-spin' : 'fa-rotate'"></i>Vincular pagos automáticamente</button>
             {% if c.estado != 'anulado' and c.sunat_estado != 'emitido' %}
-            <button @click="eliminar()" class="text-slate-300 hover:text-red-500 transition-colors p-1"
-                    title="{{ 'Descartar borrador' if c.estado == 'pre_registrado' else 'Anular en la plataforma' }}">
-              <i class="fa-solid fa-trash-can text-xs"></i>
-            </button>
+            <div class="border-t border-slate-100 my-1"></div>
+            <button type="button" class="{{ item_rojo }}" @click="menu = false; eliminar()"><i class="fa-solid fa-trash-can w-4"></i>{{ 'Descartar borrador' if c.estado == 'pre_registrado' else 'Anular en la plataforma' }}</button>
             {% endif %}
           </div>
         </td>
@@ -466,60 +424,39 @@
       {# ── Fila CRÉDITO EMPRESA ─────────────────────────────────────────────── #}
       {% else %}
       {% set cred_data = {"id": c._id|string, "numero": c.numero or "", "empresa": c.empresa or "", "monto": c.monto_total or 0, "fecha_emision": c.fecha_emision or "", "fecha_vencimiento": c.fecha_vencimiento or "", "concepto": c.concepto or "", "periodo": c.periodo or "", "estado_credito": c.estado_credito or "pendiente", "fecha_cobro": c.fecha_cobro or "", "medio_pago": c.medio_pago or "", "link_constancia": c.link_constancia or "", "socios_info": c.socios_info or [], "cuotas": c.cuotas if c.cuotas else [], "comentarios": c.comentarios if c.comentarios else []} %}
-      <tbody>
-      <tr class="border-t border-slate-100 hover:bg-amber-50/40 cursor-pointer"
+      <tbody x-data="{ {{ menu_js }} }">
+      <tr class="border-t border-slate-100 hover:bg-amber-50/40 cursor-pointer align-top"
           data-cred='{{ cred_data | tojson }}'
           onclick="window.dispatchEvent(new CustomEvent('cred-abrir', {detail: JSON.parse(this.dataset.cred)}))">
-        <td class="px-3 py-3 text-center text-amber-300">
-          <i class="fa-solid fa-up-right-from-square text-[10px]"></i>
-        </td>
-        <td class="px-3 py-3 font-mono text-slate-700 text-sm">{{ c.numero or '—' }}</td>
+        <td class="px-3 py-3 text-center text-amber-300"><i class="fa-solid fa-up-right-from-square text-[10px]"></i></td>
         <td class="px-3 py-3">
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-violet-50 text-violet-700 border border-violet-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-file-invoice text-[9px]"></i> Factura
-          </span>
+          <div class="font-mono text-slate-800 text-sm font-semibold">{{ c.numero or '—' }}</div>
+          <span class="text-[10px] font-medium bg-violet-50 text-violet-700 border border-violet-200 px-1.5 py-0.5 rounded mt-1 inline-block">Factura</span>
         </td>
         <td class="px-3 py-3">
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-building-columns text-[9px]"></i> Crédito
-          </span>
+          <div class="text-slate-800 font-medium">{{ c.empresa or '—' }}</div>
+          <div class="text-[11px] text-slate-500">{% if c.socios_info %}{{ c.socios_info | length }} socio(s){% endif %}{% if c.concepto %} · {{ c.concepto }}{% endif %}</div>
         </td>
-        <td class="px-3 py-3 text-slate-500 text-xs font-mono">{{ c.fecha_emision | format_fecha }}</td>
-        <td class="px-3 py-3 text-xs font-mono {% if c.estado_credito == 'vencido' %}text-red-600 font-medium{% else %}text-slate-500{% endif %}">
-          {{ c.fecha_vencimiento | format_fecha }}
-        </td>
-        <td class="px-3 py-3 text-slate-700 text-sm font-medium">{{ c.empresa or '—' }}</td>
-        <td class="px-3 py-3 text-xs text-slate-500">
-          {% if c.socios_info %}{{ c.socios_info | length }} socio(s){% else %}<span class="text-slate-300">—</span>{% endif %}
-          {% if c.concepto %}<div class="text-[11px] text-slate-400 mt-0.5 truncate max-w-32">{{ c.concepto }}</div>{% endif %}
-        </td>
-        <td class="px-3 py-3 text-right font-semibold text-slate-800">{{ c.monto_total | soles }}</td>
+        <td class="px-3 py-3 text-slate-700 text-xs font-mono whitespace-nowrap">{{ c.fecha_emision | format_fecha }}</td>
+        <td class="px-3 py-3 text-xs font-mono whitespace-nowrap {{ 'text-slate-700' if c.fecha_cobro else 'text-slate-300' }}">{{ c.fecha_cobro | format_fecha if c.fecha_cobro else '—' }}</td>
         <td class="px-3 py-3">
-          {% if c.estado_credito == 'cobrado' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-green-50 text-green-700 border border-green-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-check text-[9px]"></i> Cobrado
-          </span>
-          {% elif c.estado_credito == 'vencido' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-triangle-exclamation text-[9px]"></i> Vencido
-          </span>
-          {% else %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-clock text-[9px]"></i> Pendiente
-          </span>
-          {% endif %}
+          <span class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full border whitespace-nowrap {{ 'bg-red-50 text-red-700 border-red-200' if c.estado_credito == 'vencido' else 'bg-green-50 text-green-700 border-green-200' if c.estado_credito == 'cobrado' else 'bg-amber-50 text-amber-700 border-amber-200' }}">Crédito{% if c.estado_credito == 'vencido' %} · vencido{% elif c.estado_credito == 'cobrado' %} · cobrado{% endif %}</span>
+          {% if c.estado_credito != 'cobrado' and c.fecha_vencimiento %}<div class="text-[11px] mt-0.5 font-mono {{ 'text-red-600 font-medium' if c.estado_credito == 'vencido' else 'text-slate-500' }}">vence {{ c.fecha_vencimiento | format_fecha }}</div>{% endif %}
         </td>
-        <td class="px-3 py-3 text-right" onclick="event.stopPropagation()">
-          <div class="flex items-center justify-end gap-1">
-            <button onclick="window.dispatchEvent(new CustomEvent('cred-enviar', {detail: '{{ c._id }}'}))"
-                    title="Enviar por correo"
-                    class="text-slate-300 hover:text-emerald-500 transition-colors p-1">
-              <i class="fa-solid fa-envelope text-xs"></i>
-            </button>
+        <td class="px-3 py-3 text-right font-semibold text-slate-800 whitespace-nowrap">{{ c.monto_total | soles }}</td>
+        <td class="px-3 py-3">
+          {% if c.estado_credito == 'cobrado' %}<span class="badge badge-green">Cobrado</span>
+          {% elif c.estado_credito == 'vencido' %}<span class="badge badge-red">Vencido</span>
+          {% else %}<span class="badge badge-amber">Pendiente</span>{% endif %}
+        </td>
+        <td class="px-3 py-3 text-xs text-slate-300">—</td>
+        <td class="px-3 py-3 text-right whitespace-nowrap" onclick="event.stopPropagation()">
+          {{ menu_boton() }}
+          {{ menu_inicio() }}
+            <button type="button" class="{{ item }}" onclick="window.dispatchEvent(new CustomEvent('cred-enviar', {detail: '{{ c._id }}'}))" @click="menu = false"><i class="fa-solid fa-envelope w-4 text-emerald-600"></i>Enviar por correo</button>
+            <div class="border-t border-slate-100 my-1"></div>
             <form method="post" action="/billing/credito/{{ c._id }}/delete" data-confirm="¿Eliminar esta factura?">
-              <button type="submit" class="text-slate-300 hover:text-red-500 transition-colors p-1">
-                <i class="fa-solid fa-trash-can text-xs"></i>
-              </button>
+              <button type="submit" class="{{ item_rojo }}"><i class="fa-solid fa-trash-can w-4"></i>Eliminar factura</button>
             </form>
           </div>
         </td>
