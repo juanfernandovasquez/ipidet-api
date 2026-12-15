@@ -349,33 +349,73 @@ def _hoja_pendientes(wb, d: dict) -> int:
     return fila
 
 
+TIPOS_MOVIMIENTO = {"ingreso": ("Ingreso", VERDE), "egreso": ("Egreso", "1D4ED8"), "gasto": ("Gasto bancario", GRIS),
+                    "otro_abono": ("Otro abono", GRIS), "pendiente": ("Por conciliar", AMBAR)}
+
+
+def tipo_movimiento(m: dict) -> str:
+    """Qué es cada línea del banco, según cómo se concilió (nada se deduce): con documentos → ingreso o egreso;
+    clasificado sin documento → gasto bancario (cargo) u otro abono; sin conciliar → por conciliar.
+    Es la misma regla que reparte las hojas Ingresos, Egresos, Gastos bancarios y Pendientes."""
+    if not m["conciliado"]:
+        return "pendiente"
+    if m["docs"]:
+        return "ingreso" if m["monto"] > 0 else "egreso"
+    return "gasto" if m["monto"] < 0 else "otro_abono"
+
+
 def _hoja_extracto(wb, d: dict) -> tuple[int, int]:
     ws = wb.create_sheet("Extracto del banco")
-    cols = [("Fecha", 11), ("N.º de operación", 13), ("Descripción", 40), ("Abono", 14), ("Cargo", 14), ("Saldo", 14), ("Estado", 14)]
+    cols = [("Fecha", 11), ("N.º de operación", 13), ("Descripción", 38), ("Tipo", 15), ("Abono", 14), ("Cargo", 14),
+            ("Saldo", 14), ("Estado", 13)]
     e = d["estado"]
     fila = _titulo(ws, f"Extracto {e['banco']} {e['cuenta']} — {_mes_texto(e['periodo'])}",
-                   "Todos los movimientos tal como vienen en el estado de cuenta, con el saldo del banco.", len(cols))
+                   "El estado de cuenta tal cual. «Tipo» indica la hoja con el detalle de cada línea.", len(cols))
     _encabezado(ws, fila, cols)
-    ws.auto_filter.ref = f"A{fila}:G{fila}"
+    ws.auto_filter.ref = f"A{fila}:H{fila}"
     fila += 1
     _celda(ws, fila, 3, "Saldo anterior", negrita=True)
-    _celda(ws, fila, 6, e["resumen"]["saldo_anterior"], MONEDA, True)
+    _celda(ws, fila, 7, e["resumen"]["saldo_anterior"], MONEDA, True)
     fila += 1
     primera = fila
     for m in d["movs"]:
-        for col, v in enumerate([_fecha(m["fecha"]), m.get("operacion") or "", m.get("descripcion") or "",
+        texto, color = TIPOS_MOVIMIENTO[tipo_movimiento(m)]
+        for col, v in enumerate([_fecha(m["fecha"]), m.get("operacion") or "", m.get("descripcion") or "", texto,
                                  round(m["monto"], 2) if m["monto"] > 0 else None,
                                  round(-m["monto"], 2) if m["monto"] < 0 else None, m.get("saldo"),
                                  "Conciliado" if m["conciliado"] else "Pendiente"], 1):
-            c = _celda(ws, fila, col, v, FECHA if col == 1 else MONEDA if col in (4, 5, 6) else None, envolver=col == 3)
-            if col == 7:
+            c = _celda(ws, fila, col, v, FECHA if col == 1 else MONEDA if col in (5, 6, 7) else None, envolver=col == 3)
+            if col == 4:
+                c.font = _f(True, color)
+            if col == 8:
                 c.font = _f(True, VERDE if m["conciliado"] else AMBAR)
         fila += 1
     ultima = fila - 1
     fila += 1
-    _total(ws, fila, len(cols), "Totales del mes", {4: None, 5: None}, primera, ultima)
+    _total(ws, fila, len(cols), "Totales del mes", {5: None, 6: None}, primera, ultima)
+    # Por tipo: cuánto movió cada uno (SUMAR.SI.CONJUNTO sobre la columna «Tipo»)
+    fila += 2
+    ws.cell(row=fila, column=3, value="Por tipo").font = _f(True, VERDE)
+    fila += 1
+    for clave in ("ingreso", "egreso", "gasto", "otro_abono", "pendiente"):
+        texto, color = TIPOS_MOVIMIENTO[clave]
+        if not any(tipo_movimiento(m) == clave for m in d["movs"]):
+            continue
+        ws.cell(row=fila, column=4, value=texto).font = _f(True, color)
+        for col in (5, 6):
+            letra = get_column_letter(col)
+            c = ws.cell(row=fila, column=col, value=f'=SUMIFS({letra}{primera}:{letra}{ultima},D{primera}:D{ultima},"{texto}")')
+            c.number_format, c.font = MONEDA, _f()
+            c.border = _borde_abajo
+        ws.cell(row=fila, column=4).border = _borde_abajo
+        fila += 1
     _impresion(ws, horizontal=False)
-    return fila, primera
+    return fila_total_extracto(ws, primera, ultima), primera
+
+
+def fila_total_extracto(ws, primera: int, ultima: int) -> int:
+    """La fila de «Totales del mes» (la que usa el Resumen): dos filas después de la última línea del extracto."""
+    return ultima + 2
 
 
 def _hoja_fuera(wb, d: dict) -> int:
@@ -449,8 +489,8 @@ def _hoja_resumen(ws, d: dict, ref: dict) -> None:
     ex = "'Extracto del banco'"
     bloque("1. Saldos según el banco")
     f_ant = linea("Saldo anterior", r["saldo_anterior"])
-    f_abo = linea("(+) Abonos del mes", f"={ex}!D{ref['extracto_total']}", nota="Suma de abonos del extracto")
-    f_car = linea("(−) Cargos del mes", f"={ex}!E{ref['extracto_total']}", nota="Suma de cargos del extracto")
+    f_abo = linea("(+) Abonos del mes", f"={ex}!E{ref['extracto_total']}", nota="Suma de abonos del extracto")
+    f_car = linea("(−) Cargos del mes", f"={ex}!F{ref['extracto_total']}", nota="Suma de cargos del extracto")
     f_cal = linea("Saldo calculado (anterior + abonos − cargos)", f"=C{f_ant}+C{f_abo}-C{f_car}", negrita=True)
     f_fin = linea("Saldo final según el banco", r["saldo_final"], negrita=True)
     linea("Diferencia (debe ser cero)", f"=ROUND(C{f_cal}-C{f_fin},2)", negrita=True, color=VERDE,
