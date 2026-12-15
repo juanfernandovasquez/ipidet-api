@@ -24,11 +24,13 @@
   </div>
 
   {% for titulo, campos in web.bloques %}
-  <h2 class="text-base font-semibold text-slate-700 mt-4 mb-2">{{ ['I', 'II', 'III'][loop.index0] }}. {{ titulo }}</h2>
+  <h2 class="text-base font-semibold text-slate-700 mt-4 mb-2">{{ ['I', 'II'][loop.index0] }}. {{ titulo }}</h2>
   <dl class="grid grid-cols-2 gap-x-6 gap-y-1.5">
-    {% for c, etq, _, _ in campos %}<div><dt class="text-xs text-slate-500">{{ etq }}</dt><dd class="font-medium">{{ web.solicitud.get(c) or '—' }}</dd></div>{% endfor %}
+    {% for c, etq, _, _, _ in campos %}<div><dt class="text-xs text-slate-500">{{ etq }}</dt><dd class="font-medium">{{ web.solicitud.get(c) or '—' }}</dd></div>{% endfor %}
   </dl>
   {% endfor %}
+  <h2 class="text-base font-semibold text-slate-700 mt-4 mb-2">III. Centro de trabajo</h2>
+  <p>{{ web.trabajo.cargo or '—' }}{% if web.trabajo.organizacion %} · {{ web.trabajo.organizacion }}{% endif %}</p>
 
   <h2 class="text-base font-semibold text-slate-700 mt-5 mb-2">IV. Currículum</h2>
   {% if web.cv.resumen %}<p class="mb-2">{{ web.cv.resumen }}</p>{% endif %}
@@ -37,10 +39,7 @@
   <ul class="list-disc pl-5">{% for f in web.cv[clave] %}<li>{% for campo, _, _ in campos if f[campo] %}{{ f[campo] }}{{ ' · ' if not loop.last }}{% endfor %}</li>{% endfor %}</ul>
   {% endfor %}
 
-  <h2 class="text-base font-semibold text-slate-700 mt-5 mb-2">V. Documentación adjunta</h2>
-  <ul class="list-disc pl-5">{% for a in web.archivos %}<li>{{ a.etiqueta }}: {{ a.nombre }}</li>{% else %}<li>—</li>{% endfor %}</ul>
-
-  <h2 class="text-base font-semibold text-slate-700 mt-5 mb-2">VI. Presentado por</h2>
+  <h2 class="text-base font-semibold text-slate-700 mt-5 mb-2">V. Presentado por</h2>
   <div class="grid grid-cols-2 gap-4">
     {% for f in web.proponentes if f.estado == 'firmado' %}
     <div class="border border-slate-200 rounded-xl p-3 {{ 'opacity-60' if f.version_anterior }}">

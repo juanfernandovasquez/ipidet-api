@@ -223,3 +223,13 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .socio-tarjeta__foto--letra { display: grid; place-items: center; background: var(--verde-700); color: #fff; font-weight: 700; font-size: 1.4rem; }
 .socio-tarjeta p svg { width: 14px; height: 14px; vertical-align: -2px; }
 .socio-perfil h2 { margin: 0 0 .3rem; }
+
+/* Solicitud de admisión: obligatorios y errores por campo */
+.obligatorio { color: #b91c1c; font-weight: 700; }
+.espacio-mini { margin-top: 8px; }
+.con-error .campo, .con-error.seccion-cv .fila-cv { border-color: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, .12); }
+.con-error > label, .con-error > legend { color: #b91c1c; }
+.error-campo { display: block; margin-top: .3rem; font-size: .82rem; font-weight: 600; color: #b91c1c; }
+.aviso--bloque { display: block; }
+.aviso--bloque p { margin: .2rem 0; }
+.seccion-cv > .ayuda { margin: -.3rem 0 .6rem; font-size: .85rem; color: var(--gris); }

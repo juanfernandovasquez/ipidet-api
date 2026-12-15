@@ -7,8 +7,9 @@
 <section class="seccion"><div class="contenedor angosto">
   <div class="tarjeta paso-post">
     <h2>Solicitud</h2>
-    <dl class="datos">{% for titulo, campos in bloques %}{% for c, etq, _, _ in campos if c not in privados and sol.get(c) %}<div><dt>{{ etq }}</dt><dd>{{ sol[c] }}</dd></div>{% endfor %}{% endfor %}</dl>
-    <p class="ayuda">Por privacidad no mostramos su DNI, domicilio ni celular.</p>
+    <dl class="datos">{% for titulo, campos in bloques %}{% for c, etq, _, _, _ in campos if c not in privados and sol.get(c) %}<div><dt>{{ etq }}</dt><dd>{{ sol[c] }}</dd></div>{% endfor %}{% endfor %}
+      {% if trabajo.organizacion %}<div><dt>Trabajo actual</dt><dd>{{ trabajo.cargo }}{% if trabajo.cargo %} · {% endif %}{{ trabajo.organizacion }}</dd></div>{% endif %}</dl>
+    <p class="ayuda">Por privacidad no mostramos su documento, domicilio, celular ni fecha de nacimiento.</p>
   </div>
   <div class="tarjeta paso-post">
     <h2>CV</h2>

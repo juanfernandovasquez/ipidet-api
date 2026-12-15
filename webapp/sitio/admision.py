@@ -1,11 +1,15 @@
-"""Admisión en línea: CV, solicitud, documentos y firmas digitales de los proponentes (decisión del usuario, 2026-12-14).
+"""Admisión en línea: solicitud con CV y firmas digitales de los proponentes (decisión del usuario, 2026-12-14).
 
-Todo se junta en la página web y se gestiona en el panel; no hay Drive ni papeles que escanear.
+Todo se junta en la página web y se gestiona en el panel. No se suben ni se guardan documentos (decisión del
+usuario, 2026-12-14: «no pretendemos guardar estos documentos en la plataforma»).
 
-- **CV** (`cv`): uno por persona, para socios y no socios. `titular` = «member:<member_id>» o «publico:<prospecto_id>».
-- **Solicitud** (`postulantes.web`): los datos del formulario de admisión de siempre. Al enviarla se congela con
-  una copia del CV (`cv_enviado`) y su `huella` (SHA-256): lo que firman los proponentes.
-- **Documentos** (`postulantes_archivos`): título, DNI y demás, en la base (bytes), validados por firma de bytes.
+- **Un solo formulario** (`/web/postulacion`): datos personales y profesión (`postulantes.web.solicitud`) más el CV
+  (colección `cv`, uno por persona, también para socios: `titular` = «member:<id>» o «publico:<prospecto_id>»).
+  Sin campos repetidos: el centro de trabajo es la experiencia marcada «actual»; otros títulos y membresías son
+  filas del CV. Profesión y universidad salen de catálogos editables (`profesiones_admision`, `universidades`,
+  R10) con «Otra». El tipo de asociado (sede) lo decide el equipo en el panel, no el postulante.
+- **Enviar** congela la solicitud con una copia del CV (`cv_enviado`) y su `huella` (SHA-256): lo que firman los
+  proponentes. Si falta algo, el servidor devuelve todos los campos que faltan a la vez (`ErroresEnvio`).
 - **Firmas** (`postulantes.proponentes`): el postulante (o el equipo) invita a un asociado del padrón y él firma
   desde Mi cuenta. Solo firma quien hoy puede avalar (`puede_avalar`: activo, antigüedad mínima y, si se exige,
   sin deuda de años anteriores; reglas en `config.admision_web`). Cada firma guarda fecha, IP, correo de la cuenta
@@ -27,19 +31,13 @@ from config.mongo_client import db
 from webapp.sitio import config
 
 cv_col = db.cv
-archivos_col = db.postulantes_archivos
 postulantes_col = db.postulantes
 
 USUARIO = "web"
-MAX_ARCHIVO = 4_000_000
-MAX_ARCHIVOS = 6
 MAX_FILAS = 15
-_FIRMAS_BYTES = ((b"%PDF-", "application/pdf", "pdf"), (b"\x89PNG\r\n\x1a\n", "image/png", "png"),
-                 (b"\xff\xd8\xff", "image/jpeg", "jpg"))
-TIPOS_ARCHIVO = {"titulo": "Título o diploma", "grado": "Otro grado (maestría, doctorado)", "dni": "DNI",
-                 "colegiatura": "Constancia de colegiatura o habilidad", "trabajo": "Constancia de trabajo",
-                 "otro": "Otro documento"}
-GRADOS = ("Bachiller", "Título profesional", "Segunda especialidad", "Maestría", "Doctorado", "Diplomado", "Otro")
+OTRA = "Otra"
+TIPOS_DOCUMENTO = {"dni": "DNI", "ce": "Carné de extranjería", "pasaporte": "Pasaporte"}
+GRADOS = ("Maestría", "Doctorado", "Segunda especialidad", "Especialización", "Diplomado", "Membresía", "Otro")
 ESTADOS_FIRMA = {"invitado": "Esperando su firma", "firmado": "Firmó", "rechazado": "No puede firmar",
                  "retirado": "Invitación retirada"}
 DECLARACION = ("Conozco a {nombre} y, como asociado de IPIDET, presento y respaldo su solicitud de admisión "
@@ -47,36 +45,30 @@ DECLARACION = ("Conozco a {nombre} y, como asociado de IPIDET, presento y respal
 
 _REGLAS_DEFECTO = {"antiguedad_minima": 5, "exigir_al_dia": True, "firmas_necesarias": 2, "max_invitaciones": 5}
 
-# Campos del formulario «Solicitud de Admisión» (el mismo que se llenaba a mano), por bloque.
+# Solicitud: (clave, etiqueta, largo, obligatorio, tipo). Tipos: texto, fecha, anio, tel, documento, profesion, universidad.
 SOLICITUD = (
     ("Datos personales", (
-        ("apellidos", "Apellidos", 80, True), ("nombres", "Nombres", 80, True),
-        ("lugar_nacimiento", "Lugar de nacimiento", 80, False), ("fecha_nacimiento", "Fecha de nacimiento", 10, False),
-        ("dni", "DNI o carné de extranjería", 12, True), ("ruc", "RUC (si tienes)", 11, False),
-        ("domicilio", "Domicilio", 160, False), ("distrito", "Distrito", 60, False),
-        ("celular", "Celular", 20, True))),
+        ("nombres", "Nombres", 80, True, "texto"), ("apellidos", "Apellidos", 80, True, "texto"),
+        ("tipo_documento", "Tipo de documento", 12, True, "documento"), ("numero_documento", "Número de documento", 12, True, "texto"),
+        ("fecha_nacimiento", "Fecha de nacimiento", 10, True, "fecha"), ("lugar_nacimiento", "Lugar de nacimiento", 80, False, "texto"),
+        ("celular", "Celular", 20, True, "tel"), ("domicilio", "Domicilio", 160, False, "texto"),
+        ("distrito", "Distrito", 60, False, "texto"))),
     ("Profesión", (
-        ("profesion", "Profesión", 80, True), ("titulo", "Título de", 120, True),
-        ("fecha_titulo", "Fecha en que obtuviste el título", 10, False), ("universidad", "Universidad", 120, True),
-        ("colegio", "Colegio profesional", 120, False), ("registro", "N.º de registro en el colegio", 20, False),
-        ("otros_titulos", "Otros títulos o membresías", 300, False))),
-    ("Centro de trabajo", (
-        ("centro_trabajo", "Empresa o institución", 120, True), ("razon_social", "Razón social", 160, False),
-        ("ruc_empresa", "RUC de la empresa", 11, False), ("cargo", "Cargo", 100, True),
-        ("distrito_trabajo", "Distrito", 60, False), ("telefono_trabajo", "Teléfono", 30, False),
-        ("email_trabajo", "Correo del trabajo", 120, False))),
+        ("profesion", "Profesión", 80, True, "profesion"), ("universidad", "Universidad donde obtuviste tu título", 140, True, "universidad"),
+        ("anio_titulo", "Año en que obtuviste tu título", 4, True, "anio"), ("colegio", "Colegio profesional", 120, False, "texto"),
+        ("registro", "N.º de colegiatura", 20, False, "texto"))),
 )
 CAMPOS_SOLICITUD = {c[0]: c for _, campos in SOLICITUD for c in campos}
-# Lo que ve el asociado que firma: datos profesionales, nunca DNI, domicilio, celular ni fecha de nacimiento.
-PRIVADOS = {"dni", "ruc", "domicilio", "distrito", "celular", "fecha_nacimiento", "lugar_nacimiento"}
+# Lo que ve el asociado que firma: datos profesionales; nunca documento, domicilio, celular ni nacimiento.
+PRIVADOS = {"tipo_documento", "numero_documento", "domicilio", "distrito", "celular", "fecha_nacimiento", "lugar_nacimiento"}
 
 # Secciones del CV: (clave, título, [(campo, etiqueta, largo)]).
 CV_SECCIONES = (
-    ("formacion", "Formación", (("grado", "Grado", 40), ("titulo", "Título o mención", 160),
-                                ("institucion", "Institución", 140), ("anio", "Año", 4))),
     ("experiencia", "Experiencia", (("cargo", "Cargo", 120), ("organizacion", "Empresa o institución", 140),
                                     ("desde", "Desde (año)", 4), ("hasta", "Hasta (año o «actual»)", 6),
                                     ("descripcion", "Qué haces o hiciste", 400))),
+    ("formacion", "Otros grados, títulos y membresías", (("grado", "Tipo", 40), ("titulo", "Nombre del grado o institución", 160),
+                                                          ("institucion", "Universidad o entidad", 140), ("anio", "Año", 4))),
     ("cursos", "Cursos, seminarios y congresos", (("nombre", "Nombre", 160), ("institucion", "Organiza", 140),
                                                   ("anio", "Año", 4))),
     ("docencia", "Docencia", (("curso", "Curso o asignatura", 140), ("institucion", "Universidad o centro", 140),
@@ -84,16 +76,27 @@ CV_SECCIONES = (
     ("publicaciones", "Publicaciones y reconocimientos", (("titulo", "Título", 200), ("medio", "Revista, libro o medio", 140),
                                                           ("anio", "Año", 4))),
 )
+AYUDA_CV = {
+    "experiencia": "Empieza por tu trabajo actual: en «Hasta» escribe «actual». Así sabemos dónde trabajas hoy.",
+    "formacion": "Maestrías, doctorados, diplomados, otras carreras o membresías (colegios, asociaciones). Una fila por cada uno.",
+}
 
 
 class Invalido(ValueError):
     """Error que se le puede mostrar a la persona."""
 
 
+class ErroresEnvio(Invalido):
+    """Faltan datos para enviar: {campo: mensaje}, todos a la vez para marcarlos en rojo."""
+
+    def __init__(self, campos: dict):
+        super().__init__("Te falta completar lo que está marcado en rojo.")
+        self.campos = campos
+
+
 def asegurar_indices() -> None:
     for col, claves, opciones in (
         (cv_col, "titular", {"unique": True}),
-        (archivos_col, "postulante_id", {}),
         (postulantes_col, "proponentes.member_id", {"sparse": True}),
         (postulantes_col, "proponentes.id", {"sparse": True}),
     ):
@@ -115,6 +118,12 @@ def _texto(v, n: int) -> str:
 def _norm(t: str) -> str:
     t = unicodedata.normalize("NFKD", str(t or "")).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9 ]", " ", t)
+
+
+def opciones() -> dict:
+    """Desplegables de la solicitud (R10: se editan en Configuración)."""
+    return {"profesion": catalogos.get_catalogo("profesiones_admision"),
+            "universidad": catalogos.get_catalogo("universidades"), "documento": TIPOS_DOCUMENTO}
 
 
 # ── Reglas (R10: se editan en Postulantes → Convocatorias) ───────────────────
@@ -239,7 +248,16 @@ def cv_de(titular: str) -> dict:
 
 
 def cv_completo(cv: dict) -> bool:
-    return bool(cv.get("formacion")) and bool(cv.get("experiencia"))
+    return bool(cv.get("experiencia"))
+
+
+def trabajo_actual(cv: dict) -> dict:
+    """El centro de trabajo de la solicitud = la experiencia «actual» (o la más reciente)."""
+    filas = cv.get("experiencia") or []
+    actual = next((f for f in filas if (f.get("hasta") or "").strip().lower() == "actual"), None)
+    if not actual and filas:
+        actual = max(filas, key=lambda f: (f.get("hasta") or f.get("desde") or ""))
+    return {"cargo": (actual or {}).get("cargo", ""), "organizacion": (actual or {}).get("organizacion", "")}
 
 
 def _filas(datos: dict, seccion: str, campos) -> list[dict]:
@@ -252,14 +270,17 @@ def _filas(datos: dict, seccion: str, campos) -> list[dict]:
         if m and m.group(2) in largos and int(m.group(1)) < 100:
             por_n.setdefault(int(m.group(1)), {})[m.group(2)] = _texto(v, largos[m.group(2)])
     filas = []
+    titulo = dict((k, t) for k, t, _ in CV_SECCIONES)[seccion]
     for n in sorted(por_n):
         f = {c: por_n[n].get(c, "") for c in largos}
-        if any(f.values()):
+        if any(v for c, v in f.items() if c != "grado"):
             for c in ("anio", "desde"):
                 if f.get(c) and not re.fullmatch(r"(19|20)\d\d", f[c]):
-                    raise Invalido(f"Revisa el año en «{dict((k, t) for k, t, _ in CV_SECCIONES)[seccion]}»: usa cuatro cifras (por ejemplo 2019).")
+                    raise Invalido(f"Revisa el año en «{titulo}»: usa cuatro cifras (por ejemplo 2019).")
             if f.get("hasta") and not re.fullmatch(r"(19|20)\d\d|actual", f["hasta"].lower()):
                 raise Invalido("En «Hasta» escribe un año (por ejemplo 2022) o «actual».")
+            if f.get("hasta", "").lower() == "actual":
+                f["hasta"] = "actual"
             filas.append(f)
     if len(filas) > MAX_FILAS:
         raise Invalido(f"Hasta {MAX_FILAS} filas por sección.")
@@ -298,51 +319,76 @@ def enviada(pos: dict) -> bool:
     return _web(pos).get("estado") == "enviada"
 
 
-def guardar_solicitud(pos: dict, datos: dict) -> dict:
-    if enviada(pos):
-        raise Invalido("Tu solicitud ya fue enviada. Si necesitas corregir algo, escríbenos.")
-    sol = {}
-    for clave, _, largo, _ in CAMPOS_SOLICITUD.values():
-        v = datos.get(clave)
-        if clave in ("dni", "ruc", "ruc_empresa"):
-            v = re.sub(r"\D", "", str(v or ""))[:largo]
-        elif clave in ("fecha_nacimiento", "fecha_titulo"):
-            v = str(v or "").strip()
-            if v and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
-                raise Invalido("Revisa las fechas.")
-        elif clave == "email_trabajo":
-            v = str(v or "").strip().lower()[:largo]
-            from webapp.web_publica import email_valido
-            if v and not email_valido(v):
-                raise Invalido("Revisa el correo del trabajo.")
-        else:
-            v = _texto(v, largo)
-        sol[clave] = v
-    from webapp.sitio.ordenes import ruc_valido
-    for k in ("ruc", "ruc_empresa"):
-        if sol[k] and not ruc_valido(sol[k]):
-            raise Invalido("Revisa el RUC: debe tener 11 dígitos y ser uno válido de SUNAT.")
-    if sol["dni"] and not re.fullmatch(r"\d{8,12}", sol["dni"]):
-        raise Invalido("El DNI debe tener 8 dígitos (el carné de extranjería, hasta 12).")
-    sede = datos.get("sede") if datos.get("sede") in ("lima", "provincia") else "lima"
-    postulantes_col.update_one({"_id": pos["_id"]}, {"$set": {
-        "web.solicitud": sol, "web.estado": _web(pos).get("estado") or "borrador", "web.actualizada_at": _ahora(),
-        "sede": sede, "updated_at": _ahora()}})
+def propuesta(pos: dict | None, persona: dict) -> dict:
+    """Lo guardado y, en lo vacío, lo que ya sabemos de su cuenta (Mis datos) y de su ficha en Público."""
+    sol = dict((_web(pos).get("solicitud") or {}) if pos else {})
+    ficha = db.publico.find_one({"email": persona["email"]}, {"dni": 1, "celular": 1, "ciudad": 1}) or {}
+    for clave, valor in (("nombres", persona.get("nombre")), ("apellidos", persona.get("apellido")),
+                         ("celular", persona.get("celular") or ficha.get("celular")),
+                         ("numero_documento", ficha.get("dni") or (persona.get("facturacion") or {}).get("dni"))):
+        if valor and not sol.get(clave):
+            sol[clave] = valor
+    if sol.get("numero_documento") and not sol.get("tipo_documento"):
+        sol["tipo_documento"] = "dni"
     return sol
 
 
-def faltantes(pos: dict, cv: dict) -> list[str]:
-    """Lo que falta para poder enviar la solicitud (en palabras de la persona)."""
-    sol = _web(pos).get("solicitud") or {}
-    falta = [etq for c, etq, _, obligatorio in CAMPOS_SOLICITUD.values() if obligatorio and not sol.get(c)]
-    res = [f"Solicitud: {', '.join(falta[:4])}{'…' if len(falta) > 4 else ''}"] if falta else []
-    if not cv.get("formacion"):
-        res.append("CV: tu formación")
+def _lista_con_otra(valor: str, otra: str, catalogo: list[str], largo: int) -> str:
+    valor = str(valor or "").strip()
+    if valor == OTRA:
+        return _texto(otra, largo)
+    return valor if valor in catalogo else _texto(valor, largo)
+
+
+def guardar_solicitud(pos: dict, datos: dict) -> dict:
+    if enviada(pos):
+        raise Invalido("Tu solicitud ya fue enviada. Si necesitas corregir algo, escríbenos.")
+    op = opciones()
+    sol = {}
+    for clave, _, largo, _, tipo in CAMPOS_SOLICITUD.values():
+        v = datos.get(clave)
+        if tipo == "documento":
+            v = v if v in TIPOS_DOCUMENTO else ""
+        elif clave == "numero_documento":
+            v = re.sub(r"[^0-9A-Za-z]", "", str(v or "")).upper()[:largo]
+        elif tipo == "fecha":
+            v = str(v or "").strip()
+            if v and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+                raise Invalido("Revisa la fecha de nacimiento.")
+        elif tipo == "anio":
+            v = re.sub(r"\D", "", str(v or ""))[:4]
+        elif tipo in ("profesion", "universidad"):
+            v = _lista_con_otra(v, datos.get(f"{clave}_otra"), op[tipo], largo)
+        else:
+            v = _texto(v, largo)
+        sol[clave] = v
+    postulantes_col.update_one({"_id": pos["_id"]}, {"$set": {
+        "web.solicitud": sol, "web.estado": _web(pos).get("estado") or "borrador", "web.actualizada_at": _ahora(),
+        "updated_at": _ahora()}})
+    return sol
+
+
+def errores_envio(sol: dict, cv: dict) -> dict:
+    """Todo lo que falta para enviar, por campo (el formulario lo marca en rojo)."""
+    e = {}
+    for clave, etq, _, obligatorio, _ in CAMPOS_SOLICITUD.values():
+        if obligatorio and not sol.get(clave):
+            e[clave] = f"Falta: {etq.lower()}."
+    doc, num = sol.get("tipo_documento"), sol.get("numero_documento") or ""
+    if num and doc == "dni" and not re.fullmatch(r"\d{8}", num):
+        e["numero_documento"] = "El DNI tiene 8 dígitos."
+    elif num and doc in ("ce", "pasaporte") and not re.fullmatch(r"[0-9A-Z]{6,12}", num):
+        e["numero_documento"] = "Revisa el número: entre 6 y 12 letras o números."
+    if sol.get("fecha_nacimiento"):
+        f = date.fromisoformat(sol["fecha_nacimiento"])
+        edad = (date.fromisoformat(config.hoy()) - f).days / 365.25
+        if not 18 <= edad <= 100:
+            e["fecha_nacimiento"] = "Revisa la fecha de nacimiento."
+    if sol.get("anio_titulo") and not (1950 <= int(sol["anio_titulo"]) <= int(config.hoy()[:4])):
+        e["anio_titulo"] = "Revisa el año: cuatro cifras, por ejemplo 2015."
     if not cv.get("experiencia"):
-        res.append("CV: tu experiencia")
-    if not any(a.get("tipo") == "titulo" for a in archivos_de(str(pos["_id"]))):
-        res.append("Documentos: tu título o diploma")
-    return res
+        e["experiencia"] = "Agrega al menos tu trabajo actual."
+    return e
 
 
 def _huella(sol: dict, cv: dict) -> str:
@@ -351,11 +397,12 @@ def _huella(sol: dict, cv: dict) -> str:
 
 
 def enviar_solicitud(pos: dict, titular: str) -> dict:
+    pos = postulantes_col.find_one({"_id": pos["_id"]})
     cv = cv_de(titular)
-    falta = faltantes(pos, cv)
-    if falta:
-        raise Invalido("Antes de enviar completa: " + "; ".join(falta) + ".")
-    sol = _web(pos)["solicitud"]
+    sol = _web(pos).get("solicitud") or {}
+    errores = errores_envio(sol, cv)
+    if errores:
+        raise ErroresEnvio(errores)
     copia = {k: cv.get(k) or [] for k, _, _ in CV_SECCIONES} | {"resumen": cv.get("resumen", ""),
                                                                   "especialidades": cv.get("especialidades", ""),
                                                                   "linkedin": cv.get("linkedin", "")}
@@ -385,50 +432,6 @@ def reabrir_solicitud(postulante_id: str, motivo: str, usuario: str) -> dict:
 
 def _hist(accion: str, detalle: str, usuario: str = USUARIO) -> dict:
     return {"fecha": _ahora(), "accion": accion, "usuario": usuario, "detalle": detalle[:500]}
-
-
-# ── Documentos ────────────────────────────────────────────────────────────────
-
-def archivos_de(postulante_id: str) -> list[dict]:
-    return [{"id": str(a["_id"]), "tipo": a.get("tipo", "otro"), "etiqueta": TIPOS_ARCHIVO.get(a.get("tipo"), "Documento"),
-             "nombre": a.get("nombre", ""), "tamano": a.get("tamano", 0), "ext": a.get("ext", ""), "fecha": a.get("fecha")}
-            for a in archivos_col.find({"postulante_id": postulante_id}, {"datos": 0}).sort("fecha", 1)]
-
-
-def guardar_archivo(pos: dict, tipo: str, nombre: str, datos: bytes) -> dict:
-    if enviada(pos):
-        raise Invalido("Tu solicitud ya fue enviada. Si necesitas agregar un documento, escríbenos.")
-    if tipo not in TIPOS_ARCHIVO:
-        raise Invalido("Elige qué documento es.")
-    if not datos:
-        raise Invalido("Elige un archivo.")
-    if len(datos) > MAX_ARCHIVO:
-        raise Invalido("El archivo pesa más de 4 MB. Prueba con un PDF más liviano o una foto.")
-    tipo_bytes = next(((mime, ext) for firma, mime, ext in _FIRMAS_BYTES if datos.startswith(firma)), None)
-    if not tipo_bytes:
-        raise Invalido("Sube un PDF, JPG o PNG.")
-    pid = str(pos["_id"])
-    if archivos_col.count_documents({"postulante_id": pid}) >= MAX_ARCHIVOS:
-        raise Invalido(f"Puedes subir hasta {MAX_ARCHIVOS} documentos. Quita alguno para subir otro.")
-    nombre = re.sub(r"[^\w.\- ()]", "_", str(nombre or "documento"))[:80] or "documento"
-    doc = {"postulante_id": pid, "tipo": tipo, "nombre": nombre, "mime": tipo_bytes[0], "ext": tipo_bytes[1],
-           "tamano": len(datos), "datos": datos, "huella": hashlib.sha256(datos).hexdigest(), "fecha": _ahora()}
-    doc["_id"] = archivos_col.insert_one(doc).inserted_id
-    return doc
-
-
-def quitar_archivo(pos: dict, archivo_id: str) -> None:
-    if enviada(pos):
-        raise Invalido("Tu solicitud ya fue enviada: los documentos no se pueden quitar.")
-    if not ObjectId.is_valid(archivo_id):
-        raise Invalido("Documento no encontrado.")
-    archivos_col.delete_one({"_id": ObjectId(archivo_id), "postulante_id": str(pos["_id"])})
-
-
-def archivo(postulante_id: str, archivo_id: str) -> dict | None:
-    if not ObjectId.is_valid(archivo_id):
-        return None
-    return archivos_col.find_one({"_id": ObjectId(archivo_id), "postulante_id": postulante_id})
 
 
 # ── Proponentes y firmas ──────────────────────────────────────────────────────
@@ -537,6 +540,8 @@ def de_socio(member_id: str) -> dict:
     """Para Mi cuenta del asociado: lo que le piden firmar y a quiénes avaló (con en qué va cada uno)."""
     pendientes, avalados = [], []
     for pos in postulantes_col.find({"proponentes.member_id": member_id}):
+        sol = _web(pos).get("solicitud") or {}
+        trabajo = trabajo_actual(_web(pos).get("cv_enviado") or {})
         for f in pos.get("proponentes") or []:
             if f["member_id"] != member_id:
                 continue
@@ -544,8 +549,7 @@ def de_socio(member_id: str) -> dict:
                     "invitado_at": f.get("invitado_at"), "respondido_at": f.get("respondido_at"),
                     "etapa": pos.get("etapa"),
                     "etapa_texto": catalogos.ETAPAS_POSTULANTE.get(pos.get("etapa"), (pos.get("etapa", ""),))[0],
-                    "profesion": (_web(pos).get("solicitud") or {}).get("profesion", ""),
-                    "trabajo": (_web(pos).get("solicitud") or {}).get("centro_trabajo", ""),
+                    "profesion": sol.get("profesion", ""), "trabajo": trabajo["organizacion"],
                     "abierta": pos.get("etapa") in catalogos.ETAPAS_POSTULANTE_ABIERTAS,
                     "lista": enviada(pos)}
             if f["estado"] == "invitado" and fila["abierta"]:
@@ -584,12 +588,11 @@ def sincronizar(pos: dict) -> None:
         cuando = _fecha_corta(web.get("enviada_at"))
         marcar("solicitud", True, f"Solicitud enviada desde la web el {cuando}")
         cv = web.get("cv_enviado") or {}
-        marcar("cv", cv_completo(cv), f"CV en la web ({len(cv.get('formacion') or [])} estudios, "
-                                       f"{len(cv.get('experiencia') or [])} experiencias)")
+        marcar("cv", cv_completo(cv), f"CV en la web ({len(cv.get('experiencia') or [])} experiencias, "
+                                       f"{len(cv.get('formacion') or [])} otros grados o membresías)")
         sol = web.get("solicitud") or {}
-        docs = [a for a in archivos_de(pid) if a["tipo"] in ("titulo", "grado")]
-        marcar("egresado", False, f"Declara: {sol.get('titulo', '')} ({sol.get('universidad', '')})"
-                                  f"{'; adjuntó ' + str(len(docs)) + ' documento(s)' if docs else ''}. Por confirmar")
+        marcar("egresado", False, f"Declara: {sol.get('profesion', '')}, {sol.get('universidad', '')} "
+                                  f"({sol.get('anio_titulo', '')}). Por confirmar")
     validas = firmas_validas(pos)
     necesarias = reglas()["firmas_necesarias"]
     if validas or any(f["estado"] == "invitado" for f in pos.get("proponentes") or []):
@@ -618,7 +621,6 @@ def sincronizar(pos: dict) -> None:
 def resumen_panel(pos: dict) -> dict:
     """Todo el expediente web para la ficha del postulante."""
     web = _web(pos)
-    pid = str(pos["_id"])
     cv = web.get("cv_enviado") or {}
     if not cv and pos.get("prospecto_id"):
         cv = cv_de(f"publico:{pos['prospecto_id']}")
@@ -627,11 +629,10 @@ def resumen_panel(pos: dict) -> dict:
     for f in pos.get("proponentes") or []:
         props.append({**f, "estado_texto": ESTADOS_FIRMA.get(f["estado"], f["estado"]),
                       "version_anterior": f["estado"] == "firmado" and f["id"] not in validas})
-    return {"estado": web.get("estado") or "", "enviada_at": web.get("enviada_at"), "solicitud": web.get("solicitud") or {},
+    sol = dict(web.get("solicitud") or {})
+    if sol.get("tipo_documento"):
+        sol["tipo_documento"] = TIPOS_DOCUMENTO.get(sol["tipo_documento"], sol["tipo_documento"])
+    return {"estado": web.get("estado") or "", "enviada_at": web.get("enviada_at"), "solicitud": sol,
             "observacion": web.get("observacion", ""), "huella": web.get("huella", ""), "cv": cv,
-            "archivos": archivos_de(pid), "proponentes": props, "firmas_validas": len(validas),
+            "trabajo": trabajo_actual(cv), "proponentes": props, "firmas_validas": len(validas),
             "pide_proponentes": bool(web.get("pide_proponentes")), "reglas": reglas()}
-
-
-def cv_publico_de_socio(member_id: str) -> dict:
-    return cv_de(f"member:{member_id}")

@@ -138,7 +138,12 @@
   // Solo se navega dentro del sitio, aunque una respuesta diga otra cosa.
   const irA = (ruta) => {
     if (!/^\/web(\/|\?|#|$)/.test(ruta || "")) return false;
-    location.assign(ruta);
+    const destino = new URL(ruta, location.href);
+    if (destino.pathname === location.pathname && destino.search === location.search) {
+      // Misma página (solo cambia el ancla): hay que recargarla para ver lo nuevo.
+      if (destino.hash) location.hash = destino.hash;
+      location.reload();
+    } else location.assign(ruta);
     return true;
   };
 
@@ -149,7 +154,11 @@
     let r;
     try { r = await fetch(url, opciones); } catch (_) { throw new Error("No pudimos conectar. Revisa tu conexión e inténtalo de nuevo."); }
     const j = await r.json().catch(() => ({}));
-    if (!r.ok || j.ok === false) throw new Error(j.error || "No pudimos completar el pedido. Vuelve a intentarlo.");
+    if (!r.ok || j.ok === false) {
+      const err = new Error(j.error || "No pudimos completar el pedido. Vuelve a intentarlo.");
+      err.campos = j.campos || null;
+      throw err;
+    }
     return j;
   }
 
@@ -218,7 +227,10 @@
       else {
         cuerpo = Object.fromEntries(new FormData(form).entries());
         $$("input[type='checkbox']", form).forEach((c) => { cuerpo[c.name] = c.checked; });
+        // El botón que se pulsó (p. ej. «Guardar avance» o «Enviar») viaja con su nombre y valor.
+        if (e.submitter && e.submitter.name) cuerpo[e.submitter.name] = e.submitter.value;
       }
+      limpiarErrores(form);
       decir(zona, "");
       boton.disabled = true;
       try {
@@ -229,10 +241,48 @@
         decir(zona, form.dataset.ok || j.mensaje || "Listo.", "ok");
       } catch (err) {
         decir(zona, err.message, "error");
+        if (err.campos) marcarErrores(form, err.campos);
       } finally {
         boton.disabled = false;
       }
     }));
+  }
+
+  /* Errores por campo: el servidor dice qué falta y cada campo se marca en rojo con su mensaje. */
+  function limpiarErrores(form) {
+    $$(".con-error", form).forEach((x) => x.classList.remove("con-error"));
+    $$(".error-campo", form).forEach((x) => x.remove());
+  }
+  function marcarErrores(form, campos) {
+    let primero = null;
+    Object.entries(campos).forEach(([nombre, texto]) => {
+      const caja = form.querySelector(`[data-campo="${CSS.escape(nombre)}"]`) || form.elements[nombre]?.closest("div");
+      if (!caja) return;
+      caja.classList.add("con-error");
+      const aviso = document.createElement("span");
+      aviso.className = "error-campo";
+      aviso.textContent = texto;
+      caja.appendChild(aviso);
+      primero = primero || caja;
+    });
+    if (primero) {
+      primero.scrollIntoView({ behavior: quieto ? "auto" : "smooth", block: "center" });
+      $("input, select, textarea", primero)?.focus({ preventScroll: true });
+    }
+  }
+  function errores() {
+    // Al corregir un campo marcado, deja de estar en rojo.
+    document.addEventListener("input", (e) => {
+      const caja = e.target.closest(".con-error");
+      if (caja && e.target.value) { caja.classList.remove("con-error"); $(".error-campo", caja)?.remove(); }
+    });
+    // «Otra»: aparece la casilla para escribirla.
+    $$("select[data-con-otra]").forEach((sel) => {
+      const otro = sel.form && $(`[data-otro-de="${CSS.escape(sel.name)}"]`, sel.form);
+      if (!otro) return;
+      const poner = () => { otro.hidden = sel.value !== "Otra"; if (!otro.hidden && document.activeElement === sel) otro.focus(); };
+      sel.addEventListener("change", poner);
+    });
   }
 
   function pedirCodigo(reto, correo) {
@@ -471,7 +521,7 @@
     });
   }
 
-  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, comprobante, empresa, medioDePago, galeria, filas, proponentes].forEach((f) => f());
+  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, comprobante, empresa, medioDePago, galeria, filas, proponentes, errores].forEach((f) => f());
 })();
 
 // Copiar el número de cuenta, el celular del Yape o el CCI (para pagar desde el mismo celular, sin escanear el QR).

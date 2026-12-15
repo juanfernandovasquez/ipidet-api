@@ -499,9 +499,8 @@ def _avance_postulacion(p: dict) -> dict | None:
     if not pos:
         return None
     web, necesarias = pos.get("web") or {}, admision.reglas()["firmas_necesarias"]
-    pasos = [("Solicitud", bool(web.get("solicitud"))), ("CV", admision.cv_completo(admision.cv_de(admision.titular_de(p)))),
-             ("Documentos", bool(admision.archivos_de(str(pos["_id"])))), ("Envío", admision.enviada(pos)),
-             (f"{necesarias} firmas", len(admision.firmas_validas(pos)) >= necesarias)]
+    pasos = [("Solicitud y CV", bool(web.get("solicitud")) and admision.cv_completo(admision.cv_de(admision.titular_de(p)))),
+             ("Envío", admision.enviada(pos)), (f"{necesarias} firmas", len(admision.firmas_validas(pos)) >= necesarias)]
     return {"pasos": pasos, "hechos": sum(1 for _, h in pasos if h), "total": len(pasos)}
 
 
@@ -914,29 +913,40 @@ def postulacion(request: Request):
     cv = admision.cv_de(titular)
     w = convocatorias.para_la_web()
     ctx = {"pos": pos, "cv": cv, "cv_secciones": admision.CV_SECCIONES, "grados": admision.GRADOS,
+           "ayuda_cv": admision.AYUDA_CV, "opciones": admision.opciones(), "otra": admision.OTRA,
            "convocatoria": w, "seguimiento": convocatorias.de_la_persona(p["email"]), "reglas": admision.reglas(),
-           "texto_reglas": admision.texto_reglas(), "tipos_archivo": admision.TIPOS_ARCHIVO,
-           "bloques": admision.SOLICITUD, "estados_firma": admision.ESTADOS_FIRMA}
+           "texto_reglas": admision.texto_reglas(), "bloques": admision.SOLICITUD, "estados_firma": admision.ESTADOS_FIRMA}
     if pos:
-        sol = (pos.get("web") or {}).get("solicitud") or {}
-        if not sol:   # se propone lo que ya sabemos de la persona
-            sol = {"nombres": p["nombre"], "apellidos": p["apellido"], "celular": p["celular"],
-                   "centro_trabajo": p["empresa"]}
-        ctx.update(sol=sol, enviada=admision.enviada(pos), archivos=admision.archivos_de(str(pos["_id"])),
-                   faltan=admision.faltantes(pos, cv), proponentes=pos.get("proponentes") or [],
-                   validas=len(admision.firmas_validas(pos)), web=pos.get("web") or {}, sede=pos.get("sede") or "lima")
+        ctx.update(sol=admision.propuesta(pos, p), enviada=admision.enviada(pos), proponentes=pos.get("proponentes") or [],
+                   validas=len(admision.firmas_validas(pos)), web=pos.get("web") or {})
     return _pagina(request, "postulacion.html", "tramites", **ctx)
 
 
 @router.post("/api/postulacion/solicitud")
-def api_solicitud(request: Request, datos: dict = Body(...)):
+def api_solicitud(request: Request, tareas: BackgroundTasks, datos: dict = Body(...)):
+    """Guarda solicitud y CV juntos (un solo formulario). Con «enviar», además la envía si no falta nada;
+    si falta, devuelve todos los campos que faltan para marcarlos en rojo."""
     p, pos = _mi_postulacion(request)
-    _limite(f"solicitud:{p['id']}", 60)
+    _limite(f"solicitud:{p['id']}", 80)
+    titular = admision.titular_de(p)
     try:
-        admision.guardar_solicitud(pos, datos)
+        sol = admision.guardar_solicitud(pos, datos)
+        admision.guardar_cv(titular, datos, p["email"])
+        # Mis datos y la solicitud dicen lo mismo: nombre, apellidos y celular quedan también en la cuenta.
+        al_dia = {k: sol[c] for k, c in (("nombre", "nombres"), ("apellido", "apellidos"), ("celular", "celular")) if sol.get(c)}
+        if al_dia:
+            cuentas.cuentas_col.update_one({"_id": ObjectId(p["id"])}, {"$set": al_dia})
+        if datos.get("accion") != "enviar":
+            return _bien(mensaje="Guardamos tu avance. Puedes seguir cuando quieras.")
+        pos = admision.enviar_solicitud(pos, titular)
+    except admision.ErroresEnvio as e:
+        return JSONResponse({"ok": False, "error": str(e), "campos": e.campos}, status_code=400)
     except admision.Invalido as e:
         return _invalido(e)
-    return _bien(mensaje="Guardamos tu solicitud. Puedes seguir completándola cuando quieras.")
+    tareas.add_task(avisos.equipo, f"📨 Solicitud de admisión enviada desde la web\n{admision.nombre_postulante(pos)} <{p['email']}>\n"
+                                   "Revísala en Postulantes.")
+    tareas.add_task(avisos.solicitud_enviada, p["email"], admision.nombre_postulante(pos))
+    return JSONResponse({"ok": True, "ir": f"{BASE}/postulacion#proponentes"}, background=tareas)
 
 
 @router.post("/api/cv")
@@ -949,56 +959,6 @@ def api_cv(request: Request, datos: dict = Body(...)):
     except admision.Invalido as e:
         return _invalido(e)
     return _bien(mensaje="Tu CV quedó guardado.")
-
-
-@router.post("/api/postulacion/archivo")
-def api_archivo(request: Request, tipo: str = Form(""), archivo: UploadFile | None = File(None)):
-    p, pos = _mi_postulacion(request)
-    _limite(f"archivo:{p['id']}", 30)
-    crudo = archivo.file.read(admision.MAX_ARCHIVO + 1) if archivo and archivo.filename else b""
-    try:
-        admision.guardar_archivo(pos, tipo, archivo.filename if archivo else "", crudo)
-    except admision.Invalido as e:
-        return _invalido(e)
-    return _bien(ir=f"{BASE}/postulacion")
-
-
-@router.post("/api/postulacion/archivo/{archivo_id}/quitar")
-def api_archivo_quitar(request: Request, archivo_id: str):
-    _, pos = _mi_postulacion(request)
-    try:
-        admision.quitar_archivo(pos, archivo_id)
-    except admision.Invalido as e:
-        return _invalido(e)
-    return _bien(ir=f"{BASE}/postulacion")
-
-
-@router.get("/postulacion/archivo/{archivo_id}")
-def ver_archivo(request: Request, archivo_id: str):
-    p = cuentas.persona(request)
-    pos = admision.postulacion_de(p) if p and not p.get("socio") else None
-    a = admision.archivo(str(pos["_id"]), archivo_id) if pos else None
-    if not a:
-        raise HTTPException(404)
-    return Response(a["datos"], media_type=a["mime"], headers={
-        "Content-Disposition": f'attachment; filename="{a["nombre"]}"', "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "sandbox", "Cache-Control": "private, no-store"})
-
-
-@router.post("/api/postulacion/enviar")
-def api_enviar_solicitud(request: Request, tareas: BackgroundTasks):
-    p, pos = _mi_postulacion(request)
-    _limite(f"enviar-sol:{p['id']}", 10)
-    if admision.enviada(pos):
-        return _error("Tu solicitud ya fue enviada.")
-    try:
-        pos = admision.enviar_solicitud(pos, admision.titular_de(p))
-    except admision.Invalido as e:
-        return _invalido(e)
-    tareas.add_task(avisos.equipo, f"📨 Solicitud de admisión enviada desde la web\n{admision.nombre_postulante(pos)} <{p['email']}>\n"
-                                   "Revísala en Postulantes.")
-    tareas.add_task(avisos.solicitud_enviada, p["email"], admision.nombre_postulante(pos))
-    return JSONResponse({"ok": True, "ir": f"{BASE}/postulacion#proponentes"}, background=tareas)
 
 
 @router.post("/api/postulacion/buscar")
@@ -1057,6 +1017,7 @@ def ver_firma(request: Request, inv_id: str):
     return _pagina(request, "firma.html", "cuenta", inv=inv, pos=pos, sol=sol, cv=web.get("cv_enviado") or {},
                    cv_secciones=admision.CV_SECCIONES, bloques=admision.SOLICITUD, privados=admision.PRIVADOS,
                    nombre=admision.nombre_postulante(pos), lista=admision.enviada(pos),
+                   trabajo=admision.trabajo_actual(web.get("cv_enviado") or {}),
                    declaracion=admision.DECLARACION.format(nombre=admision.nombre_postulante(pos)),
                    puede=ok, por_que=por_que, texto_reglas=admision.texto_reglas(),
                    abierta=pos.get("etapa") in catalogos.ETAPAS_POSTULANTE_ABIERTAS)

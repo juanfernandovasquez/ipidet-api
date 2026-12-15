@@ -55,14 +55,6 @@
       {% elif web.estado != 'enviada' %}<p class="text-slate-500 mt-2">Se podrá invitar cuando envíe su solicitud.</p>{% endif %}
     </div>
 
-    {# Documentos #}
-    <div>
-      <h3 class="font-semibold text-slate-700 mb-2">Documentos</h3>
-      {% for a in web.archivos %}
-      <a class="flex items-center gap-2 py-1 text-blue-700 hover:underline" href="/postulantes/{{ pos._id }}/archivos/{{ a.id }}"><i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> {{ a.etiqueta }} · {{ a.nombre }} <span class="text-slate-400">({{ (a.tamano / 1024) | round | int }} KB)</span></a>
-      {% else %}<p class="text-slate-500">Sin documentos.</p>{% endfor %}
-    </div>
-
     {% if web.estado == 'enviada' %}
     <details>
       <summary class="text-blue-700 cursor-pointer">Devolver la solicitud para corregir</summary>

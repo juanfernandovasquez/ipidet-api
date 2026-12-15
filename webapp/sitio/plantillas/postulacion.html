@@ -1,9 +1,32 @@
 {% extends "base.html" %}
 {% from "_macros.html" import i, heroe %}
-{% from "_cv.html" import formulario_cv, ver_cv %}
+{% from "_cv.html" import campos_cv, ver_cv %}
 {% block titulo %}Mi postulación — IPIDET{% endblock %}
+
+{# Un campo de la solicitud según su tipo. El contenedor lleva data-campo para marcarlo en rojo si falta. #}
+{% macro campo(c, etq, largo, obligatorio, tipo) %}
+<div data-campo="{{ c }}">
+  <label for="s-{{ c }}">{{ etq }}{% if obligatorio %} <span class="obligatorio">*</span>{% endif %}</label>
+  {% set v = sol.get(c, '') %}
+  {% if tipo == 'documento' %}
+    <select class="campo" id="s-{{ c }}" name="{{ c }}" {% if obligatorio %}data-obligatorio{% endif %}>
+      <option value="">Elige…</option>{% for k, t in opciones.documento.items() %}<option value="{{ k }}" {% if v == k %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+  {% elif tipo in ('profesion', 'universidad') %}
+    {% set lista = opciones[tipo] %}{% set es_otra = v and v not in lista %}
+    <select class="campo" id="s-{{ c }}" name="{{ c }}" data-con-otra {% if obligatorio %}data-obligatorio{% endif %}>
+      <option value="">Elige…</option>{% for o in lista %}<option {% if v == o %}selected{% endif %}>{{ o }}</option>{% endfor %}
+      <option value="{{ otra }}" {% if es_otra %}selected{% endif %}>{{ 'Otra' if tipo == 'universidad' else 'Otra profesión' }}</option></select>
+    <input class="campo espacio-mini" name="{{ c }}_otra" data-otro-de="{{ c }}" maxlength="{{ largo }}" value="{{ v if es_otra else '' }}"
+           placeholder="{{ 'Escribe el nombre de tu universidad' if tipo == 'universidad' else 'Escribe tu profesión' }}" {% if not es_otra %}hidden{% endif %}>
+  {% else %}
+    <input class="campo" id="s-{{ c }}" name="{{ c }}" maxlength="{{ largo }}" value="{{ v }}" {% if obligatorio %}data-obligatorio{% endif %}
+      {% if tipo == 'fecha' %}type="date" max="{{ hoy }}"{% elif tipo == 'anio' %}inputmode="numeric" placeholder="2015"{% elif tipo == 'tel' %}inputmode="tel"{% endif %}>
+  {% endif %}
+</div>
+{% endmacro %}
+
 {% block contenido %}
-{{ heroe('Mi postulación', 'Tu postulación a IPIDET, 100 % en línea', 'Llena tu solicitud, arma tu CV, sube tus documentos y consigue las firmas de tus proponentes sin imprimir nada.', compacto=true) }}
+{{ heroe('Mi postulación', 'Tu postulación a IPIDET, 100 % en línea', 'Completa tu solicitud y tu CV en un solo formulario y consigue las firmas de tus proponentes sin imprimir nada.', compacto=true) }}
 <section class="seccion"><div class="contenedor angosto">
 
 {% if not pos %}
@@ -11,8 +34,8 @@
     <span class="etiqueta">Empieza hoy</span>
     <h2>Todo tu expediente en un solo lugar</h2>
     <ul class="lista-check">
-      <li>{{ i('check') }} Tu solicitud de admisión, sin descargar ni escanear formularios.</li>
-      <li>{{ i('check') }} Tu CV en línea, que puedes actualizar cuando quieras.</li>
+      <li>{{ i('check') }} Tu solicitud de admisión y tu CV en un solo formulario, sin descargar ni escanear nada.</li>
+      <li>{{ i('check') }} Guardas tu avance y sigues cuando quieras.</li>
       <li>{{ i('check') }} Tus proponentes firman digitalmente desde su cuenta de asociado.</li>
       <li>{{ i('check') }} Ves en qué va tu postulación en todo momento.</li>
     </ul>
@@ -21,105 +44,49 @@
   </div>
 {% else %}
   {% set necesarias = reglas.firmas_necesarias %}
-  {% set pasos = [('solicitud', 'Solicitud', sol.get('dni') and sol.get('profesion')), ('cv', 'CV', cv.formacion and cv.experiencia), ('documentos', 'Documentos', archivos | selectattr('tipo', 'equalto', 'titulo') | list), ('enviar', 'Envío', enviada), ('proponentes', necesarias ~ ' firmas', validas >= necesarias)] %}
+  {% set pasos = [('solicitud', 'Solicitud y CV', enviada), ('proponentes', necesarias ~ ' firmas', validas >= necesarias)] %}
   <ol class="avance aparece" aria-label="Tu avance">
     {% for k, texto, hecho in pasos %}<li class="avance__paso {% if hecho %}avance__paso--hecho{% endif %}"><a href="#{{ k }}"><span class="avance__punto">{% if hecho %}{{ i('check') }}{% else %}{{ loop.index }}{% endif %}</span>{{ texto }}</a></li>{% endfor %}
   </ol>
 
   {% if seguimiento and seguimiento.abierta %}
-  <div class="aviso {% if seguimiento.etapa in ('evaluacion', 'aprobado') %}aviso--bien{% endif %}">
-    <strong>En qué va:</strong> {{ seguimiento.texto }}
-    {% if seguimiento.entrevista.fecha %}<br>{{ i('calendario') }} Tu entrevista: <strong>{{ (seguimiento.entrevista.fecha | fecha).larga }}{% if seguimiento.entrevista.hora %}, {{ seguimiento.entrevista.hora }}{% endif %}</strong>{% endif %}
+  <div class="aviso aviso--bloque {% if seguimiento.etapa in ('evaluacion', 'aprobado') %}aviso--bien{% endif %}">
+    <p><strong>En qué va:</strong> {{ seguimiento.texto }}</p>
+    {% if seguimiento.entrevista.fecha %}<p>{{ i('calendario') }} Tu entrevista: <strong>{{ (seguimiento.entrevista.fecha | fecha).larga }}{% if seguimiento.entrevista.hora %}, {{ seguimiento.entrevista.hora }}{% endif %}</strong></p>{% endif %}
   </div>
   {% endif %}
-  {% if web.observacion and not enviada %}<div class="aviso">{{ i('archivo') }} <strong>El equipo te pide corregir:</strong> {{ web.observacion }}</div>{% endif %}
+  {% if web.observacion and not enviada %}<div class="aviso">{{ i('archivo') }} <span><strong>El equipo te pide corregir:</strong> {{ web.observacion }}</span></div>{% endif %}
 
-  {# ── 1. Solicitud ── #}
+  {# ── 1. Solicitud y CV ── #}
   <div class="tarjeta paso-post" id="solicitud">
-    <h2><span class="paso-post__n">1</span> Solicitud de admisión</h2>
+    <h2><span class="paso-post__n">1</span> Tu solicitud de admisión</h2>
     {% if enviada %}
       <p class="suave">Enviada el {{ ((web.enviada_at | string)[:10] | fecha).larga }}. Si necesitas corregir algo, escríbenos.</p>
-      <dl class="datos">{% for titulo, campos in bloques %}{% for c, etq, _, _ in campos if sol.get(c) %}<div><dt>{{ etq }}</dt><dd>{{ sol[c] }}</dd></div>{% endfor %}{% endfor %}</dl>
-    {% else %}
-    <form data-json="{{ B }}/api/postulacion/solicitud" data-sin-ir novalidate>
-      {% for titulo, campos in bloques %}
-      <fieldset class="seccion-cv"><legend>{{ titulo }}</legend>
-        <div class="formulario">
-          {% for c, etq, largo, obligatorio in campos %}
-          <div {% if c in ('domicilio', 'otros_titulos', 'razon_social') %}class="ancho"{% endif %}>
-            <label for="s-{{ c }}">{{ etq }}{% if not obligatorio %} <span class="ayuda">(opcional)</span>{% endif %}</label>
-            <input class="campo" id="s-{{ c }}" name="{{ c }}" maxlength="{{ largo }}" value="{{ sol.get(c, '') }}"
-              {% if c in ('fecha_nacimiento', 'fecha_titulo') %}type="date" max="{{ hoy }}"{% elif c == 'email_trabajo' %}type="email"{% elif c in ('dni', 'ruc', 'ruc_empresa') %}inputmode="numeric"{% elif c == 'celular' %}inputmode="tel"{% endif %}>
-          </div>
-          {% endfor %}
-        </div>
-      </fieldset>
-      {% endfor %}
-      <fieldset class="seccion-cv"><legend>¿Dónde ejerces?</legend>
-        <div class="formulario"><div class="ancho"><select class="campo" name="sede">
-          <option value="lima" {% if sede != 'provincia' %}selected{% endif %}>Lima (asociado ordinario)</option>
-          <option value="provincia" {% if sede == 'provincia' %}selected{% endif %}>Provincias (asociado de filial)</option></select></div></div>
-      </fieldset>
-      <p class="estado-form" role="status"></p>
-      <button class="btn btn--primario" type="submit">Guardar mi solicitud</button>
-      <span class="ayuda">Puedes guardar y seguir después.</span>
-    </form>
-    {% endif %}
-  </div>
-
-  {# ── 2. CV ── #}
-  <div class="tarjeta paso-post" id="cv">
-    <h2><span class="paso-post__n">2</span> Tu CV</h2>
-    {% if enviada %}
-      <p class="suave">Esta es la versión que enviaste. Tu CV en Mi cuenta lo puedes seguir actualizando.</p>
+      <dl class="datos">{% for titulo, campos in bloques %}{% for c, etq, _, _, tipo in campos if sol.get(c) %}<div><dt>{{ etq }}</dt><dd>{{ opciones.documento.get(sol[c], sol[c]) if tipo == 'documento' else sol[c] }}</dd></div>{% endfor %}{% endfor %}</dl>
+      <h3 class="espacio-chico">Tu CV</h3>
       {{ ver_cv(web.cv_enviado or {}, cv_secciones) }}
     {% else %}
-      <p class="suave">No necesitas documentarlo. Agrega una fila por estudio, trabajo, curso o publicación.</p>
-      {{ formulario_cv(cv, cv_secciones, grados) }}
-    {% endif %}
-  </div>
-
-  {# ── 3. Documentos ── #}
-  <div class="tarjeta paso-post" id="documentos">
-    <h2><span class="paso-post__n">3</span> Documentos</h2>
-    <p class="suave">Sube tu título o diploma (obligatorio) y lo que quieras sumar: DNI, constancia de habilidad del colegio, constancia de trabajo. PDF, JPG o PNG de hasta 4 MB. Solo los ve el equipo de IPIDET.</p>
-    {% for a in archivos %}
-    <div class="renglon"><span class="renglon__icono">{{ i('archivo') }}</span><span class="renglon__texto"><strong>{{ a.etiqueta }}</strong><small>{{ a.nombre }} · {{ (a.tamano / 1024) | round | int }} KB</small></span>
-      <a class="btn btn--borde btn--chico" href="{{ B }}/postulacion/archivo/{{ a.id }}">{{ i('descargar') }}</a>
-      {% if not enviada %}<button class="btn btn--borde btn--chico" type="button" data-post="{{ B }}/api/postulacion/archivo/{{ a.id }}/quitar" data-confirmar="¿Quitar? Toca otra vez">Quitar</button>{% endif %}
-    </div>
-    {% else %}<p class="suave">Aún no subiste documentos.</p>{% endfor %}
-    {% if not enviada %}
-    <form class="espacio-chico" data-multipart="{{ B }}/api/postulacion/archivo" novalidate>
-      <div class="formulario">
-        <div><label for="d-tipo">¿Qué documento es?</label><select class="campo" id="d-tipo" name="tipo" required>{% for k, v in tipos_archivo.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
-        <div><label for="d-arch">Archivo</label><input class="campo" id="d-arch" type="file" name="archivo" accept="application/pdf,image/jpeg,image/png" required></div>
-        <p class="estado-form ancho" role="status"></p>
-        <div class="ancho"><button class="btn btn--primario" type="submit">{{ i('subir') }} Subir documento</button></div>
+    <p class="suave">Lo que ya nos diste en Mis datos aparece lleno. Los campos con <span class="obligatorio">*</span> son necesarios para enviar; puedes guardar tu avance en cualquier momento.</p>
+    <form class="solicitud" data-json="{{ B }}/api/postulacion/solicitud" novalidate>
+      {% for titulo, campos in bloques %}
+      <fieldset class="seccion-cv"><legend>{{ titulo }}</legend>
+        <div class="formulario">{% for c, etq, largo, obligatorio, tipo in campos %}{{ campo(c, etq, largo, obligatorio, tipo) }}{% endfor %}</div>
+      </fieldset>
+      {% endfor %}
+      {{ campos_cv(cv, cv_secciones, grados, ayuda_cv) }}
+      <p class="estado-form" role="status"></p>
+      <div class="acciones">
+        <button class="btn btn--borde" type="submit" name="accion" value="guardar">Guardar avance</button>
+        <button class="btn btn--primario" type="submit" name="accion" value="enviar">Enviar mi solicitud {{ i('enviar') }}</button>
       </div>
+      <p class="ayuda espacio-mini">Al enviarla, tu solicitud y tu CV quedan fijos: es lo que firmarán tus proponentes.</p>
     </form>
     {% endif %}
   </div>
 
-  {# ── 4. Envío ── #}
-  <div class="tarjeta paso-post" id="enviar">
-    <h2><span class="paso-post__n">4</span> Envía tu solicitud</h2>
-    {% if enviada %}
-      <p>{{ i('check') }} Enviada. Ya puedes invitar a tus proponentes.</p>
-    {% elif faltan %}
-      <p class="suave">Te falta:</p>
-      <ul class="lista-chica">{% for f in faltan %}<li>{{ f }}</li>{% endfor %}</ul>
-      <p class="suave">Guarda cada parte y vuelve a esta página: el botón para enviar aparecerá cuando esté todo.</p>
-    {% else %}
-      <p>Todo listo. Al enviarla, tu solicitud y tu CV quedan fijos: es lo que firmarán tus proponentes.</p>
-      <button class="btn btn--primario" type="button" data-post="{{ B }}/api/postulacion/enviar" data-confirmar="¿Enviar? Toca otra vez">Enviar mi solicitud {{ i('enviar') }}</button>
-      <p class="estado-form" role="status"></p>
-    {% endif %}
-  </div>
-
-  {# ── 5. Proponentes ── #}
+  {# ── 2. Proponentes ── #}
   <div class="tarjeta paso-post" id="proponentes">
-    <h2><span class="paso-post__n">5</span> Firmas de tus proponentes</h2>
+    <h2><span class="paso-post__n">2</span> Firmas de tus proponentes</h2>
     <p class="suave">Necesitas la firma digital de {{ necesarias }} asociados de IPIDET ({{ texto_reglas }}). Los buscas por su nombre, les llega un correo y firman con un clic desde su cuenta.</p>
     <div class="firmas-cuenta"><strong class="num">{{ validas }}</strong> de {{ necesarias }} firmas</div>
     {% for f in proponentes if f.estado != 'retirado' %}
@@ -133,7 +100,7 @@
     {% if enviada and validas < necesarias %}
     <form class="buscar-aval espacio-chico" data-buscar-aval="{{ B }}/api/postulacion/buscar" data-invitar="{{ B }}/api/postulacion/invitar" novalidate>
       <label for="b-aval"><strong>Busca a un asociado por su nombre y apellido</strong></label>
-      <div class="buscar-aval__fila"><input class="campo" id="b-aval" name="q" maxlength="80" placeholder="Por ejemplo: María Pérez" autocomplete="off" required>
+      <div class="buscar-aval__fila"><input class="campo" id="b-aval" name="q" maxlength="80" placeholder="Por ejemplo: María Pérez" autocomplete="off">
         <button class="btn btn--primario" type="submit">{{ i('buscar') }} Buscar</button></div>
       <ul class="buscar-aval__lista" data-resultados></ul>
       <p class="estado-form" role="status"></p>

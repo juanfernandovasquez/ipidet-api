@@ -6925,17 +6925,6 @@ def postulante_expediente(request: Request, postulante_id: str):
         nombre=admision.nombre_postulante(d), reglas_texto=admision.texto_reglas()))
 
 
-@app.get("/postulantes/{postulante_id}/archivos/{archivo_id}")
-def postulante_archivo(postulante_id: str, archivo_id: str):
-    from webapp.sitio import admision
-    a = admision.archivo(postulante_id, archivo_id)
-    if not a:
-        raise HTTPException(404)
-    return Response(a["datos"], media_type=a["mime"], headers={
-        "Content-Disposition": f'attachment; filename="{a["nombre"]}"', "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "sandbox", "Cache-Control": "private, no-store"})
-
-
 @app.get("/postulantes/{postulante_id}/avales")
 def postulante_avales(postulante_id: str, q: str = ""):
     """Para invitar desde el panel: asociados que hoy pueden firmar."""
