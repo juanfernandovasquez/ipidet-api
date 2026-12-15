@@ -1529,47 +1529,14 @@ def libro_caja(estado_id: str) -> list[list]:
 
 @router.get("/bancos/{estado_id}/excel")
 def exportar(estado_id: str):
-    import openpyxl
-    d = detalle_estado(estado_id)
-    if not d:
+    """Conciliación del mes para el contador: varias hojas legibles (webapp/bancos_excel.py)."""
+    from webapp import bancos_excel
+    r = bancos_excel.libro(estado_id)
+    if not r:
         return _volver("/bancos", error="Estado de cuenta no encontrado.")
-    e = d["estado"]
-    wb = openpyxl.Workbook()
-    caja = wb.active
-    caja.title = "Caja y Bancos"
-    for fila in (["Cuenta", f"{e['cuenta']} ({e['banco']})"], ["Moneda", e["moneda"]], ["Período", f"{e['desde']} al {e['hasta']}"], []):
-        caja.append(fila)
-    caja.append(COLUMNAS_CAJA)
-    for fila in libro_caja(estado_id):
-        caja.append(fila)
-    ws = wb.create_sheet("Movimientos")
-    ws.append(["Fecha", "Descripción", "Operación", "Abono", "Cargo", "Saldo", "Estado", "Ligado a", "Categoría",
-               "Diferencia", "Origen", "Nota"])
-    for m in d["movimientos"]:
-        c = m.get("conciliacion") or {}
-        ws.append([m["fecha"], m["descripcion"], m.get("operacion") or "", m["monto"] if m["monto"] > 0 else None,
-                   -m["monto"] if m["monto"] < 0 else None, m["saldo"], "Conciliado" if m["conciliado"] else "Pendiente",
-                   "; ".join(v.get("etiqueta", "") for v in c.get("vinculos") or []), c.get("categoria") or "",
-                   c.get("diferencia") or None, c.get("origen") or "", c.get("nota") or ""])
-    ws2 = wb.create_sheet("Cuadre")
-    r = e["resumen"]
-    for fila in (["Cuenta", f"{e['banco']} {e['cuenta']} ({e['moneda']})"], ["Del", e["desde"]], ["Al", e["hasta"]],
-                 ["Saldo anterior", r["saldo_anterior"]], ["Abonos", e["abonos"]], ["Cargos", e["cargos"]],
-                 ["Saldo final", r["saldo_final"]], [], ["Por grupo", "Monto"]):
-        ws2.append(fila)
-    for k, v in sorted(d["resumen"]["por_categoria"].items()):
-        ws2.append([k, v])
-    fb = d.get("fuera_del_banco") or {}
-    if fb:
-        ws3 = wb.create_sheet("No están en el banco")
-        ws3.append(["Tipo", "Registro", "Fecha", "Monto"])
-        for x in fb["ingresos"] + fb["egresos"]:
-            ws3.append([TIPOS_VINCULO.get(x["tipo"]), x["etiqueta"], x.get("fecha") or "", x["monto"]])
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             headers={"Content-Disposition": f"attachment; filename=banco_{e['cuenta']}_{e['periodo']}.xlsx"})
+    datos, nombre = r
+    return StreamingResponse(io.BytesIO(datos), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
 def ventas_con_tarjeta(mov_id: str) -> list[dict]:
