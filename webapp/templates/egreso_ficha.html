@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ 'Nuevo egreso' if nuevo else 'Egreso N.º ' ~ e.numero }} — IPIDET{% endblock %}
 {% block heading %}{{ 'Registrar egreso' if nuevo else 'Egreso N.º ' ~ e.numero }}{% endblock %}
-{% block header_actions %}<a href="/egresos" class="btn-ghost text-sm"><i class="fa-solid fa-arrow-left mr-1"></i> Egresos</a>{% endblock %}
+{% block header_actions %}<a href="/egresos" class="btn-ghost text-sm"><i class="fa-solid fa-arrow-left mr-1"></i> Egresos</a>
+{% if not nuevo %}<a href="/egresos/nuevo" class="btn-primary text-sm"><i class="fa-solid fa-plus mr-1" aria-hidden="true"></i> Registrar egreso</a>{% endif %}{% endblock %}
 {% block content %}
 {% from "_egresos_operacion.html" import campo_operacion, campo_reembolso %}
 {% include "_aviso_query.html" %}
@@ -223,6 +224,23 @@
       <p class="text-[11px] text-slate-500 mt-1">Se elige de Proveedores (con su cuenta o CCI): si cambias sus datos allí, se ven cambiados en todos sus reembolsos.</p>
     </div>
   </div>
+  {% if nuevo and not con_aprobacion %}
+  {# ¿Ya se pagó? Se registra el pago en el mismo paso (opcional) #}
+  <fieldset class="border border-slate-200 rounded-xl p-3" x-data="{ pagado: false }">
+    <legend class="px-1 text-xs font-semibold text-slate-700"><i class="fa-solid fa-money-bill-transfer mr-1 text-slate-400" aria-hidden="true"></i>Pago</legend>
+    <label class="flex items-center gap-2 text-sm"><input type="checkbox" x-model="pagado" class="accent-brand-700"> Ya está pagado: registrar el pago ahora</label>
+    <template x-if="pagado">
+      <div class="flex flex-wrap gap-3 items-end mt-3">
+        <label class="text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" class="input text-sm block"></label>
+        {{ campo_operacion(requerido=false) }}
+        <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28"></label>
+        <label class="text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input text-sm block"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}</option>{% endfor %}</select></label>
+        <label class="text-xs text-slate-600">Medio<select name="medio_pago" class="input text-sm block">{% for m in medios %}<option>{{ m }}</option>{% endfor %}</select></label>
+        <p class="w-full text-[11px] text-slate-500">Si es un reembolso, elige arriba a la persona en «Reembolsar a». Si esa operación ya es un pago, este egreso se suma a ese pago.</p>
+      </div>
+    </template>
+  </fieldset>
+  {% endif %}
   <div><label for="eg-notas" class="block text-xs font-medium text-slate-600 mb-1">Notas</label><textarea id="eg-notas" name="notas" x-model="f.notas" rows="2" class="input w-full text-sm"></textarea></div>
   {% if e.correo_aprobacion %}<p class="text-xs text-slate-500">Aprobación en la hoja: <a class="text-blue-600 hover:underline" href="{{ e.correo_aprobacion }}" target="_blank" rel="noopener noreferrer">correo</a></p>{% endif %}
 
@@ -261,7 +279,7 @@
     <p class="w-full text-xs font-semibold text-slate-700"><i class="fa-solid fa-money-bill-transfer mr-1 text-slate-400" aria-hidden="true"></i>Registrar el pago</p>
     <input type="hidden" name="id" value="{{ e._id }}"><input type="hidden" name="volver" value="/egresos/{{ e._id }}">
     <label class="text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" required class="input text-sm block"></label>
-    {{ campo_operacion() }}
+    {{ campo_operacion(monto=e.a_pagar) }}
     {{ campo_reembolso(personas, e.reembolsar_a_id or '') }}
     <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28" title="Solo si el banco la cobró en el mismo cargo (si sale en otra línea, no)."></label>
     <label class="text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input text-sm block"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}</option>{% endfor %}</select></label>
@@ -305,7 +323,7 @@
   <form method="post" action="/egresos/{{ e._id }}/operacion" class="flex flex-wrap gap-2 items-end bg-amber-50/60 border border-amber-200 rounded-xl p-3">
     <p class="w-full text-xs text-slate-700"><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1" aria-hidden="true"></i>Figura pagado pero sin N.º de operación del banco: regístralo para ligarlo con el estado de cuenta.</p>
     <label class="text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" value="{{ e.fecha_pago or '' }}" required class="input text-sm block"></label>
-    {{ campo_operacion() }}
+    {{ campo_operacion(monto=e.a_pagar) }}
     {{ campo_reembolso(personas, e.reembolsar_a_id or '') }}
     <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28"></label>
     <button class="btn-primary text-sm">Guardar operación</button>
@@ -476,7 +494,7 @@ function egresoForm() {
           // Registrado: a la lista de egresos (pedido del usuario). Si eligió un documento, antes se sube al Drive.
           let msg = d.mensaje;
           if (this.docElegido) msg += (await this.subirDocumento(d.id)) ? ' Documento subido al Drive.' : ' El documento no se pudo subir: súbelo desde el egreso.';
-          location.href = '/egresos?ok=' + encodeURIComponent(msg);
+          location.href = (d.ir_a_ficha ? '/egresos/' + d.id + '?error=' : '/egresos?ok=') + encodeURIComponent(msg);
           return;
         } else if (d.estado !== this.estadoInicial) {
           location.href = '/egresos/' + d.id + '?ok=' + encodeURIComponent(d.mensaje);   // cambió de estado: se ve arriba

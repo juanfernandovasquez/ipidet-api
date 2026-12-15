@@ -1,20 +1,64 @@
 {# Campo «N.º de operación del banco» que avisa, mientras se escribe, si esa operación ya es un pago de egresos:
    entonces lo que se registre se suma a ese pago (misma transferencia, mismo beneficiario). #}
-{% macro campo_operacion(clase_label='text-xs text-slate-600', clase_input='input text-sm block font-mono') %}
-<label class="{{ clase_label }}" x-data="{ info: null, t: null }">N.º de operación del banco
-  <input name="operacion" maxlength="40" required placeholder="p. ej. 410601" class="{{ clase_input }}" autocomplete="off"
-         title="Como sale en el estado de cuenta del banco. Es la llave con el banco y la que se usa en los cierres."
-         @input="clearTimeout(t); const v = $el.value.trim();
-                 t = setTimeout(async () => {
-                   if (!v) { info = null; return; }
-                   try { info = await (await fetch('/egresos/api/operacion?op=' + encodeURIComponent(v))).json(); } catch (e) { info = null; }
-                 }, 350)">
+{% macro campo_operacion(clase_label='text-xs text-slate-600', clase_input='input text-sm block font-mono', monto='', requerido=true) %}
+{# Busca en los estados de cuenta cargados los cargos cerca de la fecha de pago del mismo formulario: un clic y
+   queda el N.º de operación. Quien registra elige (nunca se adivina). #}
+<div class="{{ clase_label }} relative" data-monto="{{ monto }}"
+     x-data="{ info: null, t: null, lista: null, abierta: false, buscando: false, aviso: '',
+       revisar(v) { clearTimeout(this.t); this.t = setTimeout(async () => {
+         if (!v) { this.info = null; return; }
+         try { this.info = await (await fetch('/egresos/api/operacion?op=' + encodeURIComponent(v))).json(); } catch (e) { this.info = null; } }, 350); },
+       async buscar() {
+         const f = this.$refs.op.form;
+         const fecha = (f.querySelector('[name=fecha_pago]') || {}).value || '';
+         const montoForm = (f.querySelector('[name=monto]') || {}).value;
+         const ret = (f.querySelector('[name=retencion]') || {}).value;
+         const monto = this.$el.dataset.monto || (montoForm ? (Number(montoForm) - Number(ret || 0)).toFixed(2) : '');
+         this.aviso = ''; this.abierta = true;
+         if (!fecha) { this.lista = []; this.aviso = 'Primero pon la fecha de pago.'; return; }
+         this.buscando = true;
+         try {
+           const d = await (await fetch('/egresos/api/movimientos?' + new URLSearchParams({ fecha, monto }))).json();
+           this.lista = d.movimientos || [];
+           if (!d.cubierto) this.aviso = 'El estado de cuenta de esa fecha aún no está cargado en Bancos: escribe la operación.';
+           else if (!this.lista.length) this.aviso = 'No hay cargos del banco cerca de esa fecha.';
+         } catch (e) { this.lista = []; this.aviso = 'No se pudo consultar el banco.'; }
+         finally { this.buscando = false; }
+       },
+       elegir(m) { this.$refs.op.value = m.operacion; this.abierta = false; this.revisar(m.operacion); } }"
+     @click.outside="abierta = false">
+  <label class="block">N.º de operación del banco
+    <span class="flex gap-1">
+      <input x-ref="op" name="operacion" maxlength="40" {% if requerido %}required{% endif %} placeholder="p. ej. 410601" class="{{ clase_input }}" autocomplete="off"
+             title="Como sale en el estado de cuenta del banco. Es la llave con el banco y la que se usa en los cierres."
+             @input="revisar($el.value.trim())">
+      <button type="button" class="btn-ghost text-xs whitespace-nowrap" @click="buscar()" title="Busca en el estado de cuenta los cargos cerca de la fecha de pago">
+        <i class="fa-solid fa-building-columns mr-1" aria-hidden="true"></i>Buscar en el banco</button>
+    </span>
+  </label>
+  <div x-show="abierta" x-cloak class="absolute z-30 mt-1 w-[30rem] max-w-[90vw] bg-white border border-slate-200 rounded-lg shadow-lg text-sm font-sans">
+    <p x-show="buscando" class="px-3 py-2 text-slate-500">Buscando…</p>
+    <p x-show="aviso" class="px-3 py-2 text-amber-800 bg-amber-50" x-text="aviso"></p>
+    <ul class="max-h-72 overflow-y-auto divide-y divide-slate-100">
+      <template x-for="m in (lista || [])" :key="m.operacion + m.fecha + m.monto">
+        <li><button type="button" class="w-full text-left px-3 py-2 hover:bg-slate-50 flex gap-3 items-center" @click="elegir(m)">
+          <span class="text-xs text-slate-500 w-20 shrink-0" x-text="fechaPe(m.fecha)"></span>
+          <span class="font-mono w-20 shrink-0" x-text="m.operacion || '—'"></span>
+          <span class="truncate flex-1 text-slate-600" x-text="m.descripcion"></span>
+          <span class="tabular-nums shrink-0" :class="m.exacto ? 'font-semibold text-brand-700' : ''" x-text="'S/ ' + m.monto.toFixed(2)"></span>
+          <span x-show="m.pago" class="badge badge-blue shrink-0" x-text="'pago N.º ' + m.pago"></span>
+          <span x-show="m.conciliado && !m.pago" class="badge badge-gray shrink-0">conciliado</span>
+        </button></li>
+      </template>
+    </ul>
+    <p x-show="lista && lista.length" class="px-3 py-1.5 text-[11px] text-slate-500 border-t border-slate-100">Cargos del banco de 4 días antes a 4 después de la fecha de pago; en verde, el monto exacto. Elige el que corresponde.</p>
+  </div>
   <span x-show="info && info.existe" x-cloak class="block mt-1 text-[11px] leading-snug text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-2 py-1 max-w-xs font-sans">
     <i class="fa-solid fa-circle-info mr-0.5" aria-hidden="true"></i>
     <span x-text="info ? ('Ya es el pago N.º ' + info.numero + (info.beneficiario ? ' a ' + info.beneficiario : '') + ' del ' + fechaPe(info.fecha) + ': ' + info.n + (info.n === 1 ? ' egreso' : ' egresos') + ', S/ ' + Number(info.total).toFixed(2) + '. Lo que registres se suma a ese pago (con su fecha).') : ''"></span>
     <a :href="info ? '/egresos?vista=todos&buscar=' + encodeURIComponent(info.operacion) : '#'" class="underline ml-0.5">Ver sus egresos</a>
   </span>
-</label>
+</div>
 {% endmacro %}
 
 {# «Es un reembolso a…»: la persona queda en «Reembolsar a» de todos los egresos de esa operación (explícito, no se deduce). #}

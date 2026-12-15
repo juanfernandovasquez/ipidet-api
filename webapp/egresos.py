@@ -738,10 +738,61 @@ async def guardar(request: Request):
     datos["observaciones"] = observaciones_de(datos)
     nuevo_id = egresos_col.insert_one(datos).inserted_id
     msg = f"Egreso N.º {datos['numero']} registrado. Queda " + ("por aprobar." if con_aprobacion() else "por pagar.")
+    estado, ir_a_ficha = "registrado", False
+    # ¿Ya se pagó? Con fecha y N.º de operación se registra el pago en el mismo paso (pedido del usuario, 2026-12-14).
+    if str(form.get("operacion") or "").strip() and not con_aprobacion():
+        try:
+            fecha = _fecha(str(form.get("fecha_pago") or ""), "Fecha de pago", obligatoria=True)
+            comision = _num(form.get("comision") or 0, "Comisión") if str(form.get("comision") or "").strip() else 0.0
+            e = egresos_col.find_one({"_id": nuevo_id})
+            cuenta, medio = str(form.get("cuenta_origen") or "")[:40], str(form.get("medio_pago") or "").strip()[:60]
+            pago = crear_pago([e], fecha, str(form.get("operacion") or ""), usuario, cuenta, medio, comision)
+            egresos_col.update_one({"_id": nuevo_id}, {"$set": {
+                "estado": "pagado", "fecha_pago": pago["fecha"], "operacion": pago["operacion"],
+                "cuenta_origen": cuenta or pago.get("cuenta_origen") or "", "medio_pago": medio or pago.get("medio_pago") or "",
+                "pagado_por_usuario": usuario, "pagado_at": _ahora()},
+                "$push": {"historial": _hist("pagado", usuario, pago["operacion"])}})
+            estado = "pagado"
+            msg = f"Egreso N.º {datos['numero']} registrado y pagado. " + _mensaje_pago(pago, 1, 0, fecha)
+        except ValueError as ex:
+            ir_a_ficha = True
+            msg = f"Egreso N.º {datos['numero']} registrado, pero el pago no se guardó: {ex} Regístralo desde aquí."
     if json_:
         return {"ok": True, "id": str(nuevo_id), "numero": datos["numero"], "mensaje": msg, "nuevo": True,
-                "estado": "registrado", "observaciones": datos["observaciones"]}
+                "estado": estado, "ir_a_ficha": ir_a_ficha, "observaciones": datos["observaciones"]}
     return _volver(f"/egresos/{nuevo_id}", ok=msg)
+
+
+@router.get("/egresos/api/movimientos")
+def api_movimientos(fecha: str = "", monto: str = ""):
+    """Cargos del banco cerca de la fecha de pago, para elegir el N.º de operación con un clic en vez de copiarlo.
+    Solo lista los estados de cuenta cargados; quien registra elige cuál es (nunca se liga solo)."""
+    from datetime import date, timedelta
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha or ""):
+        return {"ok": True, "cubierto": False, "movimientos": [], "falta_fecha": True}
+    d = date.fromisoformat(fecha)
+    desde, hasta = (d - timedelta(days=4)).isoformat(), (d + timedelta(days=4)).isoformat()
+    cubierto = bool(db.bancos_estados.find_one({"desde": {"$lte": fecha}, "hasta": {"$gte": fecha}}, {"_id": 1}))
+    try:
+        objetivo = round(abs(float(str(monto or "0").replace(",", ""))), 2)
+    except ValueError:
+        objetivo = 0.0
+    from webapp import bancos_bcp
+    movs = list(db.bancos_movimientos.find({"monto": {"$lt": 0}, "fecha": {"$gte": desde, "$lte": hasta}},
+                                           {"fecha": 1, "operacion": 1, "descripcion": 1, "monto": 1, "conciliacion": 1}))
+    ops = {bancos_bcp.normal_operacion(m.get("operacion")) for m in movs if m.get("operacion")}
+    pagos = {p["operacion_n"]: p.get("numero") for p in pagos_col.find({"operacion_n": {"$in": list(ops)}, "estado": "vigente"},
+                                                                      {"operacion_n": 1, "numero": 1})}
+    filas = []
+    for m in movs:
+        op_n = bancos_bcp.normal_operacion(m.get("operacion"))
+        filas.append({"fecha": m["fecha"], "operacion": m.get("operacion") or "", "descripcion": m.get("descripcion") or "",
+                      "monto": round(-m["monto"], 2), "exacto": bool(objetivo) and abs(-m["monto"] - objetivo) < 0.005,
+                      "conciliado": (m.get("conciliacion") or {}).get("estado") == "conciliado",
+                      "pago": pagos.get(op_n)})
+    filas.sort(key=lambda x: (not x["exacto"], abs(x["monto"] - objetivo) if objetivo else 0,
+                              abs((date.fromisoformat(x["fecha"]) - d).days)))
+    return {"ok": True, "cubierto": cubierto, "movimientos": filas[:25]}
 
 
 @router.get("/egresos/api/operacion")
