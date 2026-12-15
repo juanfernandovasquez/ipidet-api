@@ -16,3 +16,13 @@
   </span>
 </label>
 {% endmacro %}
+
+{# «Es un reembolso a…»: la persona queda en «Reembolsar a» de todos los egresos de esa operación (explícito, no se deduce). #}
+{% macro campo_reembolso(personas, actual='', clase_label='text-xs text-slate-600', clase_input='input text-sm block') %}
+<label class="{{ clase_label }}" title="Si esta transferencia reembolsa a una persona que pagó por IPIDET: se pone en «Reembolsar a» de todos los egresos de esta operación (también los que ya tenía).">Es un reembolso a <span class="text-slate-400">(opcional)</span>
+  <select name="reembolsar_a_id" class="{{ clase_input }}">
+    <option value="">— No, se paga al proveedor —</option>
+    {% for p in personas %}<option value="{{ p._id }}" {% if p._id == actual %}selected{% endif %}>{{ p.nombre }}</option>{% endfor %}
+  </select>
+</label>
+{% endmacro %}

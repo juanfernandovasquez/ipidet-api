@@ -7,7 +7,7 @@
 <a href="/egresos/nuevo" class="btn-primary text-sm"><i class="fa-solid fa-plus mr-1"></i> Registrar egreso</a>
 {% endblock %}
 {% block content %}
-{% from "_egresos_operacion.html" import campo_operacion %}
+{% from "_egresos_operacion.html" import campo_operacion, campo_reembolso %}
 {% include "_aviso_query.html" %}
 {% set volver = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
 
@@ -126,6 +126,7 @@
       <div class="absolute z-10 mt-2 bg-white border border-slate-200 rounded-xl shadow-lg p-3 w-80 space-y-2">
         <label class="block text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" value="{{ hoy_iso | default('') }}" class="input w-full text-sm"></label>
         {{ campo_operacion('block text-xs text-slate-600', 'input w-full text-sm font-mono') }}
+        {{ campo_reembolso(personas, '', 'block text-xs text-slate-600', 'input w-full text-sm') }}
         <label class="block text-xs text-slate-600">Comisión en el mismo cargo (S/)<input name="comision" inputmode="decimal" placeholder="0.00" class="input w-full text-sm" title="Solo si el banco la cobró en el mismo cargo (si sale en otra línea, no)."></label>
         <label class="block text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input w-full text-sm"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}{% if c.numero %} · {{ c.numero }}{% endif %}</option>{% endfor %}</select></label>
         <label class="block text-xs text-slate-600">Medio<select name="medio_pago" class="input w-full text-sm">{% for m in medios %}<option>{{ m }}</option>{% endfor %}</select></label>

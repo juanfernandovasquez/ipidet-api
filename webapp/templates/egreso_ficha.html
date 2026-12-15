@@ -3,7 +3,7 @@
 {% block heading %}{{ 'Registrar egreso' if nuevo else 'Egreso N.º ' ~ e.numero }}{% endblock %}
 {% block header_actions %}<a href="/egresos" class="btn-ghost text-sm"><i class="fa-solid fa-arrow-left mr-1"></i> Egresos</a>{% endblock %}
 {% block content %}
-{% from "_egresos_operacion.html" import campo_operacion %}
+{% from "_egresos_operacion.html" import campo_operacion, campo_reembolso %}
 {% include "_aviso_query.html" %}
 
 {% if not nuevo %}
@@ -262,6 +262,7 @@
     <input type="hidden" name="id" value="{{ e._id }}"><input type="hidden" name="volver" value="/egresos/{{ e._id }}">
     <label class="text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" required class="input text-sm block"></label>
     {{ campo_operacion() }}
+    {{ campo_reembolso(personas, e.reembolsar_a_id or '') }}
     <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28" title="Solo si el banco la cobró en el mismo cargo (si sale en otra línea, no)."></label>
     <label class="text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input text-sm block"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}</option>{% endfor %}</select></label>
     <label class="text-xs text-slate-600">Medio<select name="medio_pago" class="input text-sm block">{% for m in medios %}<option>{{ m }}</option>{% endfor %}</select></label>
@@ -290,6 +291,7 @@
       <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" value="{{ pago.comision or '' }}" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28"></label>
       <label class="text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input text-sm block"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}" {% if c.id == pago.cuenta_origen %}selected{% endif %}>{{ c.nombre }}</option>{% endfor %}</select></label>
       <label class="text-xs text-slate-600">Medio<select name="medio_pago" class="input text-sm block"><option value="">—</option>{% for m in medios %}<option {% if m == pago.medio_pago %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+      {{ campo_reembolso(personas, '') }}
       <button class="btn-primary text-sm">Guardar cambios del pago</button>
       <p class="w-full text-[11px] text-slate-500">Cambia el pago para todos sus egresos{% if pago.egresos | length > 1 %} ({{ pago.egresos | length }}){% endif %}.{% if pago.en_banco %} Está conciliado con el banco: si cambias la operación o la comisión, esa conciliación vuelve a pendiente.{% endif %}</p>
     </form>
@@ -304,6 +306,7 @@
     <p class="w-full text-xs text-slate-700"><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1" aria-hidden="true"></i>Figura pagado pero sin N.º de operación del banco: regístralo para ligarlo con el estado de cuenta.</p>
     <label class="text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" value="{{ e.fecha_pago or '' }}" required class="input text-sm block"></label>
     {{ campo_operacion() }}
+    {{ campo_reembolso(personas, e.reembolsar_a_id or '') }}
     <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28"></label>
     <button class="btn-primary text-sm">Guardar operación</button>
   </form>

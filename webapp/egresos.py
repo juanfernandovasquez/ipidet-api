@@ -201,8 +201,25 @@ def beneficiario(e: dict) -> tuple[str, str]:
     return "", ""
 
 
+def aplicar_reembolso(egresos: list[dict], reembolsar_a_id: str, usuario: str) -> None:
+    """Pone a la persona elegida (FK a proveedores) en «Reembolsar a» de esos egresos. Lo decide quien registra el pago
+    («Es un reembolso a…»), nunca se deduce. Si un egreso ya se reembolsa a otra persona, no se pisa: error."""
+    rid = str(reembolsar_a_id or "").strip()
+    persona = proveedores_col.find_one({"_id": _oid(rid)}, {"nombre": 1}) if _oid(rid) else None
+    if not persona:
+        raise ValueError("Esa persona ya no está en Proveedores: elige otra.")
+    otros = [e["numero"] for e in egresos if e.get("reembolsar_a_id") and str(e["reembolsar_a_id"]) != rid]
+    if otros:
+        raise ValueError(f"El egreso N.º {otros[0]} ya se reembolsa a otra persona. Corrígelo en su ficha antes de juntarlo.")
+    for e in egresos:
+        if str(e.get("reembolsar_a_id") or "") != rid:
+            egresos_col.update_one({"_id": e["_id"]}, {"$set": {"reembolsar_a_id": rid}, "$push": {"historial": _hist(
+                "reembolsar a", usuario, f"{persona.get('nombre', '')} (al registrar el pago)")}})
+            e["reembolsar_a_id"] = rid
+
+
 def crear_pago(egresos: list[dict], fecha: str, operacion: str, usuario: str, cuenta_origen: str = "", medio: str = "",
-               comision: float = 0.0, origen: str = "egresos", movimiento_id: str = "") -> dict:
+               comision: float = 0.0, origen: str = "egresos", movimiento_id: str = "", reembolsar_a_id: str = "") -> dict:
     """Crea el pago de egresos (una operación del banco) y marca cada egreso con su `pago_id`, fecha y operación.
     Valida antes de escribir: N.º de operación (la llave con el banco), un solo beneficiario (una transferencia va a
     una cuenta). Si la operación ya es un pago vigente del mismo beneficiario, los egresos se suman a ese pago
@@ -214,13 +231,18 @@ def crear_pago(egresos: list[dict], fecha: str, operacion: str, usuario: str, cu
         raise ValueError("Escribe el N.º de operación del banco: es lo que liga el pago con el estado de cuenta.")
     if not egresos:
         raise ValueError("Elige al menos un egreso.")
+    if reembolsar_a_id:   # «Es un reembolso a…»: a estos egresos y a los que ya tiene esa operación (misma transferencia)
+        existente = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente"}, {"egreso_ids": 1})
+        ya_en_pago = list(egresos_col.find({"_id": {"$in": [_oid(i) for i in (existente or {}).get("egreso_ids") or []]}}))
+        aplicar_reembolso(egresos + ya_en_pago, reembolsar_a_id, usuario)
     por_benef: dict = {}
     for e in egresos:
         por_benef.setdefault(beneficiario(e), []).append(e["numero"])
     if len(por_benef) > 1:
         detalle = "; ".join(f"N.º {', '.join(map(str, ns))} → {n or 'sin proveedor'}" for (_, n), ns in por_benef.items())
         raise ValueError(f"Cada transferencia va a una sola cuenta: estos egresos van a beneficiarios distintos ({detalle}). "
-                         f"Si es un reembolso a quien pagó por IPIDET, pon a esa persona en «Reembolsar a» de cada egreso.")
+                         f"Si es un reembolso a quien pagó por IPIDET, elige a esa persona en «Es un reembolso a» al registrar "
+                         f"el pago y se pondrá en todos.")
     ya = [e["numero"] for e in egresos if e.get("pago_id")]
     if ya:
         raise ValueError(f"El egreso N.º {ya[0]} ya está en otro pago.")
@@ -261,7 +283,8 @@ def _sumar_a_pago(p: dict, egresos: list[dict], clave: str, nombre: str, usuario
         a_quien = ", ".join(f"N.º {num} → {n}" for n, num in distintos)
         raise ValueError(f"La operación {p['operacion']} ya es el pago N.º {p['numero']} ({a_quien}), y este egreso va a "
                          f"{nombre or 'nadie (sin proveedor ni «Reembolsar a»)'}. Una operación es una transferencia a una sola "
-                         f"cuenta: si es un reembolso, pon a la misma persona en «Reembolsar a» de todos esos egresos.")
+                         f"cuenta: si es un reembolso a una persona, elígela en «Es un reembolso a» y se pondrá en todos los "
+                         f"egresos de esa operación. No se cambió nada.")
     ids = list(p.get("egreso_ids") or []) + [str(e["_id"]) for e in egresos if str(e["_id"]) not in (p.get("egreso_ids") or [])]
     total = round(sum(a_pagar(x) for x in egresos_col.find({"_id": {"$in": [_oid(i) for i in ids]}})), 2)
     cambios = {"egreso_ids": ids, "total": total, "beneficiario": nombre, "beneficiario_clave": clave, "updated_at": _ahora()}
@@ -343,6 +366,11 @@ def editar_pago(pago_id: str, form, usuario: str) -> tuple[dict, bool]:
     cambios = {"fecha": fecha, "operacion": op, "operacion_n": op_n, "comision": round(comision, 2),
                "cuenta_origen": str(form.get("cuenta_origen") or "")[:40], "medio_pago": str(form.get("medio_pago") or "").strip()[:60],
                "updated_at": _ahora()}
+    rid = str(form.get("reembolsar_a_id") or "").strip()
+    if rid:
+        suyos = list(egresos_col.find({"_id": {"$in": [_oid(i) for i in p.get("egreso_ids") or []]}}))
+        aplicar_reembolso(suyos, rid, usuario)
+        cambios["beneficiario_clave"], cambios["beneficiario"] = beneficiario(suyos[0]) if suyos else ("", "")
     antes = {k: p.get(k) for k in ("fecha", "operacion", "comision")}
     pagos_col.update_one({"_id": p["_id"]}, {"$set": cambios, "$push": {"historial": _hist("editado", usuario, f"antes: {antes}")}})
     ids = [_oid(i) for i in p.get("egreso_ids") or []]
@@ -487,6 +515,8 @@ def _ctx_comun() -> dict:
             "cuentas": [m for m in (db.config.find_one({"_id": "sitio_metodos_pago"}) or {}).get("valores") or []
                         if m.get("tipo") in ("deposito", "yape", "plin", "billetera")],
             "medios": catalogos.get_catalogo("medios_pago"),
+            "personas": [{"_id": str(p["_id"]), "nombre": p.get("nombre", "")}
+                         for p in proveedores_col.find({"tipo": "persona"}, {"nombre": 1}).sort("nombre", 1)],
             "bancos_catalogo": catalogos.get_catalogo("bancos"), "tipos_con_numero": list(TIPOS_CON_NUMERO)}
 
 
@@ -806,7 +836,8 @@ async def pagar(request: Request):
         return _volver_a(_destino(form), error=f"Solo se registra el pago de {motivo} o de lo pagado que aún no tiene "
                                                f"operación (no: N.º {', '.join(map(str, no_validos[:5]))}; anulados o ya en otro pago).")
     try:
-        pago = crear_pago(egresos, fecha, operacion, _usuario(request), cuenta, medio, comision)
+        pago = crear_pago(egresos, fecha, operacion, _usuario(request), cuenta, medio, comision,
+                          reembolsar_a_id=str(form.get("reembolsar_a_id") or "")[:24])
     except ValueError as e:
         return _volver_a(_destino(form), error=str(e))
     datos = {"estado": "pagado", "fecha_pago": pago["fecha"], "operacion": pago["operacion"], "cuenta_origen": cuenta or pago.get("cuenta_origen") or "",
@@ -846,7 +877,8 @@ async def registrar_operacion(request: Request, egreso_id: str):
         fecha = _fecha(str(form.get("fecha_pago") or e.get("fecha_pago") or ""), "Fecha de pago", obligatoria=True)
         comision = _num(form.get("comision") or 0, "Comisión") if str(form.get("comision") or "").strip() else 0.0
         pago = crear_pago([e], fecha, str(form.get("operacion") or ""), _usuario(request),
-                          str(form.get("cuenta_origen") or e.get("cuenta_origen") or "")[:40], e.get("medio_pago") or "", comision)
+                          str(form.get("cuenta_origen") or e.get("cuenta_origen") or "")[:40], e.get("medio_pago") or "", comision,
+                          reembolsar_a_id=str(form.get("reembolsar_a_id") or "")[:24])
     except ValueError as ex:
         return _volver(volver, error=str(ex))
     return _volver(volver, ok=_mensaje_pago(pago, 0, 1, fecha) if pago.get("sumado")
