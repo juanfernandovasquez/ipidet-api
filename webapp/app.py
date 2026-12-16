@@ -2564,6 +2564,8 @@ def comprobantes_list(
         d["impuestos"] = tributos.resumen(d, _cache_productos) if d.get("tipo") in ("boleta", "factura", "nota_credito") else None
     _bancos.marcar_en_banco(docs, "comprobante")   # ¿su dinero ya aparece en un estado de cuenta conciliado?
     _meses_banco = [(e["desde"], e["hasta"]) for e in _bancos.estados_col.find({}, {"desde": 1, "hasta": 1})]
+    from webapp.sunat_client import hoy_lima as _hoy_lima_cm
+    request.state.mes_contabilidad = _hoy_lima_cm()[:7]
     for d in docs:
         d["banco_estado"] = _bancos.estado_cobro(d, _meses_banco)
     stats         = pdb.get_comprobante_stats()
@@ -2666,6 +2668,18 @@ def comprobantes_correlativo(request: Request, serie: str = "", clase: str = "fa
         request, d=datos, filas=filas, ver=ver, origenes=catalogos.ORIGENES_EMISION,
         series=[(s["serie"], s["clase"]) for s in pdb.numeracion_por_serie()],
     ))
+
+
+@app.get("/comprobantes/contabilidad")
+def comprobantes_contabilidad(mes: str = ""):
+    """Consolidado mensual de comprobantes emitidos para contabilidad (webapp/comprobantes_excel.py)."""
+    import re as _re_cm
+    if not _re_cm.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", mes or ""):
+        raise HTTPException(400, "Elige el mes")
+    from webapp import comprobantes_excel
+    datos, nombre = comprobantes_excel.libro(mes)
+    return StreamingResponse(io.BytesIO(datos), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
 @app.get("/comprobantes/registro-ventas")

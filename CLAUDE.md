@@ -1110,6 +1110,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `POST` | `/comprobantes/{id}/delete` | Anular en la plataforma (estado="anulado"); JSON `{motivo, efecto}` salvo borradores. Lo aceptado por SUNAT → 409 |
 | `GET` | `/comprobantes/numeracion` | Registro de ventas en tabla (`desde`, `hasta`, `tipo`, `origen`, `estado`; totales y aviso de líneas que no suman el total) y, con `vista=series`, huecos y repetidos por serie |
 | `GET` | `/comprobantes/numeracion/serie` | Una serie número por número (`serie`, `clase`; `ver=problemas` = solo faltantes, anulados y alertas) |
+| `GET` | `/comprobantes/contabilidad` | Excel del **mes** para contabilidad (`mes=YYYY-MM`, por fecha de emisión; `webapp/comprobantes_excel.py`): Resumen (por tipo, impuestos, forma de pago y cruce con el banco, con fórmulas), «Comprobantes emitidos» (las columnas de la hoja INGRESOS-COMPROBANTES-EMITIDOS del equipo + fecha y medio de pago y cruce con el banco) y «Detalle por línea» (socio y concepto). Fecha de pago = la del comprobante, sus cuotas cobradas o el depósito en el banco (no la del pago del socio, que copia la emisión). La misma hoja va en el Excel de la conciliación del mes |
 | `GET` | `/comprobantes/registro-ventas` | Excel para el contador; `desde`, `hasta` (fecha de emisión); columna «Observación» si las líneas no suman el total |
 | `POST` | `/comprobantes/{id}/sunat/verificar` | Pregunta a SUNAT si existe (solo lectura) |
 | `POST` | `/comprobantes/{id}/sunat/baja/consultar` | Estado del ticket de la baja |

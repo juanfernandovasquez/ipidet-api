@@ -5,6 +5,12 @@
 {% block header_actions %}
 <span id="comprobantes-total" class="text-sm text-slate-500">{{ total }} comprobante{% if total != 1 %}s{% endif %}</span>
 <a href="/comprobantes/numeracion" class="btn-ghost"><i class="fa-solid fa-table-list" aria-hidden="true"></i> Registro de ventas</a>
+<form method="get" action="/comprobantes/contabilidad" class="flex items-center gap-1 bg-white border border-slate-200 rounded-lg pl-2"
+      title="Excel del mes para contabilidad: comprobantes emitidos con forma, fecha y medio de pago y cruce con el banco">
+  <i class="fa-solid fa-file-excel text-emerald-700 text-sm" aria-hidden="true"></i>
+  <input type="month" name="mes" value="{{ request.state.mes_contabilidad or '' }}" required class="text-sm border-0 focus:ring-0 py-1.5 w-36" aria-label="Mes a exportar">
+  <button class="btn-ghost text-sm border-0 border-l border-slate-200 rounded-none rounded-r-lg">Exportar mes</button>
+</form>
 <button type="button" class="btn-ghost" onclick="document.getElementById('modal-xml').classList.remove('hidden')">
   <i class="fa-solid fa-file-import" aria-hidden="true"></i> Importar XML
 </button>

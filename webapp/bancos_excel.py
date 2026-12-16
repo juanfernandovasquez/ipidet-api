@@ -520,7 +520,8 @@ def _hoja_resumen(ws, d: dict, ref: dict) -> None:
                         ("Gastos bancarios", "Comisiones, ITF, mantenimiento y lo clasificado sin documento."),
                         ("Pendientes", "Lo que falta conciliar (en ámbar)."),
                         ("Extracto del banco", "El estado de cuenta tal cual, con su saldo."),
-                        ("No están en el banco", "Lo registrado en la plataforma que el banco no muestra.")):
+                        ("No están en el banco", "Lo registrado en la plataforma que el banco no muestra."),
+                        ("Comprobantes emitidos", "Facturas, boletas y notas del mes con forma, fecha y medio de pago.")):
         ws.cell(row=fila, column=2, value=hoja).font = _f(True, VERDE)
         ws.cell(row=fila, column=2).hyperlink = f"#'{hoja}'!A1"
         ws.cell(row=fila, column=3, value=texto).font = _f(False, GRIS)
@@ -546,6 +547,8 @@ def libro(estado_id) -> tuple[bytes, str] | None:
     f_pen = _hoja_pendientes(wb, d)
     f_ext, _ = _hoja_extracto(wb, d)
     f_fue = _hoja_fuera(wb, d)
+    from webapp import comprobantes_excel
+    comprobantes_excel.agregar_a(wb, d["estado"]["periodo"])
     _hoja_resumen(portada, d, {"ingresos_total": f_ing, "egresos_total": f_egr, "gastos_total": f_gas,
                                "pendientes_total": f_pen, "extracto_total": f_ext, "fuera_total": f_fue})
     for ws in wb.worksheets:
