@@ -96,6 +96,9 @@ python migrate_plantillas_cobranza.py --probar
 # Conecta el Google Drive de IPIDET para subir documentos de egresos (una vez; muestra las variables GOOGLE_DRIVE_* para Render)
 python conectar_drive.py ruta/al/cliente_oauth.json
 
+# Forma los depósitos de ingresos (N.º de operación en los comprobantes) de lo ya conciliado en Bancos (idempotente)
+python migrate_depositos_ingresos.py --probar
+
 # Liga «Reembolsar a» (texto libre antiguo) con Proveedores, creando a la persona si no estaba (idempotente)
 python migrate_reembolsos_proveedores.py --probar
 
@@ -541,6 +544,7 @@ Base: `ipidet_agent` — URI en `.env` como `MONGODB_URI`. En Atlas, el cliente 
 | `users_col` | `users` | `webapp/auth.py` | Usuarios de la plataforma web |
 | `avisos_col` | `bancos_avisos` | `webapp/bancos_niubiz.py` | Depósitos de Niubiz: del reporte del portal (con cada venta) o del correo de abono (sección 31) |
 | `ops_col` | `bancos_niubiz_ops` | `webapp/bancos_niubiz.py` | Cada operación del reporte «Mis depósitos — detalle» de Niubiz en Línea (ventas y cargos) |
+| `depositos_col` | `ingresos_depositos` | `webapp/ingresos.py` | Depósitos de ingresos: N.º de operación del banco que junta comprobantes (sección 31) |
 | `egresos_col` | `egresos` | `webapp/egresos.py` | Gastos de IPIDET: registro, aprobación del tesorero y pago (sección 30) |
 | `proveedores_col` | `proveedores` | `webapp/egresos.py` | A quién paga IPIDET, con RUC y datos bancarios (no son las empresas empleadoras) |
 | `fotos_col` | `members_fotos` | `webapp/fotos.py` | Foto de perfil de cada socio (bytes JPEG 512 px; `member_id` único) |
@@ -2249,6 +2253,8 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 - **Sincronizado:** al abrir un mes, `_revisar_vinculos` marca «por revisar» lo ligado que luego se anuló, dejó de estar pagado o cambió de monto. Los módulos muestran su estado con `marcar_en_banco` (Egresos y Comprobantes: «En el banco dd/mm»).
 - **Cuadre** (pantalla del mes y Excel): saldos del banco, % conciliado, saldo día a día, cuadre por grupo (ingresos por tipo, egresos, categorías) y «En la plataforma, pero no en el banco» (`fuera_del_banco`: pagos, cuotas, parciales, pedidos web y egresos pagados del período sin conciliar en ningún estado cargado).
 - Colores de los gráficos (validados con el script de dataviz): abonos `#33703b`, cargos `#3d6fc4`. Rojo no: es error o deuda (R11).
+
+- **Depósitos de ingresos** (`webapp/ingresos.py`, colección `ingresos_depositos`; decisión del usuario 2026-12-20): el N.º de operación de un ingreso se escribe **solo en Comprobantes** (menú «⋯» → «N.º de operación (depósito)», o al cobrar una cuota al crédito). Un depósito = una operación del banco con `partes` [{comprobante_id, cuota, monto}], `total`, `comision` y `abono` = total − comisión, igual que el pago de egresos. **Varios comprobantes en un depósito** (Niubiz junta ventas, menos comisión) y **un comprobante en varios depósitos** (paga en partes; al crédito, por cuota). Si la operación ya es un depósito vigente, se suma a él. La operación debe tener números (`operacion_valida`: el estado de cuenta a veces trae textos como «SUC»). Cobranzas muestra la operación leyéndola del comprobante de cada pago; su campo propio queda solo para pagos sin comprobante. En Bancos: registro `deposito` (monto = total; la comisión es la diferencia con su categoría, la de la regla del abono); `_por_llave` lo liga solo si operación y total − comisión cuadran; un comprobante (o su pago) que está en un depósito ya no se liga suelto. Ligar a mano comprobantes (o pagos con comprobante, por FK) a un abono forma su depósito (`deposito_desde_banco`), también lo ligado por llave. Cambiar un depósito conciliado devuelve su conciliación a pendiente. El Excel de contabilidad trae la columna «N.º de operación» y el de la conciliación desglosa el depósito por comprobante. `migrate_depositos_ingresos.py` formó los depósitos de lo ya conciliado.
 
 ### Lo aprendido de Niubiz y del banco (2026-12-07)
 

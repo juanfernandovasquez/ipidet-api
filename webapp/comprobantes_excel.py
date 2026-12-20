@@ -46,6 +46,8 @@ def _datos(mes: str) -> dict:
         {"_id": {"$in": [ObjectId(d["en_banco"]["movimiento_id"]) for d in lista if d.get("en_banco")]}},
         {"operacion": 1, "fecha": 1})}
     nombres = pdb._NombresSocios() if hasattr(pdb, "_NombresSocios") else None
+    from webapp import ingresos
+    depositos = ingresos.de_comprobantes(list(docs))
     for f in filas:
         d = docs.get(f["id"]) or {}
         f["doc"] = d
@@ -91,6 +93,12 @@ def _datos(mes: str) -> dict:
         if d.get("cobro_fuera_banco"):
             f["banco"] += f": {d['cobro_fuera_banco'].get('motivo', '')}"
         f["lineas"] = lineas
+        deps = depositos.get(f["id"], [])
+        f["operaciones"] = "; ".join(
+            f"{x['operacion']}" + (f" (S/ {x['monto']:,.2f})" if len(deps) > 1 or x.get("cuota") else "")
+            + (f" cuota {x['cuota']}" if x.get("cuota") else "") for x in deps)
+        if deps and not f["fecha_pago_real"]:
+            f["fecha_pago_real"] = deps[-1]["fecha"]
         notas = [] if d.get("tipo") == "nota_credito" else (d.get("notas_credito") or [])
         f["nc_ref"] = "; ".join(
             f"{n.get('numero', '')} del {_fecha(n.get('fecha')).strftime('%d/%m/%Y') if _fecha(n.get('fecha')) else '—'}"
@@ -105,7 +113,7 @@ def _hoja_emitidos(wb, d: dict) -> int:
     cols = [("Fecha de emisión", 11), ("Tipo de comprobante", 15), ("Serie-Número", 13), ("Cliente", 34),
             ("Doc. cliente", 13), ("Descripción", 44), ("Moneda", 9), ("Monto (S/)", 12), ("Monto neto (S/)", 13),
             ("Base gravada", 12), ("IGV", 10), ("Exonerado / inafecto", 13), ("Forma de pago", 10), ("Detalle de cuotas", 34),
-            ("Venc. 1.ª cuota", 11), ("Fecha de pago", 11), ("Medio de pago", 14), ("Banco (cruce)", 30),
+            ("Venc. 1.ª cuota", 11), ("Fecha de pago", 11), ("Medio de pago", 14), ("N.º de operación", 16), ("Banco (cruce)", 30),
             ("Comprobante afectado", 13), ("Notas de crédito que lo afectan", 28), ("Motivo NC", 26), ("Estado", 20),
             ("Emitido en", 12), ("Orden de compra", 13),
             ("Observación", 30)]
@@ -123,18 +131,18 @@ def _hoja_emitidos(wb, d: dict) -> int:
         valores = [_fecha(f["fecha_emision"]), f["tipo"], f["numero_completo"], f["cliente"], f["doc_cliente"],
                    f["descripcion"], "PEN", monto, f["total"], f["gravadas"], f["igv"],
                    round(f["exoneradas"] + f["inafectas"], 2), f["forma"], f["cuotas_txt"], _fecha(f["venc1"]),
-                   _fecha(f["fecha_pago_real"]), f["medio"], f["banco"], f["referencia"], f["nc_ref"], f["motivo"], f["estado"],
+                   _fecha(f["fecha_pago_real"]), f["medio"], f["operaciones"], f["banco"], f["referencia"], f["nc_ref"], f["motivo"], f["estado"],
                    f["origen"], f["doc"].get("orden_compra") or "", f["observacion"]]
         for col, v in enumerate(valores, 1):
             fmt = FECHA if isinstance(v, date) else (MONEDA if col in (8, 9, 10, 11, 12) else None)
-            c = _celda(ws, fila, col, v, fmt, envolver=col in (4, 6, 14, 18, 20, 21, 25))
+            c = _celda(ws, fila, col, v, fmt, envolver=col in (4, 6, 14, 18, 19, 21, 22, 26))
             if nc and col in (2, 3, 9):
                 c.font = _f(col == 3, ROJO)
-            if col == 18 and f["banco_clave"] in _COLOR_BANCO:
+            if col == 19 and f["banco_clave"] in _COLOR_BANCO:
                 c.font = _f(True, _COLOR_BANCO[f["banco_clave"]])
-            if col == 20 and f["nc_ref"]:
+            if col == 21 and f["nc_ref"]:
                 c.font = _f(True, ROJO)
-            if col == 22 and f["estado"] != "Vigente":
+            if col == 23 and f["estado"] != "Vigente":
                 c.font = _f(True, ROJO)
         fila += 1
     ultima = fila - 1
@@ -229,7 +237,7 @@ def _hoja_resumen(ws, d: dict, f_total: int) -> None:
     bloque("Cruce con el banco")
     for clave, texto in _BANCO_TEXTO.items():
         criterio = f"{texto}*"
-        linea(texto, f'=COUNTIFS({rng("R")},"{criterio}")', f'=SUMIFS({rng("I")},{rng("R")},"{criterio}")',
+        linea(texto, f'=COUNTIFS({rng("S")},"{criterio}")', f'=SUMIFS({rng("I")},{rng("S")},"{criterio}")',
               color=_COLOR_BANCO.get(clave, "1E293B"))
     fila += 1
     ws.cell(row=fila, column=2, value="Hojas: «Comprobantes emitidos» (uno por fila, con fecha y medio de pago y cruce con el banco) "

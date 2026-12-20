@@ -1,0 +1,185 @@
+{# Depósito de ingresos: N.º de operación del banco de un comprobante (webapp/ingresos.py).
+   Varios comprobantes pueden ir en una operación (Niubiz) y un comprobante puede repartirse en varias. #}
+<div x-data="depositoIngreso()" @deposito-abrir.window="abrir($event.detail)" x-show="abierto" x-cloak
+     class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" @click.self="cerrar()" @keydown.escape.window="abierto && cerrar()"
+     role="dialog" aria-modal="true" aria-label="Depósito en el banco">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[90vh] flex flex-col">
+    <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+      <div>
+        <p class="font-semibold text-slate-800">Depósito en el banco · <span class="font-mono" x-text="comp && comp.numero"></span></p>
+        <p class="text-xs text-slate-500">El N.º de operación del estado de cuenta liga este comprobante con su abono en Bancos.</p>
+      </div>
+      <button type="button" class="text-slate-400 hover:text-slate-700" @click="cerrar()" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+
+    <div class="px-6 py-4 overflow-y-auto space-y-4">
+      {# Depósitos que ya tiene #}
+      <template x-if="comp && comp.depositos.length">
+        <div>
+          <p class="text-xs font-semibold text-slate-600 mb-1.5">Ya está en</p>
+          <div class="divide-y divide-slate-100 border border-slate-200 rounded-xl text-sm">
+            <template x-for="d in comp.depositos" :key="d.id + '-' + (d.cuota || '')">
+              <div class="flex items-center gap-3 px-3 py-2">
+                <div class="flex-1 min-w-0">
+                  <div><span class="font-mono font-medium" x-text="'Op. ' + d.operacion"></span>
+                    <span class="text-xs text-slate-500" x-text="'· ' + fechaPe(d.fecha) + (d.cuota ? ' · cuota ' + d.cuota : '')"></span></div>
+                  <div class="text-[11px] text-slate-500">
+                    <span x-text="'Depósito N.º ' + d.numero"></span>
+                    <span x-show="d.n_comprobantes > 1" x-text="'· ' + d.n_comprobantes + ' comprobantes por S/ ' + Number(d.total).toFixed(2)"></span>
+                    <span x-show="d.comision > 0" x-text="'· comisión S/ ' + Number(d.comision).toFixed(2)"></span>
+                    <span x-show="d.en_banco" class="text-emerald-700" x-text="'· conciliado ' + fechaPe(d.en_banco)"></span>
+                  </div>
+                </div>
+                <span class="font-mono text-sm" x-text="'S/ ' + Number(d.monto).toFixed(2)"></span>
+                <button type="button" class="text-xs text-blue-600 hover:underline" @click="corregir(d)">Corregir</button>
+                <button type="button" class="text-xs text-red-600 hover:underline" @click="quitar(d)">Quitar</button>
+              </div>
+            </template>
+          </div>
+          <p class="text-xs mt-1.5" :class="falta() > 0.004 ? 'text-amber-700' : 'text-emerald-700'"
+             x-text="falta() > 0.004 ? 'Falta depositar S/ ' + falta().toFixed(2) : 'Depositado completo.'"></p>
+        </div>
+      </template>
+
+      <div x-show="editando || falta() > 0.004" class="space-y-3">
+        <p class="text-xs font-semibold text-slate-600" x-text="editando ? 'Corregir el depósito N.º ' + editando.numero : (comp && comp.depositos.length ? 'Agregar otro depósito' : 'Registrar el depósito')"></p>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block" x-show="comp && comp.cuotas.length && !editando">
+            <span class="block text-xs font-medium text-slate-600 mb-1">Cuota que se depositó</span>
+            <select x-model="form.cuota" class="input text-sm w-full" @change="sugerirMonto()">
+              <template x-for="c in (comp ? comp.cuotas : [])" :key="c.numero">
+                <option :value="c.numero" x-text="'Cuota ' + c.numero + ' · S/ ' + Number(c.monto).toFixed(2)"></option>
+              </template>
+            </select>
+          </label>
+          <label class="block">
+            <span class="block text-xs font-medium text-slate-600 mb-1">Monto de este comprobante en el depósito</span>
+            <input type="number" step="0.01" min="0.01" x-model="form.monto" class="input text-sm w-full font-mono">
+          </label>
+          <label class="block">
+            <span class="block text-xs font-medium text-slate-600 mb-1">Fecha del depósito</span>
+            <input type="date" x-model="form.fecha" class="input text-sm w-full" :disabled="!editando && existente !== null">
+          </label>
+          <label class="block col-span-2">
+            <span class="block text-xs font-medium text-slate-600 mb-1">N.º de operación del banco</span>
+            <div class="flex gap-2">
+              <input type="text" x-model="form.operacion" @input="clearTimeout(t); t = setTimeout(() => consultar(), 450)" maxlength="40"
+                     placeholder="Como sale en el estado de cuenta" class="input text-sm flex-1 font-mono">
+              <button type="button" class="btn-ghost text-xs whitespace-nowrap" @click="buscarBanco()" :disabled="!form.fecha">
+                <i class="fa-solid fa-magnifying-glass"></i> Buscar en el banco</button>
+            </div>
+            <p x-show="existente && !editando" class="text-xs text-blue-700 mt-1"
+               x-text="existente ? 'Se sumará al depósito N.º ' + existente.numero + ' del ' + fechaPe(existente.fecha) + ' (' + existente.partes.length + ' comprobante(s), S/ ' + Number(existente.total).toFixed(2) + ').' : ''"></p>
+          </label>
+          <label class="block col-span-2">
+            <span class="block text-xs font-medium text-slate-600 mb-1">Comisión del depósito <span class="text-slate-400 font-normal">(si el banco abonó menos: p. ej. Niubiz)</span></span>
+            <input type="number" step="0.01" min="0" x-model="form.comision" placeholder="0.00" class="input text-sm w-40 font-mono">
+            <span class="text-xs text-slate-500 ml-2" x-show="existente && !editando">Es la comisión de todo el depósito; vacía = no se cambia.</span>
+          </label>
+        </div>
+
+        {# Abonos del banco cerca de la fecha #}
+        <div x-show="banco.abierto" class="border border-slate-200 rounded-xl">
+          <p class="text-xs text-slate-500 px-3 py-2 border-b border-slate-100" x-show="banco.cargando">Buscando…</p>
+          <p class="text-xs text-amber-700 px-3 py-2" x-show="!banco.cargando && !banco.cubierto">Ese mes aún no tiene estado de cuenta cargado en Bancos.</p>
+          <template x-for="m in banco.movimientos" :key="m.fecha + m.operacion + m.monto">
+            <button type="button" class="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-slate-50 border-b border-slate-100 last:border-0"
+                    @click="form.operacion = m.operacion; if (!existente) form.fecha = m.fecha; banco.abierto = false; consultar()" :disabled="!m.operacion">
+              <span class="font-mono w-20" x-text="fechaPe(m.fecha)"></span>
+              <span class="font-mono w-20" x-text="m.operacion || 'sin N.º'"></span>
+              <span class="flex-1 truncate text-slate-500" x-text="m.descripcion"></span>
+              <span x-show="m.deposito" class="badge badge-blue" x-text="'Dep. ' + m.deposito"></span>
+              <span x-show="m.exacto" class="badge badge-green">mismo monto</span>
+              <span class="font-mono" x-text="Number(m.monto).toFixed(2)"></span>
+            </button>
+          </template>
+        </div>
+        <p x-show="error" class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2" x-text="error"></p>
+      </div>
+    </div>
+
+    <div class="px-6 py-4 border-t border-slate-200 flex items-center justify-between">
+      <button type="button" class="btn-ghost" @click="editando ? (editando = null, limpiar()) : cerrar()" x-text="editando ? 'Volver' : 'Cerrar'"></button>
+      <button type="button" class="btn-primary" x-show="editando || falta() > 0.004" :disabled="guardando || !form.operacion" @click="guardar()">
+        <i class="fa-solid" :class="guardando ? 'fa-circle-notch fa-spin' : 'fa-check'"></i>
+        <span x-text="editando ? 'Guardar corrección' : 'Guardar depósito'"></span>
+      </button>
+    </div>
+  </div>
+</div>
+<script>
+function depositoIngreso() {
+  return {
+    abierto: false, comp: null, form: {}, existente: null, editando: null, guardando: false, error: '', t: null,
+    banco: { abierto: false, cargando: false, cubierto: true, movimientos: [] },
+    abrir(c) { this.comp = c; this.editando = null; this.limpiar(); this.abierto = true; },
+    cerrar() { this.abierto = false; },
+    depositadoDe(cuota) {
+      return (this.comp.depositos || []).filter(d => !cuota || String(d.cuota) === String(cuota)).reduce((s, d) => s + Number(d.monto), 0);
+    },
+    falta() {
+      if (!this.comp) return 0;
+      return Math.round((Number(this.comp.monto) - this.depositadoDe(null)) * 100) / 100;
+    },
+    sugerirMonto() {
+      const c = (this.comp.cuotas || []).find(x => String(x.numero) === String(this.form.cuota));
+      const base = c ? Number(c.monto) - this.depositadoDe(c.numero) : this.falta();
+      this.form.monto = Math.max(0, base).toFixed(2);
+    },
+    limpiar() {
+      const cuotas = this.comp.cuotas || [];
+      const pendiente = cuotas.find(c => Number(c.monto) - this.depositadoDe(c.numero) > 0.004);
+      this.form = { cuota: pendiente ? pendiente.numero : '', monto: '', fecha: this.comp.fecha || hoyLocal(), operacion: '', comision: '' };
+      this.existente = null; this.error = ''; this.banco.abierto = false;
+      this.sugerirMonto();
+    },
+    corregir(d) {
+      this.editando = d; this.existente = null; this.error = '';
+      this.form = { cuota: d.cuota || '', monto: Number(d.monto).toFixed(2), fecha: d.fecha, operacion: d.operacion,
+                    comision: Number(d.comision || 0).toFixed(2) };
+    },
+    async consultar() {
+      this.existente = null;
+      if (!this.form.operacion || this.editando) return;
+      const r = await fetch('/comprobantes/api/operacion?op=' + encodeURIComponent(this.form.operacion));
+      const d = await r.json().catch(() => ({}));
+      this.existente = d.deposito || null;
+      if (this.existente) { this.form.fecha = this.existente.fecha; }
+    },
+    async buscarBanco() {
+      this.banco = { abierto: true, cargando: true, cubierto: true, movimientos: [] };
+      const r = await fetch('/comprobantes/api/abonos?fecha=' + encodeURIComponent(this.form.fecha) + '&monto=' + encodeURIComponent(this.form.monto || ''));
+      const d = await r.json().catch(() => ({}));
+      this.banco = { abierto: true, cargando: false, cubierto: d.cubierto !== false, movimientos: d.movimientos || [] };
+    },
+    async guardar() {
+      this.guardando = true; this.error = '';
+      let url, body;
+      if (this.editando) {
+        url = '/comprobantes/depositos/' + this.editando.id + '/editar';
+        body = { fecha: this.form.fecha, operacion: this.form.operacion, comision: this.form.comision || 0,
+                 partes: [{ comprobante_id: this.comp.id, cuota: this.editando.cuota || '', monto: this.form.monto }] };
+      } else {
+        url = '/comprobantes/' + this.comp.id + '/deposito';
+        body = { fecha: this.form.fecha, operacion: this.form.operacion, monto: this.form.monto,
+                 cuota: this.form.cuota || null, comision: this.form.comision };
+      }
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      this.guardando = false;
+      if (!r.ok || !d.ok) { this.error = d.error || 'No se pudo guardar.'; return; }
+      avisar(d.mensaje || 'Guardado');
+      this.abierto = false;
+      actualizarListaComprobantes();
+    },
+    async quitar(d) {
+      if (!await confirmar('¿Quitar ' + this.comp.numero + ' del depósito N.º ' + d.numero + ' (operación ' + d.operacion + ')?')) return;
+      const r = await fetch('/comprobantes/depositos/' + d.id + '/quitar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ comprobante_id: this.comp.id, cuota: d.cuota || '' }) });
+      const j = await r.json().catch(() => ({}));
+      avisar(j.mensaje || j.error || 'Listo', j.ok ? 'ok' : 'error');
+      if (j.ok) { this.abierto = false; actualizarListaComprobantes(); }
+    },
+  };
+}
+</script>

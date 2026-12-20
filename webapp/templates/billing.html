@@ -178,6 +178,7 @@
         "fecha_pago": p.get("fecha_pago") or "",
         "medio_pago": p.get("medio_pago") or "",
         "operacion": p.get("operacion") or "",
+        "deposito_texto": p.get("deposito_texto") or "",
         "banco_origen": p.get("banco_origen") or "",
         "num_comprobante": p.get("num_comprobante") or "",
         "tipo_comprobante": p.get("tipo_comprobante") or "",
@@ -431,7 +432,13 @@
             </div>
             <div>
               <label class="block text-xs font-medium text-slate-600 mb-1" title="N.º de operación del banco (como sale en el estado de cuenta): liga el pago con el abono">N.º de operación</label>
-              <input type="text" x-model="form.operacion" maxlength="40" placeholder="p. ej. 410601" class="input text-sm w-full font-mono">
+              <template x-if="form.comprobante_id">
+                <div class="text-sm py-1.5">
+                  <span x-show="deposito_texto" class="font-mono text-slate-700" x-text="deposito_texto"></span>
+                  <a x-show="!deposito_texto" :href="'/comprobantes?search=' + encodeURIComponent(form.nc || '')" class="text-xs text-blue-600 hover:underline">Se registra en el comprobante <span x-text="form.nc"></span> →</a>
+                </div>
+              </template>
+              <input x-show="!form.comprobante_id" type="text" x-model="form.operacion" maxlength="40" placeholder="p. ej. 410601" class="input text-sm w-full font-mono">
             </div>
             <div>
               <label class="block text-xs font-medium text-slate-600 mb-1">Banco origen</label>
@@ -1004,6 +1011,7 @@ function billingModal() {
         comprobante_emitido:  d.comprobante_emitido ? 'true' : 'false',
         comprobante_id:       d.comprobante_id || null,
       };
+      this.deposito_texto  = d.deposito_texto || '';
       this.cuotas          = (d.cuotas || []).map(c => Object.assign({}, c));
       this.monto_objetivo  = d.monto_objetivo || null;
       this.pagos_parciales = (d.pagos_parciales || []).map(p => Object.assign({}, p));

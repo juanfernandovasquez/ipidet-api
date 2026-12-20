@@ -84,6 +84,18 @@ def _documentos(m: dict, cache: dict) -> list[dict]:
                          "quien": nombre, "doc_id": p.get("member_id") or "",
                          "concepto": concepto + (f" (cuota {v.get('numero')})" if v["tipo"] == "cuota" else ""),
                          "monto": monto, "medio": fila.get("medio_pago") or ""})
+        elif v["tipo"] == "deposito":
+            dep = pre.depositos.get(oid) or {}
+            for p in dep.get("partes") or []:
+                c = pre.comprobantes.get(ObjectId(p["comprobante_id"])) if ObjectId.is_valid(p["comprobante_id"]) else {}
+                c = c or {}
+                docs.append({"tipo": _TIPOS_DOC.get(c.get("tipo"), (c.get("tipo") or "").capitalize()), "numero": c.get("numero") or "",
+                             "fecha": c.get("fecha_emision"), "quien": c.get("empresa") or c.get("destinatario_nombre") or "",
+                             "doc_id": c.get("ruc_empresa") or c.get("destinatario_dni") or "",
+                             "concepto": (c.get("producto_nombre") or c.get("concepto") or "")
+                                         + (f" (cuota {p['cuota']})" if p.get("cuota") else ""),
+                             "monto": round(float(p["monto"]), 2), "medio": dep.get("medio") or "",
+                             "pago": f"Depósito N.º {dep.get('numero')}"})
         elif v["tipo"] == "orden":
             o = pre.ordenes.get(oid) or {}
             docs.append({"tipo": "Pedido web", "numero": o.get("codigo") or "", "fecha": o.get("fecha_pago"),
@@ -123,6 +135,11 @@ class _Precarga:
                 if ObjectId.is_valid(str(v.get("id"))):
                     ids.setdefault(v["tipo"], set()).add(ObjectId(v["id"]))
         trae = lambda col, tipos: {d["_id"]: d for d in col.find({"_id": {"$in": list(set().union(*[ids.get(t, set()) for t in tipos]))}})}  # noqa: E731
+        from webapp import ingresos
+        self.depositos = trae(ingresos.depositos_col, ("deposito",))
+        ids.setdefault("comprobante", set()).update(
+            ObjectId(p["comprobante_id"]) for d in self.depositos.values() for p in d.get("partes") or []
+            if ObjectId.is_valid(p["comprobante_id"]))
         self.comprobantes = trae(db.comprobantes, ("comprobante",))
         self.pagos = trae(db.payments, ("pago", "cuota", "parcial"))
         self.ordenes = trae(db.web_ordenes, ("orden",))

@@ -333,6 +333,8 @@ async def _startup():
         _e.asegurar_indices()
         from webapp.sitio import admision as _adm
         _adm.asegurar_indices()
+        from webapp import ingresos as _ing
+        _ing.asegurar_indices()
         _egresos.asegurar_indices()
         _bancos.asegurar_indices()
     asyncio.get_running_loop().run_in_executor(None, _indices_sitio)
@@ -988,6 +990,12 @@ def billing(request: Request, page: str = "1"):
     rows, total = pdb.get_payments_grouped(
         f["estado"], f["empresa"], f["search"], f["comprobante_emitido"], page,
         estado_ant=f["estado_ant"], comprobante_ant=f["comprobante_ant"], estado_socio=f["estado_socio"])
+    from webapp import ingresos as _ingresos
+    _pagos = [p for r in rows for p in (r.get("pago_anterior"), r.get("pago_actual")) if p]
+    _deps = _ingresos.de_comprobantes([str(p.get("comprobante_id")) for p in _pagos if p.get("comprobante_id")])
+    for p in _pagos:
+        ds = _deps.get(str(p.get("comprobante_id") or ""), [])
+        p["deposito_texto"] = " · ".join(f"Op. {x['operacion']} ({x['fecha'][8:10]}/{x['fecha'][5:7]})" for x in ds)
     productos_raw = pdb.get_productos(solo_activos=True)
     productos_list = [
         {"id": str(p["_id"]), "nombre": p["nombre"], "precio": p.get("precio")}
@@ -2577,8 +2585,15 @@ def comprobantes_list(
     _meses_banco = [(e["desde"], e["hasta"]) for e in _bancos.estados_col.find({}, {"desde": 1, "hasta": 1})]
     from webapp.sunat_client import hoy_lima as _hoy_lima_cm
     request.state.mes_contabilidad = _hoy_lima_cm()[:7]
+    from webapp import ingresos as _ingresos
+    _deps = _ingresos.de_comprobantes([str(d["_id"]) for d in docs if d.get("_tipo_doc") in (None, "comprobante")])
     for d in docs:
         d["banco_estado"] = _bancos.estado_cobro(d, _meses_banco)
+        d["depositos"] = _deps.get(str(d["_id"]), [])
+        d["cuotas_dep"] = [{"numero": q["numero"], "monto": q["monto"]} for q in forma_pago.cuotas_de(d)] if d.get("tipo") == "factura" else []
+        if d["depositos"]:
+            d["por_depositar"] = round(float(d.get("monto_total") or 0) - float(d.get("monto_acreditado") or 0)
+                                       - sum(x["monto"] for x in d["depositos"]), 2)
     stats         = pdb.get_comprobante_stats()
     empresas      = pdb.get_all_companies()
     productos_raw = pdb.get_productos_list()
@@ -3634,11 +3649,79 @@ async def comprobante_cobrar(comprobante_id: str, request: Request):
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha_cobro):
         return JSONResponse({"ok": False, "error": "Fecha de cobro no válida."}, status_code=422)
     numero = _safe_int(data.get("numero"))
+    operacion = str(data.get("operacion") or "").strip()
+    from webapp import bancos_bcp as _bbcp, ingresos as _ingresos
+    if operacion and not _bbcp.normal_operacion(operacion):
+        return JSONResponse({"ok": False, "error": "El N.º de operación no es válido."}, status_code=422)
     try:
         r = pdb.cobrar_cuota_credito(comprobante_id, numero, fecha_cobro)
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
-    return {"ok": True, **r}
+    aviso = ""
+    if operacion:   # la cuota cobrada entra al depósito de esa operación del banco
+        try:
+            _ingresos.registrar([{"comprobante_id": comprobante_id, "cuota": numero}], fecha_cobro, operacion,
+                                _usuario(request))
+        except ValueError as e:
+            aviso = f"La cuota quedó cobrada, pero no se registró el depósito: {e}"
+    return {"ok": True, **r, "aviso": aviso}
+
+
+# ── Depósitos de ingresos: el N.º de operación del banco en los comprobantes (webapp/ingresos.py) ──
+
+@app.get("/comprobantes/api/operacion")
+def comprobantes_api_operacion(op: str = ""):
+    from webapp import ingresos as _ingresos
+    return {"ok": True, "deposito": _ingresos.por_operacion(op)}
+
+
+@app.get("/comprobantes/api/abonos")
+def comprobantes_api_abonos(fecha: str = "", monto: str = ""):
+    from webapp import ingresos as _ingresos
+    return _ingresos.abonos_cerca(fecha, monto)
+
+
+@app.post("/comprobantes/{comprobante_id}/deposito")
+async def comprobante_deposito(comprobante_id: str, request: Request):
+    from webapp import ingresos as _ingresos
+    data = await request.json()
+    try:
+        dep, soltado = _ingresos.registrar(
+            [{"comprobante_id": comprobante_id, "cuota": data.get("cuota"), "monto": data.get("monto")}],
+            data.get("fecha") or "", data.get("operacion") or "", _usuario(request),
+            comision=data.get("comision") if str(data.get("comision") or "").strip() != "" else None,
+            cuenta=data.get("cuenta") or "", medio=data.get("medio") or "")
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+    n = len({p["comprobante_id"] for p in dep.get("partes") or []})
+    msg = f"Depósito N.º {dep['numero']} · operación {dep['operacion']}" + (f" · {n} comprobantes" if n > 1 else "")
+    if soltado:
+        msg += ". Su conciliación en Bancos volvió a pendiente: vuelve a ligarla."
+    return {"ok": True, "mensaje": msg, "deposito": _ingresos.resumen(dep)}
+
+
+@app.post("/comprobantes/depositos/{deposito_id}/editar")
+async def comprobante_deposito_editar(deposito_id: str, request: Request):
+    from webapp import ingresos as _ingresos
+    data = await request.json()
+    try:
+        dep, soltado = _ingresos.editar(deposito_id, data, _usuario(request))
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+    return {"ok": True, "mensaje": f"Depósito N.º {dep['numero']} corregido."
+                                   + (" Su conciliación en Bancos volvió a pendiente." if soltado else ""),
+            "deposito": _ingresos.resumen(dep)}
+
+
+@app.post("/comprobantes/depositos/{deposito_id}/quitar")
+async def comprobante_deposito_quitar(deposito_id: str, request: Request):
+    from webapp import ingresos as _ingresos
+    data = await request.json()
+    try:
+        dep, soltado = _ingresos.quitar(deposito_id, data.get("comprobante_id") or "", data.get("cuota"), _usuario(request))
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+    return {"ok": True, "mensaje": "Quitado del depósito." + (" Su conciliación en Bancos volvió a pendiente." if soltado else "")}
 
 
 # ── SUNAT preflight (validación pre-emisión) ──────────────────────────────────

@@ -1,0 +1,339 @@
+"""Depósitos de ingresos: el N.º de operación del banco en los comprobantes (decisión del usuario, 2026-12-20).
+
+Igual que el «pago de egresos» (una operación del banco que junta varios egresos), un **depósito** es una operación
+del estado de cuenta que junta lo que entró por ella:
+
+- **Varios comprobantes en un depósito:** p. ej. Niubiz abona en una sola operación varias ventas con tarjeta, menos
+  su comisión (`comision`: abono = total − comisión).
+- **Un comprobante en varios depósitos:** el cliente transfiere en partes; cada parte dice cuánto va en ese depósito.
+  Una factura al crédito se deposita por cuota (`cuota`).
+
+Colección `ingresos_depositos`: numero, fecha, operacion (+ operacion_n, única entre vigentes), partes
+[{comprobante_id, cuota, monto}], total, comision, abono, cuenta, medio, origen (comprobantes | banco), estado
+(vigente | anulado), movimiento_id, historial. El N.º de operación de un ingreso se escribe solo aquí (Comprobantes);
+Cobranzas lo lee del comprobante de cada pago (FK). Nada se deduce: todo va por FK y por el N.º de operación (R8).
+Nunca cambia el estado de comprobantes ni de pagos (R3): registrar un cobro sigue siendo de Comprobantes/Cobranzas.
+"""
+import re
+from datetime import date, datetime, timezone
+
+from bson import ObjectId
+
+from config.mongo_client import db
+from webapp import bancos_bcp, forma_pago
+
+depositos_col = db.ingresos_depositos
+TOLERANCIA = 0.005
+
+
+def asegurar_indices() -> None:
+    for campos in ([("operacion_n", 1)], [("partes.comprobante_id", 1)], [("numero", 1)]):
+        try:
+            depositos_col.create_index(campos)
+        except Exception:   # noqa: BLE001 — un índice que no se crea no impide trabajar
+            pass
+
+
+def _oid(x):
+    try:
+        return ObjectId(str(x))
+    except Exception:
+        return None
+
+
+def _ahora():
+    return datetime.now(timezone.utc)
+
+
+def _monto(valor, nombre: str, minimo: float = 0.0) -> float:
+    try:
+        v = round(float(str(valor if valor not in (None, "") else 0).replace(",", "")), 2)
+    except ValueError:
+        raise ValueError(f"{nombre}: escribe un número.")
+    if v < minimo:
+        raise ValueError(f"{nombre}: no puede ser menor que {minimo:,.2f}.")
+    return v
+
+
+def _fecha(valor: str) -> str:
+    valor = (valor or "").strip()[:10]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", valor):
+        raise ValueError("Escribe la fecha del depósito.")
+    date.fromisoformat(valor)
+    return valor
+
+
+# ── Lo que vale cada comprobante y lo que ya se depositó ─────────────────────
+
+def base_de(comp: dict, cuota=None) -> float:
+    """Lo que se puede depositar de un comprobante (o de una de sus cuotas al crédito): su monto menos las notas."""
+    if cuota not in (None, ""):
+        c = next((c for c in forma_pago.cuotas_de(comp) if int(c["numero"]) == int(cuota)), None)
+        if not c:
+            raise ValueError(f"El comprobante no tiene la cuota {cuota}.")
+        return round(float(c["monto"]), 2)
+    return round(float(comp.get("monto_total") or 0) - float(comp.get("monto_acreditado") or 0), 2)
+
+
+def depositado(comprobante_id: str, cuota=None, excluir_deposito=None) -> float:
+    total = 0.0
+    q = {"estado": "vigente", "partes.comprobante_id": str(comprobante_id)}
+    if excluir_deposito:
+        q["_id"] = {"$ne": excluir_deposito}
+    for d in depositos_col.find(q, {"partes": 1}):
+        for p in d.get("partes") or []:
+            if p["comprobante_id"] == str(comprobante_id) and (cuota in (None, "") or str(p.get("cuota")) == str(cuota)):
+                total += float(p["monto"])
+    return round(total, 2)
+
+
+def por_depositar(comp: dict, cuota=None) -> float:
+    return round(base_de(comp, cuota) - depositado(str(comp["_id"]), cuota), 2)
+
+
+def _validar_comprobante(comp: dict | None, cuota) -> dict:
+    if not comp:
+        raise ValueError("El comprobante ya no existe.")
+    if comp.get("tipo") == "nota_credito":
+        raise ValueError("Una nota de crédito no se deposita.")
+    if comp.get("estado") in ("anulado", "pre_registrado") or comp.get("anulado_por_nc"):
+        raise ValueError(f"{comp.get('numero') or 'El borrador'}: solo se deposita un comprobante emitido y vigente.")
+    if forma_pago.cuotas_de(comp) and comp.get("tipo") == "factura" and cuota in (None, ""):
+        raise ValueError("Es una factura al crédito: elige qué cuota se depositó.")
+    return comp
+
+
+# ── Registrar, editar, quitar ────────────────────────────────────────────────
+
+def _hist(accion: str, usuario: str, detalle: str = "") -> dict:
+    return {"fecha": _ahora(), "accion": accion, "usuario": usuario or "equipo", "detalle": detalle[:300]}
+
+
+def _recalcular(dep: dict) -> dict:
+    total = round(sum(float(p["monto"]) for p in dep.get("partes") or []), 2)
+    comision = round(float(dep.get("comision") or 0), 2)
+    return {"total": total, "abono": round(total - comision, 2)}
+
+
+def _soltar_del_banco(dep: dict, motivo: str) -> bool:
+    """Si el depósito estaba conciliado, la conciliación vuelve a pendiente (ya no cuadraría): se vuelve a ligar en
+    Bancos, sola si la operación y el monto coinciden."""
+    from webapp import bancos
+    mov = db.bancos_movimientos.find_one({"claves": f"deposito:{dep['_id']}"}, {"_id": 1})
+    if not mov:
+        return False
+    bancos.desconciliar(str(mov["_id"]), f"Comprobantes: {motivo}")
+    return True
+
+
+def operacion_valida(operacion) -> str:
+    """El N.º de operación normalizado, solo si tiene números: el estado de cuenta a veces trae un texto suelto
+    («SUC» de «TRANSF.BCO.BBVA SUC») que no es una operación y juntaría abonos distintos."""
+    op_n = bancos_bcp.normal_operacion(operacion)
+    return op_n if re.search(r"\d", op_n) else ""
+
+
+def registrar(partes: list[dict], fecha: str, operacion: str, usuario: str, comision=None, cuenta: str = "",
+              medio: str = "", origen: str = "comprobantes", movimiento_id: str = "") -> tuple[dict, bool]:
+    """Pone uno o varios comprobantes (o cuotas) en el depósito de esa operación del banco. Si la operación ya es un
+    depósito vigente, se suman a él (toman su fecha). `partes` = [{comprobante_id, cuota, monto}] (monto vacío = lo
+    que falta depositar). `comision` None = no se toca. Devuelve (depósito, se soltó del banco)."""
+    from webapp import db as pdb
+    op = (operacion or "").strip()[:40]
+    op_n = operacion_valida(op)
+    if not op_n:
+        raise ValueError("Escribe el N.º de operación del banco (con sus números, como sale en el estado de cuenta).")
+    existente = depositos_col.find_one({"operacion_n": op_n, "estado": "vigente"})
+    fecha = existente["fecha"] if existente else _fecha(fecha)
+    nuevas = []
+    for p in partes:
+        comp = _validar_comprobante(pdb.comprobantes_col.find_one({"_id": _oid(p.get("comprobante_id"))}), p.get("cuota"))
+        cid = str(comp["_id"])
+        cuota = int(p["cuota"]) if p.get("cuota") not in (None, "") else None
+        if existente and any(x["comprobante_id"] == cid and x.get("cuota") == cuota for x in existente.get("partes") or []):
+            raise ValueError(f"{comp.get('numero')} ya está en el depósito N.º {existente['numero']} (operación {existente['operacion']}): "
+                             "corrige el monto ahí.")
+        falta = por_depositar(comp, cuota)
+        monto = falta if p.get("monto") in (None, "") else _monto(p["monto"], "Monto", 0.01)
+        if monto <= 0 or falta < TOLERANCIA:
+            raise ValueError(f"{comp.get('numero')}" + (f" cuota {cuota}" if cuota else "") + " ya está depositado completo.")
+        if monto - falta >= TOLERANCIA:
+            raise ValueError(f"{comp.get('numero')}" + (f" cuota {cuota}" if cuota else "")
+                             + f": falta depositar S/ {falta:,.2f}; no se puede poner S/ {monto:,.2f}.")
+        nuevas.append({"comprobante_id": cid, "cuota": cuota, "monto": monto, "numero": comp.get("numero") or ""})
+    if not nuevas:
+        raise ValueError("Elige al menos un comprobante.")
+    if existente:
+        partes_todas = (existente.get("partes") or []) + nuevas
+        cambios = {"partes": partes_todas}
+        if comision is not None:
+            cambios["comision"] = _monto(comision, "Comisión")
+        dep = {**existente, **cambios}
+        cambios.update(_recalcular(dep))
+        if cambios["abono"] < 0:
+            raise ValueError("La comisión no puede ser mayor que lo depositado.")
+        depositos_col.update_one({"_id": existente["_id"]}, {"$set": cambios, "$push": {"historial": _hist(
+            "Se sumaron comprobantes", usuario, ", ".join(n["numero"] for n in nuevas))}})
+        dep = depositos_col.find_one({"_id": existente["_id"]})
+        return dep, _soltar_del_banco(dep, f"se sumaron comprobantes al depósito N.º {dep['numero']}")
+    ultimo = depositos_col.find_one(sort=[("numero", -1)])
+    doc = {"numero": int((ultimo or {}).get("numero") or 0) + 1, "fecha": fecha, "operacion": op, "operacion_n": op_n,
+           "partes": nuevas, "comision": _monto(comision, "Comisión") if comision not in (None, "") else 0.0,
+           "cuenta": (cuenta or "").strip()[:60], "medio": (medio or "").strip()[:60], "origen": origen,
+           "estado": "vigente", "movimiento_id": movimiento_id or "", "usuario": usuario or "equipo",
+           "created_at": _ahora(), "historial": [_hist("Registrado", usuario)]}
+    doc.update(_recalcular(doc))
+    if doc["abono"] < 0:
+        raise ValueError("La comisión no puede ser mayor que lo depositado.")
+    doc["_id"] = depositos_col.insert_one(doc).inserted_id
+    return doc, False
+
+
+def editar(deposito_id: str, datos: dict, usuario: str) -> tuple[dict, bool]:
+    """Corrige fecha, N.º de operación, comisión, cuenta, medio y el monto de cada parte."""
+    dep = depositos_col.find_one({"_id": _oid(deposito_id), "estado": "vigente"})
+    if not dep:
+        raise ValueError("Ese depósito ya no existe.")
+    from webapp import db as pdb
+    op = (datos.get("operacion") or dep["operacion"]).strip()[:40]
+    op_n = operacion_valida(op)
+    if not op_n:
+        raise ValueError("Escribe el N.º de operación del banco.")
+    otro = depositos_col.find_one({"operacion_n": op_n, "estado": "vigente", "_id": {"$ne": dep["_id"]}}, {"numero": 1})
+    if otro:
+        raise ValueError(f"La operación {op} ya es el depósito N.º {otro['numero']}.")
+    partes = []
+    montos = {f"{m.get('comprobante_id')}|{m.get('cuota') or ''}": m.get("monto") for m in datos.get("partes") or []}
+    for p in dep.get("partes") or []:
+        clave = f"{p['comprobante_id']}|{p.get('cuota') or ''}"
+        monto = float(p["monto"]) if clave not in montos else _monto(montos[clave], "Monto", 0.01)
+        if clave in montos:
+            comp = pdb.comprobantes_col.find_one({"_id": _oid(p["comprobante_id"])})
+            libre = round(base_de(comp, p.get("cuota")) - depositado(p["comprobante_id"], p.get("cuota"), dep["_id"]), 2)
+            if monto - libre >= TOLERANCIA:
+                raise ValueError(f"{p.get('numero')}: como máximo S/ {libre:,.2f} en este depósito.")
+        partes.append({**p, "monto": monto})
+    cambios = {"fecha": _fecha(datos.get("fecha") or dep["fecha"]), "operacion": op, "operacion_n": op_n, "partes": partes,
+               "comision": _monto(datos.get("comision", dep.get("comision")), "Comisión"),
+               "cuenta": (datos.get("cuenta", dep.get("cuenta")) or "").strip()[:60],
+               "medio": (datos.get("medio", dep.get("medio")) or "").strip()[:60]}
+    cambios.update(_recalcular({**dep, **cambios}))
+    if cambios["abono"] < 0:
+        raise ValueError("La comisión no puede ser mayor que lo depositado.")
+    soltar = op_n != dep.get("operacion_n") or abs(cambios["abono"] - float(dep.get("abono") or 0)) >= TOLERANCIA
+    depositos_col.update_one({"_id": dep["_id"]}, {"$set": cambios, "$push": {"historial": _hist("Corregido", usuario)}})
+    dep = depositos_col.find_one({"_id": dep["_id"]})
+    return dep, (_soltar_del_banco(dep, f"se corrigió el depósito N.º {dep['numero']}") if soltar else False)
+
+
+def quitar(deposito_id: str, comprobante_id: str, cuota, usuario: str) -> tuple[dict, bool]:
+    """Saca un comprobante (o una cuota) del depósito. Sin partes, el depósito se anula."""
+    dep = depositos_col.find_one({"_id": _oid(deposito_id), "estado": "vigente"})
+    if not dep:
+        raise ValueError("Ese depósito ya no existe.")
+    cuota = int(cuota) if cuota not in (None, "") else None
+    partes = [p for p in dep.get("partes") or [] if not (p["comprobante_id"] == str(comprobante_id) and p.get("cuota") == cuota)]
+    if len(partes) == len(dep.get("partes") or []):
+        raise ValueError("Ese comprobante no está en el depósito.")
+    soltado = _soltar_del_banco(dep, f"se quitó un comprobante del depósito N.º {dep['numero']}")
+    if not partes:
+        depositos_col.update_one({"_id": dep["_id"]}, {"$set": {"estado": "anulado", "partes": []},
+                                                       "$push": {"historial": _hist("Anulado (sin comprobantes)", usuario)}})
+    else:
+        cambios = {"partes": partes}
+        cambios.update(_recalcular({**dep, **cambios}))
+        depositos_col.update_one({"_id": dep["_id"]}, {"$set": cambios,
+                                                       "$push": {"historial": _hist("Se quitó un comprobante", usuario)}})
+    return depositos_col.find_one({"_id": dep["_id"]}), soltado
+
+
+# ── Lectura para las pantallas ───────────────────────────────────────────────
+
+def de_comprobantes(ids: list[str]) -> dict[str, list[dict]]:
+    """{comprobante_id: [{id, numero, operacion, fecha, monto, cuota, comision, abono, n_comprobantes, en_banco}]}
+    para una lista, en dos consultas (depósitos y movimientos del banco que los ligan)."""
+    ids = [str(i) for i in ids if i]
+    if not ids:
+        return {}
+    deps = list(depositos_col.find({"estado": "vigente", "partes.comprobante_id": {"$in": ids}}))
+    movs = {}
+    if deps:
+        for m in db.bancos_movimientos.find({"claves": {"$in": [f"deposito:{d['_id']}" for d in deps]}},
+                                            {"fecha": 1, "claves": 1}):
+            for k in m.get("claves") or []:
+                if k.startswith("deposito:"):
+                    movs[k[9:]] = m["fecha"]
+    out: dict[str, list[dict]] = {}
+    for d in deps:
+        n = len({p["comprobante_id"] for p in d.get("partes") or []})
+        for p in d.get("partes") or []:
+            if p["comprobante_id"] in ids:
+                out.setdefault(p["comprobante_id"], []).append({
+                    "id": str(d["_id"]), "numero": d["numero"], "operacion": d["operacion"], "fecha": d["fecha"],
+                    "monto": p["monto"], "cuota": p.get("cuota"), "comision": d.get("comision") or 0,
+                    "abono": d.get("abono") or 0, "total": d.get("total") or 0, "n_comprobantes": n,
+                    "en_banco": movs.get(str(d["_id"]), "")})
+    for lista in out.values():
+        lista.sort(key=lambda x: x["fecha"])
+    return out
+
+
+def deposito_de(comprobante_id: str, cache: dict | None = None) -> dict | None:
+    """El primer depósito vigente en el que está un comprobante (para no ligarlo suelto en Bancos)."""
+    k = ("deposito_de", str(comprobante_id))
+    if cache is not None and k in cache:
+        return cache[k]
+    d = depositos_col.find_one({"estado": "vigente", "partes.comprobante_id": str(comprobante_id)}, {"numero": 1, "operacion": 1})
+    if cache is not None:
+        cache[k] = d
+    return d
+
+
+def resumen(dep: dict) -> dict:
+    from webapp import db as pdb
+    ids = [_oid(p["comprobante_id"]) for p in dep.get("partes") or []]
+    comps = {str(c["_id"]): c for c in pdb.comprobantes_col.find({"_id": {"$in": ids}},
+                                                                {"numero": 1, "empresa": 1, "destinatario_nombre": 1})}
+    return {"id": str(dep["_id"]), "numero": dep["numero"], "operacion": dep["operacion"], "fecha": dep["fecha"],
+            "total": dep.get("total") or 0, "comision": dep.get("comision") or 0, "abono": dep.get("abono") or 0,
+            "cuenta": dep.get("cuenta") or "", "medio": dep.get("medio") or "",
+            "partes": [{"comprobante_id": p["comprobante_id"], "cuota": p.get("cuota"), "monto": p["monto"],
+                        "numero": (comps.get(p["comprobante_id"]) or {}).get("numero") or p.get("numero") or "",
+                        "cliente": (comps.get(p["comprobante_id"]) or {}).get("empresa")
+                                   or (comps.get(p["comprobante_id"]) or {}).get("destinatario_nombre") or ""}
+                       for p in dep.get("partes") or []]}
+
+
+def por_operacion(operacion: str) -> dict | None:
+    op_n = bancos_bcp.normal_operacion(operacion)
+    d = depositos_col.find_one({"operacion_n": op_n, "estado": "vigente"}) if op_n else None
+    return resumen(d) if d else None
+
+
+def abonos_cerca(fecha: str, monto) -> dict:
+    """Abonos del banco cerca de la fecha (±4 días), el monto exacto primero, con su depósito si ya lo es. Solo lista:
+    quien registra elige (nunca se liga solo)."""
+    from datetime import timedelta
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha or ""):
+        return {"ok": True, "cubierto": False, "movimientos": [], "falta_fecha": True}
+    d = date.fromisoformat(fecha)
+    desde, hasta = (d - timedelta(days=4)).isoformat(), (d + timedelta(days=4)).isoformat()
+    cubierto = bool(db.bancos_estados.find_one({"desde": {"$lte": fecha}, "hasta": {"$gte": fecha}}, {"_id": 1}))
+    try:
+        objetivo = round(abs(float(str(monto or "0").replace(",", ""))), 2)
+    except ValueError:
+        objetivo = 0.0
+    movs = list(db.bancos_movimientos.find({"monto": {"$gt": 0}, "fecha": {"$gte": desde, "$lte": hasta}},
+                                           {"fecha": 1, "operacion": 1, "descripcion": 1, "monto": 1, "conciliacion": 1}))
+    ops = {bancos_bcp.normal_operacion(m.get("operacion")) for m in movs if m.get("operacion")}
+    deps = {x["operacion_n"]: x.get("numero") for x in depositos_col.find(
+        {"operacion_n": {"$in": [o for o in ops if o]}, "estado": "vigente"}, {"operacion_n": 1, "numero": 1})}
+    filas = []
+    for m in movs:
+        filas.append({"fecha": m["fecha"], "operacion": m.get("operacion") or "", "descripcion": m.get("descripcion") or "",
+                      "monto": round(m["monto"], 2), "exacto": bool(objetivo) and abs(m["monto"] - objetivo) < TOLERANCIA,
+                      "conciliado": (m.get("conciliacion") or {}).get("estado") == "conciliado",
+                      "deposito": deps.get(bancos_bcp.normal_operacion(m.get("operacion")))})
+    filas.sort(key=lambda x: (not x["exacto"], abs(x["monto"] - objetivo) if objetivo else 0,
+                              abs((date.fromisoformat(x["fecha"]) - d).days)))
+    return {"ok": True, "cubierto": cubierto, "movimientos": filas[:25]}

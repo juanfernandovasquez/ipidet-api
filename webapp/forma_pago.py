@@ -48,6 +48,10 @@ def fecha_y_medio(comp: dict) -> tuple[str, str]:
         if not fecha and not (es_credito(comp) and not cobradas):
             bancos.marcar_en_banco([doc], "comprobante")
             fecha = (doc.get("en_banco") or {}).get("fecha") or ""
+            if not fecha:
+                from webapp import ingresos
+                deps = ingresos.de_comprobantes([str(comp["_id"])]).get(str(comp["_id"])) or []
+                fecha = deps[-1]["fecha"] if deps else ""
         if not medio:
             medios = []
             for it in comp.get("items") or []:
