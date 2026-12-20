@@ -470,8 +470,8 @@ def _hoja_resumen(ws, d: dict, ref: dict) -> None:
         ws.column_dimensions[col].width = ancho
     ws["B1"] = "Conciliación bancaria"
     ws["B1"].font = _f(True, VERDE, 18)
-    ws["B2"] = _mes_texto(e["periodo"])
-    ws["B2"].font = _f(True, "1E293B", 14)
+    ws["B2"] = _mes_texto(e["periodo"]) + (" — PREVIO (sin estado de cuenta)" if e.get("previo") else "")
+    ws["B2"].font = _f(True, AMBAR if e.get("previo") else "1E293B", 14)
     datos = [("Institución", fiscal.get("razon_social") or "IPIDET"), ("RUC", fiscal.get("ruc") or ""),
              ("Banco y cuenta", f"{e['banco']} · {e['cuenta']} · {e['moneda']}"),
              ("Período", f"del {_fecha(e['desde']).strftime('%d/%m/%Y')} al {_fecha(e['hasta']).strftime('%d/%m/%Y')}"),

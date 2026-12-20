@@ -182,8 +182,78 @@ def leer(raw: bytes) -> dict:
 # ── Pistas que el propio banco deja en la descripción ────────────────────────
 def normal_operacion(valor) -> str:
     """El N.º de operación del banco, para comparar: sin espacios ni signos, en mayúsculas y sin ceros a la izquierda
-    («00410601» y «410601» son la misma operación). Es la llave entre el estado de cuenta y la plataforma."""
-    return re.sub(r"[^0-9A-Z]", "", str(valor or "").upper()).lstrip("0")
+    («00410601» y «410601» son la misma operación). Es la llave entre el estado de cuenta y la plataforma.
+    Un número de más de 6 dígitos se compara por sus **últimos 6**: la descarga de movimientos del BCP trae 7
+    («7639843») y el estado de cuenta en PDF solo los últimos 6 («639843») — verificado con agosto 2026."""
+    t = re.sub(r"[^0-9A-Z]", "", str(valor or "").upper())
+    if t.isdigit() and len(t) > 6:
+        t = t[-6:]
+    return t.lstrip("0")
+
+
+def leer_movimientos(raw: bytes) -> dict:
+    """Excel «Últimos movimientos» de la Banca por Internet del BCP (se descarga por rangos durante el mes).
+    Cabecera: «Cuenta | 193-… - NOMBRE», «Moneda | Soles», saldos al descargar (Saldo contable) y la tabla
+    «Fecha | Fecha valuta | Descripción operación | Monto | Sucursal - agencia | Nº operación | Usuario».
+    No trae el saldo de cada movimiento. El N.º de operación trae 7 dígitos (el PDF muestra los últimos 6); el ITF
+    y otros cargos vienen con «0000000». Devuelve {banco, cuenta, moneda, saldo_contable, movimientos[...]}."""
+    import io
+    import zipfile
+    if not raw.startswith(b"PK"):
+        raise ErrorEstado("Sube el Excel (.xlsx) de movimientos que descargas del BCP.")
+    try:
+        from openpyxl import load_workbook
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            ws = load_workbook(io.BytesIO(raw), data_only=True).worksheets[0]   # read_only lee mal este archivo (sin dimensiones)
+        filas = [tuple(r) for r in ws.iter_rows(values_only=True)]
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError):
+        raise ErrorEstado("No se pudo leer el Excel: descárgalo de nuevo del BCP.")
+    texto = lambda v: str(v if v is not None else "").strip()  # noqa: E731
+    cel = lambda f, i: f[i] if f is not None and i is not None and i < len(f) else None  # noqa: E731  (filas de largo variable)
+    cab = {texto(cel(f, 0)).lower(): f for f in filas[:12] if f and texto(cel(f, 0))}
+    m = _CUENTA.search(texto(cel(cab.get("cuenta"), 1)))
+    if not m:
+        raise ErrorEstado("No es la descarga de movimientos del BCP: falta la línea «Cuenta».")
+    moneda = texto(cel(cab.get("moneda"), 1)).lower()
+    moneda = "USD" if moneda.startswith("d") else "PEN"
+    saldo = None
+    for i, f in enumerate(filas[:12]):
+        if f and "Saldo contable (A+B)" in [texto(x) for x in f] and i + 1 < len(filas):
+            j = [texto(x) for x in f].index("Saldo contable (A+B)")
+            try:
+                saldo = round(float(cel(filas[i + 1], j)), 2)
+            except (TypeError, ValueError):
+                saldo = None
+    ini = next((i for i, f in enumerate(filas) if f and texto(cel(f, 0)) == "Fecha"), None)
+    if ini is None:
+        raise ErrorEstado("No se encontró la tabla de movimientos (columna «Fecha»).")
+    cols = [texto(x).lower() for x in filas[ini]]
+    def col(*nombres):
+        return next((cols.index(n) for n in nombres if n in cols), None)
+    c_fecha, c_desc, c_monto = col("fecha"), col("descripción operación", "descripcion operacion"), col("monto")
+    c_suc, c_op, c_usr = col("sucursal - agencia"), col("nº operación", "n° operación", "no operación"), col("usuario")
+    if None in (c_fecha, c_desc, c_monto, c_op):
+        raise ErrorEstado("La tabla no tiene las columnas Fecha, Descripción operación, Monto y Nº operación.")
+    movs = []
+    for f in filas[ini + 1:]:
+        if not f or not texto(cel(f, c_fecha)):
+            continue
+        try:
+            fecha = _iso(texto(cel(f, c_fecha)))
+            date.fromisoformat(fecha)
+            monto = round(float(str(cel(f, c_monto)).replace(",", "")), 2)
+        except (ValueError, IndexError, TypeError):
+            raise ErrorEstado(f"Fila con fecha o monto no válidos: {texto(cel(f, c_fecha))}.")
+        op = texto(cel(f, c_op))
+        movs.append({"fecha": fecha, "descripcion": " ".join(texto(cel(f, c_desc)).split()), "monto": monto,
+                     "sucursal": texto(cel(f, c_suc)), "operacion": "" if not op.strip("0") else op,
+                     "usuario": texto(cel(f, c_usr))})
+    if not movs:
+        raise ErrorEstado("El Excel no trae movimientos.")
+    movs.reverse()   # el BCP los lista del más reciente al más antiguo
+    return {"banco": "BCP", "cuenta": m.group(1), "moneda": moneda, "saldo_contable": saldo, "movimientos": movs}
 
 
 def dni_depositante(descripcion: str) -> str:

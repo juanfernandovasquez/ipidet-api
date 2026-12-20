@@ -35,12 +35,25 @@
   {% if e.aviso %}
   <div class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5"><i class="fa-solid fa-triangle-exclamation mr-1.5" aria-hidden="true"></i>{{ e.aviso }}</div>
   {% endif %}
+  {% if e.previo %}
+  {% set ult = (e.cargas_previas or [{}])[-1] %}
+  <div class="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+    <p><i class="fa-solid fa-hourglass-half mr-1.5" aria-hidden="true"></i><b>Previo:</b> movimientos descargados del BCP hasta el {{ e.hasta | format_fecha }}.
+      Puedes conciliarlos ya; cuando subas el estado de cuenta del mes se confirman y se conserva lo conciliado.</p>
+    <p class="text-xs mt-1">{{ e.cargas_previas | length }} descarga{{ 's' if e.cargas_previas | length != 1 }} cargada{{ 's' if e.cargas_previas | length != 1 }}{% if ult.archivo %} · la última: {{ ult.archivo }} ({{ ult.desde | format_fecha }} al {{ ult.hasta | format_fecha }}, {{ ult.nuevos }} nuevo{{ 's' if ult.nuevos != 1 }}, {{ ult.repetidos }} ya estaban){% endif %}.
+      {% if e.resumen.sin_saldo_anterior %}Sin el saldo del mes anterior (falta su estado de cuenta), los saldos no se pueden calcular.
+      {% elif e.resumen.diferencia_con_banco is not none %}
+        {% if e.resumen.diferencia_con_banco | abs < 0.01 %}<span class="text-emerald-700 font-medium"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> El saldo calculado cuadra con el que mostraba el banco al descargar ({{ ult.saldo_contable | soles }}).</span>
+        {% else %}El banco mostraba {{ ult.saldo_contable | soles }} al descargar; con estos movimientos da {{ e.resumen.saldo_final | soles }}: diferencia {{ e.resumen.diferencia_con_banco | soles }} (movimientos posteriores a la descarga o días sin descargar).{% endif %}
+      {% endif %}</p>
+  </div>
+  {% endif %}
 
   <!-- Cuadre del banco -->
   <section aria-label="Saldos del mes" class="grid grid-cols-2 lg:grid-cols-4 gap-3">
     <div class="bg-white rounded-2xl border border-slate-200 p-4">
       <div class="text-[11px] uppercase tracking-wide text-slate-500">Saldo al {{ e.desde | format_fecha }}</div>
-      <div class="text-xl font-bold text-slate-800 tabular-nums mt-1">{{ e.resumen.saldo_anterior | soles }}</div>
+      <div class="text-xl font-bold text-slate-800 tabular-nums mt-1">{% if e.resumen.sin_saldo_anterior %}—{% else %}{{ e.resumen.saldo_anterior | soles }}{% endif %}</div>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-4">
       <div class="text-[11px] uppercase tracking-wide text-slate-500 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm" style="background:#33703b" aria-hidden="true"></span> Abonos</div>
@@ -54,8 +67,9 @@
     </div>
     <div class="bg-slate-900 text-white rounded-2xl p-4">
       <div class="text-[11px] uppercase tracking-wide text-slate-300">Saldo al {{ e.hasta | format_fecha }}</div>
-      <div class="text-xl font-bold tabular-nums mt-1">{{ e.resumen.saldo_final | soles }}</div>
-      <div class="text-xs text-emerald-300 mt-0.5"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>Cuadra con el banco{% if e.saldos_verificados %}, saldo por saldo{% endif %}</div>
+      <div class="text-xl font-bold tabular-nums mt-1">{% if e.resumen.sin_saldo_anterior %}—{% else %}{{ e.resumen.saldo_final | soles }}{% endif %}</div>
+      {% if e.previo %}<div class="text-xs text-amber-300 mt-0.5"><i class="fa-solid fa-hourglass-half mr-1" aria-hidden="true"></i>Previo: falta el estado de cuenta</div>
+      {% else %}<div class="text-xs text-emerald-300 mt-0.5"><i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>Cuadra con el banco{% if e.saldos_verificados %}, saldo por saldo{% endif %}</div>{% endif %}
     </div>
   </section>
 
@@ -214,7 +228,9 @@
         <!-- Monto -->
         <div class="md:col-span-2 md:text-right">
           <div class="text-lg font-bold tabular-nums {{ 'text-brand-700' if m.monto > 0 else 'text-blue-700' }}">{{ '+' if m.monto > 0 else '−' }} {{ m.monto | abs | soles }}</div>
-          <div class="text-[11px] text-slate-400 tabular-nums">saldo {{ m.saldo | soles }}</div>
+          {% if m.saldo is not none %}<div class="text-[11px] text-slate-400 tabular-nums">saldo {{ m.saldo | soles }}</div>{% endif %}
+          {% if m.previo %}<div class="text-[10px] text-amber-700" title="Descargado del BCP; se confirma con el estado de cuenta">previo</div>{% endif %}
+          {% if m.no_en_estado %}<div class="text-[10px] text-red-700 font-semibold" title="Estaba en una descarga del BCP pero el estado de cuenta no lo trae (¿revertido?). Revísalo.">No está en el estado de cuenta</div>{% endif %}
         </div>
         <!-- Conciliación -->
         <div class="md:col-span-5 min-w-0">
