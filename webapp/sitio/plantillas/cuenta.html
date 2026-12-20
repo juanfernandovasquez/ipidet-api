@@ -98,6 +98,37 @@
       {% if not tramites and not persona.socio and not postulacion %}
         {{ renglon('estrella', 'Tu cuenta está lista', 'Inscríbete a eventos y mira las grabaciones abiertas a personas registradas.') }}
       {% endif %}
+
+      <div class="para-ti">
+        <h3>Para ti</h3>
+        {% if persona.socio and para_ti.inscritos %}
+        <div class="para-ti__anio">
+          <div><b class="num">{{ para_ti.inscritos }}</b><span>eventos en {{ para_ti.anio }}</span></div>
+          <div><b class="num">{{ para_ti.asistidos }}</b><span>con tu asistencia registrada</span></div>
+        </div>
+        {% elif persona.socio %}
+        <p class="suave">Este año todavía no te vemos en un evento. Los conversatorios son sin costo para ti: {% if para_ti.proximo %}inscríbete al próximo.{% else %}te avisaremos del próximo por correo.{% endif %}</p>
+        {% endif %}
+        <div class="para-ti__rejilla">
+          {% if para_ti.proximo %}{% set pf = para_ti.proximo.fecha | fecha %}
+          <a class="para-ti__item" href="{{ B }}/eventos/{{ para_ti.proximo._id }}"><img src="{{ para_ti.proximo.imagen }}" alt="" loading="lazy">
+            <span><small>Próximo evento · {{ pf.larga }}</small><strong>{{ para_ti.proximo.titulo | corto }}</strong></span></a>
+          {% endif %}
+          {% for g in para_ti.grabaciones %}
+          <a class="para-ti__item" href="{{ B }}/grabaciones/{{ g._id }}"><img src="{{ g.imagen }}" alt="" loading="lazy">
+            <span><small>Grabación · {{ (g.fecha | fecha).larga }}</small><strong>{{ g.titulo | corto }}</strong></span></a>
+          {% endfor %}
+          {% if para_ti.revista %}
+          <a class="para-ti__item" href="{{ B }}/biblioteca/{{ para_ti.revista._id }}"><img src="{{ para_ti.revista.imagen }}" alt="" loading="lazy">
+            <span><small>Revista más reciente</small><strong>{{ para_ti.revista.titulo }}</strong></span></a>
+          {% endif %}
+        </div>
+        {% if persona.socio %}
+        {% call renglon('micro', '¿Quieres exponer en un conversatorio o publicar en la revista?', 'Cuéntanos tu tema: los asociados exponen y publican con su nombre.') %}<a class="btn btn--borde btn--chico" href="{{ B }}/contacto">Proponer</a>{% endcall %}
+        {% else %}
+        {% call renglon('premio', 'Asociarte te da acceso a todo', 'Conversatorios sin costo, todas las grabaciones, la biblioteca completa y la puerta a IFA.') %}<a class="btn btn--laton btn--chico" href="{{ B }}/tramites">Ver beneficios</a>{% endcall %}
+        {% endif %}
+      </div>
     </div>
 
     <div role="tabpanel" id="p-eventos" aria-labelledby="t-eventos" class="panel-pestana" hidden>
@@ -124,6 +155,16 @@
           {% elif f.monto %}<button class="btn btn--primario btn--chico" type="button" data-post="{{ B }}/api/cuotas/pagar" data-payment="{{ f.payment_id }}" data-cuota="{{ f.cuota_numero or '' }}">Pagar</button>
           {% else %}<span class="estado estado--pendiente">Consúltanos el monto</span>{% endif %}
         {% endcall %}
+        {% if f.fraccionar %}
+        <div class="fraccionar">
+          <span>¿Prefieres pagarla en cuotas? Cada cuota se paga por depósito o transferencia.</span>
+          {% for o in f.fraccionar %}
+          <button class="btn btn--borde btn--chico" type="button" data-post="{{ B }}/api/cuotas/fraccionar"
+                  data-cuerpo='{{ {"payment_id": f.payment_id, "cuotas": o.n} | tojson }}'
+                  data-confirmar="¿Confirmas {{ o.n }} cuotas? Toca otra vez">{{ o.n }} cuotas de {{ o.monto | soles }}</button>
+          {% endfor %}
+        </div>
+        {% endif %}
       {% endfor %}
       <p class="estado-form" role="status"></p>
       {% if periodos %}<h3 class="espacio-chico">Historial</h3>{% endif %}

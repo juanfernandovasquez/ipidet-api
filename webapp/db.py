@@ -1298,13 +1298,24 @@ def update_payment(payment_id: str, estado: str, empresa: str = None,
 
 
 def _sync_estado_from_cuotas(payment_id: str):
-    """Mantiene el estado como 'fraccionamiento' mientras haya cuotas.
-    Nunca auto-cambia a 'pagado' — el administrador lo hace manualmente."""
-    doc = payments_col.find_one(
-        {"_id": ObjectId(payment_id)},
-        {"cuotas": 1, "estado": 1},
-    )
+    """'fraccionamiento' mientras haya cuotas por cobrar. Cuando todas están cobradas y suman lo que vale el pago,
+    pasa solo a 'pagado' con la fecha y el medio de la última cuota (decisión del usuario, 2026-12-20; antes era
+    manual)."""
+    doc = payments_col.find_one({"_id": ObjectId(payment_id)})
     if not doc or not doc.get("cuotas"):
+        return
+    cuotas = doc["cuotas"]
+    cobrado = round(sum(_sf(c.get("monto")) for c in cuotas if c.get("estado") == "pagado"), 2)
+    total = round(_sf(doc.get("monto_objetivo")) or monto_a_cobrar(doc), 2)
+    if all(c.get("estado") == "pagado" for c in cuotas) and total > 0 and cobrado >= total - 0.005:
+        ultima = max(cuotas, key=lambda c: (c.get("fecha_pago") or "", c.get("numero") or 0))
+        cambios = {"estado": "pagado"}
+        if not doc.get("fecha_pago"):
+            cambios["fecha_pago"] = ultima.get("fecha_pago") or None
+        if not doc.get("medio_pago") and ultima.get("medio_pago"):
+            cambios["medio_pago"] = ultima["medio_pago"]
+        if doc.get("estado") != "pagado":
+            payments_col.update_one({"_id": ObjectId(payment_id)}, {"$set": cambios})
         return
     if doc.get("estado") != "fraccionamiento":
         payments_col.update_one(
@@ -1327,6 +1338,9 @@ def add_cuota(payment_id: str, monto: float, fecha_venc: str = None,
         {"cuotas": 1, "member_id": 1, "periodo": 1},
     )
     cuotas    = doc.get("cuotas", []) if doc else []
+    if doc:   # nunca más de las cuotas permitidas ni más que lo que vale el pago (webapp/fraccionamiento.py)
+        from webapp import fraccionamiento as _fr
+        _fr.validar_cuotas_nuevas(payments_col.find_one({"_id": ObjectId(payment_id)}), [_sf(monto)])
     numero    = max((c.get("numero", 0) for c in cuotas), default=0) + 1
     member_id = (doc or {}).get("member_id", "")
     periodo   = (doc or {}).get("periodo", "")
@@ -1353,6 +1367,9 @@ def add_cuotas_batch(payment_id: str, cuotas: list) -> list:
         {"cuotas": 1, "member_id": 1, "periodo": 1},
     )
     existing  = doc.get("cuotas", []) if doc else []
+    if doc:
+        from webapp import fraccionamiento as _fr
+        _fr.validar_cuotas_nuevas(payments_col.find_one({"_id": ObjectId(payment_id)}), [_sf(c["monto"]) for c in cuotas])
     max_num   = max((c.get("numero", 0) for c in existing), default=0)
     member_id = (doc or {}).get("member_id", "")
     periodo   = (doc or {}).get("periodo", "")

@@ -407,8 +407,9 @@ def informar_pago(orden: dict, datos: dict, archivo: bytes, usuario: str) -> dic
     from webapp.web_publica import dato_persona
     if orden.get("estado") not in SIN_COBRAR:
         raise Invalido("Esta solicitud ya no admite cambios.")
+    from webapp import fraccionamiento
     metodo = next((m for m in pagos.disponibles("eventos" if orden["tipo"] == "evento" else "cuotas")
-                   if m.get("id") == datos.get("metodo_id")), None)
+                   if m.get("id") == datos.get("metodo_id") and fraccionamiento.medio_permitido_web(orden, m)), None)
     if not metodo:
         raise Invalido("Elige un medio de pago.")
     cambios = {

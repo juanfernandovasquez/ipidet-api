@@ -186,7 +186,23 @@ def apply_woocommerce_order(email: str, order: dict) -> dict:
 
         elif cfg["action"] == "fraccionamiento":
             monto = float(item.get("total", 0))
-            if payment:
+            pendiente = None
+            if payment:   # el pago marca la siguiente cuota programada del mismo monto (antes agregaba otra cuota)
+                pendiente = next((c for c in sorted(payment.get("cuotas") or [], key=lambda c: c.get("numero", 0))
+                                  if c.get("estado") != "pagado" and abs(float(c.get("monto") or 0) - monto) < 0.01), None)
+            if pendiente:
+                payments_col.update_one(
+                    {"_id": payment["_id"]},
+                    {"$set": {"cuotas.$[el].estado": "pagado", "cuotas.$[el].fecha_pago": fecha_pago,
+                              "cuotas.$[el].medio_pago": "WooCommerce", "cuotas.$[el].pagado_por": f"WC#{order_id}"}},
+                    array_filters=[{"el.numero": pendiente["numero"]}],
+                )
+                try:   # R3: el estado lo decide la sincronización (pasa a «pagado» con la última cuota)
+                    from webapp import db as _pdb
+                    _pdb._sync_estado_from_cuotas(str(payment["_id"]))
+                except Exception as e:   # noqa: BLE001
+                    print(f"[portal] sincronizar cuotas: {e}")
+            elif payment:
                 cuotas = payment.get("cuotas", [])
                 numero = max((c.get("numero", 0) for c in cuotas), default=0) + 1
                 nueva_cuota = {
@@ -199,6 +215,7 @@ def apply_woocommerce_order(email: str, order: dict) -> dict:
                     "pagado_por": f"WC#{order_id}",
                     "producto_nombre": cfg.get("descripcion") or None,
                     "link_constancia": None,
+                    "revisar": "Pago de WooCommerce que no coincide con ninguna cuota programada",
                 }
                 payments_col.update_one(
                     {"member_id": member_id, "periodo": periodo},

@@ -20,7 +20,8 @@ from config import catalogos
 from webapp import db as pdb
 from webapp import fotos, organizacion, tributos
 from webapp import seguridad
-from webapp.sitio import admision, avisos, biblioteca, config, cuentas, empresas, eventos, imagenes, niubiz, ordenes, pagos
+from webapp.sitio import (admision, avisos, biblioteca, config, cuentas, empresas, eventos, imagenes, niubiz, ordenes,
+                          pagos, portadas, vitrina)
 from webapp.web_publica import _TEMAS_CONTACTO, _ficha_publico, _ip, dato_persona, email_valido
 
 logger = logging.getLogger(__name__)
@@ -42,11 +43,11 @@ def _partes_fecha(valor) -> dict:
 
 
 def _titulo_corto(t: str) -> str:
-    return re.sub(r"(?i)^(conversatorio institucional|presentaci[oó]n( de libro)?):\s*", "", t or "")
+    return re.sub(r"(?i)^(conversatorio( institucional)?|presentaci[oó]n( de libro)?)\s*[:|]\s*", "", t or "")
 
 
 plantillas.env.filters.update(soles=config.soles, fecha=_partes_fecha, corto=_titulo_corto,
-                              enlace=config.url_segura)
+                              enlace=config.url_segura, legible=portadas.titulo_legible)
 plantillas.env.globals.update(B=BASE)
 # ?v= con la huella del archivo: cambia sola al cambiar el CSS o el JS (webapp/estaticos.py)
 from webapp import estaticos as _estaticos
@@ -200,22 +201,47 @@ def _consejo() -> list[dict]:
             for n, c, f in config.cargar().get("consejo_respaldo") or []]
 
 
+def _anios() -> int:
+    cfg = config.cargar()
+    return int(config.hoy()[:4]) - int(str(cfg.get("fundacion") or config.hoy())[:4])
+
+
+def _convocatoria_resumen() -> dict | None:
+    """Para las llamadas a asociarse: si hoy se reciben postulaciones y hasta cuándo."""
+    from webapp import convocatorias
+    w = convocatorias.para_la_web()
+    if not w:
+        return None
+    e = w["estado"]
+    return {"nombre": w["conv"].get("nombre", ""), "abierta": e.get("abierta"), "limite": e.get("limite_texto", ""),
+            "dias": e.get("dias_al_limite")}
+
+
 @router.get("")
 def inicio(request: Request):
     ag = eventos.agenda()
     consejo = _consejo()
+    cfg = config.cargar()
     aliadas = [{"nombre": a.get("siglas") or a.get("nombre", ""), "web": config.url_segura(a.get("web", ""))}
                for a in pdb.alianzas_col.find({"estado": "aliada"}, {"nombre": 1, "siglas": 1, "web": 1}).limit(20)]
+    persona = cuentas.persona(request)
     return _pagina(request, "inicio.html", "inicio",
-                   agenda=(ag["proximos"] or ag["pasados"])[:4], hay_proximos=bool(ag["proximos"]),
+                   proximo=ag["proximos"][0] if ag["proximos"] else None,
+                   agenda=ag["proximos"][:4] if ag["proximos"] else ag["pasados"][:6],
+                   hay_proximos=bool(ag["proximos"]),
                    presidencia=next((p for p in consejo if p["cargo"].lower().startswith("president")), None),
-                   aliadas=aliadas)
+                   aliadas=aliadas, cifras=vitrina.cifras(cfg, _anios()), beneficios=vitrina.beneficios(),
+                   profesiones=vitrina.profesiones(), foto=vitrina.foto_portada(cfg), fotos=vitrina.fotos_recientes(),
+                   testimonios=vitrina.testimonios(), enlaces=vitrina.enlaces_interes(),
+                   revista=biblioteca.ultima_revista(persona), convocatoria=_convocatoria_resumen())
 
 
 @router.get("/nosotros")
 def nosotros(request: Request):
     consejo = _consejo()
-    return _pagina(request, "nosotros.html", "nosotros", consejo=consejo,
+    cfg = config.cargar()
+    return _pagina(request, "nosotros.html", "nosotros", consejo=consejo, cifras=vitrina.cifras(cfg, _anios()),
+                   profesiones=vitrina.profesiones(), enlaces=vitrina.enlaces_interes(),
                    presidencia=next((p for p in consejo if p["cargo"].lower().startswith("president")), None))
 
 
@@ -235,7 +261,10 @@ def tramites(request: Request):
     w = convocatorias.para_la_web()
     p = cuentas.persona(request)
     mia = convocatorias.de_la_persona(p["email"]) if p and not p.get("socio") else None
-    return _pagina(request, "tramites.html", "tramites", cuotas=config.cuotas(), convocatoria=w,
+    cuotas = config.cuotas()
+    return _pagina(request, "tramites.html", "tramites", cuotas=cuotas, convocatoria=w,
+                   beneficios=vitrina.beneficios(), testimonios=vitrina.testimonios(), profesiones=vitrina.profesiones(),
+                   al_mes=vitrina.cuota_mensual(cuotas),
                    # Se puede postular hasta la fecha límite (también antes de que abra); después, solo pedir aviso.
                    recibe=(not w) or w["estado"]["dias_al_limite"] is None or w["estado"]["dias_al_limite"] >= 0,
                    postulacion_abierta=bool(mia and mia["abierta"]),
@@ -292,6 +321,10 @@ def ver_evento(request: Request, evento_id: str):
                    ev={"_id": ev["_id"], "titulo": ev.get("titulo", ""), "fecha": ev.get("fecha", ""),
                        "hora": ev.get("hora", ""), "lugar": ev.get("lugar", ""), "modalidad": ev.get("modalidad", ""),
                        "descripcion": ev.get("descripcion", ""), "flyer": eventos.flyer(ev),
+                       "imagen": portadas.imagen_evento(ev), "titulo_web": portadas.titulo_legible(ev.get("titulo", "")),
+                       "tipo_texto": eventos.tipo(ev)[1],
+                       "asistentes": eventos.asistentes_de([ev["_id"]]).get(ev["_id"], 0)
+                       if (ev.get("fecha") or "") < config.hoy() else 0,
                        "limite": ev.get("fecha_limite_inscripcion", ""),
                        "precio_texto": eventos.texto_precio(ev), "de_pago": ev.get("cobro") == "pago",
                        "con_igv": ev.get("cobro") == "pago" and eventos.afectacion(ev) == tributos.GRAVADO,
@@ -314,24 +347,63 @@ def imagen(img_id: str):
     return imagenes.respuesta(img_id)
 
 
+def _svg(contenido: str) -> Response:
+    return Response(contenido, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@router.get("/portada/evento/{evento_id}.svg")
+def portada_evento(evento_id: str):
+    """Imagen prediseñada del evento. Solo de eventos que la web muestra (o cuya grabación se anuncia)."""
+    ev = eventos.por_id(evento_id)
+    if not ev or ev.get("estado") == "cancelado" or not (eventos.publicable(ev) or eventos.grabaciones_de(ev)):
+        raise HTTPException(404)
+    if eventos.nivel_vigente(ev) == "oculta" and not eventos.publicable(ev):
+        raise HTTPException(404)
+    return _svg(portadas.evento_svg(ev))
+
+
+@router.get("/portada/biblioteca/{item_id}.svg")
+def portada_biblioteca(item_id: str):
+    if not config.id_valido(item_id):
+        raise HTTPException(404)
+    item = biblioteca.biblioteca_col.find_one({"_id": ObjectId(item_id), "publicado": True}, {"parrafos": 0})
+    if not item:
+        raise HTTPException(404)
+    return _svg(portadas.biblioteca_svg(item))
+
+
 @router.get("/biblioteca")
 def lista_biblioteca(request: Request):
-    filas = biblioteca.listado(cuentas.persona(request))
-    return _pagina(request, "biblioteca.html", "biblioteca", filas=filas, tipos=biblioteca.tipos_usados(filas))
+    persona = cuentas.persona(request)
+    filas = biblioteca.listado(persona)
+    revista = biblioteca.ultima_revista(persona)
+    return _pagina(request, "biblioteca.html", "biblioteca", tipos=biblioteca.tipos_usados(filas), revista=revista,
+                   filas=[f for f in filas if not revista or f["_id"] != revista["_id"]],
+                   numero=biblioteca.numero_revista(revista))
 
 
 @router.get("/biblioteca/{item_id}")
 def ver_biblioteca(request: Request, item_id: str):
-    item = biblioteca.ver(item_id, cuentas.persona(request))
+    persona = cuentas.persona(request)
+    item = biblioteca.ver(item_id, persona)
     if not item:
         raise HTTPException(404)
-    return _pagina(request, "biblioteca_item.html", "biblioteca", item=item)
+    ag = eventos.agenda()
+    base = (config.cargar().get("url_base") or "").rstrip("/")
+    enlace = f"{base}/biblioteca/{item_id}" if base.startswith("https://") else ""
+    return _pagina(request, "biblioteca_item.html", "biblioteca", item=item,
+                   relacionados=biblioteca.relacionados(item_id, item["tipo"], persona),
+                   proximo=ag["proximos"][0] if ag["proximos"] else None, enlace=enlace,
+                   compartir=quote(f"{item['titulo']} — Biblioteca IPIDET {enlace}".strip(), safe=""),
+                   enlace_cod=quote(enlace, safe=""))
 
 
 @router.get("/grabaciones")
 def lista_grabaciones(request: Request):
-    return _pagina(request, "grabaciones.html", "grabaciones",
-                   filas=eventos.biblioteca(cuentas.persona(request)), niveles=eventos.NIVELES)
+    filas = eventos.biblioteca(cuentas.persona(request))
+    return _pagina(request, "grabaciones.html", "grabaciones", filas=filas, niveles=eventos.NIVELES,
+                   cerradas=sum(1 for g in filas if not g["acceso"]["puede"]))
 
 
 @router.get("/grabaciones/{evento_id}")
@@ -344,8 +416,8 @@ def ver_grabacion(request: Request, evento_id: str):
     if not eventos.se_anuncia(ev, ac):
         raise HTTPException(404)
     return _pagina(request, "grabacion.html", "grabaciones",
-                   ev={"_id": ev["_id"], "titulo": ev.get("titulo", ""), "fecha": ev.get("fecha", ""),
-                       "flyer": eventos.flyer(ev), "desde": ev.get("grabacion_desde", "")},
+                   ev={"_id": ev["_id"], "titulo": portadas.titulo_legible(ev.get("titulo", "")), "fecha": ev.get("fecha", ""),
+                       "flyer": eventos.flyer(ev), "imagen": portadas.imagen_evento(ev), "desde": ev.get("grabacion_desde", "")},
                    ac=ac, niveles=eventos.NIVELES,
                    partes=partes if ac["puede"] else [])   # sin permiso, el video no llega al navegador
 
@@ -472,10 +544,20 @@ def cuenta(request: Request):
                              "fecha_pago": x.get("fecha_pago") or "", "empresa": x.get("empresa_pagadora") or "",
                              "comprobantes": comps})
         por_pagar = ordenes.cuotas_por_pagar(p["member_id"])
+        from datetime import date as _date
+        from webapp import fraccionamiento
         for f in por_pagar:
             clave = f"cuota:{f['payment_id']}:{f['cuota_numero'] or 0}"
             f["orden"] = next((o for o in mias if o.get("activa") and o.get("clave") == clave), None)
+            # ¿Puede pagarla en cuotas? Solo la cuota anual de Lima del período actual, sin un pago en curso
+            if not f["orden"] and not f["cuota_numero"] and f["monto"]:
+                pago = pdb.payments_col.find_one({"_id": ObjectId(f["payment_id"])})
+                if not fraccionamiento.motivo_no_fraccionable(pago, desde_web=True):
+                    r = fraccionamiento.reglas()
+                    f["fraccionar"] = [{"n": n, "monto": fraccionamiento.calendario(f["monto"], n, _date.today())[0]["monto"]}
+                                       for n in range(r["min_cuotas"], r["max_cuotas"] + 1)]
     from webapp.sitio import perfil_socio
+    mis_eventos = _eventos_cuenta(p, mias)
     ficha = pdb.members_col.find_one({"member_id": p["member_id"]}, {"dni": 1, "sexo": 1, "fecha_nacimiento": 1, "celular": 1,
                                                                      "linkedin": 1, "centro_trabajo": 1, "emails": 1,
                                                                      "nombres": 1, "apellidos": 1, "directorio": 1}) if p.get("member_id") else None
@@ -484,7 +566,7 @@ def cuenta(request: Request):
                    alterno=perfil_socio.correo_alternativo(ficha or {}), tratamiento=perfil_socio.tratamiento_de(ficha),
                    empresa=empresas.acceso(p["email"]),
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
-                   mis_eventos=_eventos_cuenta(p, mias), comprobantes=comprobantes,
+                   mis_eventos=mis_eventos, comprobantes=comprobantes, para_ti=_para_ti(p, mis_eventos),
                    postulacion=None if p.get("socio") else convocatorias_mod.de_la_persona(p["email"]),
                    ingreso=_ingreso_de(p, mias),
                    estados=ordenes.ESTADOS,
@@ -492,6 +574,17 @@ def cuenta(request: Request):
                    firmas=admision.de_socio(p["member_id"]) if p.get("member_id") else None,
                    dir_pref=_directorio_mod().preferencias(ficha), campos_directorio=_directorio_mod().CAMPOS,
                    mi_pos=None if p.get("socio") else _avance_postulacion(p))
+
+
+def _para_ti(p: dict, mis_eventos: list[dict]) -> dict:
+    """Lo nuevo para la persona: próximo evento, grabaciones que ya puede ver, la revista y su año en IPIDET."""
+    ag = eventos.agenda()
+    anio = config.hoy()[:4]
+    return {"proximo": ag["proximos"][0] if ag["proximos"] else None,
+            "grabaciones": [g for g in eventos.biblioteca(p) if g["acceso"]["puede"]][:3],
+            "revista": biblioteca.ultima_revista(p), "anio": anio,
+            "asistidos": sum(1 for e in mis_eventos if e.get("asistio") and (e.get("fecha") or "")[:4] == anio),
+            "inscritos": sum(1 for e in mis_eventos if (e.get("fecha") or "")[:4] == anio and not e.get("cancelado"))}
 
 
 def _directorio_mod():
@@ -557,10 +650,14 @@ def pagar(request: Request, orden_id: str):
         emp = o.get("empresa") or {}
         f = {"tipo": "factura", "ruc": emp.get("ruc", ""), "razon_social": emp.get("razon_social", "")}
     igv = float(tributos.desglosar(o["monto"], o.get("tipo_afectacion") or "", o.get("tasa_igv") or 0)[1])
-    con_tarjeta = niubiz.configurado() and o.get("monto", 0) > 0 and o.get("estado") in ordenes.SIN_COBRAR
+    from webapp import fraccionamiento
+    con_tarjeta = (niubiz.configurado() and o.get("monto", 0) > 0 and o.get("estado") in ordenes.SIN_COBRAR
+                   and fraccionamiento.medio_permitido_web(o, tarjeta=True))
     resp = _pagina(request, "pagar.html", "cuenta", orden=o, igv=igv, estados=ordenes.ESTADOS, con_tarjeta=con_tarjeta,
                    aviso_ok=request.query_params.get("ok", "")[:200], aviso_error=request.query_params.get("error", "")[:300],
-                   metodos=pagos.disponibles("eventos" if o["tipo"] == "evento" else "cuotas"),
+                   metodos=[m for m in pagos.disponibles("eventos" if o["tipo"] == "evento" else "cuotas")
+                            if fraccionamiento.medio_permitido_web(o, m)],
+                   solo_deposito=fraccionamiento.es_cuota_de_fraccionamiento(o),
                    fact={**f, "dni": f.get("dni") or ((p.get("socio") or {}).get("dni") or ""),
                          "nombre": f.get("nombre") or p["nombre_completo"]},
                    dni_desde=ordenes.BOLETA_CON_DNI_DESDE)
@@ -579,6 +676,9 @@ def api_niubiz_iniciar(request: Request, orden_id: str, datos: dict = Body(...))
     _limite(f"niubiz:{p['id']}", 15)
     if not niubiz.configurado():
         return _error("El pago con tarjeta no está disponible.", 502)
+    from webapp import fraccionamiento
+    if not fraccionamiento.medio_permitido_web(o, tarjeta=True):
+        return _error("Las cuotas de un fraccionamiento se pagan por depósito o transferencia.", 422)
     if o.get("estado") not in ordenes.SIN_COBRAR:
         raise ordenes.Invalido("Esta solicitud ya no admite pagos.")
     fact = ordenes._facturacion({k: str(datos.get(k) or "") for k in ("comp_tipo", "comp_nombre", "dni", "ruc", "razon_social", "direccion")},
@@ -798,6 +898,23 @@ def api_pagar_ingreso(request: Request, datos: dict = Body(default={})):
     _limite(f"ingreso:{p['id']}", 10)
     o, _ = ordenes.pagar_ingreso(p)
     return _bien(ir=f"{BASE}/pagar/{o['_id']}")
+
+
+@router.post("/api/cuotas/fraccionar")
+def api_fraccionar(request: Request, datos: dict = Body(...)):
+    """El socio paga su cuota del período actual en 2 o 3 cuotas (solo Lima). Se paga cada una por depósito."""
+    from webapp import fraccionamiento
+    p = _con_cuenta(request)
+    _limite(f"fraccionar:{p['id']}", 5)
+    pid = str(datos.get("payment_id") or "")
+    if not p.get("member_id") or not ObjectId.is_valid(pid) or not pdb.payments_col.find_one(
+            {"_id": ObjectId(pid), "member_id": p["member_id"]}, {"_id": 1}):
+        raise HTTPException(404)
+    try:
+        fraccionamiento.crear_plan(pid, datos.get("cuotas"), usuario=f"web:{p['email']}", desde_web=True)
+    except fraccionamiento.Invalido as e:
+        return _error(str(e), 422)
+    return _bien(ir=f"{BASE}/cuenta#cuotas")
 
 
 @router.post("/api/cuotas/pagar")

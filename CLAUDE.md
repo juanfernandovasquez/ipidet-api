@@ -160,7 +160,7 @@ Comportamiento real de cada función (verificado en código):
 
 | Función | Qué hace |
 |---------|---------|
-| `_sync_estado_from_cuotas` | Si hay cuotas → fuerza `"fraccionamiento"`. **Nunca cambia a `"pagado"`** — ese cambio es manual. |
+| `_sync_estado_from_cuotas` | Si hay cuotas → `"fraccionamiento"`; cuando todas están cobradas y suman lo que vale el pago → `"pagado"` con la fecha y el medio de la última (decisión del usuario, 2026-12-20; antes era manual). |
 | `_sync_estado_from_parciales` | Sin parciales → `"debe"`; monto_pagado ≥ monto_total → `"pagado"`; parcial → `"parcial"`. |
 
 **Patrón en `portal_db.py` (cross-module, sin acceso a las funciones privadas de `webapp/db.py`):**
@@ -1962,6 +1962,9 @@ get_webinar_registrants(webinar_id) → list # registrantes (nombre, email, ¿as
 - Los eventos pueden almacenar `zoom_webinar_id` y `zoom_webinar_url`.
 
 ---
+
+### Fraccionamiento (`webapp/fraccionamiento.py`, decisiones del usuario 2026-12-20)
+Plan con total fijo = `monto_a_cobrar` del pago, en 2 o 3 cuotas iguales (`config.fraccionamiento_config`: max_cuotas, min_cuotas, tipos_producto = solo la cuota anual de Lima). `crear_plan` es el único camino (panel: «Nuevo fraccionamiento» y «Generar»; web: Mi cuenta → Cuotas → «N cuotas de S/ X», solo el período actual). `add_cuota`/`add_cuotas_batch` rechazan pasar el tope o el total. Cada cuota se cobra en Fraccionamientos → «Registrar cobro y preparar comprobante» (`POST /fraccionamientos/{id}/cuotas/{n}/cobrar`: fecha, medio, N.º de operación) → borrador de plataforma de SU comprobante (boleta al socio o factura si la paga su empresa) y se abre su emisión. En la web una cuota de fraccionamiento solo se paga por depósito o transferencia (`medio_permitido_web`): sin tarjeta, que queda para el pago completo. WooCommerce (se retira, pero aún recibe pagos): un pago de cuota marca la siguiente cuota pendiente del mismo monto en vez de agregar otra; si no coincide, la agrega con `revisar`.
 
 ## 21. Campañas y envíos programados {#campanias}
 

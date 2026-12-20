@@ -34,6 +34,7 @@
     {% else %}
     <form class="tarjeta espacio-chico" data-multipart="{{ B }}/api/ordenes/{{ orden._id }}/informar" {% if con_tarjeta %}data-niubiz="{{ B }}/api/ordenes/{{ orden._id }}/niubiz"{% endif %} novalidate>
       <h3>1. Paga por uno de estos medios</h3>
+      {% if solo_deposito %}<p class="suave">Las cuotas de un fraccionamiento se pagan por depósito o transferencia a la cuenta de IPIDET.</p>{% endif %}
       <div class="medios">
         {% if con_tarjeta %}
         <label class="medio">
