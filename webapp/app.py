@@ -2326,6 +2326,13 @@ async def factura_credito_enviar_email(factura_id: str, request: Request):
         "items":         info["items"],
         "concepto":      info["concepto"],
         "socios":        (fac or {}).get("socios") or [],
+        # Al crédito: vencimiento y cuotas, para que el PDF y el correo lo digan
+        "fecha_vencimiento": (fac or {}).get("fecha_vencimiento") or "",
+        "cuotas_credito":    [{"numero": c.get("numero"), "monto": c.get("monto"), "fecha_venc": c.get("fecha_venc") or "",
+                               "estado": c.get("estado") or "pendiente", "fecha_pago": c.get("fecha_pago") or ""}
+                              for c in (fac or {}).get("cuotas") or []],
+        "estado_credito":    "cobrado" if (fac or {}).get("estado") == "cobrado" else "pendiente",
+        "fecha_cobro":       (fac or {}).get("fecha_cobro") or "",
     }
 
     pdf_bytes = build_comprobante_pdf(comp_like, info["socios_info"])

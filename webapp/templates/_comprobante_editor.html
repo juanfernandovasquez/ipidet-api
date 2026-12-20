@@ -518,6 +518,16 @@
             <span class="text-[10px] text-slate-400 uppercase tracking-wide">Forma de pago</span>
             <span class="text-[11px] font-medium text-slate-700" x-text="es_credito ? ('Crédito · ' + form.cuotas.length + ' cuota' + (form.cuotas.length === 1 ? '' : 's')) : form.medio_pago"></span>
           </div>
+          <template x-if="es_credito">
+            <div class="mt-1 space-y-0.5">
+              <template x-for="(c, i) in form.cuotas" :key="i">
+                <div class="flex justify-between text-[11px] text-slate-600">
+                  <span x-text="'Cuota ' + (i + 1) + ' · vence ' + (c.fecha_venc ? fechaPe(c.fecha_venc) : '—')"></span>
+                  <span class="font-mono" x-text="'S/ ' + (parseFloat(c.monto) || 0).toFixed(2)"></span>
+                </div>
+              </template>
+            </div>
+          </template>
           <div x-show="!lineas.some(l => l.sid || l.pid || l.pnombre)" x-cloak class="text-center py-6 text-slate-300">
             <i class="fa-solid fa-file-lines text-3xl block mb-2"></i>
             <div class="text-[11px]">Agrega socios y productos para ver la vista previa</div>

@@ -257,10 +257,22 @@ def build_comprobante_pdf(
     pdf.set_text_color(*_COLOR_GRAY_TEXT)
     fecha_emision = _safe(_fmt_fecha(comp.get("fecha_emision") or ""))
     fecha_pago    = _safe(_fmt_fecha(comp.get("fecha_pago") or ""))
+    _cuotas_cab = forma_pago.cuotas_de(comp) if tipo in ("factura", "boleta") else []
     pdf.set_x(LM)
-    _cell(pdf, CW / 3, 5.5, f"Fecha emision: {fecha_emision}")
-    _cell(pdf, CW / 3, 5.5, f"Fecha pago: {fecha_pago}")
-    _cell_nl(pdf, CW / 3, 5.5, "Moneda: SOLES", align="R")
+    _cell(pdf, CW / 3, 5.5, f"Fecha emisión: {fecha_emision}")
+    if _cuotas_cab:
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.set_text_color(*_COLOR_PRIMARY)
+        vence = _fmt_fecha(_cuotas_cab[-1]["fecha_venc"])
+        texto = (f"Forma de pago: Crédito - vence {vence}" if len(_cuotas_cab) == 1
+                 else f"Forma de pago: Crédito - {len(_cuotas_cab)} cuotas")
+        _cell(pdf, CW * 0.45, 5.5, _safe(texto))
+        pdf.set_font("Helvetica", "", 9)
+        pdf.set_text_color(*_COLOR_GRAY_TEXT)
+        _cell_nl(pdf, CW - CW / 3 - CW * 0.45, 5.5, "Moneda: SOLES", align="R")
+    else:
+        _cell(pdf, CW / 3, 5.5, f"Fecha pago: {fecha_pago}" if fecha_pago else "Forma de pago: Contado")
+        _cell_nl(pdf, CW / 3, 5.5, "Moneda: SOLES", align="R")
     pdf.ln(4)
 
     # ── RECEPTOR ─────────────────────────────────────────────────────────────
@@ -388,26 +400,37 @@ def build_comprobante_pdf(
         _cell_nl(pdf, CW * 0.70, 5, _safe(valor))
 
     medio_pago = (comp.get("medio_pago") or "").strip()
-    pdf.ln(3)
+    pdf.ln(4)
+    pdf.set_x(LM)
+    pdf.set_font("Helvetica", "B", 9)
+    pdf.set_text_color(*_COLOR_PRIMARY)
+    _cell_nl(pdf, CW, 6, "CONDICIONES DE PAGO")
     _dato("Forma de pago:", "Crédito" if cuotas else "Contado")
     if (comp.get("orden_compra") or "").strip():
         _dato("Orden de compra:", comp["orden_compra"].strip())
     if cuotas:
-        _dato("Monto neto pendiente de pago:", f"S/ {forma_pago.pendiente(comp):.2f}")
+        # Lo que exige SUNAT para una factura al crédito (RS 193-2020): monto neto pendiente y cada cuota con su vencimiento
+        _dato("Monto neto pendiente de pago:", f"S/ {forma_pago.pendiente(comp):,.2f}")
+        _dato("Fecha de vencimiento:", _fmt_fecha(cuotas[-1]["fecha_venc"]))
+        pdf.ln(1)
         pdf.set_x(LM)
         pdf.set_font("Helvetica", "B", 8)
         pdf.set_fill_color(*_COLOR_LIGHT_BG)
         pdf.set_text_color(*_COLOR_PRIMARY)
         _cell(pdf, CW * 0.20, 5.5, "Cuota", fill=True)
-        _cell(pdf, CW * 0.30, 5.5, "Vence", fill=True)
-        _cell_nl(pdf, CW * 0.25, 5.5, "Monto (S/)", fill=True, align="R")
+        _cell(pdf, CW * 0.25, 5.5, "Vence", fill=True)
+        _cell(pdf, CW * 0.25, 5.5, "Monto (S/)", fill=True, align="R")
+        _cell_nl(pdf, CW * 0.30, 5.5, "  Estado", fill=True)
         pdf.set_font("Helvetica", "", 8)
         pdf.set_text_color(*_COLOR_BODY_TEXT)
         for c in cuotas:
             pdf.set_x(LM)
             _cell(pdf, CW * 0.20, 5, f"Cuota {c['numero']:03d}")
-            _cell(pdf, CW * 0.30, 5, _fmt_fecha(c["fecha_venc"]))
-            _cell_nl(pdf, CW * 0.25, 5, f"{c['monto']:.2f}", align="R")
+            _cell(pdf, CW * 0.25, 5, _fmt_fecha(c["fecha_venc"]))
+            _cell(pdf, CW * 0.25, 5, f"{c['monto']:,.2f}", align="R")
+            estado = (f"  Pagada el {_fmt_fecha(c['fecha_pago'])}" if c.get("estado") == "pagado" and c.get("fecha_pago")
+                      else "  Pagada" if c.get("estado") == "pagado" else "  Pendiente")
+            _cell_nl(pdf, CW * 0.30, 5, _safe(estado))
     if medio_pago:
         _dato("Medio de pago:", medio_pago)
 
