@@ -41,3 +41,59 @@
   </div>
 </section>
 {% endmacro %}
+
+{% macro tarjeta_evento(ev) %}{% set f = ev.fecha | fecha %}
+<a class="cartel cartel--evento" href="{{ B }}/eventos/{{ ev._id }}" data-clases="{{ ev.tipo_web }}{% if ev.proximo %} proximos{% endif %}" data-texto="{{ ev.titulo | lower }}">
+  <div class="cartel__img"><img src="{{ ev.imagen }}" alt="" loading="lazy">
+    <span class="cartel__fecha"><b class="num">{{ f.dia }}</b>{{ f.mes }} {{ f.anio[2:] }}</span></div>
+  <div class="cartel__cuerpo">
+    <span class="tipo {{ 'tipo--proximo' if ev.proximo else 'tipo--' ~ ev.tipo_web }}">{{ 'Próximo' if ev.proximo else ev.tipo_texto }}</span>
+    <h3>{{ ev.titulo | corto }}</h3>
+    <div class="evento__meta">
+      <span>{{ i('calendario') }} {{ f.larga }}</span>
+      {% if ev.proximo and ev.precio_texto %}<span>{{ i('recibo') }} {{ ev.precio_texto }}</span>{% endif %}
+      {% if not ev.proximo and ev.asistentes and ev.asistentes >= 20 %}<span class="evento__asistentes">{{ i('personas') }} {{ ev.asistentes }} en vivo</span>{% endif %}
+    </div>
+  </div>
+</a>
+{% endmacro %}
+
+{% macro beneficios_rejilla(lista) %}
+<div class="beneficios" data-escalonar>
+  {% for b in lista %}<div class="beneficio"><div class="beneficio__icono">{{ i(b.icono) }}</div><div><h3>{{ b.titulo }}</h3><p>{{ b.texto }}</p></div></div>{% endfor %}
+</div>
+{% endmacro %}
+
+{% macro testimonio(t) %}
+<figure class="testimonio">
+  <div class="testimonio__icono">{{ i('comillas') }}</div>
+  <blockquote>{{ t.frase }}</blockquote>
+  <figcaption><strong>{{ t.nombre }}</strong>{% if t.cargo %}<span>{{ t.cargo }}</span>{% endif %}</figcaption>
+</figure>
+{% endmacro %}
+
+{% macro ifa(cfg, enlaces) %}{% set logos = enlaces | selectattr('nombre', 'in', ['IFA', 'IFA Perú']) | list %}
+{% if cfg.ifa_titulo %}
+<section class="seccion ifa"><div class="contenedor ifa__caja aparece">
+  <div class="ifa__logos">{% for l in logos %}<a href="{{ l.web or '#' }}" target="_blank" rel="noopener noreferrer" aria-label="{{ l.nombre }}"><img src="{{ l.logo }}" alt="{{ l.nombre }}" loading="lazy"></a>{% endfor %}</div>
+  <div>
+    <span class="etiqueta">Red internacional</span>
+    <h2>{{ cfg.ifa_titulo }}</h2>
+    <p class="suave espacio-mini">{{ cfg.ifa_texto }}</p>
+    <div class="acciones espacio-chico">
+      <a class="btn btn--primario" href="{{ B }}/tramites">Asóciate a IPIDET {{ i('flecha', 'icono--flecha') }}</a>
+      {% for l in logos if l.nombre == 'IFA Perú' and l.web %}<a class="btn btn--borde" href="{{ l.web }}" target="_blank" rel="noopener noreferrer">Conoce IFA Perú {{ i('externo') }}</a>{% endfor %}
+    </div>
+  </div>
+</div></section>
+{% endif %}
+{% endmacro %}
+
+{% macro enlaces_interes(enlaces) %}
+{% if enlaces %}
+<section class="enlaces-interes"><div class="contenedor">
+  <span class="etiqueta">Enlaces de interés</span>
+  <div class="enlaces-interes__fila">{% for l in enlaces %}<a href="{{ l.web or '#' }}" target="_blank" rel="noopener noreferrer" title="{{ l.nombre }}"><img src="{{ l.logo }}" alt="{{ l.nombre }}" loading="lazy"></a>{% endfor %}</div>
+</div></section>
+{% endif %}
+{% endmacro %}

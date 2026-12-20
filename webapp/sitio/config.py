@@ -34,14 +34,24 @@ GRUPOS: list[tuple[str, dict[str, tuple[str, str, int]]]] = [
         "youtube":     ("YouTube (si no está en IPIDET y consejo)", "url", 0),
         "url_base":    ("Dirección de la web (para los enlaces de los correos)", "url", 0),
     }),
+    ("Portada y beneficios (lo que vende)", {
+        "portada_titulo":   ("Título de la portada (la promesa de IPIDET)", "texto", 0),
+        "lema":             ("Texto bajo el título de la portada", "parrafo", 0),
+        "portada_foto":     ("Foto de la portada (vacío = la foto más reciente de un evento)", "url", 0),
+        "beneficios":       ("Beneficios de asociarse (inicio y Admisión): título | texto", "tabla", 2),
+        "testimonios":      ("Testimonios de asociados (con su autorización): frase | nombre | cargo o institución", "tabla", 3),
+        "ifa_titulo":       ("Sección IFA: título", "texto", 0),
+        "ifa_texto":        ("Sección IFA: texto", "parrafo", 0),
+        "enlaces_interes":  ("Enlaces de interés (logos al pie del inicio): nombre | logo | enlace", "tabla", 3),
+    }),
     ("Inicio y Nosotros", {
-        "lema":             ("Frase de la portada", "parrafo", 0),
         "descripcion":      ("Descripción corta", "parrafo", 0),
         "bienvenida_cita":  ("Cita de bienvenida", "parrafo", 0),
         "bienvenida_texto": ("Texto de bienvenida", "parrafo", 0),
         "bienvenida_foto":  ("Foto de bienvenida", "url", 0),
         "quienes_somos":    ("Quiénes somos", "parrafo", 0),
-        "cifras":           ("Cifras: valor | texto", "tabla", 2),
+        "cifras":           ("Cifras adicionales (años, asociados, asistentes y N.º de revista se calculan solos): valor | texto", "tabla", 2),
+        "hitos":            ("Hitos de la historia (Nosotros): año | texto", "tabla", 2),
         "objetivos":        ("Objetivos: título | texto", "tabla", 2),
         "valores":          ("Valores", "lista", 0),
     }),
@@ -177,8 +187,12 @@ def contacto() -> dict:
     """Lo cargado en «IPIDET y consejo» manda en las redes; lo demás es propio de la web."""
     cfg, org = cargar(), catalogos.get_organizacion()
     res = {k: cfg.get(k, "") for k in ("direccion", "mapa_url", "telefonos", "whatsapp", "email", "biblioteca_url")}
-    for red in ("facebook", "linkedin", "youtube", "instagram"):
-        res[red] = url_segura(org.get(red) or cfg.get(red, ""))
+    # Redes: «IPIDET y consejo», luego lo propio de la web y, si falta, las cuentas registradas en Redes sociales.
+    registradas = catalogos._cached("sitio_redes", lambda: {
+        c["plataforma"]: re.sub(r"/admin/.*$", "/", c.get("url", ""))   # la de LinkedIn se registra con la ruta de administrador
+        for c in db.redes_cuentas.find({"activo": {"$ne": False}}, {"plataforma": 1, "url": 1}) if c.get("url")})
+    for red in ("facebook", "linkedin", "instagram", "tiktok", "youtube"):
+        res[red] = url_segura(org.get(red) or cfg.get(red, "") or registradas.get(red, ""))
     numero = re.sub(r"\D", "", res["whatsapp"])
     res["whatsapp_url"] = f"https://wa.me/{numero}" if numero else ""
     return res

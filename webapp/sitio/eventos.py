@@ -20,7 +20,7 @@ from bson import ObjectId
 
 from config import catalogos
 from config.mongo_client import db
-from webapp.sitio import config
+from webapp.sitio import config, portadas
 
 eventos_col = db.eventos_ipidet
 ordenes_col = db.web_ordenes
@@ -95,13 +95,38 @@ def agenda(todos: bool = False) -> dict:
         {"zoom_registrants": 0, "email_cuerpo": 0, "agente_faqs": 0, "agente_info": 0, "inscritos": 0, "fotos_ids": 0},
     ).sort("fecha", 1) if publicable(e)]
     hoy = config.hoy()
+    asistentes = asistentes_de([e["_id"] for e in filas if (e.get("fecha") or "") < hoy])
     for e in filas:
         e["_id"] = str(e["_id"])
         e["flyer"] = flyer(e)
+        e["imagen"] = portadas.imagen_evento(e)
+        e["titulo"] = portadas.titulo_legible(e.get("titulo", ""))
         e["tipo_web"], e["tipo_texto"] = tipo(e)
         e["proximo"] = (e.get("fecha") or "") >= hoy
+        e["asistentes"] = asistentes.get(e["_id"], 0)
     return {"proximos": [e for e in filas if e["proximo"]],
             "pasados": [e for e in reversed(filas) if not e["proximo"]]}
+
+
+def asistentes_de(ids: list) -> dict[str, int]:
+    """Personas que se conectaron o asistieron a cada evento: Zoom («asistió») más inscritos marcados. Una consulta."""
+    if not ids:
+        return {}
+    filas = eventos_col.aggregate([
+        {"$match": {"_id": {"$in": [ObjectId(str(i)) for i in ids]}}},
+        {"$project": {"n": {"$add": [
+            {"$size": {"$filter": {"input": {"$ifNull": ["$zoom_registrants", []]}, "cond": {"$eq": ["$$this.asistio", True]}}}},
+            {"$size": {"$filter": {"input": {"$ifNull": ["$inscritos", []]}, "cond": {"$eq": ["$$this.asistio", True]}}}},
+        ]}}},
+    ])
+    return {str(f["_id"]): f["n"] for f in filas}
+
+
+def asistentes_ultimo_anio() -> int:
+    """Profesionales que se conectaron a nuestros eventos en los últimos 12 meses (cifra del inicio)."""
+    desde = (date.fromisoformat(config.hoy()) - timedelta(days=365)).isoformat()
+    ids = [e["_id"] for e in eventos_col.find({"fecha": {"$gte": desde, "$lt": config.hoy()}, "estado": {"$ne": "cancelado"}}, {"_id": 1})]
+    return sum(asistentes_de(ids).values())
 
 
 # ── Inscripción y precio ──────────────────────────────────────────────────────
@@ -273,7 +298,8 @@ def biblioteca(persona: dict | None) -> list[dict]:
         ac = acceso(ev, persona, inscrito_en)
         if not se_anuncia(ev, ac):
             continue
-        filas.append({"_id": str(ev["_id"]), "titulo": ev.get("titulo", ""), "fecha": ev.get("fecha", ""),
-                      "flyer": flyer(ev), "partes": len(partes), "acceso": ac,
+        ev["_id"] = str(ev["_id"])
+        filas.append({"_id": ev["_id"], "titulo": portadas.titulo_legible(ev.get("titulo", "")), "fecha": ev.get("fecha", ""),
+                      "flyer": flyer(ev), "imagen": portadas.imagen_evento(ev), "partes": len(partes), "acceso": ac,
                       "desde": ev.get("grabacion_desde", "")})
     return filas

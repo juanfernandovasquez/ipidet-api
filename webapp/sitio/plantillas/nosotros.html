@@ -1,22 +1,47 @@
 {% extends "base.html" %}
-{% from "_macros.html" import i, heroe, boletin %}
+{% from "_macros.html" import i, heroe, boletin, ifa, enlaces_interes %}
 {% block titulo %}Nosotros — IPIDET{% endblock %}
 {% block contenido %}
 {{ heroe('Nosotros', 'Al servicio de la tributación en el Perú desde ' ~ cfg.fundacion[:4], cfg.descripcion, 'portada.jpg') }}
-<section class="seccion"><div class="contenedor">
-  <div class="cabeza aparece"><span class="etiqueta">Quiénes somos</span><h2>Una comunidad que estudia y aporta a la tributación</h2><p>{{ cfg.quienes_somos }}</p></div>
-  {% set iconos = ['personas', 'libro', 'edificio', 'micro'] %}
-  <div class="rejilla rejilla--4" data-escalonar>
-    {% for titulo, texto in cfg.objetivos %}<div class="tarjeta tarjeta--viva"><div class="tarjeta__icono">{{ i(iconos[loop.index0 % 4]) }}</div><h3>{{ titulo }}</h3><p>{{ texto }}</p></div>{% endfor %}
+
+<div class="cifras"><div class="contenedor"><div class="cifras__caja aparece" style="grid-template-columns:repeat({{ cifras | length }}, 1fr)">
+  {% for c in cifras %}<div class="cifra"><div class="cifra__valor num" {% if c.contar %}data-contar="{{ c.valor }}"{% endif %}>{{ c.valor }}</div><div class="cifra__texto">{{ c.texto }}</div></div>{% endfor %}
+</div></div></div>
+
+<section class="seccion"><div class="contenedor comunidad">
+  <div class="aparece">
+    <span class="etiqueta">Quiénes somos</span>
+    <h2>Una comunidad que estudia y aporta a la tributación</h2>
+    <p class="suave espacio-mini">{{ cfg.quienes_somos }}</p>
+    {% set iconos = ['personas', 'libro', 'edificio', 'micro'] %}
+    <ul class="lista-objetivos">
+      {% for titulo, texto in cfg.objetivos %}<li><span class="beneficio__icono">{{ i(iconos[loop.index0 % 4]) }}</span><div><strong>{{ titulo }}</strong><p>{{ texto }}</p></div></li>{% endfor %}
+    </ul>
   </div>
-  <div class="aparece espacio">
-    <span class="etiqueta">Valores institucionales</span>
-    {% set iv = ['premio', 'escudo', 'personas', 'check', 'diana'] %}
-    <div class="valores">{% for v in cfg.valores %}<span class="valor">{{ i(iv[loop.index0 % 5]) }} {{ v }}</span>{% endfor %}</div>
+  <div class="aparece">
+    {% if profesiones.filas %}
+    <div class="tarjeta">
+      <span class="etiqueta">Nuestros asociados</span>
+      <ul class="barras">
+        {% for f in profesiones.filas %}<li><span class="barras__nombre">{{ f.nombre }}</span><span class="barras__pista"><span class="barras__valor" style="width:{{ f.pct }}%"></span></span><span class="barras__pct num">{{ f.pct }} %</span></li>{% endfor %}
+      </ul>
+      <p class="suave espacio-mini">Profesionales de la administración tributaria, el Tribunal Fiscal, firmas de auditoría y consultoría, estudios de abogados, empresas y universidades.</p>
+    </div>
+    {% endif %}
+    {% if cfg.valores %}<div class="valores espacio-chico">{% set iv = ['premio', 'escudo', 'personas', 'check', 'diana'] %}{% for v in cfg.valores %}<span class="valor">{{ i(iv[loop.index0 % 5]) }} {{ v }}</span>{% endfor %}</div>{% endif %}
   </div>
 </div></section>
 
-<section class="seccion seccion--blanca" id="consejo"><div class="contenedor">
+{% if cfg.hitos %}
+<section class="seccion seccion--blanca"><div class="contenedor">
+  <div class="cabeza aparece"><span class="etiqueta">Nuestra trayectoria</span><h2>{{ cfg.fundacion[:4] }} – {{ hoy[:4] }}: hitos de IPIDET</h2></div>
+  <ol class="hitos" data-escalonar>
+    {% for anio, texto in cfg.hitos %}<li class="hitos__item"><span class="hitos__anio num">{{ anio }}</span><p>{{ texto }}</p></li>{% endfor %}
+  </ol>
+</div></section>
+{% endif %}
+
+<section class="seccion" id="consejo"><div class="contenedor">
   <div class="cabeza aparece"><span class="etiqueta">Gestión {{ cfg.consejo_periodo }}</span><h2>Consejo Directivo</h2></div>
   <div class="consejo" data-escalonar>
     {% for p in consejo %}
@@ -47,5 +72,7 @@
   </details>
   {% endif %}
 </div></section>
+{{ ifa(cfg, enlaces) }}
+{{ enlaces_interes(enlaces) }}
 {{ boletin() }}
 {% endblock %}

@@ -2,20 +2,29 @@
 {% from "_macros.html" import i, heroe, meta %}
 {% block titulo %}{{ ev.titulo }} — IPIDET{% endblock %}
 {% block contenido %}
-{{ heroe('Evento', ev.titulo, compacto=true) }}
-<section class="seccion"><div class="contenedor ficha {% if not ev.flyer %}ficha--sola{% endif %}">
-  {% if ev.flyer %}<div class="ficha__img"><img src="{{ ev.flyer }}" alt="Flyer del evento"></div>{% endif %}
-  <div class="tarjeta">
-    {{ meta(ev) }}
-    {% if ev.descripcion %}<p class="parrafo espacio-chico">{{ ev.descripcion }}</p>{% endif %}
+{{ heroe('Eventos', ev.titulo_web, compacto=true) }}
+<section class="seccion"><div class="contenedor evento-ficha">
+  <div class="evento-ficha__principal">
+    <div class="evento-ficha__img"><img src="{{ ev.imagen }}" alt=""></div>
+    {% if ev.descripcion %}<div class="lectura-corta"><h2>Sobre este evento</h2><p class="parrafo">{{ ev.descripcion }}</p></div>{% endif %}
+    {% if ev.expositores %}
+    <h2 class="espacio">Expositores</h2>
+    <div class="expositores">{% for x in ev.expositores %}<div class="expositor"><span class="expositor__inicial">{{ x.nombre[:1] }}</span><span><strong>{{ x.nombre }}</strong><small>{{ [x.titulo, x.empresa] | select | join(' · ') }}</small></span></div>{% endfor %}</div>
+    {% endif %}
     {% if ev.fotos %}
-    <h3 class="espacio-chico">Fotos del evento</h3>
+    <h2 class="espacio">Así se vivió</h2>
     <div class="galeria">{% for f in ev.fotos %}<a href="{{ f }}"><img src="{{ f }}" alt="Foto {{ loop.index }} del evento" loading="lazy"></a>{% endfor %}</div>
     {% endif %}
-    {% if ev.expositores %}
-    <h3 class="espacio-chico">Expositores</h3>
-    {% for x in ev.expositores %}<div class="renglon"><span class="renglon__icono">{{ i('usuario') }}</span><span class="renglon__texto"><strong>{{ x.nombre }}</strong><small>{{ [x.titulo, x.empresa] | select | join(' · ') }}</small></span></div>{% endfor %}
+    {% if ev.flyer %}
+    <details class="tarjeta espacio"><summary class="resumen"><span>{{ i('archivo') }} Ver el flyer del evento</span>{{ i('abajo') }}</summary>
+      <img class="espacio-chico flyer-completo" src="{{ ev.flyer }}" alt="Flyer del evento" loading="lazy"></details>
     {% endif %}
+  </div>
+
+  <aside class="tarjeta evento-ficha__lado">
+    <span class="tipo {{ 'tipo--proximo' if ev.proximo else 'tipo--evento' }}">{{ 'Próximo evento' if ev.proximo else ev.tipo_texto }}</span>
+    {{ meta(ev) }}
+    {% if ev.asistentes >= 20 %}<p class="evento__asistentes">{{ i('personas') }} {{ ev.asistentes }} profesionales lo siguieron en vivo</p>{% endif %}
 
     <div class="accion">
       {% if inscripcion == 'cancelado' %}
@@ -53,6 +62,14 @@
       {% if con_grabacion %}<a class="btn btn--laton" href="{{ B }}/grabaciones/{{ ev._id }}">{{ i('play') }} Ver grabación</a>{% endif %}
       <p class="estado-form" role="status"></p>
     </div>
-  </div>
+    {% if not (persona and persona.socio) %}
+    <div class="vende-mini">
+      <strong>¿Aún no eres asociado?</strong>
+      <p>Los asociados participan sin costo en los conversatorios y ven todas las grabaciones.</p>
+      <a class="enlace" href="{{ B }}/tramites">Conoce los beneficios {{ i('flecha') }}</a>
+    </div>
+    {% endif %}
+  </aside>
 </div></section>
+<p class="contenedor espacio-chico"><a class="enlace" href="{{ B }}/eventos">{{ i('izquierda') }} Todos los eventos</a></p>
 {% endblock %}

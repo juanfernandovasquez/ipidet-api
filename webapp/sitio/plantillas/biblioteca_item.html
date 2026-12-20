@@ -1,25 +1,127 @@
 {% extends "base.html" %}
-{% from "_macros.html" import i, heroe %}
+{% from "_macros.html" import i %}
 {% block titulo %}{{ item.titulo }} — Biblioteca IPIDET{% endblock %}
 {% block contenido %}
-{{ heroe('Biblioteca', item.titulo, compacto=true) }}
-<section class="seccion"><div class="contenedor ficha {% if not item.portada %}ficha--sola{% endif %}">
-  {% if item.portada %}<div class="ficha__img"><img src="{{ item.portada }}" alt="Portada de {{ item.titulo }}"></div>{% endif %}
-  <div class="tarjeta">
-    <div class="evento__meta">{% if item.tipo %}<span class="tipo tipo--presentacion">{{ item.tipo }}</span>{% endif %}{% if item.fecha %}<span>{{ i('calendario') }} {{ item.fecha }}</span>{% endif %}{% if item.autores %}<span>{{ i('usuario') }} {{ item.autores }}</span>{% endif %}</div>
-    {% if item.descripcion %}<p class="parrafo espacio-chico">{{ item.descripcion }}</p>{% endif %}
-    {% if item.puede %}
-      {% if item.archivo %}<div class="accion"><a class="btn btn--primario" href="{{ item.archivo }}" target="_blank" rel="noopener noreferrer">{{ i('descargar') }} Ver o descargar</a></div>{% endif %}
-      {% for p in item.parrafos %}{% if p.startswith('## ') %}<h3 class="espacio-chico">{{ p[3:] }}</h3>{% else %}<p class="parrafo">{{ p }}</p>{% endif %}{% endfor %}
-    {% else %}
-      <div class="accion">
-        <p class="aviso">{{ i('candado') }} Disponible para: {{ item.acceso_texto | lower }}.</p>
-        {% if not persona %}<a class="btn btn--primario" href="{{ B }}/ingresar?next={{ B }}/biblioteca/{{ item._id }}">Ingresar {{ i('flecha') }}</a>
-        {% elif not persona.registrada %}<a class="btn btn--primario" href="{{ B }}/completar?next={{ B }}/biblioteca/{{ item._id }}">Completar mi cuenta {{ i('flecha') }}</a>
-        {% else %}<a class="btn btn--borde" href="{{ B }}/tramites">Cómo asociarme {{ i('flecha') }}</a>{% endif %}
-      </div>
-    {% endif %}
-    <p class="espacio-chico"><a class="enlace" href="{{ B }}/biblioteca">{{ i('izquierda') }} Volver a la biblioteca</a></p>
+{% set f = item.fecha | fecha %}
+{% set es_texto = item.puede and item.bloques %}
+<section class="articulo-cabeza">
+  <div class="contenedor articulo-cabeza__caja entrada">
+    <div class="miga"><a href="{{ B }}">Inicio</a> {{ i('derecha') }} <a href="{{ B }}/biblioteca">Biblioteca</a> {{ i('derecha') }} <span>{{ item.tipo or 'Publicación' }}</span></div>
+    <div class="chips-fila"><span class="tipo tipo--claro">{{ item.tipo or 'Publicación' }}</span>{% if item.acceso == 'publico' %}<span class="tipo tipo--claro">Acceso libre</span>{% elif not item.puede %}<span class="tipo tipo--claro">{{ i('candado') }} {{ item.acceso_texto }}</span>{% endif %}</div>
+    <h1>{{ item.titulo }}</h1>
+    {% if item.descripcion %}<p class="articulo-cabeza__resumen">{{ item.descripcion }}</p>{% endif %}
   </div>
+  <div class="heroe__corte"></div>
+</section>
+
+<section class="seccion articulo-seccion"><div class="contenedor">
+  <div class="articulo-autor aparece">
+    {% if item.autores %}
+    <span class="articulo-autor__avatar" aria-hidden="true">{{ item.autores.split(' ')[0][:1] }}{{ (item.autores.split(' ')[1] if item.autores.split(' ') | length > 1 else '')[:1] }}</span>
+    <span class="articulo-autor__quien"><strong>{{ item.autores }}</strong>{% if item.autor_cargo %}<small>{{ item.autor_cargo }}</small>{% endif %}</span>
+    {% endif %}
+    <span class="articulo-autor__datos">{% if f.larga %}{{ i('calendario') }} {{ f.larga }}{% elif item.fecha %}{{ i('calendario') }} {{ item.fecha }}{% endif %}{% if item.minutos and item.puede %} · {{ i('reloj') }} {{ item.minutos }} min de lectura{% endif %}</span>
+    {% if enlace %}
+    <span class="compartir" aria-label="Compartir">
+      <a href="https://www.linkedin.com/sharing/share-offsite/?url={{ enlace_cod }}" target="_blank" rel="noopener noreferrer">{{ i('linkedin') }}<span>LinkedIn</span></a>
+      <a href="https://wa.me/?text={{ compartir }}" target="_blank" rel="noopener noreferrer">{{ i('whatsapp') }}<span>WhatsApp</span></a>
+      <button type="button" data-copiar="{{ enlace }}">{{ i('enlace') }}<span>Copiar enlace</span></button>
+    </span>
+    {% endif %}
+  </div>
+
+  {% if es_texto %}
+  <div class="articulo">
+    <article class="articulo__texto">
+      {% if item.portada %}<img class="articulo__portada" src="{{ item.portada }}" alt="">{% endif %}
+      {% if item.fuente_nombre or item.fuente_url %}
+      <p class="credito">{{ i('externo') }} Publicado originalmente en {% if item.fuente_url %}<a href="{{ item.fuente_url }}" target="_blank" rel="noopener noreferrer">{{ item.fuente_nombre or (item.fuente_url | replace('https://', '') | replace('http://', '')).split('/')[0] }}</a>{% else %}{{ item.fuente_nombre }}{% endif %}. Lo compartimos con crédito a su fuente.</p>
+      {% endif %}
+      {% for b in item.bloques %}
+        {% if b.tipo == 'h' %}<h2 id="{{ b.id }}">{{ b.texto }}</h2>
+        {% elif b.tipo == 'pregunta' %}<p class="pregunta">{{ b.texto }}</p>
+        {% elif b.tipo == 'ul' %}<ul>{% for x in b['items'] %}{% set par = x.split(': ', 1) %}<li>{% if par | length == 2 and par[0] | length <= 60 %}<strong>{{ par[0] }}:</strong> {{ par[1] }}{% else %}{{ x }}{% endif %}</li>{% endfor %}</ul>
+        {% else %}<p>{{ b.texto }}</p>{% endif %}
+      {% endfor %}
+      {% if item.archivo %}<p class="espacio"><a class="btn btn--borde" href="{{ item.archivo }}" target="_blank" rel="noopener noreferrer">{{ i('descargar') }} Descargar en PDF</a></p>{% endif %}
+    </article>
+    <aside class="articulo__lado">
+      {% if item.indice | length > 1 %}
+      <nav class="tarjeta articulo__indice" aria-label="En este artículo">
+        <span class="etiqueta">En este artículo</span>
+        <ol>{% for x in item.indice %}<li><a href="#{{ x.id }}">{{ x.texto }}</a></li>{% endfor %}</ol>
+      </nav>
+      {% endif %}
+      <div class="tarjeta articulo__citar">
+        <span class="etiqueta">Cómo citar</span>
+        {% set cita = (item.autores ~ ' (' ~ (item.fecha[:4] or 's. f.') ~ '). ' if item.autores else '') ~ item.titulo ~ '. Biblioteca IPIDET.' ~ (' ' ~ enlace if enlace else '') %}
+        <p>{{ cita }}</p>
+        <button class="btn btn--borde btn--chico" type="button" data-copiar="{{ cita }}">{{ i('archivo') }} Copiar cita</button>
+      </div>
+    </aside>
+  </div>
+  {% else %}
+  <div class="ficha-publicacion">
+    <div class="ficha-publicacion__portada"><img src="{{ item.imagen }}" alt="Portada de {{ item.titulo }}"></div>
+    <div>
+      {% if item.puede %}
+        {% if item.fuente_nombre or item.fuente_url %}<p class="credito">{{ i('externo') }} Publicado originalmente en {% if item.fuente_url %}<a href="{{ item.fuente_url }}" target="_blank" rel="noopener noreferrer">{{ item.fuente_nombre or 'su fuente original' }}</a>{% else %}{{ item.fuente_nombre }}{% endif %}.</p>{% endif %}
+        {% if item.archivo %}<div class="acciones"><a class="btn btn--primario btn--grande" href="{{ item.archivo }}" target="_blank" rel="noopener noreferrer">{{ i('descargar') }} Leer o descargar</a></div>
+        {% else %}<p class="suave">Esta publicación todavía no tiene un archivo para descargar.</p>{% endif %}
+      {% else %}
+        <div class="cerrado-caja">
+          <div class="tarjeta__icono">{{ i('candado') }}</div>
+          <h2>Disponible para {{ item.acceso_texto | lower }}</h2>
+          {% if not persona %}<p class="suave">Ingresa con tu correo. Si eres asociado activo, usa el de tu ficha.</p>
+            <a class="btn btn--primario" href="{{ B }}/ingresar?next={{ B }}/biblioteca/{{ item._id }}">Ingresar o crear cuenta gratis {{ i('flecha') }}</a>
+          {% elif not persona.registrada %}<a class="btn btn--primario" href="{{ B }}/completar?next={{ B }}/biblioteca/{{ item._id }}">Completar mi cuenta {{ i('flecha') }}</a>
+          {% else %}<p class="suave">Los asociados acceden a toda la biblioteca y publican en la revista del Instituto.</p>
+            <a class="btn btn--laton" href="{{ B }}/tramites">Quiero asociarme {{ i('flecha', 'icono--flecha') }}</a>{% endif %}
+        </div>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="articulo-cierre aparece">
+    {% if proximo %}{% set pf = proximo.fecha | fecha %}
+    <div class="articulo-cierre__caja">
+      <span class="etiqueta">Próximo evento</span>
+      <strong>{{ proximo.titulo | corto }}</strong>
+      <p>{{ pf.larga }}{% if proximo.hora %} · {{ proximo.hora }}{% endif %}</p>
+      <a class="btn btn--primario" href="{{ B }}/eventos/{{ proximo._id }}">Ver e inscribirme {{ i('flecha', 'icono--flecha') }}</a>
+    </div>
+    {% endif %}
+    {% if not (persona and persona.socio) %}
+    <div class="articulo-cierre__caja articulo-cierre__caja--vende">
+      <span class="etiqueta">¿Te interesan estos temas?</span>
+      <strong>Debátelos con especialistas como asociado de IPIDET</strong>
+      <p>Conversatorios sin costo, todas las grabaciones, la biblioteca completa y la posibilidad de publicar con tu nombre.</p>
+      <a class="btn btn--laton" href="{{ B }}/tramites">Conoce los beneficios {{ i('flecha', 'icono--flecha') }}</a>
+    </div>
+    {% elif not proximo %}
+    <div class="articulo-cierre__caja articulo-cierre__caja--vende">
+      <span class="etiqueta">Publica con nosotros</span>
+      <strong>¿Tienes un artículo o una investigación?</strong>
+      <p>Los asociados publican en la revista Tributación &amp; Desarrollo y en las publicaciones del Instituto.</p>
+      <a class="btn btn--laton" href="{{ B }}/contacto">Escríbenos {{ i('flecha', 'icono--flecha') }}</a>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if relacionados %}
+  <div class="espacio aparece">
+    <div class="fila-cabeza"><div><span class="etiqueta">Sigue leyendo</span><h2>Más de la biblioteca</h2></div><a class="enlace" href="{{ B }}/biblioteca">Toda la biblioteca {{ i('flecha') }}</a></div>
+    <div class="rejilla rejilla--3">
+      {% for b in relacionados %}
+      <a class="cartel" href="{{ B }}/biblioteca/{{ b._id }}">
+        <div class="cartel__img {{ 'portada-libro' if b.portada else '' }}"><img src="{{ b.imagen }}" alt="" loading="lazy"></div>
+        <div class="cartel__cuerpo"><span class="tipo">{{ b.tipo or 'Publicación' }}</span><h3>{{ b.titulo }}</h3>
+          <div class="evento__meta">{% if b.autores %}<span>{{ b.autores }}</span>{% endif %}{% if b.fecha %}<span>{{ b.fecha[:4] }}</span>{% endif %}</div></div>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
 </div></section>
 {% endblock %}

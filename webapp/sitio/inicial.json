@@ -12,20 +12,49 @@
   "whatsapp": "+51 922 474 067",
   "email": "administracion@ipidet.org",
   "facebook": "https://www.facebook.com/Ipidet/",
-  "linkedin": "https://www.linkedin.com/in/ipidet-org-15186414a/",
+  "linkedin": "https://www.linkedin.com/company/33181700/",
   "youtube": "https://www.youtube.com/channel/UCA8uw2eF3QWs5HiMPeUbz9g",
   "biblioteca_url": "https://ipidet.org/biblioteca-ipidet/",
 
   "descripcion": "Asociación civil de carácter cultural y científico, sin fines de lucro, que reúne a profesionales especializados en tributación desde 1979.",
   "fundacion": "1979-01-23",
-  "lema": "Reunimos a profesionales especializados en tributación para estudiar, debatir y mejorar el sistema tributario peruano.",
+  "portada_titulo": "Donde los tributaristas del Perú se actualizan, debaten y publican",
+  "lema": "Contadores, abogados y economistas especializados en tributación, con colegas de SUNAT, el Tribunal Fiscal y las principales firmas y estudios. Desde 1979.",
+  "portada_foto": "",
   "bienvenida_cita": "En IPIDET encontrarás información tributaria y contable de interés y muy útil para tu desarrollo profesional.",
   "bienvenida_texto": "Promovemos el estudio y la investigación tributaria, participamos en el perfeccionamiento de la legislación nacional y organizamos conferencias, seminarios y foros nacionales e internacionales.",
   "bienvenida_foto": "/web/estatico/img/presidenta.webp",
   "quienes_somos": "En IPIDET el asociado puede participar en eventos, exponer y escribir artículos que se publican en los medios que organiza el Instituto.",
-  "cifras": [
-    ["N.º 6", "ediciones de la Revista institucional"],
-    ["VI", "Foro Internacional de Tributación y Contabilidad"]
+  "cifras": [],
+  "beneficios": [
+    ["Conversatorios sin costo", "Participa sin costo en los conversatorios institucionales, donde debatimos la actualidad tributaria con especialistas."],
+    ["Todas las grabaciones", "Vuelve a ver cada conversatorio, foro y presentación cuando quieras, desde tu cuenta."],
+    ["Publica con nosotros", "Escribe en la revista Tributación & Desarrollo y en las publicaciones del Instituto, con tu nombre."],
+    ["Comités tributarios", "Integra los comités de estudio e investigación de las normas tributarias y postula al Consejo Directivo."],
+    ["Puerta a IFA", "IFA Perú solo admite asociados de IPIDET y del IPDT. Asociarte te abre el camino a la red fiscal internacional."],
+    ["Congresos internacionales", "Representa al Instituto en congresos y jornadas internacionales junto a la delegación de IPIDET."],
+    ["Tarifa preferencial", "Precio preferente en asambleas académicas, seminarios, congresos y jornadas del Instituto."],
+    ["Constancia y directorio", "Descarga tu constancia de asociado al instante y conecta con tus colegas en el directorio de asociados."]
+  ],
+  "ifa_titulo": "Tu camino a la red fiscal internacional",
+  "ifa_texto": "IFA Perú, el grupo peruano de la International Fiscal Association, admite solo a asociados de IPIDET y del Instituto Peruano de Derecho Tributario. Como asociado de IPIDET puedes postular y ser parte de IFA en el mundo, la red independiente de especialistas fiscales más importante.",
+  "enlaces_interes": [
+    ["IFA", "/web/estatico/img/enlaces/ifa.png", "https://www.ifa.nl/"],
+    ["IFA Perú", "/web/estatico/img/enlaces/ifa-peru.png", "https://ifaperu.org/"],
+    ["SUNAT", "/web/estatico/img/enlaces/sunat.png", "https://www.sunat.gob.pe/"],
+    ["Tribunal Fiscal", "/web/estatico/img/enlaces/tribunal-fiscal.png", "https://www.mef.gob.pe/es/tribunal-fiscal"],
+    ["OCDE", "/web/estatico/img/enlaces/ocde.png", "https://www.oecd.org/es.html"],
+    ["Organización Mundial del Comercio", "/web/estatico/img/enlaces/omc.png", "https://www.wto.org/indexsp.htm"]
+  ],
+  "testimonios": [
+    ["El IPIDET es una institución forjada en valores académicos, pero con esencia humana, en donde todas las opiniones son bienvenidas.", "Miguel Bobadilla La Madrid", "Vicepresidente"]
+  ],
+  "hitos": [
+    ["1979", "El 23 de enero se funda IPIDET como asociación civil de carácter cultural y científico."],
+    ["2023", "Publicamos «Tributación & Bicentenario», libro homenaje al Bicentenario de la Independencia."],
+    ["2024", "Celebramos 45 años con homenajes a quienes construyeron el Instituto."],
+    ["2025", "Realizamos el VI Foro Internacional de Tributación y Contabilidad."],
+    ["2026", "Presentamos «Puentes entre la Tributación y Contabilidad» y la revista Tributación & Desarrollo N.º 8."]
   ],
   "objetivos": [
     ["Agrupar", "A profesionales con título universitario que, por razones científicas, académicas o profesionales, se han especializado en tributación."],
@@ -64,9 +93,7 @@
     "César Chang Koo", "Víctor Vargas Calderón", "César Rodríguez Dueñas", "Alberto Nue Bracamonte",
     "Graciela Fernández Baca", "Luis Durán Rojo"
   ],
-  "comunicados": [
-    ["VI Foro Internacional de Tributación y Contabilidad", "25 y 26 de noviembre de 2025", "/web/estatico/img/flyer-foro.jpeg"]
-  ],
+  "comunicados": [],
 
   "cuota_notas": [
     "Tu empresa puede pagarla: emitimos la factura a su nombre.",

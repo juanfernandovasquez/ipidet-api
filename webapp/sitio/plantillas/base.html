@@ -58,7 +58,7 @@
         <div class="pie__logo"><img src="{{ B }}/estatico/img/logo-blanco.png" alt="IPIDET" width="126" height="44"></div>
         <p>{{ cfg.descripcion }}</p>
         <div class="redes">
-          {% for red in ('facebook', 'linkedin', 'youtube') %}{% if c[red] %}<a href="{{ c[red] }}" target="_blank" rel="noopener noreferrer" aria-label="{{ red | capitalize }}">{{ i(red) }}</a>{% endif %}{% endfor %}
+          {% for red, nombre in (('linkedin', 'LinkedIn'), ('facebook', 'Facebook'), ('instagram', 'Instagram'), ('tiktok', 'TikTok'), ('youtube', 'YouTube')) %}{% if c[red] %}<a href="{{ c[red] }}" target="_blank" rel="noopener noreferrer" aria-label="{{ nombre }}" title="{{ nombre }}">{{ i(red) }}</a>{% endif %}{% endfor %}
         </div>
       </div>
       <div><h4>Navega</h4><ul>{% for k, href, texto in menu %}<li><a href="{{ href }}">{{ texto }}</a></li>{% endfor %}</ul></div>

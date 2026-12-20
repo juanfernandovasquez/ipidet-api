@@ -9,13 +9,13 @@ from datetime import date
 from urllib.parse import urlencode
 
 from bson import ObjectId
-from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
 from config import catalogos
 from webapp import db as pdb
 from webapp import tributos
-from webapp.sitio import avisos, config, cuentas, eventos, ordenes, pagos
+from webapp.sitio import avisos, config, cuentas, eventos, imagenes, ordenes, pagos, portadas
 from webapp.web_publica import dato_persona, email_valido
 
 router = APIRouter()
@@ -337,6 +337,8 @@ def contexto_evento(evento: dict) -> dict:
                               for g in evento.get("grabaciones_extra") or []],
         "cobrado": sum(float(o.get("monto_pagado") or 0) for o in filas if o.get("estado") == "confirmada"),
         "publicable": eventos.publicable(evento),
+        # Imagen de la página web: la subida por el equipo o la prediseñada (se arma con los datos de la ficha).
+        "imagen": portadas.imagen_evento({**evento, "_id": eid}), "imagen_propia": bool(evento.get("portada_web_id")),
     }
 
 
@@ -390,6 +392,26 @@ async def evento_web(request: Request, evento_id: str):
     pdb.eventos_col.update_one({"_id": ObjectId(evento_id)}, {"$set": cambios})
     catalogos.invalidar()
     return _volver(ruta, ok="Configuración de la web guardada.")
+
+
+@router.post("/eventos/{evento_id}/imagen-web")
+async def evento_imagen_web(evento_id: str, archivo: UploadFile | None = File(None), quitar: str = Form("")):
+    """Reemplaza la imagen prediseñada del evento en la página web (o vuelve a ella con «quitar»)."""
+    ev = eventos.por_id(evento_id)
+    if not ev:
+        raise HTTPException(404)
+    ruta = f"/eventos/{evento_id}"
+    if quitar == "1":
+        pdb.eventos_col.update_one({"_id": ObjectId(evento_id)}, {"$unset": {"portada_web_id": ""}})
+        return _volver(ruta, ok="La web vuelve a usar la imagen prediseñada.")
+    if not archivo or not archivo.filename:
+        return _volver(ruta, error="Elige una imagen (JPG, PNG o WebP).")
+    try:
+        img_id = imagenes.guardar(await archivo.read(imagenes.MAX_ORIGINAL + 1), "evento-web", lado=1600)
+    except ValueError as e:
+        return _volver(ruta, error=str(e))
+    pdb.eventos_col.update_one({"_id": ObjectId(evento_id)}, {"$set": {"portada_web_id": img_id}})
+    return _volver(ruta, ok="Imagen de la página web actualizada.")
 
 
 MAX_PARTES = 12

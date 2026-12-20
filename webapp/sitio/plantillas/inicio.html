@@ -1,40 +1,97 @@
 {% extends "base.html" %}
-{% from "_macros.html" import i, boletin %}
+{% from "_macros.html" import i, boletin, tarjeta_evento, ifa, enlaces_interes, beneficios_rejilla, testimonio %}
 {% block titulo %}IPIDET — Instituto Peruano de Investigación y Desarrollo Tributario{% endblock %}
 {% block contenido %}
-<section class="heroe">
-  <div class="heroe__foto" style="background-image:url({{ B }}/estatico/img/portada.jpg)"></div>
-  <div class="heroe__anio" aria-hidden="true">{{ cfg.fundacion[:4] }}</div>
-  <div class="contenedor heroe__contenido entrada">
-    <div><span class="chip">{{ i('estrella') }} Asociación civil · Lima, Perú · Desde {{ cfg.fundacion[:4] }}</span></div>
-    <h1>Instituto Peruano de <em>Investigación y Desarrollo</em> Tributario</h1>
-    <p class="heroe__texto">{{ cfg.lema }}</p>
-    <div class="heroe__acciones">
-      {% if persona and persona.socio %}<a class="btn btn--laton" href="{{ B }}/cuenta">Mi cuenta {{ i('flecha', 'icono--flecha') }}</a>
-      {% elif persona %}<a class="btn btn--laton" href="{{ B }}/postulacion">Quiero asociarme {{ i('flecha', 'icono--flecha') }}</a>
-      {% else %}<a class="btn btn--laton" href="{{ B }}/ingresar?nueva=1">{{ i('estrella') }} Regístrate gratis</a>{% endif %}
-      <a class="btn btn--claro" href="#agenda">{{ i('calendario') }} Ver eventos</a>
+{% set socio = persona and persona.socio %}
+<section class="portada">
+  {% if foto %}<div class="portada__foto" style="background-image:url({{ foto }})"></div>{% endif %}
+  <div class="contenedor portada__rejilla">
+    <div class="portada__texto entrada">
+      <div><span class="chip">{{ i('estrella') }} Asociación civil · Lima, Perú · Desde {{ cfg.fundacion[:4] }}</span></div>
+      <h1>{{ cfg.portada_titulo }}</h1>
+      <p class="portada__lema">{{ cfg.lema }}</p>
+      <div class="portada__acciones">
+        {% if socio %}
+          <a class="btn btn--laton btn--grande" href="{{ B }}/cuenta">{{ i('usuario') }} Ir a mi cuenta</a>
+          <a class="btn btn--claro btn--grande" href="{{ B }}/eventos">{{ i('calendario') }} Ver la agenda</a>
+        {% else %}
+          <a class="btn btn--laton btn--grande" href="{{ B }}/tramites">Asóciate a IPIDET {{ i('flecha', 'icono--flecha') }}</a>
+          {% if persona %}<a class="btn btn--claro btn--grande" href="{{ B }}/eventos">{{ i('calendario') }} Ver la agenda</a>
+          {% else %}<a class="btn btn--claro btn--grande" href="{{ B }}/ingresar?nueva=1">{{ i('estrella') }} Crea tu cuenta gratis</a>{% endif %}
+        {% endif %}
+      </div>
+      {% if profesiones.filas %}
+      <p class="portada__prueba">{{ i('personas') }} {% for f in profesiones.filas if f.nombre != 'Otras profesiones' %}{{ f.nombre | lower }}{{ ', ' if not loop.last }}{% endfor %} y más profesionales especializados en tributación.</p>
+      {% endif %}
+    </div>
+    <div class="portada__lado entrada">
+      {% set ev = proximo or (agenda[0] if agenda else none) %}
+      {% if ev %}{% set f = ev.fecha | fecha %}
+      <a class="portada__evento" href="{{ B }}/eventos/{{ ev._id }}">
+        <div class="portada__evento-img"><img src="{{ ev.imagen }}" alt=""></div>
+        <div class="portada__evento-cuerpo">
+          <span class="tipo {{ 'tipo--proximo' if ev.proximo else 'tipo--' ~ ev.tipo_web }}">{{ 'Próximo evento' if ev.proximo else 'Último evento' }}</span>
+          <strong>{{ ev.titulo | corto }}</strong>
+          <span class="suave">{{ i('calendario') }} {{ f.larga }}{% if not ev.proximo and ev.asistentes %} · {{ ev.asistentes }} profesionales en vivo{% endif %}</span>
+        </div>
+      </a>
+      {% endif %}
     </div>
   </div>
   <div class="heroe__corte"></div>
 </section>
 
-<div class="cifras"><div class="contenedor"><div class="cifras__caja aparece">
-  <div class="cifra"><div class="cifra__valor num" data-contar="{{ anios }}">{{ anios }}</div><div class="cifra__texto">años de trayectoria</div></div>
-  {% if cfg.mostrar_cifra_socios and cfg.cifra_socios %}
-  <div class="cifra"><div class="cifra__valor num" data-contar="{{ cfg.cifra_socios }}">{{ cfg.cifra_socios }}</div><div class="cifra__texto">asociados</div></div>
-  {% endif %}
-  {% for valor, texto in cfg.cifras %}<div class="cifra"><div class="cifra__valor num">{{ valor }}</div><div class="cifra__texto">{{ texto }}</div></div>{% endfor %}
+<div class="cifras"><div class="contenedor"><div class="cifras__caja aparece" style="grid-template-columns:repeat({{ cifras | length }}, 1fr)">
+  {% for c in cifras %}<div class="cifra"><div class="cifra__valor num" {% if c.contar %}data-contar="{{ c.valor }}"{% endif %}>{{ c.valor }}</div><div class="cifra__texto">{{ c.texto }}</div></div>{% endfor %}
 </div></div></div>
 
+{% if beneficios %}
+<section class="seccion"><div class="contenedor">
+  <div class="fila-cabeza aparece">
+    <div class="cabeza" style="margin-bottom:0"><span class="etiqueta">{{ 'Tus beneficios' if socio else 'Por qué asociarte' }}</span>
+      <h2>{{ 'Todo lo que tienes como asociado' if socio else 'Más que una cuota: una comunidad que te impulsa' }}</h2></div>
+    {% if not socio %}<a class="btn btn--primario" href="{{ B }}/tramites">Cómo asociarme {{ i('flecha', 'icono--flecha') }}</a>{% endif %}
+  </div>
+  {{ beneficios_rejilla(beneficios) }}
+</div></section>
+{% endif %}
+
+<section class="seccion seccion--libro" id="agenda"><div class="contenedor">
+  <div class="fila-cabeza aparece">
+    <div><span class="etiqueta">Agenda</span><h2>{{ 'Próximos eventos' if hay_proximos else 'Lo último que hicimos' }}</h2>
+      {% if not hay_proximos %}<p class="suave espacio-mini">Conversatorios y foros con especialistas. Suscríbete al boletín y te avisamos del próximo.</p>{% endif %}</div>
+    <a class="enlace" href="{{ B }}/eventos">Todos los eventos {{ i('flecha') }}</a>
+  </div>
+  {% if agenda %}
+  <div class="rejilla rejilla--3" data-escalonar>{% for ev in agenda %}{{ tarjeta_evento(ev) }}{% endfor %}</div>
+  {% else %}<div class="vacio">Pronto anunciaremos nuevos eventos.</div>{% endif %}
+</div></section>
+
+<section class="seccion seccion--blanca"><div class="contenedor comunidad">
+  <div class="aparece">
+    <span class="etiqueta">Nuestra comunidad</span>
+    <h2>{{ cfg.cifra_socios if cfg.mostrar_cifra_socios and cfg.cifra_socios else profesiones.total }} especialistas que se encuentran en un mismo lugar</h2>
+    <p class="suave espacio-mini">El único espacio donde contadores, abogados y economistas tributaristas debaten juntos, con colegas de la administración tributaria, el Tribunal Fiscal, las principales firmas y estudios.</p>
+    <ul class="barras">
+      {% for f in profesiones.filas %}
+      <li><span class="barras__nombre">{{ f.nombre }}</span><span class="barras__pista"><span class="barras__valor" style="width:{{ f.pct }}%"></span></span><span class="barras__pct num">{{ f.pct }} %</span></li>
+      {% endfor %}
+    </ul>
+    {% if profesiones.lima_pct %}<p class="suave espacio-mini">{{ profesiones.lima_pct }} % en Lima y el resto en filiales de provincias.</p>{% endif %}
+  </div>
+  <div class="comunidad__lado aparece">
+    {% if fotos %}<div class="mosaico">{% for f in fotos[:4] %}<img src="{{ f }}" alt="" loading="lazy">{% endfor %}</div>{% endif %}
+    {% if testimonios %}{{ testimonio(testimonios[0]) }}{% endif %}
+  </div>
+</div></section>
+
+{% if presidencia %}
 <section class="seccion"><div class="contenedor bienvenida">
-  {% if presidencia %}
   <figure class="retrato aparece" style="margin:0">
     <div class="retrato__marco"><img src="{{ cfg.bienvenida_foto | enlace or presidencia.foto }}" alt="{{ presidencia.nombre }}"></div>
     <figcaption class="retrato__pie"><strong>{{ presidencia.nombre }}</strong><span>{{ presidencia.cargo }} · Consejo Directivo {{ cfg.consejo_periodo }}</span></figcaption>
     <div class="retrato__adorno"></div>
   </figure>
-  {% endif %}
   <div class="aparece">
     <span class="etiqueta">Bienvenida</span>
     <h2>Un espacio para crecer en la profesión tributaria</h2>
@@ -43,68 +100,59 @@
     <div class="espacio"><a class="enlace" href="{{ B }}/nosotros#consejo">Conocer al Consejo Directivo {{ i('flecha') }}</a></div>
   </div>
 </div></section>
+{% endif %}
 
-<section class="seccion seccion--blanca"><div class="contenedor">
-  <div class="cabeza cabeza--centro aparece"><span class="etiqueta">Explora</span><h2>¿Qué estás buscando?</h2></div>
-  <div class="rejilla rejilla--3" data-escalonar>
-    <a class="tarjeta tarjeta--viva" href="{{ B }}/eventos"><div class="tarjeta__icono">{{ i('micro') }}</div><h3>Eventos y conversatorios</h3><p>Inscríbete a conversatorios, presentaciones y foros con especialistas.</p><span class="enlace">Ver eventos {{ i('flecha') }}</span></a>
-    <a class="tarjeta tarjeta--viva" href="{{ B }}/grabaciones"><div class="tarjeta__icono">{{ i('play') }}</div><h3>Grabaciones</h3><p>Vuelve a ver los eventos. Los asociados activos acceden a todas.</p><span class="enlace">Ver grabaciones {{ i('flecha') }}</span></a>
-    {% if persona and persona.socio %}
-    <a class="tarjeta tarjeta--viva" href="{{ B }}/cuenta"><div class="tarjeta__icono">{{ i('premio') }}</div><h3>Mi cuenta</h3><p>Tu constancia de asociado, tus cuotas, comprobantes e inscripciones.</p><span class="enlace">Ir a mi cuenta {{ i('flecha') }}</span></a>
-    {% else %}
-    <a class="tarjeta tarjeta--viva" href="{{ B }}/tramites"><div class="tarjeta__icono">{{ i('archivo') }}</div><h3>Admisión</h3><p>Requisitos, cuota anual y los pasos para asociarte.</p><span class="enlace">Cómo asociarme {{ i('flecha') }}</span></a>
-    {% endif %}
-  </div>
-</div></section>
-
-{% if not persona %}
-<section class="registro-gratis seccion"><div class="contenedor registro-gratis__caja aparece">
+{% if revista %}
+<section class="seccion seccion--blanca"><div class="contenedor revista-destacada aparece">
+  <a class="revista-destacada__portada" href="{{ B }}/biblioteca/{{ revista._id }}"><img src="{{ revista.imagen }}" alt="Portada de {{ revista.titulo }}" loading="lazy"></a>
   <div>
-    <span class="etiqueta" style="color:var(--laton-claro)">Gratis · en un minuto</span>
-    <h2>Únete a la comunidad tributaria de IPIDET</h2>
-    <p>Crea tu cuenta sin contraseñas y accede a eventos, grabaciones y la biblioteca. Y si quieres ser asociado, postula 100 % en línea: tu solicitud, tu CV y las firmas de tus proponentes, sin papeles.</p>
-  </div>
-  <div class="registro-gratis__accion">
-    <a class="btn btn--laton" href="{{ B }}/ingresar?nueva=1">{{ i('estrella') }} Regístrate gratis</a>
-    <small>Solo necesitas tu correo.</small>
+    <span class="etiqueta">Investigación</span>
+    <h2>{{ revista.titulo }}</h2>
+    <p class="suave espacio-mini">{{ revista.descripcion or 'La revista del Instituto: análisis y propuestas de nuestros asociados sobre la tributación peruana.' }}</p>
+    <div class="acciones espacio-chico">
+      <a class="btn btn--primario" href="{{ B }}/biblioteca/{{ revista._id }}">{{ i('libro') }} {{ 'Leer la revista' if revista.puede else 'Ver la revista' }}</a>
+      <a class="btn btn--borde" href="{{ B }}/biblioteca">Toda la biblioteca {{ i('flecha', 'icono--flecha') }}</a>
+    </div>
+    {% if not socio %}<p class="suave espacio-chico">{{ i('libro') }} Como asociado, publicas en ella con tu nombre.</p>{% endif %}
   </div>
 </div></section>
 {% endif %}
 
-<section class="seccion seccion--libro" id="agenda"><div class="contenedor {% if cfg.comunicados %}agenda{% endif %}">
-  <div>
-    <div class="fila-cabeza aparece">
-      <div><span class="etiqueta">Agenda</span><h2>{{ 'Próximos eventos' if hay_proximos else 'Eventos recientes' }}</h2></div>
-      <a class="enlace" href="{{ B }}/eventos">Todos los eventos {{ i('flecha') }}</a>
-    </div>
-    <div data-escalonar>
-      {% for ev in agenda %}{% set f = ev.fecha | fecha %}
-      <a class="evento" href="{{ B }}/eventos/{{ ev._id }}">
-        <div class="evento__fecha">{% if ev.flyer %}<img src="{{ ev.flyer }}" alt="" loading="lazy">{% endif %}<div><span class="num">{{ f.dia }}</span><small>{{ f.mes }} {{ f.anio[2:] }}</small></div></div>
-        <div class="evento__cuerpo">
-          <span class="tipo {{ 'tipo--proximo' if ev.proximo else 'tipo--' ~ ev.tipo_web }}">{{ 'Próximo' if ev.proximo else ev.tipo_texto }}</span>
-          <h3>{{ ev.titulo | corto }}</h3>
-          <div class="evento__meta"><span>{{ i('calendario') }} {{ f.larga }}</span></div>
-        </div>
-        <div class="evento__ir">{{ i('derecha') }}</div>
-      </a>
-      {% else %}<div class="vacio">Pronto anunciaremos nuevos eventos.</div>{% endfor %}
-    </div>
+{{ ifa(cfg, enlaces) }}
+
+<section class="seccion"><div class="contenedor">
+  <div class="cabeza cabeza--centro aparece"><span class="etiqueta">Explora</span><h2>¿Qué estás buscando?</h2></div>
+  <div class="rejilla rejilla--4" data-escalonar>
+    <a class="tarjeta tarjeta--viva" href="{{ B }}/eventos"><div class="tarjeta__icono">{{ i('micro') }}</div><h3>Eventos</h3><p>Conversatorios, presentaciones y foros con especialistas.</p><span class="enlace">Ver eventos {{ i('flecha') }}</span></a>
+    <a class="tarjeta tarjeta--viva" href="{{ B }}/grabaciones"><div class="tarjeta__icono">{{ i('play') }}</div><h3>Grabaciones</h3><p>Vuelve a ver los eventos. Los asociados acceden a todas.</p><span class="enlace">Ver grabaciones {{ i('flecha') }}</span></a>
+    <a class="tarjeta tarjeta--viva" href="{{ B }}/biblioteca"><div class="tarjeta__icono">{{ i('libro') }}</div><h3>Biblioteca</h3><p>Revistas, libros y artículos del Instituto.</p><span class="enlace">Ver la biblioteca {{ i('flecha') }}</span></a>
+    {% if socio %}
+    <a class="tarjeta tarjeta--viva" href="{{ B }}/cuenta"><div class="tarjeta__icono">{{ i('premio') }}</div><h3>Mi cuenta</h3><p>Tu constancia, cuotas, comprobantes e inscripciones.</p><span class="enlace">Ir a mi cuenta {{ i('flecha') }}</span></a>
+    {% else %}
+    <a class="tarjeta tarjeta--viva" href="{{ B }}/tramites"><div class="tarjeta__icono">{{ i('archivo') }}</div><h3>Admisión</h3><p>Beneficios, cuota y cómo postular 100 % en línea.</p><span class="enlace">Cómo asociarme {{ i('flecha') }}</span></a>
+    {% endif %}
   </div>
-  {% if cfg.comunicados %}
-  <aside>
-    <div class="fila-cabeza aparece"><div><span class="etiqueta">Novedades</span><h2>Comunicados</h2></div></div>
-    <div data-escalonar>
-      {% for titulo, cuando, imagen in cfg.comunicados %}
-      <a class="cartel cartel--fila" href="{{ imagen | enlace }}" target="_blank" rel="noopener noreferrer">
-        <div class="cartel__img"><img src="{{ imagen | enlace }}" alt="" loading="lazy"></div>
-        <div class="cartel__cuerpo"><span class="tipo tipo--presentacion">{{ cuando }}</span><h3>{{ titulo }}</h3><span class="enlace">Ver {{ i('flecha') }}</span></div>
-      </a>
-      {% endfor %}
-    </div>
-  </aside>
-  {% endif %}
 </div></section>
+
+{% if not socio %}
+<section class="registro-gratis seccion"><div class="contenedor registro-gratis__caja aparece">
+  <div>
+    {% if convocatoria and convocatoria.abierta %}
+    <span class="etiqueta" style="color:var(--laton-claro)">{{ convocatoria.nombre }} · abierta</span>
+    <h2>Postula hoy: recibimos solicitudes hasta el {{ convocatoria.limite }}</h2>
+    <p>Todo en línea: tu solicitud, tu CV y las firmas de tus proponentes. Si no conoces asociados, te ayudamos a conseguirlos.</p>
+    {% else %}
+    <span class="etiqueta" style="color:var(--laton-claro)">Admisión</span>
+    <h2>Sé parte de IPIDET</h2>
+    <p>Postula 100 % en línea: tu solicitud, tu CV y las firmas de tus proponentes, sin papeles. {% if convocatoria %}Déjanos tu correo y te avisamos cuando abra la próxima convocatoria.{% endif %}</p>
+    {% endif %}
+  </div>
+  <div class="registro-gratis__accion">
+    <a class="btn btn--laton" href="{{ B }}/tramites">Ver cómo asociarme {{ i('flecha', 'icono--flecha') }}</a>
+    {% if not persona %}<a class="enlace enlace--claro" href="{{ B }}/ingresar?nueva=1">o crea tu cuenta gratis {{ i('flecha') }}</a>{% endif %}
+  </div>
+</div></section>
+{% endif %}
 
 {% if aliadas %}
 <section class="seccion seccion--blanca"><div class="contenedor">
@@ -112,5 +160,6 @@
   <div class="aliadas">{% for a in aliadas %}{% if a.web %}<a class="aliada" href="{{ a.web }}" target="_blank" rel="noopener noreferrer">{{ a.nombre }}</a>{% else %}<span class="aliada">{{ a.nombre }}</span>{% endif %}{% endfor %}</div>
 </div></section>
 {% endif %}
+{{ enlaces_interes(enlaces) }}
 {{ boletin() }}
 {% endblock %}

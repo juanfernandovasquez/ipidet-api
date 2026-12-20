@@ -17,6 +17,7 @@
   {% endfor %}
 
   {% if not ac.puede %}
+  <div class="grabacion-cerrada"><img src="{{ ev.imagen }}" alt=""><span class="portada-video__marca">{{ i('candado') }}</span></div>
   <div class="tarjeta cerrado">
     <div class="tarjeta__icono">{{ i('candado') }}</div>
     {% if ac.motivo == 'fecha' %}
@@ -30,7 +31,7 @@
       <a class="btn btn--primario" href="{{ B }}/ingresar?next={{ B }}/grabaciones/{{ ev._id }}">Ingresar o crear cuenta</a>
     {% else %}
       <h3>{{ niveles[ac.nivel] }}</h3>
-      <p>Tu cuenta todavía no tiene acceso a esta grabación.</p>
+      <p>Esta grabación es exclusiva para asociados. Asóciate y accede a todas las grabaciones, además de participar sin costo en los conversatorios.</p>
       <a class="btn btn--primario" href="{{ B }}/tramites">Quiero asociarme {{ i('flecha') }}</a>
     {% endif %}
     {% if ac.proxima %}<p class="suave">Desde el {{ (ac.proxima.fecha | fecha).larga }} se abrirá a: {{ niveles[ac.proxima.nivel] | lower }}.</p>{% endif %}

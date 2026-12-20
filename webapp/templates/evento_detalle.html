@@ -183,6 +183,22 @@
   <button class="btn-ghost text-xs">{{ 'Quitar de la web' if _en_web else 'Mostrar en la web' }}</button>
 </form>
 
+{# Imagen de la página web: prediseñada con los datos de la ficha, o la que suba el equipo #}
+<section class="bg-white rounded-xl border border-slate-200 p-5 mb-5 grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] gap-4 items-center">
+  <img src="{{ web.imagen }}" alt="Imagen del evento en la página web" class="w-full rounded-lg border border-slate-200 aspect-video object-cover">
+  <div>
+    <h2 class="text-sm font-semibold text-slate-700"><i class="fa-solid fa-image text-slate-400 mr-1.5"></i> Imagen en la página web</h2>
+    <p class="text-xs text-slate-500 mt-1">{% if web.imagen_propia %}Se muestra la imagen que subió el equipo.{% else %}Es la imagen prediseñada: se arma sola con el título, el tipo, la fecha y los expositores. El flyer se sigue viendo completo en la ficha del evento.{% endif %} Para reemplazarla sube una imagen horizontal (16:9).</p>
+    <form method="post" action="/eventos/{{ evento._id }}/imagen-web" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2 mt-3">
+      <input type="file" name="archivo" accept=".jpg,.jpeg,.png,.webp" class="text-sm" required>
+      <button class="btn-primary text-sm">Subir imagen</button>
+    </form>
+    {% if web.imagen_propia %}
+    <form method="post" action="/eventos/{{ evento._id }}/imagen-web" class="mt-2"><input type="hidden" name="quitar" value="1"><button class="btn-ghost text-xs">Volver a la imagen prediseñada</button></form>
+    {% endif %}
+  </div>
+</section>
+
 {% include "_evento_web.html" %}
 
 <!-- ═══════════════════════════════════════════════════════════

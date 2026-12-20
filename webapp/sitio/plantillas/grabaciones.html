@@ -5,7 +5,16 @@
 {{ heroe('Grabaciones', 'Vuelve a ver nuestros eventos', 'Los asociados activos acceden a todas. Con una cuenta gratuita ves las que están abiertas a personas registradas.', 'portada-eventos.jpg') }}
 <section class="seccion"><div class="contenedor">
   {% if persona and persona.socio %}<p class="aviso aviso--bien">{{ i('check') }} Eres asociado activo: tienes acceso completo.</p>
-  {% elif not persona %}<p class="aviso">{{ i('candado') }} <span><a class="enlace" href="{{ B }}/ingresar?next={{ B }}/grabaciones">Ingresa o crea tu cuenta</a> para ver más grabaciones.</span></p>{% endif %}
+  {% elif cerradas %}
+  <div class="vende-franja aparece">
+    <div><strong>{{ cerradas }} grabaciones son exclusivas para asociados</strong>
+      <p>{% if not persona %}Crea tu cuenta gratis para ver las abiertas a personas registradas. {% endif %}Asóciate y accede a todas, además de participar sin costo en los conversatorios.</p></div>
+    <div class="acciones">
+      <a class="btn btn--laton" href="{{ B }}/tramites">Asóciate {{ i('flecha', 'icono--flecha') }}</a>
+      {% if not persona %}<a class="btn btn--borde" href="{{ B }}/ingresar?nueva=1&next={{ B }}/grabaciones">Crear cuenta gratis</a>{% endif %}
+    </div>
+  </div>
+  {% endif %}
   {% if filas %}
   <div class="filtros aparece" role="group" aria-label="Filtrar grabaciones">
     <button class="pastilla" type="button" data-filtro="todos" aria-pressed="true">Todas</button>
@@ -15,7 +24,7 @@
   <div class="rejilla rejilla--3" data-filtrable>
     {% for g in filas %}
     <a class="cartel" href="{{ B }}/grabaciones/{{ g._id }}" data-clases="{% if g.acceso.puede %}disponible{% endif %}" data-texto="{{ g.titulo | lower }}">
-      <div class="cartel__img portada-video">{% if g.flyer %}<img src="{{ g.flyer }}" alt="" loading="lazy">{% endif %}<span class="portada-video__marca">{{ i('play' if g.acceso.puede else 'candado') }}</span></div>
+      <div class="cartel__img portada-video"><img src="{{ g.imagen }}" alt="" loading="lazy"><span class="portada-video__marca">{{ i('play' if g.acceso.puede else 'candado') }}</span></div>
       <div class="cartel__cuerpo">
         <span class="tipo {{ 'tipo--proximo' if g.acceso.puede else 'tipo--evento' }}">{% if g.acceso.puede %}Disponible{% elif g.acceso.motivo == 'fecha' %}Desde el {{ (g.desde | fecha).larga }}{% else %}{{ niveles[g.acceso.nivel] }}{% endif %}</span>
         <h3>{{ g.titulo | corto }}</h3>
