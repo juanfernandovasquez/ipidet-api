@@ -387,6 +387,8 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
     tipo_label = {"boleta": "Boleta de Venta", "factura": "Factura",
                   "recibo": "Recibo por Honorarios"}.get(tipo, tipo.capitalize())
     fecha      = comp.get("fecha_emision", "")
+    if len(fecha) >= 10:
+        fecha = f"{fecha[8:10]}/{fecha[5:7]}/{fecha[:4]}"
     monto      = float(comp.get("monto_total") or 0)
     from html import escape as _e   # el comprador puede venir de un formulario público
     empresa    = _e(comp.get("empresa") or "")
@@ -421,9 +423,16 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
             items_rows += (f'<tr><td style="padding:6px 12px;font-size:12px;color:#64748b;text-align:right">{rotulo}</td>'
                            f'<td style="padding:6px 12px;font-size:12px;color:#64748b;text-align:right">S/ {valor:.2f}</td></tr>')
 
-    medio_pago = _e((comp.get("medio_pago") or "").strip())
     from webapp import forma_pago as _fp
     _cuotas = _fp.cuotas_de(comp) if comp.get("tipo") in ("factura", "boleta") else []
+    try:
+        _fecha_pago, _medio = _fp.fecha_y_medio(comp)
+    except Exception:   # noqa: BLE001 — un dato que falta no impide enviar el comprobante
+        _fecha_pago, _medio = comp.get("fecha_pago") or "", comp.get("medio_pago") or ""
+    medio_pago = _e(str(_medio or "").strip())
+    _f = str(_fecha_pago or "")[:10]
+    fecha_pago_txt = f"{_f[8:10]}/{_f[5:7]}/{_f[:4]}" if len(_f) == 10 else ""
+    _pendientes = [c for c in _cuotas if c.get("estado") != "pagado"]
     if _cuotas:
         items_rows += ('<tr><td colspan="2" style="padding:10px 12px 4px;font-size:12px;color:#1e293b;font-weight:600">'
                        f'Pago al crédito · pendiente S/ {_fp.pendiente(comp):.2f}</td></tr>')
@@ -450,11 +459,16 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
                     f'<tr style="background:#f8fafc"><td style="padding:6px 12px;font-size:13px;color:#64748b;font-weight:600">DNI</td>'
                     f'<td style="padding:6px 12px;font-size:13px;color:#1e293b">{s["dni"]}</td></tr>'
                 )
+    # Pago: forma (contado o crédito), fecha y método. Al crédito sin cobrar no hay fecha de pago: se dice que está pendiente.
+    _fila = '<tr style="background:#f8fafc"><td style="padding:6px 12px;font-size:13px;color:#64748b;font-weight:600">{}</td><td style="padding:6px 12px;font-size:13px;color:#1e293b">{}</td></tr>'
+    if comp.get("tipo") in ("factura", "boleta"):
+        receptor_rows += _fila.format("Forma de pago", "Crédito" if _cuotas else "Contado")
+    if _cuotas and _pendientes and not fecha_pago_txt:
+        receptor_rows += _fila.format("Fecha de pago", "Pendiente (ver cuotas)")
+    elif fecha_pago_txt:
+        receptor_rows += _fila.format("Fecha de pago", fecha_pago_txt)
     if medio_pago:
-        receptor_rows += (
-            f'<tr style="background:#f8fafc"><td style="padding:6px 12px;font-size:13px;color:#64748b;font-weight:600">Forma de pago</td>'
-            f'<td style="padding:6px 12px;font-size:13px;color:#1e293b">{medio_pago}</td></tr>'
-        )
+        receptor_rows += _fila.format("Método de pago", medio_pago)
 
     adjuntos_note = (
         '<p style="color:#64748b;font-size:12px;margin:8px 0 0">Adjunto encontrará el comprobante en formato PDF y el archivo XML para sistemas contables (SUNAT).</p>'
@@ -462,10 +476,15 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
         '<p style="color:#64748b;font-size:12px;margin:8px 0 0">Adjunto encontrará el comprobante en formato PDF.</p>'
     )
 
+    # Al crédito y sin cobrar todavía no hubo pago: el correo no lo «confirma».
+    if _cuotas and _pendientes:
+        titulo_correo, intro_correo = "Comprobante emitido", "Le enviamos el comprobante correspondiente. El detalle de las cuotas por pagar está más abajo."
+    else:
+        titulo_correo, intro_correo = "Confirmación de pago", "Nos complace confirmar que hemos recibido su pago y hemos emitido el comprobante correspondiente."
     contenido = f"""
-      <h2 style="margin:0 0 8px;color:#1e3a5f;font-size:20px">Confirmacion de pago</h2>
+      <h2 style="margin:0 0 8px;color:#1e3a5f;font-size:20px">{titulo_correo}</h2>
       <p style="color:#475569;line-height:1.6;margin:0 0 20px">Estimado/a <strong>{saludo_nombre}</strong>,<br>
-      Nos complace confirmar que hemos recibido su pago y hemos emitido el comprobante correspondiente.</p>
+      {intro_correo}</p>
 
       <table style="border-collapse:collapse;width:100%;margin:0 0 20px">
         <tr style="background:#f1f5f9">
@@ -477,7 +496,7 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
           <td style="padding:8px 12px;font-size:13px;color:#1e293b;font-weight:700;font-family:monospace">{numero}</td>
         </tr>
         <tr style="background:#f1f5f9">
-          <td style="padding:8px 12px;font-size:13px;color:#64748b;font-weight:600">Fecha de emision</td>
+          <td style="padding:8px 12px;font-size:13px;color:#64748b;font-weight:600">Fecha de emisión</td>
           <td style="padding:8px 12px;font-size:13px;color:#1e293b">{fecha}</td>
         </tr>
         {receptor_rows}
@@ -507,7 +526,16 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
 
 
 def tpl_comprobante(nombre: str, num_comprobante: str, tipo: str,
-                    periodo: str, fecha_emision: str) -> str:
+                    periodo: str, fecha_emision: str, fecha_pago: str = "", medio_pago: str = "") -> str:
+    from html import escape as _e
+    _fp = str(fecha_pago or "")[:10]
+    filas_pago = ""
+    if len(_fp) == 10:
+        filas_pago += ('<tr style="background:#f1f5f9"><td style="padding:10px 16px;font-size:13px;color:#64748b;font-weight:600">Fecha de pago</td>'
+                       f'<td style="padding:10px 16px;font-size:13px;color:#1e293b">{_fp[8:10]}/{_fp[5:7]}/{_fp[:4]}</td></tr>')
+    if medio_pago:
+        filas_pago += ('<tr><td style="padding:10px 16px;font-size:13px;color:#64748b;font-weight:600">Método de pago</td>'
+                       f'<td style="padding:10px 16px;font-size:13px;color:#1e293b">{_e(str(medio_pago))}</td></tr>')
     tipo_label = {"boleta": "Boleta de Venta", "factura": "Factura",
                   "recibo": "Recibo por Honorarios"}.get(tipo, tipo.capitalize())
     return _base_html(f"""
@@ -533,6 +561,7 @@ def tpl_comprobante(nombre: str, num_comprobante: str, tipo: str,
           <td style="padding:10px 16px;font-size:13px;color:#64748b;font-weight:600">Período</td>
           <td style="padding:10px 16px;font-size:13px;color:#1e293b">{periodo}</td>
         </tr>
+        {filas_pago}
       </table>
       <p style="color:#475569;line-height:1.6;margin-top:8px">
         Si tiene alguna consulta sobre este comprobante, comuníquese con nosotros.

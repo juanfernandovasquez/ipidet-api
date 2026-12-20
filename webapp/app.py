@@ -856,12 +856,14 @@ async def guardar_factura_empresa(request: Request):
         if enviar_email:
             pay = pdb.get_payment_with_member(payment_id)
             if pay and pay.get("email_principal"):
+                fp_pago, fp_medio = _pago_del_comprobante(comp_id)
                 html = mailer.tpl_comprobante(
                     nombre=pay["nombre_completo"],
                     num_comprobante=num_comprobante,
                     tipo=tipo_comprobante,
                     periodo=periodo,
                     fecha_emision=fecha_emision,
+                    fecha_pago=fp_pago, medio_pago=fp_medio,
                 )
                 try:
                     await mailer.send_email(
@@ -943,12 +945,14 @@ async def emitir_comprobante(
     if enviar_email == "on":
         pay = pdb.get_payment_with_member(payment_id)
         if pay and pay.get("email_principal"):
+            fp_pago, fp_medio = _pago_del_comprobante(comp_id)
             html = mailer.tpl_comprobante(
                 nombre=pay["nombre_completo"],
                 num_comprobante=num,
                 tipo=tipo_comprobante,
                 periodo=pay.get("periodo", periodo),
                 fecha_emision=fecha_emision,
+                fecha_pago=fp_pago, medio_pago=fp_medio,
             )
             try:
                 await mailer.send_email(
@@ -2668,6 +2672,15 @@ def comprobantes_correlativo(request: Request, serie: str = "", clase: str = "fa
         request, d=datos, filas=filas, ver=ver, origenes=catalogos.ORIGENES_EMISION,
         series=[(s["serie"], s["clase"]) for s in pdb.numeracion_por_serie()],
     ))
+
+
+def _pago_del_comprobante(comp_id) -> tuple[str, str]:
+    """Fecha y método de pago reales de un comprobante para los correos (forma_pago.fecha_y_medio)."""
+    try:
+        comp = pdb.comprobantes_col.find_one({"_id": _oid(str(comp_id))}) if comp_id else None
+        return forma_pago.fecha_y_medio(comp) if comp else ("", "")
+    except Exception:   # noqa: BLE001 — un dato que falta no impide enviar el comprobante
+        return "", ""
 
 
 @app.get("/comprobantes/contabilidad")
