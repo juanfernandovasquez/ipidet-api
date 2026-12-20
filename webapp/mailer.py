@@ -26,9 +26,9 @@ from config.settings import (
     PORTAL_API_BASE,
 )
 
-# Pre-load logo as a CID inline attachment.
-# data: URIs are blocked by Gmail; external URLs are blocked by default too.
-# CID inline (multipart/related via Brevo API) renders in all clients.
+# Logo de los correos (2026-12-20): Brevo NO admite imágenes incrustadas (CID): el «cid:» llegaba como imagen
+# rota. Ahora el <img> apunta a la dirección pública de la plataforma (/org/logo, sin sesión). El CID queda solo
+# como respaldo si no hay una dirección https (pruebas locales).
 def _load_logo() -> tuple[str, str]:
     """Returns (data_b64, path_found). Empty strings if file not found."""
     candidates = [
@@ -52,8 +52,23 @@ LOGO_INLINE_ATT: dict = {
 } if _LOGO_B64 else {}
 
 
+def _url_publica() -> str:
+    base = (_os.getenv("RENDER_EXTERNAL_URL") or PORTAL_API_BASE or "").rstrip("/")
+    return base if base.startswith("https://") else ""
+
+
+def logo_src() -> str:
+    """Dirección del logo para el <img> de los correos: la pública de la plataforma (sale el logo cargado en la
+    sección IPIDET o, si no hay, static/logo.png). Sin dirección https, el adjunto incrustado de respaldo."""
+    base = _url_publica()
+    return f"{base}/org/logo" if base else "cid:ipidet-logo"
+
+
 def logo_inline_att() -> dict:
-    """Logo de los correos: el cargado en la sección IPIDET o, si no hay, el de static/logo.png."""
+    """Adjunto incrustado del logo: solo hace falta si no hay dirección pública (ver logo_src). Con ella, vacío:
+    así no llega un «logo_ipidet.png» suelto como adjunto."""
+    if _url_publica():
+        return {}
     try:
         from config import catalogos
         cargado = catalogos.get_imagen_org("logo")
@@ -331,7 +346,7 @@ def _base_html(contenido: str, disclaimer: bool = True) -> str:
         <tr><td style="background:#1e3a5f;height:6px;font-size:0;line-height:0">&nbsp;</td></tr>
         <!-- Header con logo -->
         <tr><td style="background:#ffffff;padding:20px 32px;border-bottom:1px solid #e2e8f0">
-          <img src="cid:ipidet-logo" alt="IPIDET" height="38"
+          <img src="{logo_src()}" alt="IPIDET" height="38"
                style="display:block;border:0;outline:none;max-width:200px">
         </td></tr>
         <!-- Body -->
