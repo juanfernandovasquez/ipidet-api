@@ -6,11 +6,11 @@
 
 <section class="seccion seccion--blanca" id="en-linea"><div class="contenedor">
   <div class="cabeza cabeza--centro aparece"><span class="etiqueta">Nuevo</span><h2>Postula desde tu celular o tu computadora</h2></div>
-  <div class="rejilla rejilla--4 pasos-linea" data-escalonar>
-    <div class="tarjeta"><div class="tarjeta__icono">{{ i('usuario') }}</div><h3>1. Regístrate gratis</h3><p>Solo con tu correo: te enviamos un código. Sin contraseñas.</p></div>
-    <div class="tarjeta"><div class="tarjeta__icono">{{ i('archivo') }}</div><h3>2. Tu solicitud y tu CV</h3><p>Completa el formulario y tu CV en línea. Guarda y sigue cuando quieras.</p></div>
-    <div class="tarjeta"><div class="tarjeta__icono">{{ i('personas') }}</div><h3>3. Firmas digitales</h3><p>Invita a dos asociados: firman con un clic desde su cuenta. ¿No conoces a nadie? Te ayudamos.</p></div>
-    <div class="tarjeta"><div class="tarjeta__icono">{{ i('premio') }}</div><h3>4. Entrevista y admisión</h3><p>Sigue tu avance en Mi cuenta: entrevista, Asamblea y resultados.</p></div>
+  {% set iconos = ['usuario', 'archivo', 'personas', 'premio', 'check'] %}
+  <div class="rejilla {{ 'rejilla--3' if cfg.pasos | length in (3, 5, 6) else 'rejilla--4' }} pasos-linea" data-escalonar>
+    {% for titulo, texto in cfg.pasos %}
+    <div class="tarjeta"><div class="tarjeta__icono">{{ i(iconos[loop.index0 % 5]) }}</div><h3>{{ loop.index }}. {{ titulo }}</h3><p>{{ texto }}</p></div>
+    {% endfor %}
   </div>
   <div class="acciones acciones--centro aparece">
     {% if persona and persona.socio %}<a class="btn btn--primario" href="{{ B }}/cuenta#firmas">Ver mis firmas como proponente {{ i('flecha') }}</a>
@@ -36,7 +36,7 @@
     {% endfor %}
   </ol>
   {% if convocatoria.conv.nota_web %}<p class="suave espacio-chico">{{ convocatoria.conv.nota_web }}</p>{% endif %}
-  {% if ce.abierta %}<p class="suave espacio-chico">Postula en línea desde <a class="enlace" href="{{ B }}/postulacion">tu postulación</a>. Si lo prefieres, también puedes enviar tu documentación a {% for e in convocatoria.correos %}<a class="enlace" href="mailto:{{ e }}">{{ e }}</a>{{ ' o ' if not loop.last }}{% endfor %}.</p>{% endif %}
+  {% if ce.abierta %}<p class="suave espacio-chico">Postula en línea desde <a class="enlace" href="{{ B }}/postulacion">tu postulación</a>: solicitud, CV y firmas de tus proponentes, sin enviar documentos.</p>{% endif %}
 </div></section>
 {% endif %}
 
@@ -78,13 +78,8 @@
 
 
 
-<section class="seccion seccion--blanca" id="pasos"><div class="contenedor">
-  <div class="cabeza aparece"><span class="etiqueta">Proceso de admisión</span><h2>Los pasos para asociarte</h2></div>
-  <div class="pasos" data-escalonar>{% for titulo, texto in cfg.pasos %}<div class="paso"><h3>{{ titulo }}</h3><p>{{ texto }}</p></div>{% endfor %}</div>
-</div></section>
-
 <section class="seccion seccion--libro"><div class="contenedor">
-  <div class="cabeza aparece"><span class="etiqueta">Documentos</span><h2>Todo lo que necesitas, en un solo lugar</h2></div>
+  <div class="cabeza aparece"><span class="etiqueta">Documentos</span><h2>Para conocer el proceso</h2><p class="suave">Solo para leer: la postulación se hace en línea.</p></div>
   <div class="rejilla rejilla--3" data-escalonar>
     {% for nombre, url in cfg.documentos %}<a class="documento" href="{{ url | enlace }}" target="_blank" rel="noopener noreferrer"><span class="documento__icono">{{ i('archivo') }}</span><span><strong>{{ nombre }}</strong><small>Documento</small></span>{{ i('externo', 'icono--externo') }}</a>{% endfor %}
   </div>

@@ -6,7 +6,6 @@
 <section class="seccion"><div class="contenedor contacto">
   <div data-escalonar>
     {% if c.whatsapp_url %}<a class="canal canal--wa" href="{{ c.whatsapp_url }}" target="_blank" rel="noopener noreferrer"><span class="canal__icono">{{ i('whatsapp') }}</span><span><small>WhatsApp</small><strong>{{ c.whatsapp }}</strong></span></a>{% endif %}
-    {% if c.telefonos %}<a class="canal" href="tel:{{ c.telefonos[0] | replace(' ', '') | replace('(', '') | replace(')', '') | replace('-', '') }}"><span class="canal__icono">{{ i('telefono') }}</span><span><small>Teléfonos</small><strong>{{ c.telefonos | join(' · ') }}</strong></span></a>{% endif %}
     <a class="canal" href="mailto:{{ c.email }}"><span class="canal__icono">{{ i('correo') }}</span><span><small>Correo</small><strong>{{ c.email }}</strong></span></a>
     <a class="canal" href="{{ c.mapa_url | enlace }}" target="_blank" rel="noopener noreferrer"><span class="canal__icono">{{ i('lugar') }}</span><span><small>Sede · cómo llegar</small><strong>{{ c.direccion }}</strong></span></a>
   </div>

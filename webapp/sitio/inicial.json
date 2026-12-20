@@ -73,25 +73,25 @@
     "En Lima puedes fraccionarla en 3 cuotas de S/ 260."
   ],
   "pasos": [
-    ["Crea tu cuenta", "Regístrate con tu correo y presiona «Quiero asociarme»: el equipo abre tu postulación."],
-    ["Reúne los documentos", "Descarga la solicitud y la guía de postulación de tu sede."],
-    ["Envía tu expediente", "Mándalo por correo. El equipo lo revisa y te indica los siguientes pasos."],
-    ["Paga tu cuota", "Cuando seas admitido, entras con el mismo correo y pagas desde Mi cuenta."]
+    ["Crea tu cuenta gratis", "Solo con tu correo: te enviamos un código para entrar. Sin contraseñas."],
+    ["Llena tu solicitud y tu CV", "Un solo formulario en línea con tus datos, tu formación y tu experiencia. Guarda tu avance y sigue cuando quieras. No tienes que imprimir ni subir documentos."],
+    ["Consigue tus firmas digitales", "Invita desde tu postulación a asociados de IPIDET como proponentes: firman con un clic desde su cuenta. ¿No conoces a nadie? Pide ayuda y el equipo te los consigue."],
+    ["Entrevista y Asamblea", "Al enviar tu solicitud, el equipo la revisa y te programa una entrevista. La Asamblea decide la admisión. Sigue cada etapa en Mi cuenta."],
+    ["Completa tu ingreso", "Si te admiten, pagas la cuota de ingreso y tu cuota anual desde Mi cuenta, y ya eres asociado."]
   ],
   "documentos": [
-    ["Solicitud de inscripción", "https://ipidet.org/wp-content/uploads/2026/10/Solicitud-de-Admision.pdf"],
     ["Requisitos de admisión", "https://ipidet.org/wp-content/uploads/2025/10/REQUISITOS-DE-ADMISION.pdf"],
     ["Reglamento de admisión", "https://ipidet.org/wp-content/uploads/2026/10/Reglamento-de-admision.pdf"],
-    ["Beneficios de los asociados", "https://ipidet.org/wp-content/uploads/2026/10/Beneficios-de-los-asociados.pdf"],
-    ["Guía de postulación · Lima", "https://ipidet.org/wp-content/uploads/2026/10/Guia-de-postulacion-IPIDET-.pdf"],
-    ["Guía de postulación · Filiales", "https://ipidet.org/wp-content/uploads/2026/10/Guia-de-postulacion-IPIDET-Fiales.pdf"]
+    ["Beneficios de los asociados", "https://ipidet.org/wp-content/uploads/2026/10/Beneficios-de-los-asociados.pdf"]
   ],
   "preguntas": [
     ["¿Quiénes pueden asociarse?", "Profesionales con título universitario que, por razones científicas, académicas o profesionales, se han especializado en tributación. Los requisitos completos están en el documento «Requisitos de admisión»."],
-    ["¿Cuánto es la cuota anual?", "Para asociados de Lima, {cuota_lima}. Para asociados de filiales en provincias, {cuota_provincia}."],
-    ["¿Qué puedo hacer con una cuenta si no soy socio?", "Inscribirte a eventos, seguir tus pagos y ver las grabaciones abiertas a personas registradas. Las demás son para asociados activos."],
-    ["¿Mi empresa puede pagar por mí?", "Sí. Al informar tu pago elige factura e ingresa el RUC y la razón social de la empresa."],
-    ["¿Dónde envío mi solicitud y documentos?", "A {email} o por WhatsApp al {whatsapp}. También puedes acercarte a nuestra sede en {direccion}."]
+    ["¿Tengo que enviar documentos?", "No. Todo se hace en la página: tu solicitud, tu CV y las firmas digitales de tus proponentes. No hay que imprimir, escanear ni enviar nada por correo."],
+    ["¿Y si no conozco a ningún asociado?", "En tu postulación pide ayuda con tus proponentes: el equipo de IPIDET te contacta con asociados que puedan avalarte."],
+    ["¿Cuánto es la cuota anual?", "Para asociados de Lima, {cuota_lima}. Para asociados de filiales en provincias, {cuota_provincia}. Los nuevos asociados pagan además una cuota de ingreso, una sola vez, cuando son admitidos."],
+    ["¿Qué puedo hacer con una cuenta si no soy socio?", "Inscribirte a eventos, seguir tus pagos y tu postulación, y ver las grabaciones abiertas a personas registradas. Las demás son para asociados activos."],
+    ["¿Mi empresa puede pagar por mí?", "Sí. Al pagar elige factura e ingresa el RUC y la razón social de la empresa."],
+    ["¿Tengo otra consulta?", "Escríbenos a {email} o por WhatsApp al {whatsapp}."]
   ],
 
   "privacidad": [
