@@ -176,3 +176,10 @@
     if (flash) window.avisar(flash);
   });
 })();
+
+
+/* Menú lateral plegable (escritorio): la preferencia queda en este navegador. */
+function plegarMenu() {
+  const plegado = document.documentElement.classList.toggle('menu-plegado');
+  try { localStorage.setItem('menu_plegado', plegado ? '1' : '0'); } catch (e) {}
+}

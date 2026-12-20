@@ -59,6 +59,28 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
 }
 .sidebar-scroll { scrollbar-width: thin; scrollbar-color: #33493c transparent; }
 
+/* Menú plegado (solo escritorio): queda una franja de iconos; se recuerda en el navegador (plegarMenu en ipidet.js) */
+.sidebar, .contenido-principal { transition: width .18s ease, padding-left .18s ease, transform .2s; }
+@media (min-width: 1024px) {
+  html.menu-plegado .sidebar { width: 4rem; }
+  html.menu-plegado .contenido-principal { padding-left: 4rem; }
+  html.menu-plegado .sidebar-texto,
+  html.menu-plegado .sidebar-logo { display: none; }
+  html.menu-plegado .sidebar-cabecera { justify-content: center; padding-left: 0; padding-right: 0; }
+  html.menu-plegado .sidebar-plegar i { transform: rotate(180deg); }
+  html.menu-plegado .sidebar-link { justify-content: center; padding: 9px 0; }
+  html.menu-plegado .sidebar-link i { font-size: 15px; }
+  html.menu-plegado .sidebar-link.active::before { left: -10px; }
+  html.menu-plegado .sidebar-contador { position: absolute; top: 2px; right: 4px; padding: 0 4px; font-size: 9px; line-height: 14px; }
+  html.menu-plegado .sidebar-section { font-size: 0; padding: 10px 8px 6px; }
+  html.menu-plegado .sidebar-section::after { content: ""; display: block; border-top: 1px solid rgba(255,255,255,.12); }
+  /* Nombre de la sección al pasar el mouse */
+  html.menu-plegado .sidebar-link:hover::after {
+    content: attr(data-titulo); position: fixed; left: 4.4rem; z-index: 60; white-space: nowrap;
+    background: #1e293b; color: #fff; font-size: 12px; padding: 4px 8px; border-radius: 6px; pointer-events: none;
+  }
+}
+
 /* ── Etiquetas de estado ──────────────────────────────────── */
 .badge {
   display: inline-flex; align-items: center; gap: 4px;

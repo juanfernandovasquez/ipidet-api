@@ -281,6 +281,8 @@ Los estilos viven en `webapp/static/ipidet.css` y la configuración de Tailwind 
 - Una tabla ancha va en un contenedor `overflow-x-auto`, nunca `overflow-hidden`. Con filtros desplegables dentro: `overflow-x-auto lg:overflow-visible`.
 - Un POST que redirige (303) muestra «Cambios guardados» automáticamente; una ruta que quiera su propio mensaje redirige con `?ok=`, `?msg=` o `?error=`.
 - Los contadores deben mostrar el total real, no solo los registros de la página visible.
+- **Menú lateral plegable** (escritorio, 2026-12-20): botón ««» en su cabecera → `plegarMenu()` (`ipidet.js`) pone `menu-plegado` en `<html>` y lo recuerda en `localStorage` (se aplica antes de pintar). Plegado queda una franja de 4rem con iconos, contadores y el nombre al pasar el mouse (`data-titulo`). Un elemento nuevo del menú usa el macro `nav()`; un texto que deba ocultarse plegado lleva `sidebar-texto`.
+- **Indicadores de crédito de Comprobantes** (`get_comprobante_stats`): suman las facturas de Crédito empresa y las facturas al crédito de Comprobantes (por cuotas, `forma_pago.estado`; monto = cuotas sin cobrar; sin las anuladas por NC).
 
 ### R12 — Agente de correos: un solo camino para responder
 

@@ -4175,7 +4175,26 @@ def get_comprobante_stats() -> dict:
     q = {"estado": {"$ne": "anulado"}}
     docs = list(comprobantes_col.find(q, {"tipo": 1, "fecha_emision": 1, "estado": 1, "monto_total": 1,
                                           "efecto_pago": 1}))
-    cs = get_credito_stats()
+    cs = get_credito_stats()   # facturas de Crédito empresa (colección aparte)
+    # + las facturas al crédito de Comprobantes (cuotas_credito / fecha_vencimiento): antes no se contaban y los
+    # indicadores salían en 0. Estado por cuotas (forma_pago.estado); el monto es lo que falta cobrar.
+    from webapp import forma_pago as _fp
+    _hoy_iso = hoy.isoformat()
+    for d in comprobantes_col.find(
+            {"estado": {"$nin": ["anulado", "pre_registrado"]}, "anulado_por_nc": {"$ne": True},
+             "tipo": {"$in": ["factura", "boleta"]},
+             "$or": [{"cuotas_credito.0": {"$exists": True}}, {"fecha_vencimiento": {"$nin": [None, ""]}}]},
+            {"cuotas_credito": 1, "fecha_vencimiento": 1, "estado_credito": 1, "fecha_cobro": 1, "monto_total": 1}):
+        est = _fp.estado(d, _hoy_iso)
+        por_cobrar = round(sum(c["monto"] for c in _fp.cuotas_de(d) if c["estado"] != "pagado"), 2)
+        if est == "pendiente":
+            cs["total_pendiente"] += por_cobrar
+            cs["n_pendientes"] += 1
+        elif est == "vencido":
+            cs["total_vencido"] += por_cobrar
+            cs["n_vencidos"] += 1
+        elif est == "cobrado":
+            cs["total_cobrado"] += _sf(d.get("monto_total"))
     emitidos = [d for d in docs if d.get("estado") != "pre_registrado"]
     notas = [d for d in emitidos if d.get("tipo") == "nota_credito"]
     return {

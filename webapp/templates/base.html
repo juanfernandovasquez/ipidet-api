@@ -6,6 +6,7 @@
   <title>{% block title %}IPIDET Admin{% endblock %}</title>
   <link rel="icon" type="image/png" href="/static/isotipo.png">
   {% include "_head.html" %}
+  <script>try { if (localStorage.getItem('menu_plegado') === '1') document.documentElement.classList.add('menu-plegado'); } catch (e) {}</script>
   <script src="/static/ipidet.js?v={{ v_estatico('ipidet.js') }}"></script>
   <script>
     document.addEventListener('alpine:init', () => {
@@ -50,10 +51,10 @@
   <script defer src="/vendor/alpine.js"></script>
 </head>
 {% macro nav(href, icono, nombre, activo, contador=0) %}
-<a href="{{ href }}" data-nombre="{{ nombre }}" class="sidebar-link {{ 'active' if activo }}" {% if activo %}aria-current="page"{% endif %}>
+<a href="{{ href }}" data-nombre="{{ nombre }}" data-titulo="{{ nombre }}" class="sidebar-link {{ 'active' if activo }}" {% if activo %}aria-current="page"{% endif %}>
   <i class="{{ icono }}" aria-hidden="true"></i>
-  <span class="flex-1 truncate">{{ nombre }}</span>
-  {% if contador %}<span class="text-[10px] bg-red-600 text-white px-1.5 py-0.5 rounded-full font-bold">{{ contador }}</span>{% endif %}
+  <span class="sidebar-texto flex-1 truncate">{{ nombre }}</span>
+  {% if contador %}<span class="sidebar-contador text-[10px] bg-red-600 text-white px-1.5 py-0.5 rounded-full font-bold">{{ contador }}</span>{% endif %}
 </a>
 {% endmacro %}
 <body class="bg-slate-50 text-slate-800 min-h-screen font-sans" data-flash="{{ flash or '' }}">
@@ -69,10 +70,14 @@
          class="sidebar w-60 h-screen flex flex-col fixed top-0 left-0 z-40 -translate-x-full lg:!translate-x-0 transition-transform duration-200"
          aria-label="Menú principal">
 
-    <div class="px-4 h-[61px] flex items-center justify-between border-b border-white/10 shrink-0">
-      <a href="/" aria-label="IPIDET, ir al inicio"><img src="/static/logo-blanco.png" alt="IPIDET" class="h-7 w-auto"></a>
+    <div class="sidebar-cabecera px-4 h-[61px] flex items-center justify-between border-b border-white/10 shrink-0">
+      <a href="/" aria-label="IPIDET, ir al inicio" class="sidebar-logo"><img src="/static/logo-blanco.png" alt="IPIDET" class="h-7 w-auto"></a>
       <button type="button" @click="$store.ui.menu = false" class="lg:hidden text-slate-300 hover:text-white p-2" aria-label="Cerrar menú">
         <i class="fa-solid fa-xmark"></i>
+      </button>
+      <button type="button" onclick="plegarMenu()" class="sidebar-plegar hidden lg:flex items-center justify-center w-8 h-8 rounded-md text-[#a9b8ae] hover:text-white hover:bg-white/10"
+              title="Plegar o desplegar el menú" aria-label="Plegar o desplegar el menú">
+        <i class="fa-solid fa-angles-left text-xs" aria-hidden="true"></i>
       </button>
     </div>
 
@@ -181,7 +186,7 @@
         <div class="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center shrink-0 text-slate-200 text-xs font-bold" aria-hidden="true">
           {{ current_user_email[0].upper() if current_user_email else '?' }}
         </div>
-        <div class="flex-1 min-w-0">
+        <div class="sidebar-texto flex-1 min-w-0">
           <div class="text-slate-100 text-xs font-medium truncate" title="{{ current_user_email }}">{{ current_user_email }}</div>
           <div class="text-[#a9b8ae] text-[11px]">{{ 'Administrador' if current_user_role == 'admin' else 'Visualizador' }}</div>
         </div>
@@ -193,7 +198,7 @@
     </div>
   </aside>
 
-  <main class="lg:pl-60 min-h-screen flex flex-col min-w-0">
+  <main class="contenido-principal lg:pl-60 min-h-screen flex flex-col min-w-0">
     <header class="bg-white border-b border-slate-200 px-4 lg:px-8 min-h-[61px] py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 sticky top-0 z-20">
       <button type="button" x-data @click="$store.ui.menu = true" class="lg:hidden -ml-1 p-2 text-slate-600 hover:text-slate-900" aria-label="Abrir menú">
         <i class="fa-solid fa-bars"></i>
