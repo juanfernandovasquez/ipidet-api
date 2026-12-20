@@ -3531,6 +3531,19 @@ async def comprobante_descartar_borrador(comprobante_id: str):
     return RedirectResponse("/comprobantes?ok=" + _quote("Borrador descartado."), status_code=303)
 
 
+@app.post("/comprobantes/{comprobante_id}/eliminar-registro")
+def comprobante_eliminar_registro(comprobante_id: str, request: Request):
+    """Elimina un registro anulado que nunca llegó a SUNAT (registro equivocado o duplicado). Solo administradores;
+    queda copia en `comprobantes_eliminados`."""
+    if request.session.get("user_role") != "admin":
+        return JSONResponse({"ok": False, "error": "Solo un administrador puede eliminar registros."}, status_code=403)
+    try:
+        comp = pdb.eliminar_registro_comprobante(comprobante_id, request.session.get("user_email", ""))
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+    return {"ok": True, "mensaje": f"Registro {comp.get('numero') or 'sin número'} eliminado."}
+
+
 @app.post("/comprobantes/{comprobante_id}/delete")
 async def comprobante_delete(comprobante_id: str, request: Request):
     """Anula en la plataforma. Lo aceptado por SUNAT desde la plataforma no se anula aquí: nota de crédito o baja.

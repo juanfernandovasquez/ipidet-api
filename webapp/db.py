@@ -4677,6 +4677,41 @@ def delete_comprobante(comprobante_id: str, efecto: str = "anular", registro: di
     return tocados
 
 
+def motivo_no_eliminar_comprobante(comp: dict) -> str:
+    """Por qué un registro de comprobante no se puede eliminar ("" = se puede). Solo se elimina lo anulado que nunca
+    llegó a SUNAT desde la plataforma y que nada referencia (pagos, banco, notas de crédito): un registro equivocado
+    o duplicado. Lo que la plataforma envió a SUNAT se conserva siempre (se corrige con nota de crédito o baja)."""
+    if comp.get("estado") != "anulado":
+        return "Primero anúlalo: solo se elimina un registro anulado."
+    if comp.get("sunat_estado") or comp.get("sunat_xml") or comp.get("sunat_hash") or comp.get("sunat_baja"):
+        return ("La plataforma lo envió a SUNAT: se conserva. Si sigue vigente en SUNAT, anúlalo con una nota de "
+                "crédito.")
+    cid = str(comp["_id"])
+    if payments_col.count_documents({"$or": [{"comprobante_id": cid}, {"cuotas.comprobante_id": cid},
+                                             {"pagos_parciales.comprobante_id": cid}]}, limit=1):
+        return "Todavía hay un pago de Cobranzas vinculado a este comprobante."
+    if comprobantes_col.count_documents({"$or": [{"doc_ref_id": cid}, {"notas_credito.id": cid}]}, limit=1):
+        return "Tiene una nota de crédito que lo referencia."
+    if _db.bancos_movimientos.count_documents({"conciliacion.vinculos.id": cid}, limit=1):
+        return "Está conciliado con un movimiento del banco: quítalo de esa conciliación primero."
+    return ""
+
+
+def eliminar_registro_comprobante(comprobante_id: str, usuario: str) -> dict:
+    """Borra un registro anulado que nunca existió en SUNAT (ver motivo_no_eliminar_comprobante). Guarda una copia
+    en `comprobantes_eliminados` (quién y cuándo). Devuelve el registro borrado."""
+    comp = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)})
+    if not comp:
+        raise ValueError("Comprobante no encontrado")
+    motivo = motivo_no_eliminar_comprobante(comp)
+    if motivo:
+        raise ValueError(motivo)
+    _db.comprobantes_eliminados.insert_one({**comp, "_id": ObjectId(), "comprobante_id": comprobante_id,
+                                           "eliminado_por": usuario, "eliminado_at": datetime.now(timezone.utc)})
+    comprobantes_col.delete_one({"_id": comp["_id"]})
+    return comp
+
+
 # ── Notas de crédito ──────────────────────────────────────────────────────────
 # Una nota de crédito es un comprobante con tipo «nota_credito» y FK `doc_ref_id` al comprobante
 # que modifica. Sus líneas son solo descriptivas (sin payment_id): lo que cambia en los pagos lo

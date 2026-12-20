@@ -287,6 +287,15 @@
           const dc = JSON.parse(this.$root.querySelector('tr[data-comp]').dataset.comp);
           window.dispatchEvent(new CustomEvent('comp-anular', {detail: {id: dc.id, numero: dc.numero, pagos: {{ c.lineas | selectattr('payment_id') | list | length }}}}));
         },
+        async eliminarRegistro() {
+          const texto = '¿Eliminar el registro {{ c.numero or "sin número" }}? Úsalo solo si ese comprobante no existe en SUNAT '
+            + '(se registró por error o está duplicado). Queda una copia de respaldo.';
+          if (!await confirmar(texto)) return;
+          const r = await fetch('/comprobantes/{{ c._id }}/eliminar-registro', { method: 'POST', headers: { 'Accept': 'application/json' } });
+          const d = await r.json().catch(() => ({}));
+          avisar(d.mensaje || d.error || 'No se pudo eliminar', d.ok ? 'ok' : 'error');
+          if (d.ok) actualizarListaComprobantes();
+        },
         async verificar() {
           this.verificando = true;
           const r = await fetch('/comprobantes/{{ c._id }}/sunat/verificar', { method: 'POST' });
@@ -418,6 +427,10 @@
             {% if c.tipo in ('boleta', 'factura') and c.estado == 'emitido' and not c.anulado_por_nc %}
             <button type="button" class="{{ item }}" @click="menu = false" onclick="window.dispatchEvent(new CustomEvent('nc-abrir', {detail: {id: '{{ c._id }}'}}))"><i class="fa-solid fa-file-circle-minus w-4 text-red-500"></i>Nota de crédito</button>{% endif %}
             <button type="button" class="{{ item }}" @click="menu = false; sincronizar()" :disabled="sincronizando"><i class="fa-solid w-4 text-blue-500" :class="sincronizando ? 'fa-circle-notch fa-spin' : 'fa-rotate'"></i>Vincular pagos automáticamente</button>
+            {% if c.estado == 'anulado' and not c.sunat_estado and current_user_role == 'admin' %}
+            <div class="border-t border-slate-100 my-1"></div>
+            <button type="button" class="{{ item_rojo }}" @click="menu = false; eliminarRegistro()" title="Solo si no existe en SUNAT: registro equivocado o duplicado"><i class="fa-solid fa-eraser w-4"></i>Eliminar registro</button>
+            {% endif %}
             {% if c.estado != 'anulado' and c.sunat_estado != 'emitido' %}
             <div class="border-t border-slate-100 my-1"></div>
             <button type="button" class="{{ item_rojo }}" @click="menu = false; eliminar()"><i class="fa-solid fa-trash-can w-4"></i>{{ 'Descartar borrador' if c.estado == 'pre_registrado' else 'Anular en la plataforma' }}</button>

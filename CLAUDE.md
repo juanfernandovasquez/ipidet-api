@@ -1108,6 +1108,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `GET` | `/comprobantes` | Lista paginada; filtros: search, tipo, empresa, fecha, sunat, origen, `estado` (vigentes \| anulados; por defecto todos: lo anulado con número se conserva como registro) |
 | `POST` | `/comprobantes/add` | Crear comprobante nuevo |
 | `POST` | `/comprobantes/{id}/update` | Editar comprobante |
+| `POST` | `/comprobantes/{id}/eliminar-registro` | Solo admin: borra un registro **anulado** que nunca llegó a SUNAT desde la plataforma y que nada referencia (pagos, banco, notas de crédito) — registro equivocado o duplicado. Copia en `comprobantes_eliminados` (`db.motivo_no_eliminar_comprobante`, `eliminar_registro_comprobante`). Lo enviado a SUNAT nunca se borra |
 | `POST` | `/comprobantes/{id}/delete` | Anular en la plataforma (estado="anulado"); JSON `{motivo, efecto}` salvo borradores. Lo aceptado por SUNAT → 409 |
 | `GET` | `/comprobantes/numeracion` | Registro de ventas en tabla (`desde`, `hasta`, `tipo`, `origen`, `estado`; totales y aviso de líneas que no suman el total) y, con `vista=series`, huecos y repetidos por serie |
 | `GET` | `/comprobantes/numeracion/serie` | Una serie número por número (`serie`, `clase`; `ver=problemas` = solo faltantes, anulados y alertas) |
