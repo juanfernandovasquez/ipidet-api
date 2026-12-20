@@ -358,7 +358,7 @@
           <div class="flex flex-col items-start gap-1">
           {% if c.estado == 'pre_registrado' %}<span class="badge badge-amber whitespace-nowrap"><i class="fa-solid fa-pen-to-square text-[9px] mr-1"></i>Borrador</span>
           {% elif c.estado == 'anulado' %}<span class="badge badge-red whitespace-nowrap"><i class="fa-solid fa-ban text-[9px] mr-1"></i>Anulado</span>
-          {% elif c.anulado_por_nc %}<span class="badge badge-red whitespace-nowrap" title="{% for n in c.notas_credito %}{{ n.numero }}{% if not loop.last %} · {% endif %}{% endfor %}">Anulado con NC</span>
+          {% elif c.anulado_por_nc %}<span class="badge badge-red whitespace-nowrap" title="{% for n in c.notas_credito %}{{ n.numero }} del {{ n.fecha | format_fecha }}{% if not loop.last %} · {% endif %}{% endfor %}">Anulado con NC {% for n in c.notas_credito %}{{ n.numero }}{% if not loop.last %}, {% endif %}{% endfor %}</span>
           {% elif c.sunat_estado == 'emitido' %}<span class="badge badge-green whitespace-nowrap"><i class="fa-solid fa-stamp text-[9px] mr-1"></i>SUNAT aceptado</span>
           {% elif c.sunat_estado == 'error' %}<span class="badge badge-red whitespace-nowrap" title="{{ c.sunat_error or '' }}"><i class="fa-solid fa-triangle-exclamation text-[9px] mr-1"></i>Error en SUNAT</span>
           {% elif c.sunat_estado in ('por_verificar', 'enviando') %}<span class="badge badge-amber whitespace-nowrap" title="{{ c.sunat_error or 'No sabemos si SUNAT lo recibió' }}"><i class="fa-solid fa-circle-question text-[9px] mr-1"></i>Por verificar</span>

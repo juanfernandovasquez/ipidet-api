@@ -91,6 +91,12 @@ def _datos(mes: str) -> dict:
         if d.get("cobro_fuera_banco"):
             f["banco"] += f": {d['cobro_fuera_banco'].get('motivo', '')}"
         f["lineas"] = lineas
+        notas = [] if d.get("tipo") == "nota_credito" else (d.get("notas_credito") or [])
+        f["nc_ref"] = "; ".join(
+            f"{n.get('numero', '')} del {_fecha(n.get('fecha')).strftime('%d/%m/%Y') if _fecha(n.get('fecha')) else '—'}"
+            f" (−S/ {float(n.get('monto') or 0):,.2f})" for n in notas)
+        if notas and f["estado"] == "Anulado con nota de crédito":
+            f["estado"] = f"Anulado con NC {', '.join(n.get('numero', '') for n in notas)}"
     return {"mes": mes, "filas": filas, "nombres": nombres}
 
 
@@ -100,7 +106,8 @@ def _hoja_emitidos(wb, d: dict) -> int:
             ("Doc. cliente", 13), ("Descripción", 44), ("Moneda", 9), ("Monto (S/)", 12), ("Monto neto (S/)", 13),
             ("Base gravada", 12), ("IGV", 10), ("Exonerado / inafecto", 13), ("Forma de pago", 10), ("Detalle de cuotas", 34),
             ("Venc. 1.ª cuota", 11), ("Fecha de pago", 11), ("Medio de pago", 14), ("Banco (cruce)", 30),
-            ("Comprobante afectado", 13), ("Motivo NC", 26), ("Estado", 16), ("Emitido en", 12), ("Orden de compra", 13),
+            ("Comprobante afectado", 13), ("Notas de crédito que lo afectan", 28), ("Motivo NC", 26), ("Estado", 20),
+            ("Emitido en", 12), ("Orden de compra", 13),
             ("Observación", 30)]
     fila = _titulo(ws, f"Comprobantes emitidos — {_mes_texto(d['mes'])}",
                    "Emitidos en el mes (por fecha de emisión). Las notas restan; lo anulado va en cero. Fecha de pago: la del comprobante, sus cuotas cobradas o el depósito en el banco.",
@@ -116,16 +123,18 @@ def _hoja_emitidos(wb, d: dict) -> int:
         valores = [_fecha(f["fecha_emision"]), f["tipo"], f["numero_completo"], f["cliente"], f["doc_cliente"],
                    f["descripcion"], "PEN", monto, f["total"], f["gravadas"], f["igv"],
                    round(f["exoneradas"] + f["inafectas"], 2), f["forma"], f["cuotas_txt"], _fecha(f["venc1"]),
-                   _fecha(f["fecha_pago_real"]), f["medio"], f["banco"], f["referencia"], f["motivo"], f["estado"],
+                   _fecha(f["fecha_pago_real"]), f["medio"], f["banco"], f["referencia"], f["nc_ref"], f["motivo"], f["estado"],
                    f["origen"], f["doc"].get("orden_compra") or "", f["observacion"]]
         for col, v in enumerate(valores, 1):
             fmt = FECHA if isinstance(v, date) else (MONEDA if col in (8, 9, 10, 11, 12) else None)
-            c = _celda(ws, fila, col, v, fmt, envolver=col in (4, 6, 14, 18, 20, 24))
+            c = _celda(ws, fila, col, v, fmt, envolver=col in (4, 6, 14, 18, 20, 21, 25))
             if nc and col in (2, 3, 9):
                 c.font = _f(col == 3, ROJO)
             if col == 18 and f["banco_clave"] in _COLOR_BANCO:
                 c.font = _f(True, _COLOR_BANCO[f["banco_clave"]])
-            if col == 21 and f["estado"] != "Vigente":
+            if col == 20 and f["nc_ref"]:
+                c.font = _f(True, ROJO)
+            if col == 22 and f["estado"] != "Vigente":
                 c.font = _f(True, ROJO)
         fila += 1
     ultima = fila - 1
