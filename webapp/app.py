@@ -4488,21 +4488,8 @@ def _process_inline_images(html: str, imagenesInline: list) -> tuple[str, list]:
     Devuelve (html_procesado, inline_attachments).
     inline_attachments contiene {filename, data_b64, mime, content_id}.
     """
-    inline_atts = []
-    for img in imagenesInline:
-        cid = img.get("id", "")
-        if not cid:
-            continue
-        # El tag generado siempre tiene: src="data:..." data-inline-id="CID"
-        pattern = r'src="data:[^"]*"(\s+data-inline-id="' + re.escape(cid) + r'")'
-        html    = re.sub(pattern, f'src="cid:{cid}"\\1', html)
-        inline_atts.append({
-            "filename":   img.get("filename", f"{cid}.png"),
-            "data_b64":   img.get("data_b64", ""),
-            "mime":       img.get("mime", "image/png"),
-            "content_id": cid,
-        })
-    return html, inline_atts
+    # Brevo no admite CID: cada imagen va por su dirección pública (mailer.imagenes_en_texto, 2026-12-20).
+    return mailer.imagenes_en_texto(html, imagenesInline)
 
 
 def _periodo_de_filtros(filtros: dict | None) -> str | None:

@@ -64,6 +64,66 @@ def logo_src() -> str:
     return f"{base}/org/logo" if base else "cid:ipidet-logo"
 
 
+_FIRMAS_IMAGEN = ((b"\x89PNG\r\n\x1a\n", "image/png", "png"), (b"\xff\xd8\xff", "image/jpeg", "jpg"),
+                  (b"GIF87a", "image/gif", "gif"), (b"GIF89a", "image/gif", "gif"))
+_URLS_IMAGEN: dict[str, str] = {}   # huella → dirección pública (no consultar la base por cada destinatario)
+
+
+def url_imagen(datos: bytes) -> str:
+    """Dirección pública de una imagen pegada en el texto de un correo (Brevo no admite CID). Se guarda una vez por
+    contenido en `correos_archivos` (correo_id «comunicaciones») y se sirve en /correo-img/<token>. Solo PNG, JPG,
+    GIF o WEBP verificados por sus bytes (R13). "" si no se puede (sin dirección https o no es imagen)."""
+    base = _url_publica()
+    if not base or not datos:
+        return ""
+    tipo = next(((m, e) for firma, m, e in _FIRMAS_IMAGEN if datos.startswith(firma)), None)
+    if not tipo and datos[:4] == b"RIFF" and datos[8:12] == b"WEBP":
+        tipo = ("image/webp", "webp")
+    if not tipo:
+        return ""
+    import hashlib
+    import secrets
+    from datetime import datetime, timezone
+    huella = hashlib.sha256(datos).hexdigest()
+    if huella in _URLS_IMAGEN:
+        return _URLS_IMAGEN[huella]
+    from webapp import agente_db
+    doc = agente_db.archivos_col.find_one({"huella": huella, "tipo": "imagen", "correo_id": "comunicaciones"},
+                                          {"token": 1})
+    token = doc["token"] if doc else secrets.token_urlsafe(24)
+    url = f"{base}/correo-img/{token}.{tipo[1]}"
+    if not doc:
+        agente_db.archivos_col.insert_one({
+            "correo_id": "comunicaciones", "tipo": "imagen", "nombre": f"imagen.{tipo[1]}", "mime": tipo[0],
+            "tamano": len(datos), "datos": datos, "token": token, "huella": huella, "url": url,
+            "created_at": datetime.now(timezone.utc)})
+    _URLS_IMAGEN[huella] = url
+    return url
+
+
+def imagenes_en_texto(html: str, imagenes: list) -> tuple[str, list]:
+    """Cambia las imágenes pegadas en el texto (src="data:…" data-inline-id="ID") por su dirección pública.
+    Devuelve (html, adjuntos incrustados de respaldo): vacío salvo sin dirección https (pruebas locales)."""
+    respaldo = []
+    for img in imagenes or []:
+        cid = img.get("id", "")
+        if not cid:
+            continue
+        patron = r'src="(?:data:[^"]*|cid:' + _re.escape(cid) + r')"(\s+data-inline-id="' + _re.escape(cid) + r'")'
+        try:
+            datos = _b64.b64decode(img.get("data_b64") or "")
+        except Exception:
+            datos = b""
+        url = url_imagen(datos)
+        if url:
+            html = _re.sub(patron, lambda m: f'src="{url}"{m.group(1)}', html)
+            continue
+        html = _re.sub(patron, lambda m: f'src="cid:{cid}"{m.group(1)}', html)
+        respaldo.append({"filename": img.get("filename", f"{cid}.png"), "data_b64": img.get("data_b64", ""),
+                         "mime": img.get("mime", "image/png"), "content_id": cid})
+    return html, respaldo
+
+
 def logo_inline_att() -> dict:
     """Adjunto incrustado del logo: solo hace falta si no hay dirección pública (ver logo_src). Con ella, vacío:
     así no llega un «logo_ipidet.png» suelto como adjunto."""

@@ -160,20 +160,9 @@ async def _ejecutar_programados():
                 cuerpo_p    = vcorreo.sustituir(cuerpo, {**d, "nombre": html_escape(nombre or "")}, v)
                 cuerpo_html = mailer._render_body(cuerpo_p)
                 full_html   = f'<div style="color:#475569;line-height:1.7">{cuerpo_html}</div>'
-                if imagenes_inline and not inline_atts:
-                    import re as _re_sched
-                    for img in imagenes_inline:
-                        cid = img.get("id", "")
-                        if not cid:
-                            continue
-                        pat = r'src="data:[^"]*"(\s+data-inline-id="' + _re_sched.escape(cid) + r'")'
-                        full_html = _re_sched.sub(pat, f'src="cid:{cid}"\\1', full_html)
-                        inline_atts.append({
-                            "filename":   img.get("filename", f"{cid}.png"),
-                            "data_b64":   img.get("data_b64", ""),
-                            "mime":       img.get("mime", "image/png"),
-                            "content_id": cid,
-                        })
+                if imagenes_inline:
+                    # A cada destinatario (antes solo al primero); Brevo no admite CID: dirección pública.
+                    full_html, inline_atts = mailer.imagenes_en_texto(full_html, imagenes_inline)
                 html = mailer._base_html(full_html, disclaimer=disclaimer)
                 asunto_p = vcorreo.sustituir(asunto, d, v)
                 mensajes.append({"to": email, "nombre": nombre, "subject": asunto_p, "html_body": html})

@@ -1646,7 +1646,7 @@ Filtros disponibles al enviar: título, ubicación, estado de socio, estado de p
 - `BREVO_API_KEY` — API/MCP key de Brevo "ERP - IPIDET" (activa, sin vencimiento). **Esta es la key que hace funcionar todos los emails individuales.**
 - `BREVO_SMTP_USER` / `BREVO_SMTP_PASSWORD` — NO están configuradas en Render. El SMTP relay no se usa en producción.
 
-**Logo de los correos** (2026-12-20): Brevo no admite imágenes incrustadas (CID): el `cid:ipidet-logo` llegaba como imagen rota. `_base_html` usa `mailer.logo_src()` = `https://<RENDER_EXTERNAL_URL o PORTAL_API_BASE>/org/logo` (público; sale el logo de la sección IPIDET). Con esa dirección, `logo_inline_att()` devuelve vacío (no se adjunta); el CID queda solo como respaldo sin https (local). Toda imagen nueva en un correo va por dirección pública, nunca CID.
+**Logo de los correos** (2026-12-20): Brevo no admite imágenes incrustadas (CID): el `cid:ipidet-logo` llegaba como imagen rota. `_base_html` usa `mailer.logo_src()` = `https://<RENDER_EXTERNAL_URL o PORTAL_API_BASE>/org/logo` (público; sale el logo de la sección IPIDET). Con esa dirección, `logo_inline_att()` devuelve vacío (no se adjunta); el CID queda solo como respaldo sin https (local). Toda imagen nueva en un correo va por dirección pública, nunca CID. Las imágenes pegadas en Comunicaciones, campañas y envíos programados pasan por `mailer.imagenes_en_texto` → `url_imagen` (una vez por contenido en `correos_archivos`, `correo_id: "comunicaciones"`, solo PNG/JPG/GIF/WEBP por firma de bytes; se sirven en `/correo-img/<token>`).
 
 ### R9 — No cambiar el canal de transporte de `send_email`
 
