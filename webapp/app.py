@@ -314,6 +314,7 @@ async def _startup():
     asyncio.create_task(scheduler.run_scheduler())
     asyncio.create_task(scheduler.run_programados_scheduler())
     asyncio.create_task(scheduler.run_agente_correo_scheduler())
+    asyncio.create_task(scheduler.run_recordatorios_fraccionamiento())
     # Backfills de datos históricos: como máximo una vez al día (Render despierta la web muchas veces).
     def _backfills():
         for nombre, fn in (("comprobantes_payment_ids", pdb.backfill_comprobantes_payment_ids),
@@ -1779,14 +1780,28 @@ def fraccionamientos(
         {"id": str(p["_id"]), "nombre": p["nombre"], "precio": p.get("precio")}
         for p in productos_raw
     ]
+    from webapp import fraccionamiento as _fr
     return templates.TemplateResponse(request, "fraccionamientos.html", _ctx(request,
-        miembros=miembros, total=total, stats=stats,
+        miembros=miembros, total=total, stats=stats, tablero=_fr.tablero(), reglas_fracc=_fr.reglas(),
+        avisos_hoy=len(_fr.recordatorios_de_hoy()),
         periodo=periodo, alerta=alerta, search=search,
         page=page, per_page=50,
         total_pages=max(1, (total + 49) // 50),
         today=_date_cls.today().isoformat(),
         productos_list=productos_list,
     ))
+
+
+@app.post("/fraccionamientos/recordatorios-auto")
+async def fraccionamiento_recordatorios_auto(request: Request):
+    """Enciende o apaga los recordatorios automáticos de cuotas (correo al socio) y sus días de aviso."""
+    from webapp import fraccionamiento as _fr
+    data = await request.json()
+    try:
+        r = _fr.guardar_reglas({k: data[k] for k in ("recordatorios_auto", "dias_antes") if k in data})
+    except _fr.Invalido as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+    return {"ok": True, "recordatorios_auto": r["recordatorios_auto"], "dias_antes": r["dias_antes"]}
 
 
 @app.post("/fraccionamientos/nuevo")

@@ -1605,7 +1605,7 @@ Corre dentro de la web: `scheduler.run_agente_correo_scheduler()` revisa cada mi
 
 **Comunicaciones:** `save_comunicacion_log(..., cuerpo=)` guarda el texto de cada envío masivo para que el agente sepa qué se comunicó.
 
-Pendiente fuera de la web: los recordatorios de cuotas de fraccionamiento de `billing/reminders.py` solo corren con `python main.py`.
+Los recordatorios de cuotas de fraccionamiento corren dentro de la web (`fraccionamiento.enviar_recordatorios_auto`, ver «Fraccionamiento»); `billing/reminders.py` es el antiguo y solo corre con `python main.py`.
 
 ---
 
@@ -1964,7 +1964,7 @@ get_webinar_registrants(webinar_id) → list # registrantes (nombre, email, ¿as
 ---
 
 ### Fraccionamiento (`webapp/fraccionamiento.py`, decisiones del usuario 2026-12-20)
-Plan con total fijo = `monto_a_cobrar` del pago, en 2 o 3 cuotas iguales (`config.fraccionamiento_config`: max_cuotas, min_cuotas, tipos_producto = solo la cuota anual de Lima). `crear_plan` es el único camino (panel: «Nuevo fraccionamiento» y «Generar»; web: Mi cuenta → Cuotas → «N cuotas de S/ X», solo el período actual). `add_cuota`/`add_cuotas_batch` rechazan pasar el tope o el total. Cada cuota se cobra en Fraccionamientos → «Registrar cobro y preparar comprobante» (`POST /fraccionamientos/{id}/cuotas/{n}/cobrar`: fecha, medio, N.º de operación) → borrador de plataforma de SU comprobante (boleta al socio o factura si la paga su empresa) y se abre su emisión. En la web una cuota de fraccionamiento solo se paga por depósito o transferencia (`medio_permitido_web`): sin tarjeta, que queda para el pago completo. WooCommerce (se retira, pero aún recibe pagos): un pago de cuota marca la siguiente cuota pendiente del mismo monto en vez de agregar otra; si no coincide, la agrega con `revisar`.
+Plan con total fijo = `monto_a_cobrar` del pago, en 2 o 3 cuotas iguales (`config.fraccionamiento_config`: max_cuotas, min_cuotas, tipos_producto = solo la cuota anual de Lima). `crear_plan` es el único camino (panel: «Nuevo fraccionamiento» y «Generar»; web: Mi cuenta → Cuotas → «N cuotas de S/ X», solo el período actual). `add_cuota`/`add_cuotas_batch` rechazan pasar el tope o el total. Cada cuota se cobra en Fraccionamientos → «Registrar cobro y preparar comprobante» (`POST /fraccionamientos/{id}/cuotas/{n}/cobrar`: fecha, medio, N.º de operación) → borrador de plataforma de SU comprobante (boleta al socio o factura si la paga su empresa) y se abre su emisión. En la web una cuota de fraccionamiento solo se paga por depósito o transferencia (`medio_permitido_web`): sin tarjeta, que queda para el pago completo. WooCommerce (se retira, pero aún recibe pagos): un pago de cuota marca la siguiente cuota pendiente del mismo monto en vez de agregar otra; si no coincide, la agrega con `revisar`. **Tablero** en Fraccionamientos («Qué toca hoy», `fraccionamiento.tablero`): vencen en 7 días, vencidas, cobradas sin comprobante, comprobantes por emitir y sin conciliar en el banco. **Recordatorios automáticos** al socio (`scheduler.run_recordatorios_fraccionamiento`, una vez al día desde las 9:00 de Lima; interruptor y días de aviso en la misma pantalla → `config.fraccionamiento_config.recordatorios_auto` / `dias_antes`, **apagados por defecto**): un correo por fraccionamiento con las cuotas que vencen en `dias_antes` días o ya vencieron, cada cuota avisada una vez por tipo (`cuotas[].avisos`: antes, vencida); nunca a una deuda a cargo de su empresa.
 
 ## 21. Campañas y envíos programados {#campanias}
 

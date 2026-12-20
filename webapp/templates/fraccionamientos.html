@@ -35,6 +35,38 @@
     </div>
   </div>
 
+  <!-- Qué toca hoy con las cuotas (webapp/fraccionamiento.py: tablero) -->
+  <div class="bg-white rounded-xl border border-slate-200 p-4 mb-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+      <p class="text-sm font-semibold text-slate-700">Qué toca hoy</p>
+      <div class="flex items-center gap-2 text-xs text-slate-600"
+           x-data="{ on: $el.dataset.on === '1', dias: $el.dataset.dias, guardando: false }" data-on="{{ '1' if reglas_fracc.recordatorios_auto else '0' }}" data-dias="{{ reglas_fracc.dias_antes }}">
+        <label class="inline-flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" x-model="on" :disabled="guardando"
+                 @change="guardando = true; fetch('/fraccionamientos/recordatorios-auto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recordatorios_auto: on, dias_antes: dias }) })
+                   .then(r => r.json()).then(d => { guardando = false; if (!d.ok) { on = !on; avisar(d.error || 'No se pudo guardar', 'error'); } else avisar(on ? 'Recordatorios automáticos encendidos' : 'Recordatorios automáticos apagados'); })">
+          Recordatorios automáticos al socio
+        </label>
+        <span>· avisar</span>
+        <input type="number" min="1" max="15" x-model="dias" class="input text-xs py-0.5 w-14"
+               @change="fetch('/fraccionamientos/recordatorios-auto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dias_antes: dias }) })">
+        <span>días antes del vencimiento y el día después{% if avisos_hoy %} · hoy toca{{ 'n' if avisos_hoy != 1 }} {{ avisos_hoy }}{% endif %}</span>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
+      <a href="/fraccionamientos?alerta=proxima_7d" class="rounded-xl border p-3 hover:bg-slate-50 {{ 'border-amber-300 bg-amber-50' if tablero.por_vencer else 'border-slate-200' }}">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Vencen en 7 días</div><div class="text-xl font-bold text-slate-800">{{ tablero.por_vencer }}</div></a>
+      <a href="/fraccionamientos?alerta=vencida" class="rounded-xl border p-3 hover:bg-slate-50 {{ 'border-red-300 bg-red-50' if tablero.vencidas else 'border-slate-200' }}">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Vencidas sin pagar</div><div class="text-xl font-bold {{ 'text-red-700' if tablero.vencidas else 'text-slate-800' }}">{{ tablero.vencidas }}</div></a>
+      <div class="rounded-xl border p-3 {{ 'border-amber-300 bg-amber-50' if tablero.sin_comprobante else 'border-slate-200' }}" title="Cuotas cobradas que aún no tienen su comprobante">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Cobradas sin comprobante</div><div class="text-xl font-bold text-slate-800">{{ tablero.sin_comprobante }}</div></div>
+      <a href="/comprobantes?sunat=pendiente" class="rounded-xl border p-3 hover:bg-slate-50 {{ 'border-amber-300 bg-amber-50' if tablero.por_emitir else 'border-slate-200' }}" title="Comprobantes de cuotas preparados que falta emitir a SUNAT">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Comprobantes por emitir</div><div class="text-xl font-bold text-slate-800">{{ tablero.por_emitir }}</div></a>
+      <a href="/bancos/comprobantes" class="rounded-xl border p-3 hover:bg-slate-50 {{ 'border-blue-300 bg-blue-50' if tablero.sin_conciliar else 'border-slate-200' }}" title="Comprobantes de cuotas emitidos que aún no aparecen conciliados en el banco">
+        <div class="text-[11px] uppercase tracking-wide text-slate-500">Sin conciliar en el banco</div><div class="text-xl font-bold text-slate-800">{{ tablero.sin_conciliar }}</div></a>
+    </div>
+  </div>
+
   <!-- Filters -->
   <div class="bg-white rounded-xl border border-slate-200 p-4 mb-5">
     <form x-ref="filterForm" method="get" action="/fraccionamientos" class="flex flex-wrap gap-3 items-end">
