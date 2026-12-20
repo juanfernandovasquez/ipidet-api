@@ -72,7 +72,7 @@
 </figure>
 {% endmacro %}
 
-{% macro ifa(cfg, enlaces) %}{% set logos = enlaces | selectattr('nombre', 'in', ['IFA', 'IFA Perú']) | list %}
+{% macro ifa(cfg, enlaces) %}{% set logos = enlaces | selectattr('nombre', 'in', ['ILADT', 'IFA', 'IFA Perú']) | list %}
 {% if cfg.ifa_titulo %}
 <section class="seccion ifa"><div class="contenedor ifa__caja aparece">
   <div class="ifa__logos">{% for l in logos %}<a href="{{ l.web or '#' }}" target="_blank" rel="noopener noreferrer" aria-label="{{ l.nombre }}"><img src="{{ l.logo }}" alt="{{ l.nombre }}" loading="lazy"></a>{% endfor %}</div>
@@ -82,7 +82,7 @@
     <p class="suave espacio-mini">{{ cfg.ifa_texto }}</p>
     <div class="acciones espacio-chico">
       <a class="btn btn--primario" href="{{ B }}/tramites">Asóciate a IPIDET {{ i('flecha', 'icono--flecha') }}</a>
-      {% for l in logos if l.nombre == 'IFA Perú' and l.web %}<a class="btn btn--borde" href="{{ l.web }}" target="_blank" rel="noopener noreferrer">Conoce IFA Perú {{ i('externo') }}</a>{% endfor %}
+      {% for l in logos if l.nombre in ('ILADT', 'IFA Perú') and l.web %}<a class="btn btn--borde" href="{{ l.web }}" target="_blank" rel="noopener noreferrer">{{ 'Conoce el ILADT' if l.nombre == 'ILADT' else 'Conoce ' ~ l.nombre }} {{ i('externo') }}</a>{% endfor %}
     </div>
   </div>
 </div></section>

@@ -31,14 +31,15 @@
     ["Todas las grabaciones", "Vuelve a ver cada conversatorio, foro y presentación cuando quieras, desde tu cuenta."],
     ["Publica con nosotros", "Escribe en la revista Tributación & Desarrollo y en las publicaciones del Instituto, con tu nombre."],
     ["Comités tributarios", "Integra los comités de estudio e investigación de las normas tributarias y postula al Consejo Directivo."],
-    ["Puerta a IFA", "IFA Perú solo admite asociados de IPIDET y del IPDT. Asociarte te abre el camino a la red fiscal internacional."],
+    ["Redes internacionales", "IPIDET forma parte del Instituto Latinoamericano de Derecho Tributario (ILADT), y sus asociados pueden postular a IFA Perú, grupo peruano de la International Fiscal Association."],
     ["Congresos internacionales", "Representa al Instituto en congresos y jornadas internacionales junto a la delegación de IPIDET."],
     ["Tarifa preferencial", "Precio preferente en asambleas académicas, seminarios, congresos y jornadas del Instituto."],
     ["Constancia y directorio", "Descarga tu constancia de asociado al instante y conecta con tus colegas en el directorio de asociados."]
   ],
-  "ifa_titulo": "Tu camino a la red fiscal internacional",
-  "ifa_texto": "IFA Perú, el grupo peruano de la International Fiscal Association, admite solo a asociados de IPIDET y del Instituto Peruano de Derecho Tributario. Como asociado de IPIDET puedes postular y ser parte de IFA en el mundo, la red independiente de especialistas fiscales más importante.",
+  "ifa_titulo": "Nuestra red internacional",
+  "ifa_texto": "IPIDET forma parte del Instituto Latinoamericano de Derecho Tributario (ILADT) y participa con sus asociados en las Jornadas Latinoamericanas de Derecho Tributario. Además, los asociados de IPIDET pueden postular a IFA Perú, grupo peruano de la International Fiscal Association.",
   "enlaces_interes": [
+    ["ILADT", "/web/estatico/img/enlaces/iladt.svg", "https://iladt.org/"],
     ["IFA", "/web/estatico/img/enlaces/ifa.png", "https://www.ifa.nl/"],
     ["IFA Perú", "/web/estatico/img/enlaces/ifa-peru.png", "https://ifaperu.org/"],
     ["SUNAT", "/web/estatico/img/enlaces/sunat.png", "https://www.sunat.gob.pe/"],

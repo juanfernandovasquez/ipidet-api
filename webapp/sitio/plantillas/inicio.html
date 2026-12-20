@@ -49,7 +49,7 @@
 <section class="seccion"><div class="contenedor">
   <div class="fila-cabeza aparece">
     <div class="cabeza" style="margin-bottom:0"><span class="etiqueta">{{ 'Tus beneficios' if socio else 'Por qué asociarte' }}</span>
-      <h2>{{ 'Todo lo que tienes como asociado' if socio else 'Más que una cuota: una comunidad que te impulsa' }}</h2></div>
+      <h2>{{ 'Tus beneficios como asociado' if socio else 'Beneficios de ser asociado' }}</h2></div>
     {% if not socio %}<a class="btn btn--primario" href="{{ B }}/tramites">Cómo asociarme {{ i('flecha', 'icono--flecha') }}</a>{% endif %}
   </div>
   {{ beneficios_rejilla(beneficios) }}
@@ -70,14 +70,9 @@
 <section class="seccion seccion--blanca"><div class="contenedor comunidad">
   <div class="aparece">
     <span class="etiqueta">Nuestra comunidad</span>
-    <h2>{{ cfg.cifra_socios if cfg.mostrar_cifra_socios and cfg.cifra_socios else profesiones.total }} especialistas que se encuentran en un mismo lugar</h2>
-    <p class="suave espacio-mini">El único espacio donde contadores, abogados y economistas tributaristas debaten juntos, con colegas de la administración tributaria, el Tribunal Fiscal, las principales firmas y estudios.</p>
-    <ul class="barras">
-      {% for f in profesiones.filas %}
-      <li><span class="barras__nombre">{{ f.nombre }}</span><span class="barras__pista"><span class="barras__valor" style="width:{{ f.pct }}%"></span></span><span class="barras__pct num">{{ f.pct }} %</span></li>
-      {% endfor %}
-    </ul>
-    {% if profesiones.lima_pct %}<p class="suave espacio-mini">{{ profesiones.lima_pct }} % en Lima y el resto en filiales de provincias.</p>{% endif %}
+    <h2>Una comunidad de especialistas en tributación</h2>
+    <p class="suave espacio-mini">Reúne a contadores, abogados y economistas que se desempeñan en la administración tributaria, el Tribunal Fiscal, firmas de auditoría y consultoría, estudios de abogados, empresas y universidades.</p>
+    <div class="acciones espacio-chico"><a class="enlace" href="{{ B }}/nosotros">Conoce al Instituto {{ i('flecha') }}</a></div>
   </div>
   <div class="comunidad__lado aparece">
     {% if fotos %}<div class="mosaico">{% for f in fotos[:4] %}<img src="{{ f }}" alt="" loading="lazy">{% endfor %}</div>{% endif %}

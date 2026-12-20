@@ -13,13 +13,10 @@
   {{ beneficios_rejilla(beneficios) }}
   {% if profesiones.filas or testimonios %}
   <div class="comunidad comunidad--compacta espacio">
-    {% if profesiones.filas %}
     <div class="tarjeta aparece">
       <span class="etiqueta">Quiénes se asocian</span>
-      <ul class="barras">{% for f in profesiones.filas %}<li><span class="barras__nombre">{{ f.nombre }}</span><span class="barras__pista"><span class="barras__valor" style="width:{{ f.pct }}%"></span></span><span class="barras__pct num">{{ f.pct }} %</span></li>{% endfor %}</ul>
-      <p class="suave espacio-mini">De la administración tributaria, el Tribunal Fiscal, las principales firmas, estudios de abogados, empresas y universidades.</p>
+      <p class="suave">Contadores, abogados y economistas especializados en tributación, de la administración tributaria, el Tribunal Fiscal, firmas de auditoría y consultoría, estudios de abogados, empresas y universidades.</p>
     </div>
-    {% endif %}
     {% if testimonios %}<div class="aparece">{{ testimonio(testimonios[0]) }}</div>{% endif %}
   </div>
   {% endif %}

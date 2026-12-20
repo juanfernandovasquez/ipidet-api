@@ -19,15 +19,10 @@
     </ul>
   </div>
   <div class="aparece">
-    {% if profesiones.filas %}
     <div class="tarjeta">
       <span class="etiqueta">Nuestros asociados</span>
-      <ul class="barras">
-        {% for f in profesiones.filas %}<li><span class="barras__nombre">{{ f.nombre }}</span><span class="barras__pista"><span class="barras__valor" style="width:{{ f.pct }}%"></span></span><span class="barras__pct num">{{ f.pct }} %</span></li>{% endfor %}
-      </ul>
-      <p class="suave espacio-mini">Profesionales de la administración tributaria, el Tribunal Fiscal, firmas de auditoría y consultoría, estudios de abogados, empresas y universidades.</p>
+      <p class="suave">Contadores, abogados y economistas especializados en tributación, que se desempeñan en la administración tributaria, el Tribunal Fiscal, firmas de auditoría y consultoría, estudios de abogados, empresas y universidades.</p>
     </div>
-    {% endif %}
     {% if cfg.valores %}<div class="valores espacio-chico">{% set iv = ['premio', 'escudo', 'personas', 'check', 'diana'] %}{% for v in cfg.valores %}<span class="valor">{{ i(iv[loop.index0 % 5]) }} {{ v }}</span>{% endfor %}</div>{% endif %}
   </div>
 </div></section>
