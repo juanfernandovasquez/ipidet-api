@@ -4293,6 +4293,15 @@ def get_comprobantes_unified(
             ))
             if mtch:
                 or_c.append({"socios": {"$in": [m["member_id"] for m in mtch]}})
+            # N.º de operación del banco: los comprobantes de los depósitos con esa operación (últimos 6 dígitos)
+            from webapp import ingresos as _ing
+            _op = _ing.operacion_valida(search)
+            if _op:
+                ids = [ObjectId(p["comprobante_id"]) for d in _ing.depositos_col.find(
+                           {"estado": "vigente", "operacion_n": _op}, {"partes.comprobante_id": 1})
+                       for p in d.get("partes") or [] if ObjectId.is_valid(p["comprobante_id"])]
+                if ids:
+                    or_c.append({"_id": {"$in": ids}})
             q["$or"] = or_c
         for d in comprobantes_col.find(q):
             d["_id"] = str(d["_id"])

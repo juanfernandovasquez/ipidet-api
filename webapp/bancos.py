@@ -271,10 +271,12 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
         numeros = [(comps.get(p["comprobante_id"]) or {}).get("numero") or "?" for p in partes]
         base.update(monto=round(float(dep.get("total") or 0), 2), comision=round(float(dep.get("comision") or 0), 2),
                     fecha=dep.get("fecha") or "", operacion=dep.get("operacion") or "",
-                    etiqueta=f"Depósito N.º {dep.get('numero')} — {len(partes)} comprobante(s)",
+                    etiqueta=f"Depósito N.º {dep.get('numero')} — " + (", ".join(numeros[:3]) + ("…" if len(numeros) > 3 else "")),
                     detalle=f"Operación {dep.get('operacion')} · " + ", ".join(numeros[:6]) + ("…" if len(numeros) > 6 else "")
                             + (f" · comisión {float(dep['comision']):,.2f}" if dep.get("comision") else ""),
-                    url=f"/comprobantes?search={quote(str(dep.get('operacion') or ''))}", claves=sorted(set(claves)),
+                    # Un solo comprobante: directo a él; varios: Comprobantes busca por el N.º de operación del depósito
+                    url=f"/comprobantes?search={quote(numeros[0] if len(set(numeros)) == 1 else str(dep.get('operacion') or ''))}",
+                    claves=sorted(set(claves)),
                     medio=dep.get("medio") or "", dueno="")
         if dep.get("estado") != "vigente":
             base.update(valido=False, motivo="El depósito está anulado.")
