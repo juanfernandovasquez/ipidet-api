@@ -114,8 +114,10 @@ _A_MANO = {
         "autor_cargo": "Abogado por la Pontificia Universidad Católica del Perú. Consultor en Acerta Asesores. Asociado al IPIDET"},
     "El gran reto de la nueva reforma tributaria": {"autores": "Marcial García"},
     "El sistema tributario del Perú": {"fuente_nombre": "Gestión"},
-    # Su «fuente» en WordPress era la de otro artículo (Deloitte): se quita para no dar un crédito equivocado.
-    "Consultorio Tributario: Marketing": {"fuente_url": "", "fuente_nombre": ""},
+    # Su «fuente» en WordPress era la de otro artículo (Deloitte). Es un episodio del podcast de Gestión, como el de
+    # Régimen Mype; no se halló la página del episodio, así que el crédito va a la serie (decisión del usuario, 2026-12-20).
+    "Consultorio Tributario: Marketing": {"fuente_url": "https://gestion.pe/podcast/consultorio-tributario/",
+                                          "fuente_nombre": "Gestión (podcast Consultorio Tributario)"},
 }
 
 

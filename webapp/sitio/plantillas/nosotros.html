@@ -4,7 +4,7 @@
 {% block contenido %}
 {{ heroe('Nosotros', 'Al servicio de la tributación en el Perú desde ' ~ cfg.fundacion[:4], cfg.descripcion, 'portada.jpg') }}
 
-<div class="cifras"><div class="contenedor"><div class="cifras__caja aparece" style="grid-template-columns:repeat({{ cifras | length }}, 1fr)">
+<div class="cifras"><div class="contenedor"><div class="cifras__caja aparece" style="--columnas: {{ cifras | length }}">
   {% for c in cifras %}<div class="cifra"><div class="cifra__valor num" {% if c.contar %}data-contar="{{ c.valor }}"{% endif %}>{{ c.valor }}</div><div class="cifra__texto">{{ c.texto }}</div></div>{% endfor %}
 </div></div></div>
 
