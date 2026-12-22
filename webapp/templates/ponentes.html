@@ -95,7 +95,7 @@
               {% if p.perfil_url %}<span aria-hidden="true">·</span><a href="{{ p.perfil_url }}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline">Perfil institucional</a>{% endif %}
             </div>
           </div>
-          <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <div class="flex flex-wrap items-center gap-2 min-w-0 sm:shrink-0">
             {% if p.posible_socio %}<a href="/members/{{ p.posible_socio.member_id }}" class="badge badge-blue" title="El nombre coincide con un socio. Confírmalo.">Posible socio</a>{% else %}<span class="badge badge-gray">Externo</span>{% endif %}
             {% if p.es_funcionario_publico %}<span class="badge badge-amber" title="Puede tener restricciones para participar o cobrar honorarios.">Funcionario público</span>{% endif %}
             {% if p.puntaje %}<span class="text-xs text-slate-500" title="Orientación de la IA según relevancia, prestigio y probabilidad de que acepte. No sirve para comparar búsquedas distintas.">Prioridad IA: {{ 'alta' if p.puntaje >= 12 else ('media' if p.puntaje >= 8 else 'baja') }}</span>{% endif %}

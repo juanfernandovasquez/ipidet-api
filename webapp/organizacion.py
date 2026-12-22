@@ -57,8 +57,9 @@ def quien_ocupa(cargo: str, hoy: str | None = None) -> list[dict]:
     return res
 
 
-def consejo(incluir_anteriores: bool = True) -> dict:
-    """{vigente: [...], anteriores: [...]} con los datos del socio (de members) y su pago del período."""
+def consejo(incluir_anteriores: bool = True, con_panel: bool = True) -> dict:
+    """{vigente: [...], anteriores: [...]} con los datos del socio (de members) y su pago del período.
+    `con_panel=False` omite la cuenta del panel de cada directivo (una consulta por persona): la web no la usa."""
     periodo = catalogos.get_periodo_actual()
     filas = list(consejo_col.find({}))
     ids = list({f["member_id"] for f in filas if f.get("member_id")})
@@ -83,7 +84,8 @@ def consejo(incluir_anteriores: bool = True) -> dict:
                 "estado_socio": m.get("estado") or "", "existe_socio": bool(m), "foto_at": m.get("foto_at"),
                 "pago_periodo": pagos.get(f.get("member_id"), "")}
         if es_vigente(f, hoy):
-            fila["panel"] = _acceso_panel(m)
+            if con_panel:
+                fila["panel"] = _acceso_panel(m)
             vigente.append(fila)
         else:
             anteriores.append(fila)

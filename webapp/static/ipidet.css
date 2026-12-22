@@ -165,3 +165,13 @@ form.sin-permiso button:disabled { opacity: .45; cursor: not-allowed; }
 /* En una sección con permiso «Ver» se ocultan la acción principal de la cabecera («Nuevo …») y lo marcado
    con data-escribe (abre un formulario para guardar). */
 html.solo-lectura header button.btn-primary, html.solo-lectura [data-escribe] { display: none !important; }
+
+/* ── Celular (revisión 2026-12-22) ────────────────────────── */
+/* El texto oculto de una tabla ancha (sr-only, posición absoluta) se escapaba de su caja con desplazamiento
+   y ensanchaba toda la página (Egresos medía 1765 px en el celular). */
+.sr-only { left: 0; top: 0; }
+/* Filtros en fila: un select con opciones largas (razones sociales) no pasa del ancho de la pantalla. */
+select.input, select { max-width: 100%; }
+form.flex-wrap > div, .flex-wrap > label { max-width: 100%; min-width: 0; }
+.flex-wrap > form { max-width: 100%; min-width: 0; }
+@media (max-width: 640px) { input.w-64, input.w-72, input.w-80 { width: 100%; } }

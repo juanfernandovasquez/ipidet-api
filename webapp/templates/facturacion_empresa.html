@@ -195,7 +195,7 @@
   </div>
 
   <!-- Botón guardar -->
-  <div class="flex items-center gap-4">
+  <div class="flex flex-wrap items-center gap-4">
     <button type="button" @click="guardar()"
       :disabled="selectedCount === 0 || !numComprobante || !tipoComprobante || !fechaEmision || !montoFactura || !fechaVencimiento || saving"
       class="btn-primary disabled:opacity-40 disabled:cursor-not-allowed">

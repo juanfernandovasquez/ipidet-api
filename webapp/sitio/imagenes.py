@@ -7,6 +7,7 @@ original). Se sirven en /web/img/{id}.jpg con caché larga: el contenido de un i
 import hashlib
 import io
 import warnings
+from collections import OrderedDict
 from datetime import datetime, timezone
 
 from bson import Binary, ObjectId
@@ -93,11 +94,48 @@ def desde_url(direccion: str, lado: int = 1400) -> str:
     return guardar(bytes(buf), origen=direccion, lado=lado)
 
 
-def respuesta(img_id: str) -> Response:
+# Versión reducida para tarjetas (?w=640): la guardada mide hasta 1400 px y una tarjeta muestra ~400 px.
+ANCHOS = (640,)
+_MINIATURAS: "OrderedDict[str, bytes]" = OrderedDict()
+_MAX_MINIATURAS = 400          # ~60 KB cada una: unos 25 MB en memoria como mucho
+
+
+def url_chica(direccion: str) -> str:
+    """La misma imagen en tamaño de tarjeta, solo si es de /web/img (las demás quedan igual)."""
+    return f"{direccion}?w={ANCHOS[0]}" if direccion.startswith("/web/img/") and "?" not in direccion else direccion
+
+
+def _miniatura(img_id: str, datos: bytes, ancho: int) -> bytes:
+    clave = f"{img_id}:{ancho}"
+    if clave in _MINIATURAS:
+        _MINIATURAS.move_to_end(clave)
+        return _MINIATURAS[clave]
+    from PIL import Image
+    with Image.open(io.BytesIO(datos)) as im:
+        if im.size[0] <= ancho:
+            chica = datos
+        else:
+            im = im.convert("RGB")
+            im.thumbnail((ancho, ancho * 4), Image.LANCZOS)
+            salida = io.BytesIO()
+            im.save(salida, "JPEG", quality=80, optimize=True, progressive=True)
+            chica = salida.getvalue()
+    _MINIATURAS[clave] = chica
+    while len(_MINIATURAS) > _MAX_MINIATURAS:
+        _MINIATURAS.popitem(last=False)
+    return chica
+
+
+def respuesta(img_id: str, ancho: int = 0) -> Response:
     if not ObjectId.is_valid(img_id or "") or img_id != img_id.lower():
         return Response(status_code=404)
+    cabeceras = {"Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"}
+    if ancho in ANCHOS and f"{img_id}:{ancho}" in _MINIATURAS:
+        return Response(_miniatura(img_id, b"", ancho), media_type="image/jpeg", headers=cabeceras)
     doc = imagenes_col.find_one({"_id": ObjectId(img_id)}, {"datos": 1})
     if not doc:
         return Response(status_code=404)
-    return Response(bytes(doc["datos"]), media_type="image/jpeg",
-                    headers={"Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
+    datos = bytes(doc["datos"])
+    if ancho in ANCHOS:
+        datos = _miniatura(img_id, datos, ancho)
+    return Response(datos, media_type="image/jpeg", headers=cabeceras)

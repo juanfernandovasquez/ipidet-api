@@ -113,7 +113,9 @@ p { margin: 0; }
 .cajon__panel a.item { padding: .85rem .6rem; font-size: 1.08rem; font-weight: 600; border-bottom: 1px solid var(--linea); display: flex; justify-content: space-between; align-items: center; }
 .cajon__panel a.item[aria-current="page"] { color: var(--verde-700); }
 .cajon__panel .btn { margin-top: 18px; }
-@media (max-width: 960px) {
+.cabecera__acciones .btn, .enlace-ingresar { white-space: nowrap; }
+/* Siete secciones + «Ingresar» + «Regístrate gratis» no caben por debajo de ~1120 px: pasa al cajón */
+@media (max-width: 1120px) {
   .menu, .cabecera__acciones .btn { display: none; }
   .boton-menu { display: inline-flex; }
 }
@@ -377,7 +379,7 @@ a.tarjeta .enlace { margin-top: auto; padding-top: 18px; }
 
 /* ── Pie ───────────────────────────────────────────────────────────────────── */
 .pie { background: var(--verde-950); color: rgba(236, 246, 239, .66); font-size: .95rem; }
-.pie__rejilla { display: grid; grid-template-columns: 1.4fr 1fr 1.3fr 1.3fr; gap: 40px; padding: 64px 0 44px; }
+.pie__rejilla { display: grid; grid-template-columns: 1.4fr 1fr 1.3fr 1.3fr; gap: 40px; padding-top: 64px; padding-bottom: 44px; }
 .pie h4 { color: #fff; font-family: var(--sans); font-size: .82rem; letter-spacing: .14em; text-transform: uppercase; margin: 0 0 16px; }
 .pie ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .pie a:hover { color: #fff; }
@@ -387,7 +389,7 @@ a.tarjeta .enlace { margin-top: auto; padding-top: 18px; }
 .redes a:hover { background: var(--laton); transform: translateY(-2px); }
 .pie__dato { display: flex; gap: .7rem; align-items: start; }
 .pie__dato .icono { color: var(--laton); margin-top: .25rem; }
-.pie__base { border-top: 1px solid rgba(255, 255, 255, .08); padding: 22px 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; font-size: .86rem; }
+.pie__base { border-top: 1px solid rgba(255, 255, 255, .08); padding-top: 22px; padding-bottom: 22px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; font-size: .86rem; }
 @media (max-width: 960px) { .pie__rejilla { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 560px) { .pie__rejilla { grid-template-columns: 1fr; } }
 

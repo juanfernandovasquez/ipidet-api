@@ -40,7 +40,7 @@
 {% if convocatoria %}{% set ce = convocatoria.estado %}
 <section class="seccion" id="cronograma"><div class="contenedor">
   <div class="cabeza aparece"><span class="etiqueta">{{ convocatoria.conv.nombre }}</span><h2>Cronograma de admisión</h2>
-    {% if ce.abierta %}<p class="aviso aviso--bien">Recibimos postulaciones hasta el <strong>{{ ce.limite_texto }}</strong>{% if ce.dias_al_limite is not none and ce.dias_al_limite <= 7 %} · {{ 'último día' if ce.dias_al_limite == 0 else 'faltan ' ~ ce.dias_al_limite ~ ' días' }}{% endif %}.</p>
+    {% if ce.abierta %}<p class="aviso aviso--bien"><span>Recibimos postulaciones hasta el <strong>{{ ce.limite_texto }}</strong>{% if ce.dias_al_limite is not none and ce.dias_al_limite <= 7 %} · {{ 'último día' if ce.dias_al_limite == 0 else 'faltan ' ~ ce.dias_al_limite ~ ' días' }}{% endif %}.</span></p>
     {% elif ce.fecha_limite and ce.terminada %}<p class="aviso">Esta convocatoria terminó. Déjanos tus datos y te avisaremos cuando abra la siguiente.</p>
     {% elif ce.fecha_limite and ce.dias_al_limite is not none and ce.dias_al_limite < 0 %}<p class="aviso">La recepción de postulaciones cerró. Si te interesa, déjanos tus datos y te escribiremos para la próxima convocatoria.</p>
     {% else %}<p class="aviso">La recepción de postulaciones abre pronto. Revisa las fechas.</p>{% endif %}

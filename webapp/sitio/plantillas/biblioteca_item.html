@@ -115,7 +115,7 @@
     <div class="rejilla rejilla--3">
       {% for b in relacionados %}
       <a class="cartel" href="{{ B }}/biblioteca/{{ b._id }}">
-        <div class="cartel__img {{ 'portada-libro' if b.portada else '' }}"><img src="{{ b.imagen }}" alt="" loading="lazy"></div>
+        <div class="cartel__img {{ 'portada-libro' if b.portada else '' }}"><img src="{{ b.imagen | chica }}" alt="" loading="lazy"></div>
         <div class="cartel__cuerpo"><span class="tipo">{{ b.tipo or 'Publicación' }}</span><h3>{{ b.titulo }}</h3>
           <div class="evento__meta">{% if b.autores %}<span>{{ b.autores }}</span>{% endif %}{% if b.fecha %}<span>{{ b.fecha[:4] }}</span>{% endif %}</div></div>
       </a>

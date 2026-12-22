@@ -4,7 +4,7 @@
 {% block contenido %}
 {{ heroe('Mi cuenta', 'Crea tu cuenta gratis' if nueva else 'Ingresa o crea tu cuenta gratis', 'Sin contraseñas: te enviamos un código a tu correo. En un minuto estás dentro.', compacto=true) }}
 <section class="seccion"><div class="contenedor acceso acceso--con-beneficios" data-acceso>
-  <aside class="beneficios aparece">
+  <aside class="acceso__beneficios">
     <span class="etiqueta">Gratis y sin compromiso</span>
     <h2>Con tu cuenta de IPIDET</h2>
     <ul class="lista-check">
@@ -14,6 +14,7 @@
       <li>{{ i('check') }} <span><strong>Postula a IPIDET</strong> 100 % en línea, con firmas digitales de tus proponentes.</span></li>
     </ul>
   </aside>
+  <div class="acceso__formularios">
   <form class="tarjeta" data-json="{{ B }}/api/codigo" data-paso="correo" novalidate>
     <div class="tarjeta__icono">{{ i('correo') }}</div>
     <h3>¿Cuál es tu correo?</h3>
@@ -37,6 +38,7 @@
       <button class="btn btn--borde" type="button" data-otro-correo>Usar otro correo o pedir otro código</button>
     </div>
   </form>
+  </div>
 </div></section>
 {% endblock %}
 {% block flotante %}{% endblock %}

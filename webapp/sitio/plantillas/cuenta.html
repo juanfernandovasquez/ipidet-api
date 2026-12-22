@@ -111,15 +111,15 @@
         {% endif %}
         <div class="para-ti__rejilla">
           {% if para_ti.proximo %}{% set pf = para_ti.proximo.fecha | fecha %}
-          <a class="para-ti__item" href="{{ B }}/eventos/{{ para_ti.proximo._id }}"><img src="{{ para_ti.proximo.imagen }}" alt="" loading="lazy">
+          <a class="para-ti__item" href="{{ B }}/eventos/{{ para_ti.proximo._id }}"><img src="{{ para_ti.proximo.imagen | chica }}" alt="" loading="lazy">
             <span><small>Próximo evento · {{ pf.larga }}</small><strong>{{ para_ti.proximo.titulo | corto }}</strong></span></a>
           {% endif %}
           {% for g in para_ti.grabaciones %}
-          <a class="para-ti__item" href="{{ B }}/grabaciones/{{ g._id }}"><img src="{{ g.imagen }}" alt="" loading="lazy">
+          <a class="para-ti__item" href="{{ B }}/grabaciones/{{ g._id }}"><img src="{{ g.imagen | chica }}" alt="" loading="lazy">
             <span><small>Grabación · {{ (g.fecha | fecha).larga }}</small><strong>{{ g.titulo | corto }}</strong></span></a>
           {% endfor %}
           {% if para_ti.revista %}
-          <a class="para-ti__item" href="{{ B }}/biblioteca/{{ para_ti.revista._id }}"><img src="{{ para_ti.revista.imagen }}" alt="" loading="lazy">
+          <a class="para-ti__item" href="{{ B }}/biblioteca/{{ para_ti.revista._id }}"><img src="{{ para_ti.revista.imagen | chica }}" alt="" loading="lazy">
             <span><small>Revista más reciente</small><strong>{{ para_ti.revista.titulo }}</strong></span></a>
           {% endif %}
         </div>

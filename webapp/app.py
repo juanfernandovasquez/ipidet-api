@@ -346,6 +346,9 @@ async def _startup():
         _egresos.asegurar_indices()
         _bancos.asegurar_indices()
     asyncio.get_running_loop().run_in_executor(None, _indices_sitio)
+    # La web pública deja lista su caché: el primer visitante tras un despliegue no espera las consultas.
+    from webapp.sitio import rutas as _rutas_sitio
+    asyncio.get_running_loop().run_in_executor(None, _rutas_sitio.precalentar)
 
 
 # ── Dashboard ─────────────────────────────────────────────────────────────────

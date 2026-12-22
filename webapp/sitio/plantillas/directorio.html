@@ -13,7 +13,7 @@
   </div>
 {% else %}
   {% if not mis_preferencias.visible %}
-  <div class="aviso">{{ i('usuario') }} Tú no apareces en el directorio. Actívalo y elige qué mostrar en <a class="enlace" href="{{ B }}/cuenta#datos">Mi cuenta → Mis datos</a>.</div>
+  <div class="aviso">{{ i('usuario') }} <span>Tú no apareces en el directorio. Actívalo y elige qué mostrar en <a class="enlace" href="{{ B }}/cuenta#datos">Mi cuenta → Mis datos</a>.</span></div>
   {% endif %}
   <form class="buscador directorio__buscar" method="get" role="search">
     <label class="sr" for="dir-q">Buscar</label>

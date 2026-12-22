@@ -4,8 +4,11 @@ Mientras `publicada` sea False solo lo ve el equipo con sesión del panel (vista
 Todas las rutas pasan por RutaSitio: publicación, mismo origen en los POST y cabeceras de seguridad.
 La CSP solo admite scripts propios porque el sitio comparte dominio con el panel del equipo.
 """
+import copy
 import logging
 import re
+import threading
+import time
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -36,6 +39,10 @@ _MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agost
 
 def _partes_fecha(valor) -> dict:
     m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(valor or ""))
+    solo_mes = re.fullmatch(r"(\d{4})-(\d{2})", str(valor or "").strip())
+    if solo_mes and 1 <= int(solo_mes.group(2)) <= 12:   # publicaciones con mes y año: «setiembre de 2026»
+        mes = _MESES[int(solo_mes.group(2)) - 1]
+        return {"dia": "", "mes": mes[:3], "anio": solo_mes.group(1), "larga": f"{mes} de {solo_mes.group(1)}"}
     if not m or not 1 <= int(m.group(2)) <= 12:
         return {"dia": "", "mes": "", "anio": "", "larga": ""}
     a, mes, d = m.group(1), _MESES[int(m.group(2)) - 1], int(m.group(3))
@@ -47,7 +54,7 @@ def _titulo_corto(t: str) -> str:
 
 
 plantillas.env.filters.update(soles=config.soles, fecha=_partes_fecha, corto=_titulo_corto,
-                              enlace=config.url_segura, legible=portadas.titulo_legible)
+                              enlace=config.url_segura, legible=portadas.titulo_legible, chica=imagenes.url_chica)
 plantillas.env.globals.update(B=BASE)
 # ?v= con la huella del archivo: cambia sola al cambiar el CSS o el JS (webapp/estaticos.py)
 from webapp import estaticos as _estaticos
@@ -190,8 +197,62 @@ def _limite(clave: str, maximo: int, segundos: int = 3600) -> None:
 
 # ── Institución ───────────────────────────────────────────────────────────────
 
+_VITRINA: dict[str, tuple[float, object]] = {}
+_REFRESCANDO: set[str] = set()
+_VITRINA_FRESCA = 60          # segundos: después se recalcula en segundo plano
+_VITRINA_MAXIMA = 3600        # más vieja que esto no se muestra: se espera el cálculo
+
+
+def _guardado(clave: str, cargar):
+    """Caché de la web pública que nunca hace esperar: pasado un minuto entrega lo guardado y lo recalcula en
+    segundo plano (cada consulta a Atlas tarda ~0,2 s y la portada hacía más de quince)."""
+    hit, ahora = _VITRINA.get(clave), time.monotonic()
+    if hit and ahora - hit[0] < _VITRINA_FRESCA:
+        return hit[1]
+    if hit and ahora - hit[0] < _VITRINA_MAXIMA:
+        if clave not in _REFRESCANDO:
+            _REFRESCANDO.add(clave)
+
+            def _refrescar():
+                try:
+                    _VITRINA[clave] = (time.monotonic(), cargar())
+                except Exception:
+                    logger.exception("No se pudo refrescar %s", clave)
+                finally:
+                    _REFRESCANDO.discard(clave)
+            threading.Thread(target=_refrescar, daemon=True).start()
+        return hit[1]
+    valor = cargar()
+    _VITRINA[clave] = (time.monotonic(), valor)
+    return valor
+
+
+def precalentar() -> None:
+    """Al arrancar el servidor: lo que la portada y las listas leen de la base, ya guardado."""
+    for clave, cargar in (("inicio", lambda: _datos_inicio()), ("nosotros", lambda: _datos_nosotros()),
+                          ("agenda_todos", lambda: eventos.agenda(todos=True)), ("agenda", eventos.agenda),
+                          ("biblioteca", lambda: biblioteca.listado(None)), ("revista", biblioteca.ultima_revista),
+                          ("grabaciones", lambda: eventos.biblioteca(None))):
+        try:
+            _guardado(clave, cargar)
+        except Exception:
+            logger.exception("No se pudo precalentar %s", clave)
+
+
+def _al_paso(request: Request, clave: str, cargar):
+    """Lo que ve cualquier visitante sin cuenta sale de `_guardado`. El equipo con sesión del panel lo ve siempre
+    al día (así comprueba enseguida lo que acaba de cambiar). Se entrega una copia: las rutas agregan campos."""
+    if request.session.get("user_email"):
+        return cargar()
+    return copy.deepcopy(_guardado(clave, cargar))
+
+
+def _consejo_vigente() -> list[dict]:
+    return _guardado("consejo", lambda: organizacion.consejo(incluir_anteriores=False, con_panel=False)["vigente"])
+
+
 def _consejo() -> list[dict]:
-    vigente = organizacion.consejo(incluir_anteriores=False)["vigente"]
+    vigente = _consejo_vigente()
     if vigente:
         return [{"nombre": d["nombre"].title() if d["nombre"].isupper() else d["nombre"],
                  "cargo": d.get("cargo", ""),
@@ -217,38 +278,49 @@ def _convocatoria_resumen() -> dict | None:
             "dias": e.get("dias_al_limite")}
 
 
+def _datos_inicio() -> dict:
+    """Todo lo de la portada que no depende de quién la mira."""
+    ag = eventos.agenda()
+    cfg = config.cargar()
+    consejo = _consejo()
+    return {
+        "proximo": ag["proximos"][0] if ag["proximos"] else None,
+        "agenda": ag["proximos"][:4] if ag["proximos"] else ag["pasados"][:6],
+        "hay_proximos": bool(ag["proximos"]),
+        "presidencia": next((p for p in consejo if p["cargo"].lower().startswith("president")), None),
+        "aliadas": [{"nombre": a.get("siglas") or a.get("nombre", ""), "web": config.url_segura(a.get("web", ""))}
+                    for a in pdb.alianzas_col.find({"estado": "aliada"}, {"nombre": 1, "siglas": 1, "web": 1}).limit(20)],
+        "cifras": vitrina.cifras(cfg, _anios()), "beneficios": vitrina.beneficios(), "profesiones": vitrina.profesiones(),
+        "foto": vitrina.foto_portada(cfg), "fotos": vitrina.fotos_recientes(), "testimonios": vitrina.testimonios(),
+        "enlaces": vitrina.enlaces_interes(), "convocatoria": _convocatoria_resumen(),
+    }
+
+
 @router.get("")
 def inicio(request: Request):
-    ag = eventos.agenda()
-    consejo = _consejo()
-    cfg = config.cargar()
-    aliadas = [{"nombre": a.get("siglas") or a.get("nombre", ""), "web": config.url_segura(a.get("web", ""))}
-               for a in pdb.alianzas_col.find({"estado": "aliada"}, {"nombre": 1, "siglas": 1, "web": 1}).limit(20)]
     persona = cuentas.persona(request)
-    return _pagina(request, "inicio.html", "inicio",
-                   proximo=ag["proximos"][0] if ag["proximos"] else None,
-                   agenda=ag["proximos"][:4] if ag["proximos"] else ag["pasados"][:6],
-                   hay_proximos=bool(ag["proximos"]),
-                   presidencia=next((p for p in consejo if p["cargo"].lower().startswith("president")), None),
-                   aliadas=aliadas, cifras=vitrina.cifras(cfg, _anios()), beneficios=vitrina.beneficios(),
-                   profesiones=vitrina.profesiones(), foto=vitrina.foto_portada(cfg), fotos=vitrina.fotos_recientes(),
-                   testimonios=vitrina.testimonios(), enlaces=vitrina.enlaces_interes(),
-                   revista=biblioteca.ultima_revista(persona), convocatoria=_convocatoria_resumen())
+    datos = _al_paso(request, "inicio", _datos_inicio)
+    revista = (biblioteca.ultima_revista(persona) if persona
+               else _al_paso(request, "revista", biblioteca.ultima_revista))
+    return _pagina(request, "inicio.html", "inicio", revista=revista, **datos)
+
+
+def _datos_nosotros() -> dict:
+    consejo = _consejo()
+    return {"consejo": consejo, "cifras": vitrina.cifras(config.cargar(), _anios()),
+            "profesiones": vitrina.profesiones(), "enlaces": vitrina.enlaces_interes(),
+            "presidencia": next((p for p in consejo if p["cargo"].lower().startswith("president")), None)}
 
 
 @router.get("/nosotros")
 def nosotros(request: Request):
-    consejo = _consejo()
-    cfg = config.cargar()
-    return _pagina(request, "nosotros.html", "nosotros", consejo=consejo, cifras=vitrina.cifras(cfg, _anios()),
-                   profesiones=vitrina.profesiones(), enlaces=vitrina.enlaces_interes(),
-                   presidencia=next((p for p in consejo if p["cargo"].lower().startswith("president")), None))
+    return _pagina(request, "nosotros.html", "nosotros", **_al_paso(request, "nosotros", _datos_nosotros))
 
 
 @router.get("/consejo/{member_id}/foto")
 def foto_consejo(member_id: str):
     """Pública solo la foto de quien está hoy en el consejo directivo."""
-    if not any(d.get("member_id") == member_id for d in organizacion.consejo(incluir_anteriores=False)["vigente"]):
+    if not any(d.get("member_id") == member_id for d in _consejo_vigente()):
         raise HTTPException(404)
     return fotos.respuesta(member_id, "public, max-age=3600")
 
@@ -258,10 +330,10 @@ def tramites(request: Request):
     valores = config.marcadores()
     cfg = config.cargar()
     from webapp import convocatorias
-    w = convocatorias.para_la_web()
+    w = _al_paso(request, "convocatoria_web", convocatorias.para_la_web)
     p = cuentas.persona(request)
     mia = convocatorias.de_la_persona(p["email"]) if p and not p.get("socio") else None
-    cuotas = config.cuotas()
+    cuotas = _al_paso(request, "cuotas", config.cuotas)
     return _pagina(request, "tramites.html", "tramites", cuotas=cuotas, convocatoria=w,
                    beneficios=vitrina.beneficios(), testimonios=vitrina.testimonios(), profesiones=vitrina.profesiones(),
                    al_mes=vitrina.cuota_mensual(cuotas),
@@ -296,7 +368,8 @@ def _legal(request: Request, clave: str, titulo: str):
 
 @router.get("/eventos")
 def lista_eventos(request: Request):
-    ag = eventos.agenda(todos=True)   # la página de eventos es el archivo completo; el inicio, solo lo reciente
+    # la página de eventos es el archivo completo; el inicio, solo lo reciente
+    ag = _al_paso(request, "agenda_todos", lambda: eventos.agenda(todos=True))
     todos = ag["proximos"] + ag["pasados"]
     for e in todos:
         e["precio_texto"] = eventos.texto_precio(e)
@@ -343,8 +416,8 @@ def ver_evento(request: Request, evento_id: str):
 
 
 @router.get("/img/{img_id}.jpg")
-def imagen(img_id: str):
-    return imagenes.respuesta(img_id)
+def imagen(img_id: str, w: int = 0):
+    return imagenes.respuesta(img_id, w)
 
 
 def _svg(contenido: str) -> Response:
@@ -376,8 +449,11 @@ def portada_biblioteca(item_id: str):
 @router.get("/biblioteca")
 def lista_biblioteca(request: Request):
     persona = cuentas.persona(request)
-    filas = biblioteca.listado(persona)
-    revista = biblioteca.ultima_revista(persona)
+    if persona:
+        filas, revista = biblioteca.listado(persona), biblioteca.ultima_revista(persona)
+    else:
+        filas = _al_paso(request, "biblioteca", lambda: biblioteca.listado(None))
+        revista = _al_paso(request, "revista", biblioteca.ultima_revista)
     return _pagina(request, "biblioteca.html", "biblioteca", tipos=biblioteca.tipos_usados(filas), revista=revista,
                    filas=[f for f in filas if not revista or f["_id"] != revista["_id"]],
                    numero=biblioteca.numero_revista(revista))
@@ -389,7 +465,7 @@ def ver_biblioteca(request: Request, item_id: str):
     item = biblioteca.ver(item_id, persona)
     if not item:
         raise HTTPException(404)
-    ag = eventos.agenda()
+    ag = _al_paso(request, "agenda", eventos.agenda)
     base = (config.cargar().get("url_base") or "").rstrip("/")
     enlace = f"{base}/biblioteca/{item_id}" if base.startswith("https://") else ""
     return _pagina(request, "biblioteca_item.html", "biblioteca", item=item,
@@ -401,7 +477,8 @@ def ver_biblioteca(request: Request, item_id: str):
 
 @router.get("/grabaciones")
 def lista_grabaciones(request: Request):
-    filas = eventos.biblioteca(cuentas.persona(request))
+    persona = cuentas.persona(request)
+    filas = eventos.biblioteca(persona) if persona else _al_paso(request, "grabaciones", lambda: eventos.biblioteca(None))
     return _pagina(request, "grabaciones.html", "grabaciones", filas=filas, niveles=eventos.NIVELES,
                    cerradas=sum(1 for g in filas if not g["acceso"]["puede"]))
 

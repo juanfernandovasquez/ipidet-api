@@ -64,24 +64,38 @@
   function filtros() {
     const lista = $("[data-filtrable]");
     if (!lista) return;
-    let filtro = "todos", texto = "";
+    // De a PAGINA tarjetas: el archivo de eventos o la biblioteca completos medían decenas de miles de píxeles
+    // en el celular y cargaban cientos de imágenes. Las ocultas no se descargan (loading="lazy" + hidden).
+    const PAGINA = 12;
+    let filtro = "todos", texto = "", mostrar = PAGINA;
+    const caja = document.createElement("div");
+    caja.className = "acciones acciones--centro";
+    caja.innerHTML = '<button class="btn btn--borde" type="button"></button>';
+    const mas = caja.firstChild;
+    lista.after(caja);
     const aplicar = () => {
       let n = 0;
       [...lista.children].forEach((x) => {
         const ok = (filtro === "todos" || (x.dataset.clases || "").split(" ").includes(filtro))
           && (!texto || (x.dataset.texto || "").includes(texto));
-        x.hidden = !ok;
-        if (ok) { n++; x.classList.add("visto"); }
+        if (ok) n++;
+        x.hidden = !ok || n > mostrar;
+        if (!x.hidden) x.classList.add("visto");
       });
       const vacio = $("[data-sin-resultados]");
       if (vacio) vacio.hidden = n > 0;
+      caja.hidden = n <= mostrar;
+      mas.textContent = `Ver más (${n - mostrar} más)`;
     };
+    mas.addEventListener("click", () => { mostrar += PAGINA; aplicar(); });
     $$("[data-filtro]").forEach((b) => b.addEventListener("click", () => {
       filtro = b.dataset.filtro;
+      mostrar = PAGINA;
       $$("[data-filtro]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       aplicar();
     }));
-    $("[data-buscar]")?.addEventListener("input", (e) => { texto = e.target.value.trim().toLowerCase(); aplicar(); });
+    $("[data-buscar]")?.addEventListener("input", (e) => { texto = e.target.value.trim().toLowerCase(); mostrar = PAGINA; aplicar(); });
+    aplicar();
   }
 
   function sede() {

@@ -57,7 +57,6 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .legal h3 { margin: 28px 0 8px; }
 .legal p { color: var(--gris); line-height: 1.75; }
 
-@media (max-width: 1080px) { .menu { gap: 16px; } }
 @media (max-width: 860px) { .ficha { grid-template-columns: minmax(0, 1fr); } }
 
 /* Páginas de trabajo (cuenta, pago, video): lo importante entra en la primera pantalla. */
@@ -157,10 +156,25 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .cajon__panel .btn + .btn { margin-top: .5rem; }
 
 /* Ingresar con beneficios de registrarse */
-.acceso--con-beneficios { max-width: 1040px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
-@media (max-width: 860px) { .acceso--con-beneficios { grid-template-columns: 1fr; } }
-.beneficios h2 { margin: .4rem 0 1rem; }
-.beneficios .lista-check li { align-items: flex-start; }
+/* (antes usaba la clase .beneficios, que la portada redefine como rejilla de 4 columnas: en computadora
+   la columna quedaba partida en tiras de una palabra) */
+.acceso--con-beneficios { max-width: var(--ancho); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 480px); gap: clamp(24px, 5vw, 64px); align-items: center; }
+.acceso__beneficios { position: relative; overflow: hidden; padding: clamp(26px, 4vw, 44px); border-radius: 20px; color: #fff;
+  background: linear-gradient(150deg, var(--verde-900), var(--verde-700)); box-shadow: var(--sombra-alta); }
+.acceso__beneficios::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(180deg, transparent 0 31px, rgba(232, 211, 166, .07) 31px 32px); }
+.acceso__beneficios > * { position: relative; }
+.acceso__beneficios .etiqueta { color: var(--laton-claro); }
+.acceso__beneficios h2 { color: #fff; margin: .2rem 0 1.2rem; font-size: clamp(1.5rem, 2.6vw, 2rem); }
+.acceso__beneficios .lista-check { gap: 14px; }
+.acceso__beneficios .lista-check li { color: rgba(236, 246, 239, .84); align-items: flex-start; }
+.acceso__beneficios .lista-check strong { color: #fff; }
+.acceso__beneficios .lista-check .icono { color: var(--laton-claro); }
+.acceso__formularios .tarjeta { box-shadow: var(--sombra-alta); padding: clamp(22px, 3.4vw, 34px); }
+.acceso__formularios .tarjeta h3 { font-size: 1.4rem; }
+@media (max-width: 860px) {
+  .acceso--con-beneficios { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+  .acceso__formularios { order: -1; }   /* en el celular, primero el formulario: a eso vino */
+}
 
 /* Inicio: banda «Regístrate gratis» */
 .registro-gratis { background: var(--verde-950); color: #fff; }
@@ -359,7 +373,13 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .flyer-completo { width: 100%; max-width: 620px; height: auto; border-radius: 12px; }
 .vende-mini { border-top: 1px solid var(--linea); padding-top: 14px; display: grid; gap: 6px; justify-items: start; }
 .vende-mini p { color: var(--gris); font-size: .94rem; }
-@media (max-width: 900px) { .evento-ficha { grid-template-columns: 1fr; } .evento-ficha__lado { position: static; } }
+@media (max-width: 900px) {
+  /* En el celular, fecha, modalidad e «Inscribirme» van justo debajo de la imagen (antes quedaban al final) */
+  .evento-ficha { display: flex; flex-direction: column; gap: 0; }
+  .evento-ficha__principal { display: contents; }
+  .evento-ficha__img { order: -2; }
+  .evento-ficha__lado { order: -1; position: static; margin-top: 18px; }
+}
 .vende-franja { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding: 18px 22px; margin-bottom: 26px;
   border-radius: 14px; background: linear-gradient(120deg, var(--verde-900), var(--verde-700)); color: #fff; }
 .vende-franja p { color: rgba(236, 246, 239, .82); margin-top: 4px; max-width: 64ch; }
@@ -373,7 +393,8 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .articulo-cabeza { position: relative; overflow: hidden; color: #fff; background: var(--verde-950); isolation: isolate; }
 .articulo-cabeza::before { content: ""; position: absolute; inset: 0; z-index: -1;
   background: radial-gradient(900px 400px at 80% 0%, rgba(76, 194, 124, .2), transparent 60%), repeating-linear-gradient(180deg, transparent 0 39px, rgba(232, 211, 166, .06) 39px 40px); }
-.articulo-cabeza__caja { padding-top: clamp(48px, 7vw, 84px); padding-bottom: clamp(84px, 10vw, 120px); max-width: 920px; }
+.articulo-cabeza__caja { padding-top: clamp(48px, 7vw, 84px); padding-bottom: clamp(84px, 10vw, 120px); }
+.articulo-cabeza__caja > * { max-width: 900px; }   /* alineado con el texto de abajo, sin pasar de ~900 px */
 .articulo-cabeza h1 { color: #fff; font-size: clamp(2rem, 4.4vw, 3.2rem); margin: 1rem 0; text-wrap: balance; }
 .articulo-cabeza__resumen { color: rgba(236, 246, 239, .85); font-size: clamp(1.08rem, 1.7vw, 1.25rem); line-height: 1.55; max-width: 62ch; }
 .chips-fila { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
@@ -461,3 +482,73 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .ifa__logos a:has(img[src*="iladt"]) { flex-basis: 100%; display: flex; justify-content: center; }
 .ifa__logos img[src*="iladt"] { height: auto; width: min(100%, 340px); }
 .enlaces-interes__fila img[src*="iladt"] { height: 34px; max-width: 220px; }
+
+/* ══ Celular (revisión 2026-12-22): menos alto de página, nada apretado ══ */
+@media (max-width: 640px) {
+  .seccion { padding: 52px 0; }
+  .cabeza { margin-bottom: 28px; }
+  .fila-cabeza { margin-bottom: 24px; }
+  /* Eventos de la portada: se deslizan a lo ancho en vez de seis tarjetas apiladas */
+  .rejilla--deslizable { display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 -20px; padding: 4px 20px 16px;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .rejilla--deslizable::-webkit-scrollbar { display: none; }
+  .rejilla--deslizable > * { flex: 0 0 min(84%, 320px); scroll-snap-align: start; }
+  .rejilla--deslizable > .aparece { opacity: 1; transform: none; }
+  /* «¿Qué estás buscando?»: 2 × 2 */
+  .rejilla--explora { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .rejilla--explora .tarjeta { padding: 18px 16px; }
+  .rejilla--explora .tarjeta__icono { width: 42px; height: 42px; margin-bottom: 12px; }
+  .rejilla--explora .tarjeta h3 { font-size: 1.05rem; }
+  .rejilla--explora .tarjeta p { font-size: .88rem; }
+  .rejilla--explora .enlace { font-size: .9rem; }
+  /* Pie: los enlaces en dos columnas */
+  .pie__rejilla { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 20px; padding-top: 44px; }
+  .pie__rejilla > div:first-child, .pie__rejilla > div:last-child { grid-column: 1 / -1; }
+  .pie__base { flex-direction: column; gap: 4px; }
+  /* Botones de ancho completo cuando van solos en una fila de acciones del héroe o la portada */
+  .portada__acciones .btn, .heroe__acciones .btn { flex: 1 1 100%; }
+  .tarjeta { padding: 22px; }
+  .ventana__cuerpo { padding: 20px; }
+  .pie__rejilla { padding-bottom: 36px; }
+  /* El evento de la portada se repite en «Agenda», justo debajo: en el celular solo ocupaba alto */
+  .portada__lado { display: none; }
+  .portada__rejilla { padding-top: 40px; padding-bottom: 96px; }
+  /* Héroes interiores más bajos */
+  .heroe--interior .heroe__contenido { padding-top: 40px; padding-bottom: 64px; }
+  .heroe__corte { height: 36px; }
+  /* Filtros en una sola fila deslizable (eran tres filas de pastillas) */
+  .filtros { margin-bottom: 24px; }
+  .filtros__pastillas { display: flex; gap: 8px; flex: 1 1 100%; overflow-x: auto; margin: 0 -20px; padding: 2px 20px 6px; scrollbar-width: none; }
+  .filtros__pastillas::-webkit-scrollbar { display: none; }
+  .filtros__pastillas .pastilla { flex: none; white-space: nowrap; }
+}
+@media (min-width: 641px) { .filtros__pastillas { display: contents; } }
+/* Casilla con enlace: el enlace va en la misma línea del texto */
+.formulario label.casilla { display: flex; }
+.casilla a.enlace, .aviso a.enlace { display: inline; }
+/* El adorno dorado del retrato sale 18 px por la derecha: en el celular, el retrato le deja ese espacio */
+@media (max-width: 640px) { .retrato { max-width: calc(100% - 18px); } }
+@media (max-width: 380px) {
+  .contenedor { padding-left: 16px; padding-right: 16px; }
+  .rejilla--deslizable, .filtros__pastillas { margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px; }
+}
+
+/* Mi cuenta en tableta y celular: credencial compacta y todas las pestañas a la vista */
+@media (max-width: 900px) {
+  .portal { gap: 18px; }
+  .portal .credencial { padding: 18px 20px; }
+  .portal .credencial img:first-child { height: 24px; }
+  .portal .credencial__nombre { margin-top: 14px; font-size: 1.2rem; }
+  .portal .credencial__fila { margin-top: 12px; gap: 12px; }
+  .portal .credencial .credencial__foto { top: 16px; right: 16px; width: 52px; height: 52px; }
+  .portal .acciones--columna { display: flex; flex-wrap: wrap; margin-top: 12px; }
+  .portal .acciones--columna .btn { flex: 1 1 auto; padding: .6rem 1rem; font-size: .92rem; }
+  .portal .acciones--columna .estado-form { flex-basis: 100%; }
+}
+@media (max-width: 640px) {
+  .portal > .tarjeta { padding: 18px 16px; }
+  .portal .pestanas { flex-wrap: wrap; gap: 6px; border-bottom: 0; overflow: visible; margin-bottom: 18px; }
+  .portal .pestanas button { border: 1.5px solid var(--linea); border-radius: 999px; padding: .42rem .85rem; margin: 0; font-size: .9rem; }
+  .portal .pestanas button[aria-selected="true"] { background: var(--verde-700); border-color: var(--verde-700); color: #fff; }
+  .portal .renglon { gap: 12px; }
+}

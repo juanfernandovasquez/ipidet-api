@@ -38,7 +38,7 @@
     <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
 
       {# ─ Header #}
-      <div class="px-6 py-5 flex items-start gap-4">
+      <div class="px-4 sm:px-6 py-5 flex flex-wrap sm:flex-nowrap items-start gap-4">
 
         {# Foto de perfil (o iniciales) y cómo cambiarla #}
         <div class="shrink-0" x-data="{ foto: false }">
@@ -120,8 +120,8 @@
           </div>
         </div>
 
-        {# Botón Editar + dropdown Acciones #}
-        <div class="flex items-center gap-2 shrink-0">
+        {# Botón Editar + dropdown Acciones (en el celular, debajo del nombre) #}
+        <div class="flex items-center gap-2 shrink-0 w-full sm:w-auto">
           <button @click="openEdit()"
                   class="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-700 hover:bg-brand-800 active:bg-blue-800 text-white text-sm font-medium rounded-lg transition-colors shadow-sm">
             <i class="fa-solid fa-pen-to-square text-[12px]"></i> Editar
@@ -282,11 +282,11 @@
              class="rounded-lg border {% if em.estado == 'habilitado' %}border-green-200 bg-green-50{% else %}border-slate-200 bg-slate-50{% endif %}">
 
           {# Fila normal #}
-          <div x-show="!editing" class="flex items-center justify-between p-3">
-            <div class="flex items-center gap-3">
+          <div x-show="!editing" class="flex flex-wrap items-center justify-between gap-2 p-3">
+            <div class="flex items-center gap-3 min-w-0">
               <i class="fa-solid {% if em.estado == 'habilitado' %}fa-circle-check text-green-500{% else %}fa-circle-xmark text-slate-400{% endif %}"></i>
               <div>
-                <div class="text-sm font-medium {% if em.estado in ('inhabilitado', 'rebotado') %}line-through text-slate-400{% else %}text-slate-800{% endif %}">{{ em.email }}</div>
+                <div class="text-sm font-medium break-all {% if em.estado in ('inhabilitado', 'rebotado') %}line-through text-slate-400{% else %}text-slate-800{% endif %}">{{ em.email }}</div>
                 <div class="text-xs text-slate-400">
                   {{ "Principal" if em.get('principal') else "Secundario" }} ·
                   {% if em.estado == 'habilitado' %}<span class="text-green-600">Habilitado</span>

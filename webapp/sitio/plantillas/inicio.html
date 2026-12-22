@@ -28,7 +28,7 @@
       {% set ev = proximo or (agenda[0] if agenda else none) %}
       {% if ev %}{% set f = ev.fecha | fecha %}
       <a class="portada__evento" href="{{ B }}/eventos/{{ ev._id }}">
-        <div class="portada__evento-img"><img src="{{ ev.imagen }}" alt=""></div>
+        <div class="portada__evento-img"><img src="{{ ev.imagen | chica }}" alt=""></div>
         <div class="portada__evento-cuerpo">
           <span class="tipo {{ 'tipo--proximo' if ev.proximo else 'tipo--' ~ ev.tipo_web }}">{{ 'Próximo evento' if ev.proximo else 'Último evento' }}</span>
           <strong>{{ ev.titulo | corto }}</strong>
@@ -63,7 +63,7 @@
     <a class="enlace" href="{{ B }}/eventos">Todos los eventos {{ i('flecha') }}</a>
   </div>
   {% if agenda %}
-  <div class="rejilla rejilla--3" data-escalonar>{% for ev in agenda %}{{ tarjeta_evento(ev) }}{% endfor %}</div>
+  <div class="rejilla rejilla--3 rejilla--deslizable" data-escalonar>{% for ev in agenda %}{{ tarjeta_evento(ev) }}{% endfor %}</div>
   {% else %}<div class="vacio">Pronto anunciaremos nuevos eventos.</div>{% endif %}
 </div></section>
 
@@ -75,7 +75,7 @@
     <div class="acciones espacio-chico"><a class="enlace" href="{{ B }}/nosotros">Conoce al Instituto {{ i('flecha') }}</a></div>
   </div>
   <div class="comunidad__lado aparece">
-    {% if fotos %}<div class="mosaico">{% for f in fotos[:4] %}<img src="{{ f }}" alt="" loading="lazy">{% endfor %}</div>{% endif %}
+    {% if fotos %}<div class="mosaico">{% for f in fotos[:4] %}<img src="{{ f | chica }}" alt="" loading="lazy">{% endfor %}</div>{% endif %}
     {% if testimonios %}{{ testimonio(testimonios[0]) }}{% endif %}
   </div>
 </div></section>
@@ -99,7 +99,7 @@
 
 {% if revista %}
 <section class="seccion seccion--blanca"><div class="contenedor revista-destacada aparece">
-  <a class="revista-destacada__portada" href="{{ B }}/biblioteca/{{ revista._id }}"><img src="{{ revista.imagen }}" alt="Portada de {{ revista.titulo }}" loading="lazy"></a>
+  <a class="revista-destacada__portada" href="{{ B }}/biblioteca/{{ revista._id }}"><img src="{{ revista.imagen | chica }}" alt="Portada de {{ revista.titulo }}" loading="lazy"></a>
   <div>
     <span class="etiqueta">Investigación</span>
     <h2>{{ revista.titulo }}</h2>
@@ -117,7 +117,7 @@
 
 <section class="seccion"><div class="contenedor">
   <div class="cabeza cabeza--centro aparece"><span class="etiqueta">Explora</span><h2>¿Qué estás buscando?</h2></div>
-  <div class="rejilla rejilla--4" data-escalonar>
+  <div class="rejilla rejilla--4 rejilla--explora" data-escalonar>
     <a class="tarjeta tarjeta--viva" href="{{ B }}/eventos"><div class="tarjeta__icono">{{ i('micro') }}</div><h3>Eventos</h3><p>Conversatorios, presentaciones y foros con especialistas.</p><span class="enlace">Ver eventos {{ i('flecha') }}</span></a>
     <a class="tarjeta tarjeta--viva" href="{{ B }}/grabaciones"><div class="tarjeta__icono">{{ i('play') }}</div><h3>Grabaciones</h3><p>Vuelve a ver los eventos. Los asociados acceden a todas.</p><span class="enlace">Ver grabaciones {{ i('flecha') }}</span></a>
     <a class="tarjeta tarjeta--viva" href="{{ B }}/biblioteca"><div class="tarjeta__icono">{{ i('libro') }}</div><h3>Biblioteca</h3><p>Revistas, libros y artículos del Instituto.</p><span class="enlace">Ver la biblioteca {{ i('flecha') }}</span></a>

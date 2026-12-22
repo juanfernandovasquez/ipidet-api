@@ -44,7 +44,7 @@
 
 {% macro tarjeta_evento(ev) %}{% set f = ev.fecha | fecha %}
 <a class="cartel cartel--evento" href="{{ B }}/eventos/{{ ev._id }}" data-clases="{{ ev.tipo_web }}{% if ev.proximo %} proximos{% endif %}" data-texto="{{ ev.titulo | lower }}">
-  <div class="cartel__img"><img src="{{ ev.imagen }}" alt="" loading="lazy">
+  <div class="cartel__img"><img src="{{ ev.imagen | chica }}" alt="" loading="lazy">
     <span class="cartel__fecha"><b class="num">{{ f.dia }}</b>{{ f.mes }} {{ f.anio[2:] }}</span></div>
   <div class="cartel__cuerpo">
     <span class="tipo {{ 'tipo--proximo' if ev.proximo else 'tipo--' ~ ev.tipo_web }}">{{ 'Próximo' if ev.proximo else ev.tipo_texto }}</span>

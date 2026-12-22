@@ -79,15 +79,15 @@
       <ul class="divide-y divide-slate-100">
         {% for r in requisitos %}
         <li>
-          <label class="flex items-center gap-3 px-5 py-2.5 cursor-pointer hover:bg-slate-50" {% if not pos.abierta %}title="La postulación está cerrada"{% endif %}>
+          <label class="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-0.5 px-4 sm:px-5 py-2.5 cursor-pointer hover:bg-slate-50" {% if not pos.abierta %}title="La postulación está cerrada"{% endif %}>
             <input type="checkbox" class="w-4 h-4" :checked="!!(hechos['{{ r.id }}'] || {}).hecho"
                    @change="marcar('{{ r.id }}', $event.target.checked)" {% if not pos.abierta %}disabled{% endif %}>
-            <span class="flex-1 text-sm">
+            <span class="flex-1 min-w-0 text-sm">
               <span :class="(hechos['{{ r.id }}'] || {}).hecho ? 'text-slate-500 line-through' : 'text-slate-800'">{{ r.label }}</span>
               <span class="block text-xs text-slate-500" x-show="(hechos['{{ r.id }}'] || {}).nota"
                     x-text="(hechos['{{ r.id }}'] || {}).nota"></span>
             </span>
-            <span class="text-[11px] text-slate-400" x-show="(hechos['{{ r.id }}'] || {}).hecho"
+            <span class="text-[11px] text-slate-400 w-full sm:w-auto pl-7 sm:pl-0" x-show="(hechos['{{ r.id }}'] || {}).hecho"
                   x-text="quien('{{ r.id }}')"></span>
           </label>
         </li>

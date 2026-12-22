@@ -29,7 +29,7 @@
      @click.outside="abierta = false">
   <label class="block">N.º de operación del banco
     <span class="flex gap-1">
-      <input x-ref="op" name="operacion" maxlength="40" {% if requerido %}required{% endif %} placeholder="p. ej. 410601" class="{{ clase_input }}" autocomplete="off"
+      <input x-ref="op" name="operacion" maxlength="40" {% if requerido %}required{% endif %} placeholder="p. ej. 410601" class="{{ clase_input }} min-w-0" autocomplete="off"
              title="Como sale en el estado de cuenta del banco. Es la llave con el banco y la que se usa en los cierres."
              @input="revisar($el.value.trim())">
       <button type="button" class="btn-ghost text-xs whitespace-nowrap" @click="buscar()" title="Busca en el estado de cuenta los cargos cerca de la fecha de pago">
