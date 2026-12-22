@@ -368,18 +368,12 @@ def dashboard(request: Request):
             if sec in permisos:
                 return RedirectResponse(path, status_code=302)
         return HTMLResponse("<h2 style='font-family:sans-serif;padding:2rem'>Sin acceso asignado. Contacta al administrador.</h2>")
-    # Cada bloque solo con su permiso: sin Cobranzas no se ven cifras de cobranza ni morosos.
+    # Cada bloque solo con su permiso (la plantilla usa ve): sin Cobranzas no se ven cifras de cobranza ni morosos.
     ve = lambda s: role == "admin" or s in permisos  # noqa: E731
-    vencidas = pdb.cuotas_vencidas() if ve("fraccionamientos") else []
+    from webapp import inicio
+    d = inicio.calcular()
     return templates.TemplateResponse(request, "dashboard.html", _ctx(
-        request,
-        resumen=pdb.get_resumen_inicio(),
-        stats_publico=pdb.get_publico_stats() if ve("publico") or ve("postulantes") else {},
-        pendientes=pdb.get_pendientes_stats() if ve("pendientes") else {},
-        eventos=pdb.get_eventos_proximos(4) if ve("eventos") else [],
-        cuotas_vencidas=len(vencidas),
-        socios_con_vencidas=len({v["payment"]["member_id"] for v in vencidas}),
-        monto_vencido=sum(pdb._sf(v["cuota"].get("monto")) for v in vencidas),
+        request, d=d, fechas=[f for f in d.get("fechas") or [] if ve(f.get("seccion", ""))],
     ))
 
 
