@@ -426,19 +426,6 @@ def _base_html(contenido: str, disclaimer: bool = True) -> str:
 </html>"""
 
 
-def tpl_bienvenida(nombre: str) -> str:
-    return _base_html(f"""
-      <h2 style="margin:0 0 16px;color:#1e3a5f;font-size:20px">Bienvenido/a a IPIDET</h2>
-      <p style="color:#475569;line-height:1.6">Estimado/a <strong>{nombre}</strong>,</p>
-      <p style="color:#475569;line-height:1.6">
-        Nos complace confirmar su membresía en IPIDET. A partir de ahora tiene acceso
-        a todos los beneficios de nuestra comunidad profesional.
-      </p>
-      <p style="color:#475569;line-height:1.6">Ante cualquier consulta, comuníquese con nosotros respondiendo a este correo.</p>
-      <p style="color:#475569;line-height:1.6;margin-top:24px">Cordialmente,<br><strong>Equipo IPIDET</strong></p>
-    """)
-
-
 def tpl_recordatorio_cuota(nombre: str, periodo: str, monto: str = "") -> str:
     monto_line = f"<p style='color:#475569;line-height:1.6'>Monto: <strong>S/ {monto}</strong></p>" if monto else ""
     return _base_html(f"""

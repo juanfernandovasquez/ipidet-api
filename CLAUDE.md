@@ -367,7 +367,6 @@ El 90 % de las tareas toca estos archivos:
 | `webapp/templates/base.html` | Layout, menú, búsqueda global, diálogos, avisos, modal picker |
 | `webapp/static/ipidet.css` / `ipidet.js` | Sistema de diseño y componentes compartidos (ver R11) |
 | `webapp/templates/member.html` | Detalle de socio |
-| `webapp/templates/credito.html` | Facturas empresa en crédito |
 
 ---
 
@@ -411,15 +410,11 @@ gmail/
 workflows/
   event_manager.py   — Comandos de Telegram para crear/listar/cancelar eventos
 
-billing/
-  db.py              — Consultas MongoDB de cobranzas (uso del agente)
-  reminders.py       — Scheduler: recordatorios y alertas de morosos
-
 knowledge_base/
-  db.py              — FAQs, eventos y offset del bot (lo usan Telegram y los scripts de admin)
+  db.py              — Eventos desde Telegram (crea con webapp.db.create_evento) y offset del bot
 
 telegram_bot/
-  notifications.py   — Envío de alertas al admin vía Telegram
+  notifications.py   — Enviar un mensaje al admin y leer mensajes por polling (solo local)
 
 webapp/
   app.py             — Rutas FastAPI (todas las páginas y APIs; ~170 rutas)
@@ -444,7 +439,6 @@ webapp/
 
 sync_redes.py        — Scrapper Playwright (usa Brave) para métricas de RRSS; corre localmente
                        vía Windows Task Scheduler (no en Render). Setup: python sync_redes.py --setup
-admin.py             — Script de administración CLI (utilidades)
 migrate_fks.py       — Backfill de FKs en documentos históricos (idempotente)
 telegram_main.py     — Punto de entrada del bot de Telegram (independiente)
 launcher.py          — Lanzador de procesos
@@ -524,7 +518,7 @@ Para vincular en un formulario:
   }"
 ```
 
-Ya integrado en: `billing.html` (bloque pagos principales y bloque cuotas), `fraccionamientos.html` (cuotas de fraccionamiento), `credito.html`.
+Ya integrado en: `billing.html` (bloque pagos principales y bloque cuotas), `fraccionamientos.html` (cuotas de fraccionamiento).
 
 ---
 
@@ -972,10 +966,7 @@ GMAIL_APP_PASSWORD_2        — Su app password
 
 # Comportamiento del agente
 ADMIN_FORWARD_EMAIL         — administracion@ipidet.org
-CONFIDENCE_THRESHOLD        — 0.85 (umbral para auto-responder sin pedir aprobación)
 AUTO_APPROVE_CONFIDENCE     — 0.88 (umbral para aprobar automáticamente)
-CHECK_INTERVAL_SECONDS      — 60 (frecuencia de polling IMAP)
-CLARIFICATION_TIMEOUT_HOURS — 24
 
 # Auth web
 ADMIN_EMAIL                 — Email del admin inicial (seeded al startup)
@@ -1042,7 +1033,6 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `billing.html` | `/billing` | Cobranzas: tabla, edición inline, cuotas, parciales |
 | `fraccionamientos.html` | `/fraccionamientos` | Fraccionamientos agrupados por socio; períodos como sub-filas; modal de cuotas por período |
 | `comprobantes.html` | `/comprobantes` | Comprobantes emitidos (boletas/facturas) |
-| `credito.html` | `/billing/credito` | Facturas empresa en crédito |
 | `ingresos.html` | `/billing/ingresos` | Dashboard de ingresos por período/fecha |
 | `facturacion.html` | `/billing/facturacion` | Emisión de comprobantes pendientes por socio |
 | `facturacion_empresa.html` | `/billing/facturacion/empresa` | Emisión batch para empresas |
@@ -1092,14 +1082,11 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `POST` | `/members/{id}/emails/toggle` | Habilitar/inhabilitar email |
 | `POST` | `/members/{id}/emails/set-principal` | Marcar email como principal |
 | `POST` | `/members/{id}/emails/add` | Agregar email |
-| `POST` | `/members/{id}/notes` | Actualizar notas |
 | `POST` | `/members/{id}/comentarios/add` | Agregar comentario |
 | `POST` | `/members/{id}/comentarios/{cid}/delete` | Eliminar comentario |
 | `POST` | `/members/{id}/estado` | Cambiar estado (activo/retirar) |
-| `POST` | `/members/{id}/tipo_socio` | Cambiar tipo de socio |
 | `POST` | `/members/{id}/dni` | Actualizar DNI |
 | `POST` | `/members/{id}/wp_user_id` | Vincular WP user ID |
-| `POST` | `/members/{id}/send-email` | Enviar email individual al socio |
 
 #### Cobranzas
 
@@ -1110,20 +1097,14 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `POST` | `/billing/generar-periodo` | Genera registros de pago para todos los socios activos de un período |
 | `POST` | `/billing/{id}/update` | Actualiza pago principal |
 | `POST` | `/billing/{id}/emitir-comprobante` | Marca el comprobante como emitido y registra número |
-| `POST` | `/billing/{id}/socio/estado` | Cambia estado del socio desde la vista de cobranzas |
 | `POST` | `/billing/{id}/cuotas/objetivo` | Define monto objetivo del fraccionamiento |
 | `POST` | `/billing/{id}/cuotas/add` | Agrega cuota |
 | `POST` | `/billing/{id}/cuotas/{n}/update` | Actualiza cuota |
 | `POST` | `/billing/{id}/cuotas/{n}/delete` | Elimina cuota |
-| `POST` | `/billing/{id}/parciales/init` | Define monto total del pago parcial |
-| `POST` | `/billing/{id}/parciales/add` | Registra pago parcial |
-| `POST` | `/billing/{id}/parciales/{n}/update` | Actualiza pago parcial |
-| `POST` | `/billing/{id}/parciales/{n}/delete` | Elimina pago parcial |
 | `GET` | `/billing/ingresos` | Dashboard de ingresos; filtros: fecha_desde, fecha_hasta, medio, empresa, modalidad |
 | `GET` | `/billing/facturacion` | Socios con pago pero sin comprobante emitido |
 | `GET` | `/billing/facturacion/empresa` | Pendientes de facturación para empresas |
 | `POST` | `/billing/facturacion/empresa/guardar` | Emite comprobante batch para una empresa |
-| `GET` | `/api/facturacion/pendientes` | JSON con pagos pendientes de comprobante |
 | `GET` | `/api/facturacion/socio-info` | JSON con info del socio para modal de facturación |
 | `GET` | `/fraccionamientos` | Vista agrupada por socio; filtros: search, alerta, periodo (opcional — default = todos) |
 | `POST` | `/fraccionamientos/nuevo` | Crea fraccionamiento + cuotas en batch desde el wizard del modal |
@@ -1153,8 +1134,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/billing/credito` | Facturas en crédito; filtros: empresa, estado |
-| `POST` | `/billing/credito/nueva` | Nueva factura de crédito |
+| `GET` | `/billing/credito` | Redirige a `/comprobantes?tipo=credito` (la vista de crédito vive en Comprobantes; estas rutas las usa su modal) |
 | `POST` | `/billing/credito/{id}/estado` | Cambiar estado (cobrado/pendiente) |
 | `POST` | `/billing/credito/{id}/delete` | Eliminar factura |
 | `POST` | `/billing/credito/{id}/comentarios/add` | Agregar comentario |
@@ -1324,8 +1304,6 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `GET` | `/api/buscar?q=` | Búsqueda global: socios, empresas, comprobantes y público |
 | `GET` | `/api/members` | Lista socios JSON; filtros: search, estado, pago |
 | `GET` | `/api/members/{id}` | Detalle socio JSON |
-| `GET` | `/api/payments` | Pagos JSON; filtros: periodo, estado |
-| `POST` | `/api/email/test` | Test de envío de email |
 
 **Productos WooCommerce:** la correspondencia sale de `productos.wc_product_id` (`portal_db.get_wc_product_map()`). El tipo decide la acción: `cuota_anual` / `cuota_provincia` marcan el pago; `fraccionamiento` registra una cuota.
 
@@ -1338,7 +1316,6 @@ Los productos con `periodo` lo usan directamente. Los genéricos buscan el año 
 ### Socios
 
 ```python
-get_stats() → dict
 get_members(search="", estado="", pago="", ubicacion="", wp="", page=1, per_page=50) → (docs[], total)
 get_member(member_id: str) → dict | None
 create_member(apellidos, nombres, titulo="", email="", celular="",
@@ -1348,7 +1325,6 @@ update_email_status(member_id, email, estado)
 set_email_principal(member_id, email)
 add_email(member_id, email)
 mark_email_bounce(email, bounce_type)
-update_member_notes(member_id, notas)
 add_comentario(member_id, texto) → ObjectId
 delete_comentario(member_id, comentario_id)
 update_member_estado(member_id, estado)
@@ -1632,7 +1608,7 @@ Corre dentro de la web: `scheduler.run_agente_correo_scheduler()` revisa cada mi
 
 **Comunicaciones:** `save_comunicacion_log(..., cuerpo=)` guarda el texto de cada envío masivo para que el agente sepa qué se comunicó.
 
-Los recordatorios de cuotas de fraccionamiento **no se envían solos**: el equipo los revisa y aprueba en Fraccionamientos (ver «Fraccionamiento»); `billing/reminders.py` es el antiguo y solo corre con `python main.py`.
+Los recordatorios de cuotas de fraccionamiento **no se envían solos**: el equipo los revisa y aprueba en Fraccionamientos (ver «Fraccionamiento»). El envío antiguo por Gmail (`billing/reminders.py`) se eliminó.
 
 ---
 
@@ -1703,7 +1679,7 @@ Toda la plataforma requiere login, salvo `app._PUBLIC_PATHS` y `_PUBLIC_PREFIXES
 - **Acciones delicadas** (`auth.ACCIONES`, decisión del usuario 2026-12-22): permisos de una acción dentro de una sección, que exigen además «Ver y editar» en ella; se guardan en `users.permisos` con su clave (`"billing.emitir"`) y también van en los perfiles. Hoy: `members.unir`, `postulantes.convocatorias`, `billing.emitir` (SUNAT), `billing.anular` (anular lo no borrador, notas de crédito, baja, definir efecto), `billing.eliminar`, `egresos.anular_pagado`, `egresos.configuracion`, `bancos.eliminar`, `comunicaciones.enviar` (envío masivo, programar, lotes de campaña, envío a Público; la prueba no), `sitio.pagos` (confirmar, observar, anular pagos web), `sitio.contenido` (publicar, ajustes, contenido, biblioteca), `sitio.cuentas_pago`, `configuracion.facturacion`. Un admin las tiene todas. En la ruta: `auth.puede_req(request, "…")` y, si falta, `app._sin_accion(accion, volver)`; en la plantilla: `puede('…')`. **Nunca** `user_role == "admin"` para una acción nueva: se agrega a `ACCIONES`. Solo `/admin/*` (usuarios y perfiles) queda para administradores.
 - **Comprobantes:** verlos (lista, PDF, Excel de contabilidad, registro de ventas, `/api/comprobantes`) pide Cobranzas, Fraccionamientos o Bancos (`auth.SECCIONES_COMPROBANTES`, tupla en `_PATH_MAP`); escribir, Cobranzas. El Inicio muestra cada bloque solo con su sección (`ve('billing')`…): sin Cobranzas no hay cifras de cobranza ni morosos.
 - **Secciones** (`auth.SECCIONES`, con su grupo): `dashboard`, `inbox`, `members`, `publico`, `postulantes`, `empresas`, `billing` (cobranzas y comprobantes), `fraccionamientos`, `productos`, `egresos`, `finanzas` (pedidos WordPress y sincronizar usuarios), `comunicaciones`, `eventos` (y ponentes), `marketing`, `faqs`, `redes`, `organizacion`, `sitio`, `alianzas`, `pendientes`, `configuracion`. Se separaron de Socios/Cobranzas/Finanzas/Comunicaciones el 2026-12-07 (`auth.SEPARADAS_DE`, `migrate_permisos.py`: nadie perdió acceso).
-- **Rutas → sección:** `auth._PATH_MAP`, también las de `/api` (antes cualquier usuario con sesión podía llamar `/api/billing/*` o `/api/payments`). **Cerrado por defecto:** lo que no está en el mapa solo lo usa un administrador (R15). Libres para cualquier sesión (están en el mapa con `None`): `/`, `/mi-cuenta`, `/api/publico/tags`, `/api/buscar` (devuelve solo los grupos de las secciones que tiene, `app._SECCION_BUSQUEDA`) y `/api/members` (el buscador de socios de muchas pantallas: sin Socios ni Cobranzas solo recibe nombre, N.º, estado y correo principal, `_socio_para_elegir`; nunca DNI, teléfonos ni notas). **Toda ruta nueva con datos debe entrar a `_PATH_MAP`.**
+- **Rutas → sección:** `auth._PATH_MAP`, también las de `/api` (antes cualquier usuario con sesión podía llamar `/api/billing/*`). **Cerrado por defecto:** lo que no está en el mapa solo lo usa un administrador (R15). Libres para cualquier sesión (están en el mapa con `None`): `/`, `/mi-cuenta`, `/api/publico/tags`, `/api/buscar` (devuelve solo los grupos de las secciones que tiene, `app._SECCION_BUSQUEDA`) y `/api/members` (el buscador de socios de muchas pantallas: sin Socios ni Cobranzas solo recibe nombre, N.º, estado y correo principal, `_socio_para_elegir`; nunca DNI, teléfonos ni notas). **Toda ruta nueva con datos debe entrar a `_PATH_MAP`.**
 - **Perfiles** (`config.perfiles_acceso`, `auth.get_perfiles` / `set_perfiles`, `POST /admin/perfiles`): plantillas de niveles y acciones con nombre, para no marcarlos uno por uno. Se aplican al editar un usuario o un cargo («Aplicar un perfil»); cambiar el perfil después no cambia a nadie. Ya no se ligan a cargos (2026-12-22).
 - **Cargos del consejo** (decisión del usuario, 2026-12-22: «una sección especial para ellos donde vemos las cuentas»): en Usuarios, sección «Cargos del consejo» (`#cargos`, `app._cargos_del_consejo`): una fila por cargo del catálogo `cargos_consejo` (y los vigentes fuera de él) con quién lo ocupa hoy, su cuenta del panel o «Crear su cuenta», y «Qué ve» (niveles y acciones; `POST /admin/cargos` → `auth.set_permisos_cargo`). Se guarda en `config.permisos_cargos` {valores: {cargo en minúsculas: {cargo, permisos}}}; las plazas con el mismo nombre comparten permisos. Los permisos de la cuenta y los del cargo se suman (gana el nivel más alto); si la cuenta repite por sí misma algo que su cargo ya le da, Usuarios lo avisa en ámbar (`auth.repetidos_con_cargo`: lo conservaría al terminar su gestión) con «Dejarlos solo en el cargo» (`POST /admin/users/{id}/quitar-repetidos` → `quitar_repetidos_con_cargo`, que no cambia el acceso de hoy; una sección se queda si la cuenta tiene en ella una acción que el cargo no da).
 - **Acceso por cargo del consejo:** el consejo cambia cada cierto tiempo, así que el acceso de un cargo NUNCA se copia al usuario. Los permisos del cargo (`auth.get_permisos_cargos`) se suman en cada visita a quien ocupe hoy ese cargo (`auth.cargos_vigentes`: correo de la cuenta = correo no inhabilitado de su ficha de socio + fila vigente de `consejo_directivo`). Al terminar el cargo lo pierde solo; su cuenta conserva sus permisos propios. IPIDET y consejo muestra «Acceso al panel» por directivo (`organizacion._acceso_panel`) con «Crear su cuenta» (`/admin/users?email=`). Egresos usa lo mismo para saber si el tesorero puede aprobar (`auth.nivel(email, "egresos")`).
@@ -1958,7 +1934,7 @@ Un XML importado es SOL salvo que su serie sea de la plataforma. Solo se importa
 
 ### Correlativo automático
 
-`get_ultimo_correlativo_info(serie)` / `get_ultimo_correlativo_emitido(serie)` — busca el último número usado en una serie (B001, F001, etc.): los que pasaron por APISPERU (también `enviando`, `error` y `por_verificar`: ese número puede existir en SUNAT) **y** los registrados (sin anulados ni borradores). `db.numero_ocupado(tipo, numero)` impide registrar o editar un comprobante con un número que ya tiene otro vigente del mismo tipo (409). `GET /api/sunat/siguiente-correlativo` devuelve el siguiente disponible. Las notas de crédito llevan numeración aparte (`get_ultimo_correlativo_emitido_nc`, series BC01 / FC01).
+`get_ultimo_correlativo_info(serie)` — busca el último número usado en una serie (B001, F001, etc.): los que pasaron por APISPERU (también `enviando`, `error` y `por_verificar`: ese número puede existir en SUNAT) **y** los registrados (sin anulados ni borradores). `db.numero_ocupado(tipo, numero)` impide registrar o editar un comprobante con un número que ya tiene otro vigente del mismo tipo (409). `GET /api/sunat/siguiente-correlativo` devuelve el siguiente disponible. Las notas de crédito llevan numeración aparte (`get_ultimo_correlativo_emitido_nc`, series BC01 / FC01).
 
 ### Notas de crédito
 

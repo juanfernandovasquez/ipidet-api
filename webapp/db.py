@@ -68,23 +68,18 @@ def _periodo_o_actual(periodo: str | None) -> str:
 
 # ── Stats ─────────────────────────────────────────────────────────────────────
 
-def get_stats() -> dict:
-    total = members_col.count_documents({})
-    activos = members_col.count_documents({"estado": "activo"})
-    periodo = catalogos.get_periodo_actual()
-    pagados = payments_col.count_documents({"periodo": periodo, "estado": "pagado"})
-    deben = payments_col.count_documents({"periodo": periodo, "estado": "debe"})
-    fraccionamiento = payments_col.count_documents({"periodo": periodo, "estado": "fraccionamiento"})
-    total_faqs = faqs_col.count_documents({"active": True})
-    return {
-        "total_miembros": total,
-        "activos": activos,
-        "periodo": periodo,
-        "pagados": pagados,
-        "deben": deben,
-        "fraccionamiento": fraccionamiento,
-        "total_faqs": total_faqs,
-    }
+
+def cuotas_vencidas() -> list[dict]:
+    """Cuotas de fraccionamiento pendientes con vencimiento pasado: [{payment, cuota}] (Inicio)."""
+    hoy = _date.today().isoformat()
+    res = []
+    for pmt in payments_col.find(
+            {"cuotas": {"$elemMatch": {"estado": "pendiente", "fecha_venc": {"$lt": hoy, "$ne": None}}}},
+            {"member_id": 1, "cuotas": 1}):
+        for cuota in pmt.get("cuotas") or []:
+            if cuota.get("estado") == "pendiente" and (cuota.get("fecha_venc") or "") and cuota["fecha_venc"] < hoy:
+                res.append({"payment": pmt, "cuota": cuota})
+    return res
 
 
 def get_resumen_inicio() -> dict:
@@ -591,13 +586,6 @@ def get_bounced_emails() -> dict:
     publico.sort(key=lambda r: str(r["bounce_at"]), reverse=True)
     return {"socios": socios, "publico": publico,
             "sin_email_valido": len({r["member_id"] for r in socios if not r["principal_valido"]})}
-
-
-def update_member_notes(member_id: str, notas: str):
-    members_col.update_one(
-        {"member_id": member_id},
-        {"$set": {"notas": notas}},
-    )
 
 
 def add_comentario(member_id: str, texto: str):
@@ -1283,8 +1271,6 @@ def get_payment_with_member(payment_id: str) -> dict | None:
         next((e["email"] for e in m.get("emails", []) if e.get("estado") == "habilitado"), ""),
     )
     return _clean(p)
-
-
 
 
 def update_payment(payment_id: str, estado: str, empresa: str = None,
@@ -2502,30 +2488,6 @@ def mark_payment_empresa(payment_id: str, empresa: str, num_comprobante: str,
             "comprobante_emitido": bool(num_comprobante),
         }},
     )
-
-
-def get_pendientes_socio(member_id: str, periodo: str) -> list:
-    """Ítems con comprobante pendiente para un socio y período concretos."""
-    p = payments_col.find_one({"member_id": member_id, "periodo": periodo})
-    if not p:
-        return []
-    pid = str(p["_id"])
-    result = []
-    if p.get("estado") == "pagado" and not p.get("num_comprobante"):
-        result.append({"payment_id": pid, "tipo": "principal", "numero": None,
-                       "monto": None, "fecha_pago": p.get("fecha_pago"),
-                       "medio_pago": p.get("medio_pago", "")})
-    for c in p.get("cuotas", []):
-        if c.get("estado") == "pagado" and not c.get("num_comprobante"):
-            result.append({"payment_id": pid, "tipo": "cuota", "numero": c.get("numero"),
-                           "monto": c.get("monto"), "fecha_pago": c.get("fecha_pago"),
-                           "medio_pago": c.get("medio_pago", "")})
-    for pp in p.get("pagos_parciales", []):
-        if pp.get("monto") and not pp.get("num_comprobante"):
-            result.append({"payment_id": pid, "tipo": "parcial", "numero": pp.get("numero"),
-                           "monto": pp.get("monto"), "fecha_pago": pp.get("fecha_pago"),
-                           "medio_pago": pp.get("medio_pago", "")})
-    return result
 
 
 # ── Marketing ─────────────────────────────────────────────────────────────────
@@ -5230,13 +5192,6 @@ def get_ultimo_correlativo_info(serie: str, notas_credito: bool = False) -> dict
     return best
 
 
-def get_ultimo_correlativo_emitido(serie: str) -> int | None:
-    """Returns the highest correlativo (as int) emitted to SUNAT for a given serie.
-    serie = 'B001', 'F001', etc.  Returns None if no emitted docs for that serie."""
-    info = get_ultimo_correlativo_info(serie)
-    return info["numero"] if info else None
-
-
 def get_ultimo_correlativo_emitido_excepto(numero: str, comprobante_id: str) -> int | None:
     """Último correlativo usado en la serie de `numero` sin contar este comprobante (que ya tiene su número
     reservado al emitir)."""
@@ -5692,17 +5647,6 @@ def backfill_payments_fecha_pago() -> int:
         )
         filled += 1
     return filled
-
-
-def get_pre_comprobantes(tipo: str = None) -> list:
-    """Comprobantes pre-registrados (borradores sin número de SUNAT)."""
-    q: dict = {"estado": "pre_registrado"}
-    if tipo:
-        q["tipo"] = tipo
-    docs = list(comprobantes_col.find(q).sort("created_at", -1))
-    for doc in docs:
-        doc["_id"] = str(doc["_id"])
-    return docs
 
 
 def complete_pre_comprobante(comp_id: str, numero: str, tipo: str,
@@ -7169,19 +7113,6 @@ def tablero_postulantes(docs: list | None = None) -> dict:
     return {"acciones": cuenta, "faltan": faltan}
 
 
-def get_postulantes_stats() -> dict:
-    hoy = _date.today().isoformat()
-    abiertas = {"etapa": {"$in": list(catalogos.ETAPAS_POSTULANTE_ABIERTAS)}}
-    inicio_mes = _date.today().replace(day=1)
-    return {
-        "abiertas":    postulantes_col.count_documents(abiertas),
-        "vencidos":    postulantes_col.count_documents({**abiertas, "fecha_seguimiento": {"$nin": [None, ""], "$lt": hoy}}),
-        "sin_responsable": postulantes_col.count_documents({**abiertas, "responsable": {"$in": [None, ""]}}),
-        "nuevos_mes":  postulantes_col.count_documents({"created_at": {"$gte": datetime(inicio_mes.year, inicio_mes.month, 1, tzinfo=timezone.utc)}}),
-        "socios_mes":  postulantes_col.count_documents({"etapa": "socio", "etapa_desde": {"$gte": datetime(inicio_mes.year, inicio_mes.month, 1, tzinfo=timezone.utc)}}),
-    }
-
-
 def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = None,
                                 cerrar_postulacion: bool = True) -> str:
     """Crea un socio desde el prospecto y lo marca como convertido. Devuelve el member_id.
@@ -7508,11 +7439,6 @@ def _sin_acentos(texto: str) -> str:
 
 def _clave_alianza(nombre: str) -> str:
     return _re.sub(r"[^a-z0-9]+", " ", _sin_acentos(nombre).lower()).strip()
-
-
-def _utc(valor):
-    """Atlas devuelve fechas sin zona; todas se guardan en UTC."""
-    return valor.replace(tzinfo=timezone.utc) if isinstance(valor, datetime) and valor.tzinfo is None else valor
 
 
 _CORRIDAS = {"alianzas": "alianzas_corridas", "ponentes": "ponentes_corridas"}

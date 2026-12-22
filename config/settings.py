@@ -16,15 +16,7 @@ GMAIL_ADDRESS_2 = os.getenv("GMAIL_ADDRESS_2")
 GMAIL_APP_PASSWORD_2 = os.getenv("GMAIL_APP_PASSWORD_2")
 
 ADMIN_FORWARD_EMAIL = os.getenv("ADMIN_FORWARD_EMAIL", "administracion@ipidet.org")
-CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", "0.85"))
 AUTO_APPROVE_CONFIDENCE = float(os.getenv("AUTO_APPROVE_CONFIDENCE", "0.88"))
-CHECK_INTERVAL_SECONDS = int(os.getenv("CHECK_INTERVAL_SECONDS", "60"))
-CLARIFICATION_TIMEOUT_HOURS = int(os.getenv("CLARIFICATION_TIMEOUT_HOURS", "24"))
-
-# Cobranzas
-BILLING_REMINDER_DAYS = int(os.getenv("BILLING_REMINDER_DAYS", "7"))
-BILLING_OVERDUE_ALERT_HOURS = int(os.getenv("BILLING_OVERDUE_ALERT_HOURS", "24"))
-BILLING_CHECK_INTERVAL_HOURS = int(os.getenv("BILLING_CHECK_INTERVAL_HOURS", "6"))
 
 # Auth
 SECRET_KEY  = os.getenv("SECRET_KEY", "")
@@ -79,10 +71,3 @@ SUNAT_ENVIRONMENT      = os.getenv("SUNAT_ENVIRONMENT", "beta")   # "beta" | "pr
 ZOOM_ACCOUNT_ID    = os.getenv("ZOOM_ACCOUNT_ID", "")
 ZOOM_CLIENT_ID     = os.getenv("ZOOM_CLIENT_ID", "")
 ZOOM_CLIENT_SECRET = os.getenv("ZOOM_CLIENT_SECRET", "")
-
-CRITICAL_KEYWORDS = [
-    "amenaza legal", "demanda", "abogado", "tribunal",
-    "prensa", "medios", "periodista", "queja formal",
-    "reembolso urgente", "autoridad regulatoria", "denuncia",
-    "incidente de seguridad", "fraude",
-]

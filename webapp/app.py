@@ -99,7 +99,6 @@ from datetime import date as _date_cls, datetime, timezone  # noqa: E402
 
 MAX_BULK_RECIPIENTS = 1000
 
-from fastapi.staticfiles import StaticFiles as _StaticFiles
 # Sin /docs ni /openapi.json: no hace falta publicar el mapa de las rutas.
 app = FastAPI(title="IPIDET Admin", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -370,8 +369,7 @@ def dashboard(request: Request):
         return HTMLResponse("<h2 style='font-family:sans-serif;padding:2rem'>Sin acceso asignado. Contacta al administrador.</h2>")
     # Cada bloque solo con su permiso: sin Cobranzas no se ven cifras de cobranza ni morosos.
     ve = lambda s: role == "admin" or s in permisos  # noqa: E731
-    from billing.db import get_overdue_cuotas
-    vencidas = get_overdue_cuotas() if ve("fraccionamientos") else []
+    vencidas = pdb.cuotas_vencidas() if ve("fraccionamientos") else []
     return templates.TemplateResponse(request, "dashboard.html", _ctx(
         request,
         resumen=pdb.get_resumen_inicio(),
@@ -654,12 +652,6 @@ async def rename_email(member_id: str, old_email: str = Form(...), new_email: st
     return RedirectResponse(f"/members/{member_id}", status_code=303)
 
 
-@app.post("/members/{member_id}/notes")
-async def update_notes(member_id: str, notas: str = Form(...)):
-    pdb.update_member_notes(member_id, notas)
-    return RedirectResponse(f"/members/{member_id}", status_code=303)
-
-
 @app.post("/members/{member_id}/comentarios/add")
 async def add_comentario(member_id: str, texto: str = Form(...)):
     if texto.strip():
@@ -676,12 +668,6 @@ async def delete_comentario(member_id: str, comentario_id: str):
 @app.post("/members/{member_id}/estado")
 async def update_member_estado(member_id: str, estado: str = Form(...)):
     pdb.update_member_estado(member_id, estado)
-    return RedirectResponse(f"/members/{member_id}", status_code=303)
-
-
-@app.post("/members/{member_id}/tipo_socio")
-async def update_member_tipo_socio(member_id: str, tipo_socio: str = Form(...)):
-    pdb.update_member_tipo_socio(member_id, tipo_socio)
     return RedirectResponse(f"/members/{member_id}", status_code=303)
 
 
@@ -791,11 +777,6 @@ def facturacion_empresa(request: Request, periodo: str | None = None):
     periodo = _periodo(periodo)
     return templates.TemplateResponse(request, "facturacion_empresa.html",
                                       _ctx(request, periodo=periodo))
-
-
-@app.get("/api/facturacion/pendientes")
-def api_pendientes_socio(member_id: str, periodo: str | None = None):
-    return pdb.get_pendientes_socio(member_id, _periodo(periodo))
 
 
 @app.get("/api/facturacion/socio-info")
@@ -1201,76 +1182,6 @@ async def delete_cuota(
     return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
-@app.post("/billing/{payment_id}/parciales/init")
-async def init_parcial(
-    payment_id: str,
-    monto_total: float = Form(...),
-    redirect_to: str = Form("/billing"),
-):
-    pdb.set_monto_total(payment_id, monto_total)
-    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
-
-
-@app.post("/billing/{payment_id}/parciales/add")
-async def add_pago_parcial(
-    payment_id: str,
-    monto: float = Form(...),
-    fecha_pago: str = Form(""),
-    medio: str = Form(""),
-    num_comprobante: str = Form(""),
-    tipo_comprobante: str = Form(""),
-    link_constancia: str = Form(""),
-    banco_origen: str = Form(""),
-    redirect_to: str = Form("/billing"),
-):
-    pdb.add_pago_parcial(payment_id, monto, fecha_pago or None, medio or None,
-                         num_comprobante or None, tipo_comprobante or None,
-                         link_constancia or None, banco_origen or None)
-    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
-
-
-@app.post("/billing/{payment_id}/parciales/{numero}/update")
-async def update_pago_parcial(
-    payment_id: str,
-    numero: int,
-    monto: float = Form(...),
-    fecha_pago: str = Form(""),
-    medio: str = Form(""),
-    num_comprobante: str = Form(""),
-    tipo_comprobante: str = Form(""),
-    link_constancia: str = Form(""),
-    banco_origen: str = Form(""),
-    redirect_to: str = Form("/billing"),
-):
-    pdb.update_pago_parcial(payment_id, numero, monto, fecha_pago or None,
-                            medio or None, num_comprobante or None,
-                            tipo_comprobante or None, link_constancia or None,
-                            banco_origen or None)
-    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
-
-
-@app.post("/billing/{payment_id}/parciales/{numero}/delete")
-async def delete_pago_parcial(
-    payment_id: str,
-    numero: int,
-    redirect_to: str = Form("/billing"),
-):
-    pdb.delete_pago_parcial(payment_id, numero)
-    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
-
-
-@app.post("/billing/{payment_id}/socio/estado")
-async def update_socio_estado_from_billing(
-    payment_id: str,
-    estado_socio: str = Form(...),
-    redirect_to: str = Form("/billing"),
-):
-    p = pdb.payments_col.find_one({"_id": _oid(payment_id)}, {"member_id": 1})
-    if p and p.get("member_id"):
-        pdb.update_member_estado(p["member_id"], estado_socio)
-    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
-
-
 # ── Billing — JSON API para modal ────────────────────────────────────────────
 
 @app.post("/api/billing/{payment_id}/update")
@@ -1636,8 +1547,6 @@ async def fraccionamiento_nuevo(
     fecha_primera: str = Form(""),
     frecuencia_meses: int = Form(1),
 ):
-    import calendar as _cal
-    from datetime import date as _date_cls
     _ = request  # noqa: used for auth middleware
     member_id = member_id.strip()
     periodo = periodo.strip()
@@ -2238,58 +2147,7 @@ async def factura_credito_enviar_email(factura_id: str, request: Request):
     return JSONResponse({"ok": True, "enviados": len(to_emails)})
 
 
-@app.get("/api/payments")
-def api_payments(periodo: str | None = None, estado: str = ""):
-    docs, total = pdb.get_payments(_periodo(periodo), estado)
-    return {"total": total, "payments": docs}
-
-
 # ── Email / Comunicaciones ────────────────────────────────────────────────────
-
-@app.post("/members/{member_id}/send-email")
-async def send_member_email(member_id: str, request: Request):
-    data    = await request.json()
-    asunto  = (data.get("asunto") or "").strip()
-    cuerpo  = (data.get("cuerpo") or "").strip()
-    if not asunto or not cuerpo:
-        return JSONResponse({"ok": False, "error": "Asunto y mensaje son obligatorios."}, status_code=422)
-    member = pdb.get_member(member_id)
-    if not member:
-        return JSONResponse({"ok": False, "error": "Socio no encontrado."}, status_code=404)
-    email_to = next(
-        (e["email"] for e in member.get("emails", [])
-         if e.get("estado") == "habilitado" and e.get("principal")),
-        next((e["email"] for e in member.get("emails", [])
-              if e.get("estado") == "habilitado"), None),
-    )
-    if not email_to:
-        return JSONResponse({"ok": False, "error": "El socio no tiene email habilitado."}, status_code=422)
-    nombre = f"{member.get('nombres','')} {member.get('apellidos','')}".strip()
-    asunto  = asunto.replace("{{nombre}}", nombre)
-    cuerpo  = cuerpo.replace("{{nombre}}", nombre)
-    cuerpo_html = cuerpo.replace("\n", "<br>")
-    html = mailer._base_html(f"""
-      <p style="color:#475569;line-height:1.7;white-space:pre-line">{cuerpo_html}</p>
-    """)
-    try:
-        await mailer.send_email(to=email_to, subject=asunto, html_body=html)
-        return {"ok": True}
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
-
-
-@app.post("/api/email/test")
-async def email_test(to: str = Form(...)):
-    """Envía un correo de prueba para verificar la conexión Brevo."""
-    try:
-        await mailer.send_email(
-            to=to,
-            subject="Prueba de conexión IPIDET – Brevo",
-            html_body=mailer.tpl_bienvenida("Equipo IPIDET"),
-        )
-        return {"ok": True, "to": to}
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
 
 # ── Facturas a crédito — redirige a comprobantes (vista unificada) ────────────
@@ -2301,20 +2159,6 @@ def billing_credito(request: Request, empresa: str = "", estado: str = ""):
         qs += f"&empresa={empresa}"
     return RedirectResponse(f"/comprobantes{qs}", status_code=302)
 
-@app.post("/billing/credito/nueva")
-async def credito_nueva(
-    request: Request,
-    empresa: str           = Form(...),
-    numero_factura: str    = Form(...),
-    monto: float           = Form(...),
-    fecha_emision: str     = Form(...),
-    fecha_vencimiento: str = Form(...),
-    concepto: str          = Form(""),
-):
-    pdb.create_factura_credito(empresa, numero_factura, monto,
-                                fecha_emision, fecha_vencimiento, concepto)
-    ref = request.headers.get("referer", "/comprobantes?tipo=credito")
-    return RedirectResponse(ref, status_code=303)
 
 @app.post("/billing/credito/{factura_id}/estado")
 async def credito_estado(
@@ -2382,13 +2226,6 @@ async def credito_delete_cuota(factura_id: str, numero: int):
 async def credito_update_fields(factura_id: str, request: Request):
     data = await request.json()
     pdb.update_factura_credito_fields(factura_id, data)
-    return {"ok": True}
-
-
-@app.post("/billing/credito/{factura_id}/sync")
-async def credito_sync(factura_id: str):
-    """Fuerza re-sincronización del estado de cobranzas desde la factura de crédito."""
-    pdb.sync_credito_to_cobranzas(factura_id)
     return {"ok": True}
 
 
@@ -2862,54 +2699,6 @@ def _texto_ya_facturado(ya: list[dict]) -> str:
                           "cambiarlo, usa una nota de crédito")
     texto = "; ".join(partes)
     return texto[:1].upper() + texto[1:] + "."
-
-
-@app.get("/api/comprobantes/pre-registrados")
-def api_pre_registrados(tipo: str = ""):
-    docs = pdb.get_pre_comprobantes(tipo=tipo or None)
-    return docs
-
-
-@app.post("/comprobantes/{comp_id}/complete")
-async def comprobante_complete(comp_id: str, request: Request):
-    from bson import ObjectId
-    data = await request.json()
-    numero = data.get("numero", "").strip().upper()
-    if not numero:
-        raise HTTPException(400, "numero requerido")
-    comp = pdb.comprobantes_col.find_one({"_id": ObjectId(comp_id)})
-    if not comp or comp.get("estado") != "pre_registrado":
-        raise HTTPException(404, "pre-comprobante no encontrado")
-    if comp.get("origen_emision") == "plataforma":
-        return JSONResponse({"ok": False, "error": "Este borrador se emite desde la plataforma: usa «Emitir a SUNAT»."},
-                            status_code=409)
-    error_serie = _error_serie("sol", numero)
-    if error_serie:
-        return JSONResponse({"ok": False, "error": error_serie}, status_code=422)
-    monto_raw = data.get("monto_total")
-    pdb.complete_pre_comprobante(
-        comp_id       = comp_id,
-        numero        = numero,
-        tipo          = data.get("tipo") or comp["tipo"],
-        fecha_emision = data.get("fecha_emision") or comp.get("fecha_emision", ""),
-        monto_total   = _safe_float(monto_raw) if monto_raw is not None else None,
-        ruc           = data.get("ruc") or None,
-    )
-    comp = pdb.comprobantes_col.find_one({"_id": _oid(comp_id)})
-    items = comp.get("items", [])
-    cruce = pdb.sync_comprobante_to_payments(
-        items          = items,
-        numero         = numero,
-        tipo           = comp["tipo"],
-        fecha_emision  = comp.get("fecha_emision", ""),
-        empresa        = comp.get("empresa", ""),
-        comprobante_id = comp_id,
-        medio_pago     = comp.get("medio_pago", ""),
-        fecha_pago     = comp.get("fecha_pago", ""),
-    )
-    cruce_ok     = sum(1 for r in cruce if r["status"] == "ok")
-    cruce_alerts = sum(1 for r in cruce if r["status"] not in ("ok", "ya_pagado"))
-    return {"ok": True, "cruce_ok": cruce_ok, "cruce_alerts": cruce_alerts, "cruce_items": cruce}
 
 
 def _copias(cc: list | None, para) -> list[str]:
@@ -3611,7 +3400,6 @@ def sunat_preflight(comp_id: str, request: Request):
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
     from webapp.sunat_client import validate_comprobante
-    from bson import ObjectId as _OID
 
     comp = pdb.get_comprobante_by_id(comp_id)
     if not comp:
@@ -4139,7 +3927,6 @@ async def nota_credito_efecto(nc_id: str, request: Request):
 
 @app.post("/campanas/crear")
 async def campana_crear(request: Request):
-    from bson import ObjectId
     data          = await request.json()
     asunto        = (data.get("asunto") or "").strip()
     cuerpo        = (data.get("cuerpo") or "").strip()
@@ -6156,7 +5943,6 @@ async def admin_delete_user(request: Request, user_id: str):
 
 import asyncio
 from functools import partial as _partial
-from urllib.parse import urlencode
 from webapp import agente_correo, agente_db
 from webapp.agente_contexto import fecha_lima as _fecha_lima
 

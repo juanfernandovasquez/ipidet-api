@@ -359,21 +359,6 @@ class GmailClient:
         msg.add_attachment(original_raw, maintype="message", subtype="rfc822", filename="correo-original.eml")
         return msg
 
-    def send_email(self, to: str, subject: str, body: str) -> str | None:
-        """Correo nuevo en texto plano (lo usan los recordatorios de billing/reminders.py)."""
-        msg = EmailMessage()
-        msg["From"] = self.address
-        msg["To"] = to
-        msg["Subject"] = subject
-        msg["Message-ID"] = make_msgid(domain=self.address.split("@")[-1] or "ipidet.org")
-        msg.set_content(body)
-        try:
-            self.enviar(msg)
-            return msg["Message-ID"]
-        except Exception as e:
-            print(f"SMTP error (send_email): {e}")
-            return None
-
 
 # ── Parseo ─────────────────────────────────────────────────────────────────────
 
