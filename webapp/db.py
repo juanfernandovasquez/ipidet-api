@@ -1485,9 +1485,10 @@ def decode_codigo_cuota(codigo: str) -> dict | None:
     }
 
 
-def correr_backfill_si_toca(nombre: str, funcion, horas: int = 24):
+def correr_backfill_si_toca(nombre: str, funcion, horas: int = 24, version: str = ""):
     """Ejecuta un backfill como máximo una vez cada `horas`. Render despierta la web muchas veces al
-    día y estos procesos reescriben cobranzas completas: no tiene sentido repetirlos en cada arranque."""
+    día y estos procesos reescriben cobranzas completas: no tiene sentido repetirlos en cada arranque.
+    Con `version`, corre una sola vez por versión (cuando cambia), no cada día."""
     ahora = datetime.now(timezone.utc)
     clave = f"backfill:{nombre}"
     try:
@@ -1495,10 +1496,14 @@ def correr_backfill_si_toca(nombre: str, funcion, horas: int = 24):
         ultima = doc.get("ultima")
         if ultima and ultima.tzinfo is None:
             ultima = ultima.replace(tzinfo=timezone.utc)
-        if ultima and ahora - ultima < _timedelta(hours=horas):
+        if version:
+            if doc.get("version") == version:
+                return None
+        elif ultima and ahora - ultima < _timedelta(hours=horas):
             return None
         resultado = funcion()
-        _db.config.update_one({"_id": clave}, {"$set": {"ultima": ahora, "resultado": str(resultado)[:500]}}, upsert=True)
+        _db.config.update_one({"_id": clave}, {"$set": {"ultima": ahora, "resultado": str(resultado)[:500],
+                                                        **({"version": version} if version else {})}}, upsert=True)
         return resultado
     except Exception as e:  # noqa: BLE001
         print(f"[db] Backfill {nombre} falló: {e}")
@@ -5585,6 +5590,12 @@ def get_factura_credito_email_info(factura_id: str) -> dict | None:
         "para_sugerido":    para_sugerido,
         "para_label":       para_label,
     }
+
+
+# Cambiar este valor cuando cambie la lógica de sync_comprobante_to_payments: al arrancar se resincronizan
+# una vez todos los comprobantes ligados. Lo nuevo ya se sincroniza al crear, editar o importar, así que no
+# hace falta reescribir los pagos cada día (eso tardaba ~50 s y deshacía en silencio correcciones de Cobranzas).
+VERSION_SYNC_COMPROBANTES = "2026-12-22"
 
 
 def backfill_resync_comprobantes_with_payment_id() -> dict:

@@ -785,7 +785,7 @@ created_at          datetime
 - Propaga `fecha_pago` del comprobante al campo `fecha_pago` del payment vinculado. Si `fecha_pago` está vacío, usa `fecha_emision` como fallback.
 - Se llama automáticamente al crear (`/comprobantes/add`, `/comprobantes/import-xml`) y al editar (`/comprobantes/{id}/update`).
 - **No hay botón "Sincronizar" en la UI** — el sync es siempre automático.
-- Al arrancar, la web resincroniza todos los comprobantes (`backfill_resync_comprobantes_with_payment_id`), como máximo una vez al día (`db.correr_backfill_si_toca`, marca en `config.backfill:<nombre>`). Por eso una línea con `nc_id` se salta siempre, y una nota de crédito nunca sincroniza.
+- Al arrancar, la web resincroniza todos los comprobantes ligados (`backfill_resync_comprobantes_with_payment_id`) **una sola vez por versión de la lógica** (`db.VERSION_SYNC_COMPROBANTES`, marca en `config.backfill:resync_comprobantes`; 2026-12-22, antes era diario: tardaba ~50 s y deshacía en silencio correcciones de Cobranzas). **Si cambias `sync_comprobante_to_payments`, cambia esa versión** para que lo anterior se resincronice una vez. Una línea con `nc_id` se salta siempre, y una nota de crédito nunca sincroniza.
 
 ### 7.6 Colección `companies`
 

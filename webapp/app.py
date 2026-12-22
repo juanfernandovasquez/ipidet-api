@@ -324,8 +324,9 @@ async def _startup():
     # Backfills de datos históricos: como máximo una vez al día (Render despierta la web muchas veces).
     def _backfills():
         # Sin inferencias (R8): solo se resincroniza lo que ya está ligado por FK.
-        for nombre, fn in (("resync_comprobantes", pdb.backfill_resync_comprobantes_with_payment_id),
-                           ("payments_fecha_pago", pdb.backfill_payments_fecha_pago),
+        pdb.correr_backfill_si_toca("resync_comprobantes", pdb.backfill_resync_comprobantes_with_payment_id,
+                                    version=pdb.VERSION_SYNC_COMPROBANTES)
+        for nombre, fn in (("payments_fecha_pago", pdb.backfill_payments_fecha_pago),
                            ("cuotas_codigo", pdb.backfill_cuotas_codigo)):
             pdb.correr_backfill_si_toca(nombre, fn)
     asyncio.get_running_loop().run_in_executor(None, _backfills)
