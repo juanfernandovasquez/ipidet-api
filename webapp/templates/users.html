@@ -164,6 +164,19 @@
             <p class="text-xs text-slate-500 mt-1"><i class="fa-solid fa-landmark mr-1 text-slate-400" aria-hidden="true"></i>
               Hoy es <b>{{ c.cargo }}</b>: recibe los permisos de ese cargo (marcados con *) mientras lo ocupe.</p>
             {% endfor %}
+            {% if u.repetidos %}
+            {% set rep = u.repetidos %}
+            <div class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
+              <p><i class="fa-solid fa-triangle-exclamation mr-1" aria-hidden="true"></i>
+                Esta cuenta tiene por sí misma permisos que su cargo ({{ rep.cargos | join(', ') }}) ya le da:
+                <b>{% for k, n in rep.secciones.items() %}{{ (secciones | selectattr(0, 'equalto', k) | first)[1] }} ({{ niveles[n] | lower }}){% if not loop.last or rep.acciones %}, {% endif %}{% endfor %}{% for acc in rep.acciones %}{{ acciones_etiqueta[acc] | lower }}{% if not loop.last %}, {% endif %}{% endfor %}</b>.
+                Si termina su gestión, los conservaría.</p>
+              <form method="post" action="/admin/users/{{ u._id }}/quitar-repetidos" class="mt-1.5"
+                    data-confirm="¿Quitar esos permisos de la cuenta de {{ u.email }}? Hoy no cambia lo que puede hacer (se los da su cargo); al terminar su gestión los perderá.">
+                <button class="btn-ghost text-xs py-1 px-2.5">Dejarlos solo en el cargo</button>
+              </form>
+            </div>
+            {% endif %}
             {% endif %}
           </div>
         </div>

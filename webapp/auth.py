@@ -299,6 +299,49 @@ def cargos_vigentes(email: str) -> list[dict]:
             for f in _db.consejo_directivo.find({"member_id": {"$in": socios}}) if es_vigente(f)]
 
 
+_ORDEN_NIVEL = {"": 0, "ver": 1, "editar": 2}
+
+
+def repetidos_con_cargo(email: str, permisos_propios, por_cargo: dict | None = None) -> dict:
+    """Permisos propios de la cuenta que su cargo de hoy ya le da (igual o más). Mientras ocupe el cargo no suman
+    nada, pero al terminar su gestión los conservaría: Usuarios lo avisa en ámbar para dejarlos solo en el cargo.
+    → {cargos: [..], secciones: {seccion: nivel propio}, acciones: [..]} (vacío si no hay repetidos).
+    `por_cargo` = get_permisos_cargos() ya leído, para no repetir la consulta por cada cuenta."""
+    cfg = get_permisos_cargos() if por_cargo is None else por_cargo
+    cargos, niveles, acciones = [], {}, set()
+    for c in cargos_vigentes(email):
+        pc = cfg.get(_clave_cargo(c["cargo"]))
+        if pc:
+            cargos.append(c["cargo"])
+            niveles = _sumar(niveles, pc["permisos"])
+            acciones |= set(pc["acciones"])
+    propios = leer_permisos(permisos_propios)
+    acciones_propias = leer_acciones(permisos_propios)
+    # Una sección queda si la cuenta tiene en ella una acción que el cargo no da (la acción necesita su sección).
+    sostienen = {ACCION_SECCION[a] for a in acciones_propias - acciones}
+    secciones = {k: n for k, n in propios.items()
+                 if k not in sostienen and _ORDEN_NIVEL[niveles.get(k, "")] >= _ORDEN_NIVEL[n]}
+    repetidas = sorted(acciones_propias & acciones)
+    if not secciones and not repetidas:
+        return {}
+    return {"cargos": list(dict.fromkeys(cargos)), "secciones": secciones, "acciones": repetidas}
+
+
+def quitar_repetidos_con_cargo(user_id: str) -> dict:
+    """Quita de la cuenta lo que su cargo de hoy ya le da (se recalcula aquí, no se confía en el formulario).
+    Devuelve lo que se quitó."""
+    u = users_col.find_one({"_id": ObjectId(user_id)}, {"email": 1, "permisos": 1}) if ObjectId.is_valid(user_id) else None
+    if not u:
+        raise ValueError("No existe esa cuenta.")
+    rep = repetidos_con_cargo(u["email"], u.get("permisos"))
+    if not rep:
+        return {}
+    niveles = {k: n for k, n in leer_permisos(u.get("permisos")).items() if k not in rep["secciones"]}
+    acciones = leer_acciones(u.get("permisos")) - set(rep["acciones"])
+    update_user_permisos(user_id, escribir_permisos(niveles, acciones))
+    return rep
+
+
 _cache_accesos: dict = {}
 _TTL_ACCESO = 60
 

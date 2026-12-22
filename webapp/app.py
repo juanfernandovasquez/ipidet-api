@@ -564,6 +564,7 @@ def member_detail(request: Request, member_id: str):
         eventos_socio=pdb.eventos_de_socio(doc.get("member_id") or member_id),
         pagos_eventos=pdb.pagos_eventos_de_socio(doc.get("member_id") or member_id),
         cargos_consejo=_org.cargos_de_socio(doc.get("member_id") or member_id),
+        categoria=pdb.categoria_socio(doc, doc.get("payments") or []),
         **_web_de_socio(doc),
         duplicados=_duplicados_de(member_id),
         sociedades=sorted(pdb.companies_col.find({}, {"nombre": 1, "razon_social": 1, "grupo": 1}),
@@ -6133,6 +6134,7 @@ def admin_users(request: Request, email: str = ""):
     if not _solo_admin_usuarios(request):
         return RedirectResponse("/", status_code=302)
     users = auth.list_users()
+    permisos_cargos = auth.get_permisos_cargos()
     for u in users:
         u["niveles"] = auth.leer_permisos(u.get("permisos"))
         u["acciones"] = sorted(auth.leer_acciones(u.get("permisos")))
@@ -6140,6 +6142,9 @@ def admin_users(request: Request, email: str = ""):
         u["por_cargo"] = (a or {}).get("por_cargo") or []
         u["efectivos"] = (a or {}).get("permisos") or u["niveles"]
         u["acciones_efectivas"] = (a or {}).get("acciones") or u["acciones"]
+        # Permisos propios que su cargo ya le da: los conservaría al terminar su gestión (aviso ámbar)
+        u["repetidos"] = (auth.repetidos_con_cargo(u["email"], u.get("permisos"), permisos_cargos)
+                          if u["por_cargo"] and u.get("role") != "admin" else {})
         u["ultimo_txt"] = _fecha_hora_lima(u.get("ultimo_ingreso"))
         u["ingresos_txt"] = _ingresos_txt(u)
         u.pop("ingresos", None)
@@ -6307,6 +6312,20 @@ async def admin_perfiles(request: Request):
         return JSONResponse({"ok": False, "error": "Solo un administrador edita los perfiles"}, status_code=403)
     data = await request.json()
     return {"ok": True, "perfiles": auth.set_perfiles(data.get("perfiles") or [])}
+
+
+@app.post("/admin/users/{user_id}/quitar-repetidos")
+async def admin_user_quitar_repetidos(request: Request, user_id: str):
+    """Deja solo en el cargo los permisos que la cuenta repite con él (no cambia lo que hoy puede hacer)."""
+    if not _solo_admin_usuarios(request):
+        return RedirectResponse("/", status_code=302)
+    try:
+        rep = auth.quitar_repetidos_con_cargo(user_id)
+    except ValueError as e:
+        return _volver_usuarios(error=str(e))
+    if not rep:
+        return _volver_usuarios("No había permisos repetidos con su cargo.")
+    return _volver_usuarios("Listo: esos permisos ahora vienen solo de su cargo y se irán cuando termine su gestión.")
 
 
 @app.post("/admin/users/{user_id}/delete")
