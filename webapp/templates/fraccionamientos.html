@@ -176,6 +176,11 @@
             <span class="inline-flex items-center gap-1 text-xs font-bold text-slate-700 bg-slate-100 px-2 py-1 rounded-full">
               <i class="fa-solid fa-calendar text-[9px]"></i> {{ f.periodo }}
             </span>
+            {% if f.get('acuerdo') %}
+            <span class="block mt-1 text-[11px] text-slate-500" title="Acuerdo de pago de varios años: lo cobrado se aplica del año más antiguo al más nuevo">
+              Acuerdo {{ f.acuerdo.cubre | map(attribute='periodo') | join(' · ') }}
+            </span>
+            {% endif %}
           </td>
 
           <td class="px-4 py-2.5 text-slate-500 text-xs">{{ f.get('empresa_pagadora') or '—' }}</td>
@@ -298,6 +303,9 @@
             <span class="inline-flex items-center gap-1 text-xs font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-full shrink-0">
               <i class="fa-solid fa-calendar text-[9px]"></i> Membresía {{ f.periodo }}
             </span>
+            {% if f.get('acuerdo') %}
+            <span class="badge badge-blue shrink-0">Acuerdo de pago {{ f.acuerdo.cubre | map(attribute='periodo') | join(' · ') }}</span>
+            {% endif %}
             {% if f.get('empresa_pagadora') %}
             <span class="text-xs text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">{{ f.empresa_pagadora }}</span>
             {% endif %}
@@ -390,6 +398,18 @@
           </span>
           Cuotas — membresía {{ f.periodo }}
         </p>
+        {% if f.get('acuerdo') %}
+        <div class="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          <p class="font-semibold text-slate-700 mb-1">Acuerdo de pago de varios años · total {{ f.monto_objetivo | soles }}</p>
+          <p class="mb-1">Lo cobrado se aplica en orden, del año más antiguo al más nuevo. Cada año de la plataforma queda pagado solo cuando las cuotas alcanzan su parte.</p>
+          <ul class="space-y-0.5">
+            {% for parte in f.acuerdo.cubre %}
+            <li>{{ parte.periodo }} — {{ parte.monto | soles }}{% if not parte.get('payment_id') %} <span class="text-slate-400">(antes de la plataforma)</span>{% endif %}</li>
+            {% endfor %}
+          </ul>
+          {% if f.acuerdo.get('nota') %}<p class="mt-1 text-slate-500">{{ f.acuerdo.nota }}</p>{% endif %}
+        </div>
+        {% endif %}
 
         {% if f.get('cuotas') %}
         <div class="space-y-2 mb-4">

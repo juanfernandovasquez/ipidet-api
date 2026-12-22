@@ -46,6 +46,8 @@ def motivo_no_fraccionable(pago: dict | None, desde_web: bool = False) -> str:
     from webapp import db as pdb
     if not pago:
         return "El pago no existe."
+    if pago.get("en_acuerdo"):
+        return "Este año se paga dentro de un acuerdo de pago de varios años."
     r = reglas()
     if _producto(pago).get("tipo") not in r["tipos_producto"]:
         return "Solo se fracciona la cuota anual de Lima."
@@ -119,12 +121,25 @@ def validar_cuotas_nuevas(pago: dict, montos_nuevos: list[float]) -> None:
     from webapp import db as pdb
     r = reglas()
     actuales = pago.get("cuotas") or []
-    if len(actuales) + len(montos_nuevos) > r["max_cuotas"]:
+    if len(actuales) + len(montos_nuevos) > r["max_cuotas"] and not pago.get("acuerdo"):
         raise Invalido(f"Un fraccionamiento tiene como máximo {r['max_cuotas']} cuotas.")
     suma = round(sum(float(c.get("monto") or 0) for c in actuales) + sum(montos_nuevos), 2)
     total = round(float(pago.get("monto_objetivo") or 0) or pdb.monto_a_cobrar(pago), 2)
     if suma - total >= TOLERANCIA:
         raise Invalido(f"Las cuotas sumarían S/ {suma:,.2f} y el pago vale S/ {total:,.2f}.")
+
+
+def anios_del_acuerdo(pago: dict) -> list[str]:
+    """Años que cubre un acuerdo de pago de varios años ([] si es un fraccionamiento de un solo año)."""
+    return [str(x.get("periodo")) for x in (pago.get("acuerdo") or {}).get("cubre") or [] if x.get("periodo")]
+
+
+def descripcion_plan(pago: dict) -> str:
+    """«cuota anual 2026» o, en un acuerdo de varios años, «cuotas 2023, 2024 y 2025»."""
+    anios = anios_del_acuerdo(pago)
+    if len(anios) > 1:
+        return "cuotas " + ", ".join(anios[:-1]) + " y " + anios[-1]
+    return f"cuota anual {pago.get('periodo') or ''}".strip()
 
 
 def es_cuota_de_fraccionamiento(orden: dict) -> bool:
@@ -217,7 +232,7 @@ def _correo_recordatorio(socio: dict, pago: dict, cuotas: list[dict]) -> tuple[s
     html = mailer._base_html(f"""
       <h2 style="margin:0 0 16px;color:#1e3a5f;font-size:20px">{escape(asunto)}</h2>
       <p style="color:#475569;line-height:1.6">Estimado(a) <strong>{nombre}</strong>,</p>
-      <p style="color:#475569;line-height:1.6">{texto} Cuota anual {escape(str(pago.get('periodo') or ''))}:</p>
+      <p style="color:#475569;line-height:1.6">{texto} {escape(descripcion_plan(pago)).capitalize()}:</p>
       <table style="border-collapse:collapse;margin:12px 0;color:#1e293b;font-size:14px">{filas}</table>
       <p style="color:#475569;line-height:1.6">Puedes pagarlas por depósito o transferencia a la cuenta de IPIDET e informar el pago desde tu cuenta en la página web.</p>
       {enlace}

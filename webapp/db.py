@@ -734,9 +734,53 @@ def auto_set_wp_user_id(member_id: str, wp_user_id: int):
 
 # ── Payments ──────────────────────────────────────────────────────────────────
 
+# Departamentos del Perú fuera de Lima: quien vive en uno es filial (provincia). Lima y el extranjero son ordinarios
+# (decisión del usuario, 2026-12-22). Es geografía, no un dato de negocio editable.
+_DEPARTAMENTOS_PROVINCIA = {
+    "amazonas", "ancash", "áncash", "apurimac", "apurímac", "arequipa", "ayacucho", "cajamarca", "callao", "cusco",
+    "cuzco", "huancavelica", "huanuco", "huánuco", "ica", "junin", "junín", "la libertad", "lambayeque", "loreto",
+    "madre de dios", "moquegua", "pasco", "piura", "puno", "san martin", "san martín", "tacna", "tumbes", "ucayali",
+}
+
+
+def sede_de(ubicacion: str | None) -> str:
+    """«Lima», «Provincia», «Extranjero» o "" (sin ubicación) según la ubicación de la ficha."""
+    u = (ubicacion or "").strip().lower()
+    if not u:
+        return ""
+    if u == "lima":
+        return "Lima"
+    return "Provincia" if u in _DEPARTAMENTOS_PROVINCIA else "Extranjero"
+
+
 def _tipo_cuota(ubicacion: str | None) -> str:
-    """Tipo de producto de cuota según la ubicación del socio (Lima vs. provincia)."""
-    return "cuota_anual" if (ubicacion or "").strip().lower() == "lima" else "cuota_provincia"
+    """Tipo de producto de cuota según la ubicación: solo un departamento del Perú fuera de Lima paga la cuota de
+    provincia. Lima, el extranjero y una ficha sin ubicación pagan la cuota anual (ordinario)."""
+    return "cuota_provincia" if sede_de(ubicacion) == "Provincia" else "cuota_anual"
+
+
+def categoria_socio(member: dict, pagos: list | None = None) -> dict:
+    """Para la cabecera de la ficha: categoría (ordinario | filial), sede y si algo no cuadra. No escribe nada.
+    La categoría guardada (`tipo_socio`) manda; si falta, se deduce de la ubicación y se marca como deducida."""
+    sede = sede_de(member.get("ubicacion"))
+    deducida = {"Lima": "ordinario", "Extranjero": "ordinario", "Provincia": "filial"}.get(sede, "")
+    guardada = (member.get("tipo_socio") or "").strip().lower()
+    categoria = guardada if guardada in ("ordinario", "filial") else deducida
+    avisos = []
+    if not sede:
+        avisos.append("La ficha no tiene ubicación: no se sabe si es de Lima o de provincia.")
+    elif guardada in ("ordinario", "filial") and deducida and guardada != deducida:
+        avisos.append(f"La categoría dice {guardada} pero la ubicación ({member.get('ubicacion')}) corresponde a {deducida}.")
+    esperado = {"ordinario": "cuota_anual", "filial": "cuota_provincia"}.get(categoria)
+    periodo = catalogos.get_periodo_actual()
+    for p in pagos or []:
+        if str(p.get("periodo")) != periodo or not esperado or not ObjectId.is_valid(str(p.get("producto_id") or "")):
+            continue
+        prod = productos_col.find_one({"_id": ObjectId(str(p["producto_id"]))}, {"tipo": 1, "nombre": 1}) or {}
+        if prod.get("tipo") in ("cuota_anual", "cuota_provincia") and prod["tipo"] != esperado:
+            avisos.append(f"Su cuota {periodo} figura como «{prod.get('nombre')}», que no corresponde a un socio {categoria}.")
+    return {"categoria": categoria, "sede": sede, "lugar": (member.get("ubicacion") or "").strip(),
+            "deducida": bool(categoria) and guardada not in ("ordinario", "filial"), "avisos": avisos}
 
 
 def _producto_cuota_id(periodo: str, tipo: str) -> str | None:
@@ -1316,12 +1360,50 @@ def _sync_estado_from_cuotas(payment_id: str):
             cambios["medio_pago"] = ultima["medio_pago"]
         if doc.get("estado") != "pagado":
             payments_col.update_one({"_id": ObjectId(payment_id)}, {"$set": cambios})
-        return
-    if doc.get("estado") != "fraccionamiento":
+    elif doc.get("estado") != "fraccionamiento":
         payments_col.update_one(
             {"_id": ObjectId(payment_id)},
             {"$set": {"estado": "fraccionamiento"}},
         )
+    if doc.get("acuerdo"):
+        _sync_acuerdo(doc)
+
+
+def _sync_acuerdo(doc: dict) -> None:
+    """Acuerdo de pago que cubre varios años (decisión del usuario, 2026-12-22): las cuotas viven en el pago del último
+    año que cubre y lo cobrado se aplica en orden, del año más antiguo al más nuevo. Cada OTRO año de la plataforma
+    que cubre (`acuerdo.cubre[].payment_id`, FK) pasa a «pagado» cuando lo cobrado alcanza su parte y vuelve a
+    «fraccionamiento» si deja de alcanzarla. Los años anteriores a la plataforma solo cuentan para el orden."""
+    cuotas = sorted(doc.get("cuotas") or [], key=lambda c: c.get("numero") or 0)
+    cobrado = round(sum(_sf(c.get("monto")) for c in cuotas if c.get("estado") == "pagado"), 2)
+    umbral = 0.0
+    for parte in (doc.get("acuerdo") or {}).get("cubre") or []:
+        umbral = round(umbral + _sf(parte.get("monto")), 2)
+        pid = str(parte.get("payment_id") or "")
+        if not pid or pid == str(doc["_id"]) or not ObjectId.is_valid(pid):
+            continue
+        otro = payments_col.find_one({"_id": ObjectId(pid)}, {"estado": 1, "fecha_pago": 1, "medio_pago": 1})
+        if not otro:
+            continue
+        if cobrado >= umbral - 0.005:
+            # La cuota cobrada con la que lo acumulado llegó a la parte de este año
+            acum, cruce = 0.0, None
+            for c in cuotas:
+                if c.get("estado") == "pagado":
+                    acum += _sf(c.get("monto"))
+                    if acum >= umbral - 0.005:
+                        cruce = c
+                        break
+            cambios = {"estado": "pagado"}
+            if cruce and not otro.get("fecha_pago"):
+                cambios["fecha_pago"] = cruce.get("fecha_pago") or None
+            if cruce and not otro.get("medio_pago") and cruce.get("medio_pago"):
+                cambios["medio_pago"] = cruce["medio_pago"]
+            if otro.get("estado") != "pagado":
+                payments_col.update_one({"_id": otro["_id"]}, {"$set": cambios})
+        elif otro.get("estado") != "fraccionamiento":
+            payments_col.update_one({"_id": otro["_id"]}, {"$set": {"estado": "fraccionamiento"},
+                                                           "$unset": {"fecha_pago": ""}})
 
 
 def set_monto_objetivo(payment_id: str, monto_objetivo: float) -> None:
@@ -1832,8 +1914,9 @@ _ALERTA_ORDER = {"vencida": 0, "proxima_7d": 1, "proxima_30d": 2, "sin_fechas": 
 def get_fraccionamientos_agrupados(search: str = "", alerta: str = "",
                                     periodo: str = "", page: int = 1,
                                     per_page: int = 50):
-    """Devuelve fraccionamientos agrupados por socio, paginando por socio."""
-    query: dict = {"estado": "fraccionamiento"}
+    """Devuelve fraccionamientos agrupados por socio, paginando por socio. Un año que se paga dentro de un acuerdo de
+    varios años (`en_acuerdo`) no sale aparte: lo muestra el acuerdo."""
+    query: dict = {"estado": "fraccionamiento", "en_acuerdo": {"$exists": False}}
     if periodo:
         query["periodo"] = periodo
     if search:
@@ -2348,8 +2431,10 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
                         f"Cuota #{direct_cuota} no existe"))
                     continue
                 if target.get("estado") == "pagado":
-                    # Cuota ya pagada: solo vincular el comprobante
+                    # Cuota ya pagada: solo vincular el comprobante (conserva su fecha de pago: update_cuota
+                    # siempre la escribe y sin pasarla quedaba vacía)
                     update_cuota(direct_pid, direct_cuota, estado="pagado",
+                                 fecha_pago=target.get("fecha_pago") or fecha_pago or fecha_emision or None,
                                  num_comprobante=numero, tipo_comprobante=tipo,
                                  comprobante_id=comprobante_id)
                     results.append(_res(item, "ok",

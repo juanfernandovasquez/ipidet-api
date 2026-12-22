@@ -184,11 +184,15 @@ def cuotas_pendientes(member_ids: list[str]) -> dict[str, list[dict]]:
         filas = res.setdefault(p["member_id"], [])
         base = {"payment_id": str(p["_id"]), "periodo": p.get("periodo", ""), "estado": p.get("estado")}
         if p.get("estado") == "fraccionamiento":
+            from webapp import fraccionamiento
+            n_total = len(p.get("cuotas") or [])
+            plan = fraccionamiento.descripcion_plan(p)
             for c in sorted(p.get("cuotas") or [], key=lambda c: c.get("numero", 0)):
                 if c.get("estado") != "pagado" and c.get("monto"):
                     filas.append({**base, "cuota_numero": c.get("numero"), "monto": round(float(c["monto"]), 2),
                                   "vence": c.get("fecha_venc") or "",
-                                  "descripcion": f"Cuota {c.get('numero')} del fraccionamiento {base['periodo']}"})
+                                  "descripcion": f"Cuota {c.get('numero')} de {n_total} del fraccionamiento ({plan})"})
+            # Un año que se paga dentro de un acuerdo de varios años no tiene cuotas propias: se cobra en el acuerdo
         else:
             saldo = variables_correo.saldo_de_pago(p, cache)
             filas.append({**base, "cuota_numero": None, "monto": saldo, "vence": "",

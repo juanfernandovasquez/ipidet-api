@@ -162,6 +162,7 @@ Comportamiento real de cada función (verificado en código):
 |---------|---------|
 | `_sync_estado_from_cuotas` | Si hay cuotas → `"fraccionamiento"`; cuando todas están cobradas y suman lo que vale el pago → `"pagado"` con la fecha y el medio de la última (decisión del usuario, 2026-12-20; antes era manual). |
 | `_sync_estado_from_parciales` | Sin parciales → `"debe"`; monto_pagado ≥ monto_total → `"pagado"`; parcial → `"parcial"`. |
+| `_sync_acuerdo` (la llama `_sync_estado_from_cuotas`) | Acuerdo de varios años: cada otro año que cubre (`acuerdo.cubre[].payment_id`) pasa a `"pagado"` cuando lo cobrado, aplicado del año más antiguo al más nuevo, alcanza su parte; si deja de alcanzarla, vuelve a `"fraccionamiento"`. |
 
 **Patrón en `portal_db.py` (cross-module, sin acceso a las funciones privadas de `webapp/db.py`):**
 
@@ -638,7 +639,14 @@ titulo           string    normalizado: "Contador" | "Abogado" | "Economista" | 
 centro_trabajo   string
 celular          string
 ubicacion        string    normalizado: "Lima" | "La Libertad" | "Arequipa" | etc.
-tipo_socio       string    "ordinario" | "afiliado" | "honorario" | etc.
+tipo_socio       string    categoría: "ordinario" (Lima o extranjero, S/ 780) | "filial" (departamento del Perú fuera de
+                           Lima, S/ 350). Los demás tipos del catálogo no existen en la práctica (usuario, 2026-12-22).
+                           Casi todas las fichas aún no la tienen: se llenará con un consolidado del usuario; no llenarla
+                           por deducción. Mientras, `db.categoria_socio` la deduce de la ubicación (`sede_de`) solo para
+                           mostrarla en la cabecera de la ficha («Ordinario · Lima (por ubicación)») con avisos si la
+                           ubicación falta o si la cuota del período no corresponde. La cuota que se genera
+                           (`_tipo_cuota`) es de provincia solo para un departamento del Perú fuera de Lima; Lima, el
+                           extranjero y sin ubicación generan la cuota anual.
 dni              string | null
 wp_user_id       int | null   ID del usuario en WordPress/WooCommerce
 fecha_ingreso    datetime | null
@@ -1991,6 +1999,8 @@ get_webinar_registrants(webinar_id) → list # registrantes (nombre, email, ¿as
 
 ### Fraccionamiento (`webapp/fraccionamiento.py`, decisiones del usuario 2026-12-20)
 Plan con total fijo = `monto_a_cobrar` del pago, en 2 o 3 cuotas iguales (`config.fraccionamiento_config`: max_cuotas, min_cuotas, tipos_producto = solo la cuota anual de Lima). `crear_plan` es el único camino (panel: «Nuevo fraccionamiento» y «Generar»; web: Mi cuenta → Cuotas → «N cuotas de S/ X», solo el período actual). `add_cuota`/`add_cuotas_batch` rechazan pasar el tope o el total. Cada cuota se cobra en Fraccionamientos → «Registrar cobro y preparar comprobante» (`POST /fraccionamientos/{id}/cuotas/{n}/cobrar`: fecha, medio, N.º de operación) → borrador de plataforma de SU comprobante (boleta al socio o factura si la paga su empresa) y se abre su emisión. En la web una cuota de fraccionamiento solo se paga por depósito o transferencia (`medio_permitido_web`): sin tarjeta, que queda para el pago completo. WooCommerce (se retira, pero aún recibe pagos): un pago de cuota marca la siguiente cuota pendiente del mismo monto en vez de agregar otra; si no coincide, la agrega con `revisar`. **Tablero** en Fraccionamientos («Qué toca hoy», `fraccionamiento.tablero`): vencen en 7 días, vencidas, cobradas sin comprobante, comprobantes por emitir y sin conciliar en el banco. **Recordatorios automáticos** al socio (`scheduler.run_recordatorios_fraccionamiento`, una vez al día desde las 9:00 de Lima; interruptor y días de aviso en la misma pantalla → `config.fraccionamiento_config.recordatorios_auto` / `dias_antes`, **apagados por defecto**): un correo por fraccionamiento con las cuotas que vencen en `dias_antes` días o ya vencieron, cada cuota avisada una vez por tipo (`cuotas[].avisos`: antes, vencida); nunca a una deuda a cargo de su empresa.
+
+**Acuerdos de pago de varios años** (decisión del usuario, 2026-12-22; pocos casos heredados, no se crean desde pantalla): la plataforma no tiene años anteriores a 2025, así que el acuerdo se guarda en el pago del **último año que cubre** con todas sus cuotas reales (el socio ve «cuota 7 de 9»), `monto_objetivo` = total acordado y `acuerdo` = {cubre: [{periodo, monto, payment_id?}] en orden del más antiguo al más nuevo, nota, registrado_por}. Los años anteriores a la plataforma van solo como `periodo` + `monto` (sin `payment_id`). Cada otro año de la plataforma que cubre lleva `en_acuerdo` = FK al pago del acuerdo, no tiene cuotas propias, no sale aparte en Fraccionamientos ni se cobra en Mi cuenta (saldo 0) y pasa a «pagado» solo (`db._sync_acuerdo`) cuando lo cobrado alcanza su parte. El tope de cuotas (`max_cuotas`) no aplica a un acuerdo; el total sí. `fraccionamiento.descripcion_plan` da «cuotas 2023, 2024 y 2025» para correos y la página web. Los acuerdos vigentes se cargaron una vez con lo pactado por correo (script fuera del repositorio: tiene datos de socios); un año que no entra en el acuerdo se cobra aparte.
 
 ## 21. Campañas y envíos programados {#campanias}
 
