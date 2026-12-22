@@ -20,8 +20,9 @@ from config.mongo_client import db
 
 _CONFIG = "fraccionamiento_config"
 _DEFECTO = {"max_cuotas": 3, "min_cuotas": 2, "tipos_producto": ["cuota_anual"], "frecuencia_meses": 1,
-            # Recordatorios automáticos al socio: apagados hasta que el equipo los encienda (envían correos)
-            "recordatorios_auto": False, "dias_antes": 3}
+            # Recordatorios al socio: nunca salen solos; el equipo los revisa y aprueba (decisión del usuario,
+            # 2026-12-22). `dias_antes` = cuántos días antes del vencimiento se proponen.
+            "dias_antes": 3}
 TOLERANCIA = 0.005
 
 
@@ -157,8 +158,6 @@ def medio_permitido_web(orden: dict, metodo: dict | None = None, tarjeta: bool =
 
 def guardar_reglas(cambios: dict) -> dict:
     limpio = {}
-    if "recordatorios_auto" in cambios:
-        limpio["recordatorios_auto"] = bool(cambios["recordatorios_auto"])
     if "dias_antes" in cambios:
         try:
             limpio["dias_antes"] = max(1, min(15, int(cambios["dias_antes"])))
@@ -201,95 +200,138 @@ def tablero() -> dict:
     return res
 
 
-# ── Recordatorios automáticos (correo al socio) ───────────────────────────────
+# ── Recordatorios al socio: el equipo los revisa y aprueba (nunca salen solos) ───
+
+def _fecha_pe(f: str) -> str:
+    return f"{f[8:10]}/{f[5:7]}/{f[:4]}" if len(f or "") == 10 else ""
+
 
 def _correo_recordatorio(socio: dict, pago: dict, cuotas: list[dict]) -> tuple[str, str]:
-    """Un solo correo por socio y fraccionamiento, con todas las cuotas que toca avisar hoy."""
+    """Un correo por fraccionamiento con las cuotas que toca recordar. El tono sube con el atraso (hasta 7 días,
+    hasta 30, más de 30). `cuotas` trae `dias` (días de atraso; negativo = faltan)."""
     from html import escape
     from webapp import mailer
-    from config import catalogos as _cat
     nombre = escape(f"{(socio.get('nombres') or '').strip()} {(socio.get('apellidos') or '').strip()}".strip() or "asociado(a)")
-    n_total = len(pago.get("cuotas") or [])
-    hoy = date.today().isoformat()
-    fecha = lambda f: f"{f[8:10]}/{f[5:7]}/{f[:4]}" if len(f or "") == 10 else ""  # noqa: E731
-    vencidas = [c for c in cuotas if (c.get("fecha_venc") or "") < hoy]
-    if len(cuotas) == 1:
-        c = cuotas[0]
-        asunto = (f"Tu cuota {c['numero']} de {n_total} venció el {fecha(c['fecha_venc'])}" if vencidas
-                  else f"Tu cuota {c['numero']} de {n_total} vence el {fecha(c['fecha_venc'])}")
+    todas = pago.get("cuotas") or []
+    n_total = len(todas)
+    vencidas = [c for c in cuotas if c["dias"] > 0]
+    atraso = max((c["dias"] for c in vencidas), default=0)
+    plan = descripcion_plan(pago)
+    if not vencidas:
+        asunto = (f"Recordatorio: tu cuota {cuotas[0]['numero']} de {n_total} vence el {_fecha_pe(cuotas[0]['fecha_venc'])}"
+                  if len(cuotas) == 1 else f"Recordatorio: tienes {len(cuotas)} cuotas por vencer")
+        intro = "Te recordamos que se acerca el vencimiento de tu fraccionamiento."
+        cierre = "Si ya realizaste el pago, puedes ignorar este mensaje."
+    elif atraso <= 7:
+        asunto = "Recordatorio de pago de tu fraccionamiento"
+        intro = "Te recordamos que tienes una cuota de tu fraccionamiento pendiente de pago." if len(vencidas) == 1 \
+            else f"Te recordamos que tienes {len(vencidas)} cuotas de tu fraccionamiento pendientes de pago."
+        cierre = "Te agradecemos regularizar el pago a la brevedad."
+    elif atraso <= 30:
+        asunto = "Aviso: cuota vencida de tu fraccionamiento" if len(vencidas) == 1 else "Aviso: cuotas vencidas de tu fraccionamiento"
+        intro = ("Te comunicamos que una cuota de tu fraccionamiento ya venció." if len(vencidas) == 1
+                 else f"Te comunicamos que {len(vencidas)} cuotas de tu fraccionamiento ya vencieron.")
+        cierre = "Te pedimos realizar el pago a la brevedad para mantener tu condición de asociado(a) al día."
     else:
-        asunto = f"Tienes {len(cuotas)} cuotas de tu fraccionamiento " + ("vencidas" if len(vencidas) == len(cuotas) else "por pagar")
-    texto = ("Te recordamos que tienes cuotas de tu fraccionamiento vencidas y pendientes de pago." if vencidas
-             else "Te recordamos que se acerca el vencimiento de una cuota de tu fraccionamiento.")
+        asunto = "Importante: cuotas vencidas de tu fraccionamiento"
+        intro = ("Te informamos que tu fraccionamiento tiene cuotas con más de 30 días de atraso." if len(vencidas) > 1
+                 else "Te informamos que tu fraccionamiento tiene una cuota con más de 30 días de atraso.")
+        cierre = ("Te pedimos ponerte en contacto con nosotros para regularizar tu situación y mantener tu condición "
+                  "de asociado(a) de IPIDET.")
     filas = "".join(
         f'<tr><td style="padding:6px 12px 6px 0">Cuota {c["numero"]} de {n_total}</td>'
-        f'<td style="padding:6px 12px 6px 0">vence {fecha(c.get("fecha_venc"))}{" (vencida)" if c in vencidas else ""}</td>'
-        f'<td style="padding:6px 0;text-align:right"><strong>S/ {float(c.get("monto") or 0):,.2f}</strong></td></tr>' for c in cuotas)
+        f'<td style="padding:6px 12px 6px 0">vence {_fecha_pe(c["fecha_venc"])}'
+        f'{" (vencida)" if c["dias"] > 0 else ""}</td>'
+        f'<td style="padding:6px 0;text-align:right"><strong>S/ {float(c["monto"]):,.2f}</strong></td></tr>' for c in cuotas)
+    total = sum(float(c["monto"]) for c in cuotas)
+    if len(cuotas) > 1:
+        filas += (f'<tr><td colspan="2" style="padding:8px 12px 6px 0;border-top:1px solid #e2e8f0">Total</td>'
+                  f'<td style="padding:8px 0 6px;border-top:1px solid #e2e8f0;text-align:right"><strong>S/ {total:,.2f}</strong></td></tr>')
+    pagadas = sum(1 for c in todas if c.get("estado") == "pagado")
     base = mailer._url_publica()
     enlace = (f'<p style="margin:20px 0"><a href="{base}/web/cuenta#cuotas" style="background:#1e3a5f;color:#fff;padding:10px 18px;'
               f'border-radius:8px;text-decoration:none">Ver y pagar mis cuotas</a></p>') if base else ""
-    org = _cat.get_organizacion()
+    org = catalogos.get_organizacion()
     html = mailer._base_html(f"""
       <h2 style="margin:0 0 16px;color:#1e3a5f;font-size:20px">{escape(asunto)}</h2>
       <p style="color:#475569;line-height:1.6">Estimado(a) <strong>{nombre}</strong>,</p>
-      <p style="color:#475569;line-height:1.6">{texto} {escape(descripcion_plan(pago)).capitalize()}:</p>
+      <p style="color:#475569;line-height:1.6">{intro} Fraccionamiento de tu {escape(plan)}:</p>
       <table style="border-collapse:collapse;margin:12px 0;color:#1e293b;font-size:14px">{filas}</table>
+      <p style="color:#64748b;font-size:13px">Llevas {pagadas} de {n_total} cuotas pagadas.</p>
       <p style="color:#475569;line-height:1.6">Puedes pagarlas por depósito o transferencia a la cuenta de IPIDET e informar el pago desde tu cuenta en la página web.</p>
       {enlace}
-      <p style="color:#475569;line-height:1.6">Si ya las pagaste, escríbenos a {escape(org.get('email') or '')} y lo revisamos.</p>
+      <p style="color:#475569;line-height:1.6">{cierre} Si ya pagaste, escríbenos a {escape(org.get('email') or '')} y lo revisamos.</p>
       <p style="color:#475569;line-height:1.6;margin-top:24px">Cordialmente,<br><strong>Equipo IPIDET</strong></p>
     """)
     return asunto, html
 
 
-def recordatorios_de_hoy() -> list[dict]:
-    """Lo que toca avisar hoy: cada cuota pendiente recibe como máximo un aviso «por vencer» (dias_antes antes) y uno
-    «vencida» (desde el día siguiente al vencimiento). Nunca a una deuda a cargo de su empresa."""
+def _email_de(socio: dict) -> str:
+    emails = socio.get("emails") or []
+    return (next((e["email"] for e in emails if e.get("estado") == "habilitado" and e.get("principal")), "")
+            or next((e["email"] for e in emails if e.get("estado") == "habilitado"), ""))
+
+
+def propuestas_recordatorio() -> list[dict]:
+    """Lo que se podría recordar hoy, un correo por fraccionamiento: sus cuotas pendientes vencidas o que vencen en
+    `dias_antes` días. No envía nada. Cada propuesta trae el correo tal como saldría y cuándo se avisó por última vez,
+    para que el equipo decida. Nunca a una deuda a cargo de su empresa."""
     from datetime import timedelta
     from webapp import db as pdb
-    r = reglas()
     hoy = date.today()
-    antes = (hoy + timedelta(days=int(r["dias_antes"]))).isoformat()
+    hasta = (hoy + timedelta(days=int(reglas()["dias_antes"]))).isoformat()
     a_cargo = pdb.pagos_a_cargo_de_empresa()
+    pagos = [p for p in pdb.payments_col.find({"estado": "fraccionamiento", "cuotas.0": {"$exists": True}})
+             if not pdb.a_cargo_de_empresa(p, a_cargo)]
+    socios = {s["member_id"]: s for s in pdb.members_col.find(
+        {"member_id": {"$in": list({p["member_id"] for p in pagos})}}, {"member_id": 1, "nombres": 1, "apellidos": 1, "emails": 1})}
     out = []
-    for p in pdb.payments_col.find({"estado": "fraccionamiento", "cuotas.0": {"$exists": True}}):
-        if pdb.a_cargo_de_empresa(p, a_cargo):
-            continue
-        for c in p.get("cuotas") or []:
-            if c.get("estado") == "pagado" or not c.get("fecha_venc"):
+    for p in pagos:
+        cuotas = []
+        for c in sorted(p.get("cuotas") or [], key=lambda c: c.get("numero") or 0):
+            fv = c.get("fecha_venc") or ""
+            if c.get("estado") == "pagado" or not fv or fv > hasta:
                 continue
-            avisos = c.get("avisos") or []
-            if c["fecha_venc"] < hoy.isoformat() and "vencida" not in avisos:
-                out.append({"pago": p, "cuota": c, "tipo": "vencida"})
-            elif hoy.isoformat() <= c["fecha_venc"] <= antes and "antes" not in avisos:
-                out.append({"pago": p, "cuota": c, "tipo": "antes"})
-    return out
+            cuotas.append({"numero": c.get("numero"), "monto": float(c.get("monto") or 0), "fecha_venc": fv,
+                           "dias": (hoy - date.fromisoformat(fv)).days, "avisado_el": c.get("avisado_el") or ""})
+        if not cuotas:
+            continue
+        s = socios.get(p["member_id"], {})
+        asunto, html = _correo_recordatorio(s, p, cuotas)
+        out.append({
+            "payment_id": str(p["_id"]), "member_id": p["member_id"], "periodo": p.get("periodo"),
+            "nombre": f"{s.get('apellidos', '')}, {s.get('nombres', '')}".strip(", "), "email": _email_de(s),
+            "plan": descripcion_plan(p), "n_total": len(p.get("cuotas") or []), "cuotas": cuotas,
+            "total": round(sum(c["monto"] for c in cuotas), 2), "vencidas": sum(1 for c in cuotas if c["dias"] > 0),
+            "ultimo_aviso": max((c["avisado_el"] for c in cuotas), default=""), "asunto": asunto, "html": html,
+        })
+    return sorted(out, key=lambda x: (-max(c["dias"] for c in x["cuotas"]), x["nombre"]))
 
 
-async def enviar_recordatorios_auto() -> dict:
-    """Ciclo diario: envía los recordatorios de hoy si están encendidos. Marca cada aviso en la cuota (`avisos`)."""
+async def enviar_recordatorios(payment_ids: list[str], usuario: str) -> list[dict]:
+    """Envía SOLO los recordatorios que el equipo aprobó (por fraccionamiento), con el mismo contenido que vio.
+    Marca en cada cuota avisada la fecha (`avisado_el`) y deja constancia en el pago (`recordatorios`)."""
+    from bson import ObjectId
     from webapp import db as pdb, mailer
-    if not reglas()["recordatorios_auto"]:
-        return {"enviados": 0, "apagado": True}
-    enviados = fallidos = 0
-    por_pago: dict = {}
-    for x in recordatorios_de_hoy():
-        por_pago.setdefault(x["pago"]["_id"], {"pago": x["pago"], "items": []})["items"].append(x)
-    for grupo in por_pago.values():
-        p = grupo["pago"]
-        s = pdb.members_col.find_one({"member_id": p.get("member_id")}, {"nombres": 1, "apellidos": 1, "emails": 1}) or {}
-        email = next((e["email"] for e in s.get("emails") or [] if e.get("estado") == "habilitado" and e.get("principal")), "")             or next((e["email"] for e in s.get("emails") or [] if e.get("estado") == "habilitado"), "")
-        if not email:
+    elegidos = set(payment_ids or [])
+    hoy = date.today().isoformat()
+    res = []
+    for x in propuestas_recordatorio():
+        if x["payment_id"] not in elegidos:
             continue
-        asunto, html = _correo_recordatorio(s, p, [x["cuota"] for x in grupo["items"]])
+        if not x["email"]:
+            res.append({"payment_id": x["payment_id"], "nombre": x["nombre"], "ok": False, "msg": "Sin correo habilitado"})
+            continue
         try:
-            await mailer.send_email(email, asunto, html)
+            await mailer.send_email(x["email"], x["asunto"], x["html"])
         except Exception as e:   # noqa: BLE001 — un correo que falla no detiene a los demás
-            fallidos += 1
-            print(f"[fraccionamiento] recordatorio a {p.get('member_id')}: {e}")
+            res.append({"payment_id": x["payment_id"], "nombre": x["nombre"], "email": x["email"], "ok": False, "msg": str(e)})
             continue
-        for x in grupo["items"]:
-            pdb.payments_col.update_one({"_id": p["_id"]}, {"$addToSet": {"cuotas.$[el].avisos": x["tipo"]}},
-                                        array_filters=[{"el.numero": x["cuota"]["numero"]}])
-        enviados += 1
-    return {"enviados": enviados, "fallidos": fallidos}
+        pid = ObjectId(x["payment_id"])
+        numeros = [c["numero"] for c in x["cuotas"]]
+        pdb.payments_col.update_one({"_id": pid}, {"$set": {"cuotas.$[el].avisado_el": hoy}},
+                                    array_filters=[{"el.numero": {"$in": numeros}}])
+        pdb.payments_col.update_one({"_id": pid}, {"$push": {"recordatorios": {
+            "fecha": hoy, "usuario": usuario, "email": x["email"], "cuotas": numeros, "asunto": x["asunto"]}}})
+        res.append({"payment_id": x["payment_id"], "nombre": x["nombre"], "email": x["email"], "ok": True})
+    return res

@@ -230,24 +230,3 @@ async def run_agente_correo_scheduler():
         except Exception as exc:
             logger.error("Agente de correos: error en el scheduler — %s", exc)
         await asyncio.sleep(AGENTE_TICK)
-
-
-async def run_recordatorios_fraccionamiento():
-    """Una vez al día (hora de Lima, desde las 9:00): recordatorios de cuotas de fraccionamiento, si están encendidos
-    en Fraccionamientos. La fecha del último ciclo queda en la base para no repetir tras un reinicio."""
-    from datetime import timedelta
-    from webapp import fraccionamiento
-    while True:
-        try:
-            ahora = datetime.now(timezone.utc) - timedelta(hours=5)
-            hoy = ahora.date().isoformat()
-            marca = pdb.config_col.find_one({"_id": "fraccionamiento_recordatorios_estado"}) or {}
-            if ahora.hour >= 9 and marca.get("ultimo") != hoy and fraccionamiento.reglas()["recordatorios_auto"]:
-                pdb.config_col.update_one({"_id": "fraccionamiento_recordatorios_estado"},
-                                          {"$set": {"ultimo": hoy}}, upsert=True)
-                r = await fraccionamiento.enviar_recordatorios_auto()
-                pdb.config_col.update_one({"_id": "fraccionamiento_recordatorios_estado"}, {"$set": {"resultado": r}})
-                logger.info("Recordatorios de fraccionamiento: %s", r)
-        except Exception as e:   # noqa: BLE001
-            logger.warning("Recordatorios de fraccionamiento: %s", e)
-        await asyncio.sleep(3600)
