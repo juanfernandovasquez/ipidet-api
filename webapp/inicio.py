@@ -65,22 +65,20 @@ def calcular(fresco: bool = False) -> dict:
 
 def _calcular() -> dict:
     hoy = _hoy()
-    meses = _meses_atras(hoy, 6)
     datos = {"hoy": hoy.isoformat(), "fecha_larga": _fecha_larga(hoy)}
     datos["cobranza"] = _seguro(_cobranza, {})
-    datos["dinero"] = _seguro(lambda: _dinero(hoy, meses), {})
+    datos["dinero"] = _seguro(_dinero, {})
     datos["banco"] = _seguro(lambda: _banco(hoy), {})
     gasto_mes = (datos["dinero"].get("gasto_promedio") or 0)
     if datos["banco"].get("saldo") is not None and gasto_mes:
         datos["banco"]["cobertura"] = round(datos["banco"]["saldo"] / gasto_mes, 1)
     datos["fracc"] = _seguro(lambda: pdb.get_fraccionamientos_agrupados(per_page=1)[2], {})
     datos["credito"] = _seguro(_credito, {})
-    datos["admision"] = _seguro(_admision, {})
+    datos["publico"] = _seguro(_publico, {})
+    datos["convocatoria"] = _seguro(lambda: _convocatoria(hoy), {})
     datos["eventos"] = _seguro(lambda: _eventos(hoy), {})
     datos["socios"] = _seguro(lambda: _socios(hoy), {})
     datos["fechas"] = _seguro(lambda: _fechas(hoy), [])
-    datos["agente"] = _seguro(_agente, {})
-    datos["pendientes_op"] = _seguro(_pendientes_operacion, {})
     _cache.update(t=time.monotonic(), datos=datos)
     return datos
 
@@ -148,70 +146,108 @@ def _cobranza() -> dict:
     }
 
 
-# ── Ingresos, egresos y gasto por categoría ───────────────────────────────────
+# ── Ingresos y egresos: de los estados de cuenta cargados en Bancos ──────────
 
-def _dinero(hoy: date, meses: list[str]) -> dict:
+def _dinero() -> dict:
+    """Abonos y cargos por mes según los estados de cuenta (y movimientos descargados) que se suben a Bancos, y en
+    qué se fue lo que salió según la conciliación de cada cargo: egresos ligados (su categoría), gastos del banco
+    (la categoría de la conciliación) o «Por conciliar». Los totales salen solo del banco."""
+    from webapp import bancos as bc
     from webapp import egresos as eg
-    desde = meses[0]
-    ingresos: dict = defaultdict(float)
-    cache: dict = {}
-    campos = {"estado": 1, "fecha_pago": 1, "producto_id": 1, "descuento": 1, "monto_total": 1, "periodo": 1,
-              "member_id": 1, "cuotas.monto": 1, "cuotas.estado": 1, "cuotas.fecha_pago": 1,
-              "pagos_parciales.monto": 1, "pagos_parciales.fecha_pago": 1}
-    q = {"$or": [{"fecha_pago": {"$gte": desde}}, {"cuotas.fecha_pago": {"$gte": desde}},
-                 {"pagos_parciales.fecha_pago": {"$gte": desde}}]}
-    for p in pdb.payments_col.find(q, campos):
-        if p.get("estado") == "pagado" and (p.get("fecha_pago") or "")[:7] >= desde:
-            ingresos[p["fecha_pago"][:7]] += pdb.monto_a_cobrar(p, cache)
-        elif p.get("estado") != "pagado":
-            for c in p.get("cuotas") or []:
-                if c.get("estado") == "pagado" and (c.get("fecha_pago") or "")[:7] >= desde:
-                    ingresos[c["fecha_pago"][:7]] += pdb._sf(c.get("monto"))
-        for c in p.get("pagos_parciales") or []:
-            if (c.get("fecha_pago") or "")[:7] >= desde:
-                ingresos[c["fecha_pago"][:7]] += pdb._sf(c.get("monto"))
+    movs = list(bc.movimientos_col.find({"no_en_estado": {"$ne": True}},
+                                        {"fecha": 1, "monto": 1, "conciliacion": 1, "previo": 1}))
+    if not movs:
+        return {}
+    abonos: dict = defaultdict(float)
+    cargos: dict = defaultdict(float)
+    previo: dict = defaultdict(bool)
+    hasta: dict = defaultdict(str)
+    for m in movs:
+        mes, monto = (m.get("fecha") or "")[:7], pdb._sf(m.get("monto"))
+        if len(mes) != 7:
+            continue
+        if monto > 0:
+            abonos[mes] += monto
+        else:
+            cargos[mes] += -monto
+        previo[mes] = previo[mes] or bool(m.get("previo"))
+        hasta[mes] = max(hasta[mes], m.get("fecha") or "")
+    meses = sorted(set(abonos) | set(cargos))[-12:]
 
-    anio = str(hoy.year)
-    egresos: dict = defaultdict(float)
+    # En qué se fue: cada cargo repartido según lo que tiene ligado.
+    cargos_mov = [m for m in movs if pdb._sf(m.get("monto")) < 0 and (m.get("fecha") or "")[:7] in meses]
+    ids_egreso, ids_pago = set(), set()
+    for m in cargos_mov:
+        for v in (m.get("conciliacion") or {}).get("vinculos") or []:
+            if v.get("tipo") == "egreso":
+                ids_egreso.add(v.get("id"))
+            elif v.get("tipo") == "pago_egreso":
+                ids_pago.add(v.get("id"))
+    oids = [o for o in (eg._oid(x) for x in ids_egreso) if o]
+    egresos = {str(e["_id"]): e for e in eg.egresos_col.find({"_id": {"$in": oids}},
+                                                              {"categoria": 1, "monto": 1, "retencion": 1})}
+    por_pago: dict = defaultdict(list)
+    for e in eg.egresos_col.find({"pago_id": {"$in": list(ids_pago)}, "estado": {"$ne": "anulado"}},
+                                 {"categoria": 1, "monto": 1, "retencion": 1, "pago_id": 1}):
+        por_pago[e["pago_id"]].append(e)
     categorias: dict = defaultdict(float)
-    total_anio = 0.0
-    for e in eg.egresos_col.find({"estado": {"$ne": "anulado"}},
-                                 {"monto": 1, "fecha_pago": 1, "fecha_documento": 1, "categoria": 1}):
-        f = (e.get("fecha_pago") or e.get("fecha_documento") or "")[:7]
-        monto = pdb._sf(e.get("monto"))
-        if f >= desde:
-            egresos[f] += monto
-        if f.startswith(anio):
-            categorias[e.get("categoria") or "Sin categoría"] += monto
-            total_anio += monto
+    for m in cargos_mov:
+        total = -pdb._sf(m.get("monto"))
+        conc = m.get("conciliacion") or {}
+        if conc.get("estado") != "conciliado":
+            categorias["Por conciliar"] += total
+            continue
+        asignado = 0.0
+        for v in conc.get("vinculos") or []:
+            monto_v = abs(pdb._sf(v.get("monto")))
+            if v.get("tipo") == "egreso":
+                lista = [egresos[v["id"]]] if v.get("id") in egresos else []
+            elif v.get("tipo") == "pago_egreso":
+                lista = por_pago.get(v.get("id"), [])
+            else:
+                lista = []
+            base = sum(eg.a_pagar(e) for e in lista)
+            if lista and base:
+                for e in lista:
+                    categorias[e.get("categoria") or "Sin categoría"] += monto_v * eg.a_pagar(e) / base
+            else:
+                categorias["Otros"] += monto_v
+            asignado += monto_v
+        if total - asignado > 0.005:
+            categorias[conc.get("categoria") or "Otros"] += total - asignado
 
-    hoy_mes = hoy.strftime("%Y-%m")
-    tope = max([ingresos.get(m, 0) for m in meses] + [egresos.get(m, 0) for m in meses] + [1])
+    tope = max([abonos.get(m, 0) for m in meses] + [cargos.get(m, 0) for m in meses] + [1])
     paso = _paso_eje(tope)
     maximo = paso * math.ceil(tope / paso)
     filas = []
     for m in meses:
-        i, e = round(ingresos.get(m, 0)), round(egresos.get(m, 0))
-        nombre = _MESES[int(m[5:]) - 1].capitalize() + (f" (al {hoy.day})" if m == hoy_mes else "")
+        i, e = round(abonos.get(m, 0)), round(cargos.get(m, 0))
+        nombre = _MESES[int(m[5:]) - 1].capitalize() + (f" {m[:4]}" if m[:4] != meses[-1][:4] else "")
+        if previo[m] and hasta[m]:
+            nombre += f" (al {int(hasta[m][8:10])})"
         filas.append({"mes": m, "nombre": nombre, "corto": _MESES[int(m[5:]) - 1][:3].capitalize(),
                       "ing": i, "eg": e, "h_ing": round(i * 100 / maximo, 1), "h_eg": round(e * 100 / maximo, 1)})
     eje = [{"v": v, "pct": round(v * 100 / maximo, 1),
             "t": "0" if v == 0 else (f"{v // 1000:,}k" if v >= 1000 else str(v))}
            for v in range(0, int(maximo) + 1, int(paso))]
-    # Gasto promedio de los meses cerrados (sin el actual, que va a medias).
-    cerrados = [egresos.get(m, 0) for m in meses[:-1] if egresos.get(m, 0)]
-    gasto_promedio = round(sum(cerrados) / len(cerrados)) if cerrados else 0
+    # Gasto promedio: meses con estado de cuenta completo (un mes con solo movimientos descargados va a medias).
+    completos = [cargos[m] for m in meses if not previo[m] and cargos.get(m)] or [cargos[m] for m in meses if cargos.get(m)]
+    gasto_promedio = round(sum(completos) / len(completos)) if completos else 0
 
+    total_cargos = sum(categorias.values())
     top = sorted(categorias.items(), key=lambda x: -x[1])
     principales, resto = top[:6], sum(v for _, v in top[6:])
     if resto:
         principales.append(("Otros", resto))
     mayor = principales[0][1] if principales else 1
-    cats = [{"nombre": n, "monto": round(v), "pct": round(v * 100 / total_anio) if total_anio else 0,
-             "w": round(v * 100 / mayor, 1)} for n, v in principales]
-    return {"meses": filas, "eje": eje, "gasto_promedio": gasto_promedio, "anio": anio,
-            "gasto_anio": round(total_anio), "categorias": cats,
-            "categoria_mayor": cats[0] if cats else None}
+    cats = [{"nombre": n, "monto": round(v), "pct": round(v * 100 / total_cargos) if total_cargos else 0,
+             "w": round(v * 100 / mayor, 1), "pendiente": n == "Por conciliar"} for n, v in principales]
+    ini, fin = meses[0], meses[-1]
+    rango = (f"{_MESES[int(ini[5:]) - 1]} a {_MESES[int(fin[5:]) - 1]} de {fin[:4]}" if ini != fin
+             else f"{_MESES[int(fin[5:]) - 1]} de {fin[:4]}")
+    return {"meses": filas, "eje": eje, "gasto_promedio": gasto_promedio, "rango": rango,
+            "abonos": round(sum(abonos[m] for m in meses)), "cargos": round(sum(cargos[m] for m in meses)),
+            "categorias": cats, "total_cargos": round(total_cargos)}
 
 
 def _paso_eje(tope: float) -> int:
@@ -252,32 +288,77 @@ def _credito() -> dict:
                                      "credito_n_pendientes", "credito_n_vencidos")}
 
 
-# ── Admisión ──────────────────────────────────────────────────────────────────
+# ── Público interesado (no socios) ────────────────────────────────────────────
 
-def _admision() -> dict:
+_CANALES = {"excel": "Formularios de inscripción y listas de eventos", "zoom": "Inscritos a webinars (Zoom)",
+            "correo": "Escribieron al IPIDET", "portal": "Página web", "evento": "Eventos",
+            "referido": "Referidos", "manual": "Registrados a mano"}
+
+
+def _publico() -> dict:
+    base = {"es_socio": {"$ne": True}, "estado": {"$ne": "inactivo"}}
+    r = list(pdb.publico_col.aggregate([{"$match": base}, {"$facet": {
+        "total": [{"$count": "n"}],
+        "canales": [{"$group": {"_id": "$fuente", "n": {"$sum": 1}}}, {"$sort": {"n": -1}}],
+        "contactables": [{"$match": {"sin_avisos": {"$ne": True}, "email_estado": {"$ne": "rebotado"},
+                                     "email": {"$nin": [None, ""]}}}, {"$count": "n"}],
+        "formularios": [{"$unwind": "$tags"}, {"$match": {"tags": {"$regex": "^Formulario", "$options": "i"}}},
+                        {"$group": {"_id": "$tags", "n": {"$sum": 1}}}, {"$sort": {"n": -1}}],
+    }}]))[0]
+
+    def n(k):
+        return r[k][0]["n"] if r[k] else 0
+    total = n("total")
+    canales = [{"nombre": _CANALES.get(c["_id"] or "", (c["_id"] or "Sin dato").capitalize()), "n": c["n"],
+                "pct": round(c["n"] * 100 / total) if total else 0} for c in r["canales"]]
+    return {"total": total, "canales": canales, "contactables": n("contactables"),
+            "formularios": [{"nombre": f["_id"], "n": f["n"]} for f in r["formularios"][:4]],
+            "n_formularios": len(r["formularios"])}
+
+
+# ── Última convocatoria de admisión ───────────────────────────────────────────
+
+def _convocatoria(hoy: date) -> dict:
     from webapp import convocatorias
-    por_etapa = {d["_id"]: d["n"] for d in pdb.postulantes_col.aggregate([
-        {"$match": {"etapa": {"$in": list(catalogos.ETAPAS_POSTULANTE_ABIERTAS)}}},
-        {"$group": {"_id": "$etapa", "n": {"$sum": 1}}}])}
-    contactos = pdb.publico_col.count_documents({"es_socio": {"$ne": True}, "estado": {"$ne": "inactivo"}})
-    abiertas = sum(por_etapa.values())
-    con_docs = sum(por_etapa.get(e, 0) for e in ("documentos", "evaluacion", "aprobado"))
-    en_eval = sum(por_etapa.get(e, 0) for e in ("evaluacion", "aprobado"))
-
-    def _pct(a, b):
-        return round(a * 100 / b, 1) if b else 0
-    pasos = [
-        {"nombre": "Contactos que no son socios", "n": contactos, "w": 100, "nota": ""},
-        {"nombre": "Postulan", "n": abiertas, "w": _pct(abiertas, contactos),
-         "nota": f"{_pct(abiertas, contactos)}% de los contactos"},
-        {"nombre": "Enviaron documentos", "n": con_docs, "w": _pct(con_docs, contactos),
-         "nota": f"{round(_pct(con_docs, abiertas))}% de quienes postulan · {por_etapa.get('consulta', 0)} siguen en consulta"},
-        {"nombre": "En evaluación o aprobados", "n": en_eval, "w": _pct(en_eval, contactos),
-         "nota": f"{round(_pct(en_eval, con_docs))}% de quienes enviaron documentos"},
-    ]
     conv = convocatorias.actual(solo_publicadas=False)
-    return {"pasos": pasos, "por_etapa": por_etapa, "en_eval": en_eval,
-            "aprobados": por_etapa.get("aprobado", 0), "convocatoria": (conv or {}).get("nombre", "")}
+    if not conv:
+        return {}
+    cid, hoy_s = str(conv["_id"]), hoy.isoformat()
+    abiertas = catalogos.ETAPAS_POSTULANTE_ABIERTAS
+    c: dict = defaultdict(int)
+    for d in pdb.postulantes_col.find({"convocatoria_id": cid},
+                                      {"etapa": 1, "requisitos.entrevista.hecho": 1, "entrevista_fecha": 1}):
+        etapa, fecha = d.get("etapa") or "", d.get("entrevista_fecha") or ""
+        entrevistado = bool(((d.get("requisitos") or {}).get("entrevista") or {}).get("hecho"))
+        c["postulaciones"] += 1
+        c[etapa] += 1
+        c["entrevistados"] += entrevistado
+        if not entrevistado and fecha and etapa in abiertas:
+            c["programadas" if fecha >= hoy_s else "por_confirmar"] += 1
+    con_docs = c["documentos"] + c["evaluacion"] + c["aprobado"] + c["socio"]
+    expediente = c["evaluacion"] + c["aprobado"] + c["socio"]
+    admitidos = c["aprobado"] + c["socio"]
+    total = c["postulaciones"] or 1
+
+    def paso(nombre, n, nota=""):
+        return {"nombre": nombre, "n": n, "w": round(n * 100 / total, 1), "nota": nota}
+    notas_ent = [f"{c['programadas']} más programada(s)" if c["programadas"] else "",
+                 f"{c['por_confirmar']} por confirmar si se realizó" if c["por_confirmar"] else ""]
+    pasos = [paso("Consultaron o postularon", c["postulaciones"]),
+             paso("Enviaron documentos", con_docs),
+             paso("Expediente completo", expediente),
+             paso("Entrevistados", c["entrevistados"], " · ".join(x for x in notas_ent if x)),
+             paso("Admitidos", admitidos, f"{c['socio']} ya dados de alta" if c["socio"] else "")]
+    proximo = None
+    for h in sorted(conv.get("hitos") or [], key=lambda h: h.get("desde") or ""):
+        if (h.get("hasta") or h.get("desde") or "") >= hoy_s:
+            proximo = {"nombre": h.get("nombre") or h.get("tipo", ""), "desde": h.get("desde") or "",
+                       "hasta": h.get("hasta") or ""}
+            break
+    sin_conv = pdb.postulantes_col.count_documents({"convocatoria_id": {"$in": ["", None]}, "etapa": {"$in": list(abiertas)}})
+    return {"id": cid, "nombre": conv.get("nombre", ""), "pasos": pasos, "entrevistados": c["entrevistados"],
+            "programadas": c["programadas"], "admitidos": admitidos, "expediente": expediente,
+            "en_evaluacion": c["evaluacion"], "proximo": proximo, "sin_convocatoria": sin_conv}
 
 
 # ── Eventos del año ───────────────────────────────────────────────────────────
@@ -343,29 +424,3 @@ def _fechas(hoy: date) -> list[dict]:
         f = s["fecha"]
         s["dia"], s["mes"] = (f[8:10], _MESES[int(f[5:7]) - 1][:3]) if len(f) >= 10 else ("", "")
     return salida[:5]
-
-
-# ── Agente de correos ─────────────────────────────────────────────────────────
-
-def _agente() -> dict:
-    from webapp import agente_db
-    filas = list(agente_db.correos_col.aggregate([{"$group": {
-        "_id": "$estado", "n": {"$sum": 1}, "costo": {"$sum": {"$ifNull": ["$uso.costo_usd", 0]}}}}]))
-    por = {f["_id"]: f["n"] for f in filas}
-    return {"leidos": sum(por.values()), "filtrados": por.get("ignorado", 0),
-            "respondidos": sum(por.get(e, 0) for e in ("enviado", "enviado_auto", "respondido_gmail")),
-            "automaticos": por.get("enviado_auto", 0),
-            "faqs": pdb.faqs_col.count_documents({"active": True}),
-            "costo": round(sum(pdb._sf(f.get("costo")) for f in filas), 2)}
-
-
-# ── Pendientes del equipo ─────────────────────────────────────────────────────
-
-def _pendientes_operacion() -> dict:
-    from webapp import egresos as eg
-    from webapp.sitio import ordenes
-    return {
-        "egresos_por_pagar": eg.egresos_col.count_documents({"estado": {"$in": eg.pagables()}}),
-        "pagos_web": ordenes.ordenes_col.count_documents({"activa": True, "estado": "en_revision"}),
-        "pendientes_alta": pdb.pendientes_col.count_documents({"prioridad": "alta", "estado": {"$ne": "resuelto"}}),
-    }
