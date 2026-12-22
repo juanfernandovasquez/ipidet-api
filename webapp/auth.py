@@ -1,4 +1,5 @@
 import os
+import re
 import bcrypt
 from datetime import datetime, timezone
 from bson import ObjectId
@@ -36,6 +37,31 @@ SECCIONES = [
 ALL_SECTIONS = [s[0] for s in SECCIONES]
 NIVELES = {"ver": "Ver", "editar": "Ver y editar"}
 
+# Acciones delicadas dentro de una sección (clave, sección, etiqueta). Se dan una por una y exigen además
+# «Ver y editar» en su sección. Un administrador las tiene todas. Se guardan en `users.permisos` con su clave
+# («billing.emitir»), junto a las secciones. Se revisan en la ruta con `puede_req()` y en la plantilla con `puede()`.
+ACCIONES = [
+    ("members.unir",              "members",        "Unir fichas duplicadas de socios"),
+    ("postulantes.convocatorias", "postulantes",    "Eliminar convocatorias sin postulaciones"),
+    ("billing.emitir",            "billing",        "Emitir comprobantes a SUNAT"),
+    ("billing.anular",            "billing",        "Anular comprobantes, hacer notas de crédito y dar de baja facturas"),
+    ("billing.eliminar",          "billing",        "Eliminar registros anulados que nunca llegaron a SUNAT"),
+    ("egresos.anular_pagado",     "egresos",        "Anular egresos ya pagados"),
+    ("egresos.configuracion",     "egresos",        "Encender la aprobación del tesorero y elegir el cargo que aprueba"),
+    ("bancos.eliminar",           "bancos",         "Eliminar estados de cuenta cargados"),
+    ("comunicaciones.enviar",     "comunicaciones", "Enviar comunicaciones masivas (envíos, campañas y programados)"),
+    ("sitio.pagos",               "sitio",          "Confirmar, observar o anular pagos de la página web"),
+    ("sitio.contenido",           "sitio",          "Publicar la página web y cambiar sus ajustes, contenido y biblioteca"),
+    ("sitio.cuentas_pago",        "sitio",          "Cambiar las cuentas bancarias de IPIDET"),
+    ("configuracion.facturacion", "configuracion",  "Cambiar la facturación e IGV"),
+]
+ACCION_SECCION = {a[0]: a[1] for a in ACCIONES}
+ACCION_ETIQUETA = {a[0]: a[2] for a in ACCIONES}
+
+# Ver comprobantes (lista, PDF, Excel de contabilidad, registro de ventas): basta una de estas secciones.
+# Registrar, editar, emitir o anular es siempre de Cobranzas.
+SECCIONES_COMPROBANTES = ("billing", "fraccionamientos", "bancos")
+
 # Al separar secciones (2026-12-07) quien tenía la de la izquierda recibe también las de la derecha,
 # para que nadie pierda acceso (migrate_permisos.py).
 SEPARADAS_DE = {
@@ -43,9 +69,15 @@ SEPARADAS_DE = {
     "finanzas": ["egresos"], "comunicaciones": ["inbox"],
 }
 
-# Mapeo prefijo de ruta → clave de sección. Gana el primero que coincide. None = libre para quien tenga sesión.
-# Toda ruta nueva con datos entra aquí, también las de /api (R13).
+# Mapeo prefijo de ruta → clave de sección (o tupla: basta una). Gana el primero que coincide.
+# None = libre para quien tenga sesión (solo lo de esta lista). CERRADO POR DEFECTO: una ruta que no está aquí
+# solo la usa un administrador (SIN_SECCION). El panel está en desarrollo: toda parte nueva (también /api) se
+# agrega aquí, y si es una sección nueva, también a SECCIONES y al menú (R15). Usuarios avisa lo que falta.
+SIN_SECCION = "__sin_seccion__"
 _PATH_MAP = [
+    ("/",                 None),        # Inicio: cada bloque se muestra según su sección
+    ("/mi-cuenta",        None),        # permisos propios y contraseña
+    ("/api/buscar",       None),        # búsqueda global: devuelve solo los grupos de las secciones que tiene
     ("/members",          "members"),
     ("/api/members",      None),        # libre, pero la ruta da solo lo necesario para elegir a quien no ve Socios ni Cobranzas
     ("/postulantes",      "postulantes"),
@@ -68,6 +100,9 @@ _PATH_MAP = [
     ("/api/facturacion",  "billing"),
     ("/api/facturas-credito", "billing"),
     ("/api/sunat",        "billing"),
+    ("/facturas-credito", "billing"),   # enviar por correo una factura de Crédito empresa
+    ("/comprobantes",     SECCIONES_COMPROBANTES),
+    ("/api/comprobantes", SECCIONES_COMPROBANTES),
     ("/fraccionamientos", "fraccionamientos"),
     ("/api/fraccionamientos", "fraccionamientos"),
     ("/configuracion",    "configuracion"),
@@ -76,6 +111,7 @@ _PATH_MAP = [
     ("/comunicaciones",   "comunicaciones"),
     ("/api/comunicaciones", "comunicaciones"),
     ("/api/plantillas",   "comunicaciones"),
+    ("/campanas",         "comunicaciones"),   # crear, enviar por lotes y borrar campañas
     ("/api/email",        "comunicaciones"),
     ("/inbox",            "inbox"),
     ("/eventos",          "eventos"),
@@ -84,20 +120,65 @@ _PATH_MAP = [
     ("/ponentes",         "eventos"),
     ("/pendientes",       "pendientes"),
     ("/api/ia-tareas",    "pendientes"),
+    ("/ia-tareas",        "pendientes"),
     ("/redes",            "redes"),
     ("/alianzas",         "alianzas"),
     ("/admin",            "__admin__"),
 ]
 
-def section_for_path(path: str, metodo: str = "GET") -> str | None:
-    """Devuelve la sección que controla el acceso a esa ruta, o None si es libre."""
-    # Ver comprobantes es libre; registrar, editar, emitir a SUNAT o anular es de Cobranzas.
+def section_for_path(path: str, metodo: str = "GET") -> str | tuple | None:
+    """La sección (o tupla de secciones: basta una) que controla esa ruta, o None si es libre."""
+    # Ver comprobantes: Cobranzas, Fraccionamientos o Bancos; registrar, editar, emitir o anular: Cobranzas.
     if metodo not in ("GET", "HEAD") and (path.startswith("/comprobantes") or path.startswith("/api/comprobantes")):
         return "billing"
     for prefix, section in _PATH_MAP:
-        if path == prefix or path.startswith(prefix + "/") or path.startswith(prefix + "?"):
+        if prefix == "/":
+            if path == "/":
+                return section
+        elif path == prefix or path.startswith(prefix + "/") or path.startswith(prefix + "?"):
             return section
-    return None  # /, /comprobantes (ver), /api/buscar (filtra por permisos) → cualquier usuario con sesión
+    return SIN_SECCION  # parte nueva sin asignar: solo administradores hasta que entre a _PATH_MAP
+
+
+def nivel_en(permisos: dict, section) -> str:
+    """El nivel más alto que dan esos permisos en la sección (o en alguna de la tupla): 'editar', 'ver' o ''."""
+    secciones = section if isinstance(section, tuple) else (section,)
+    niveles = {permisos.get(s) for s in secciones}
+    return "editar" if "editar" in niveles else "ver" if "ver" in niveles else ""
+
+
+def etiqueta_seccion(section) -> str:
+    if section == SIN_SECCION:
+        return "esta parte del panel (aún no tiene permisos asignados: por ahora solo la usa un administrador)"
+    clave = section[0] if isinstance(section, tuple) else section
+    return next((s[1] for s in SECCIONES if s[0] == clave), str(clave or ""))
+
+
+def mapa_escritura(acc: dict | None) -> list:
+    """Para el navegador: [[prefijo, puede_escribir], …] en el orden en que decide el servidor. Con esto la página
+    desactiva los formularios que el servidor rechazaría. Un administrador no lo necesita (lista vacía)."""
+    if not acc or acc["role"] == "admin":
+        return []
+    edita_cobranzas = acc["permisos"].get("billing") == "editar"
+    res = [["/comprobantes", edita_cobranzas], ["/api/comprobantes", edita_cobranzas]]
+    # Lo que no está en la lista (sin sección) solo lo guarda un administrador: ipidet.js lo trata como cerrado.
+    return res + [[p, s is None or nivel_en(acc["permisos"], s) == "editar"]
+                  for p, s in _PATH_MAP if p not in ("/comprobantes", "/api/comprobantes")]
+
+
+def rutas_sin_seccion(app, publica) -> list[str]:
+    """Rutas del panel que aún no tienen sección en _PATH_MAP (hoy solo las usa un administrador).
+    `publica(ruta)` dice si la ruta es pública (login, web, webhooks). Se muestra en Usuarios."""
+    faltan = set()
+    for r in getattr(app, "routes", []):
+        ruta, metodos = getattr(r, "path", ""), getattr(r, "methods", None)
+        if not ruta or not metodos or publica(ruta):   # sin métodos = carpeta montada (estáticos)
+            continue
+        ejemplo = re.sub(r"\{[^}]+\}", "x", ruta)
+        for m in metodos:
+            if section_for_path(ejemplo, m) == SIN_SECCION:
+                faltan.add(ruta)
+    return sorted(faltan)
 
 
 # ── Niveles, perfiles y acceso por cargo del consejo ─────────────────────────
@@ -117,8 +198,16 @@ def leer_permisos(lista) -> dict:
     return res
 
 
-def escribir_permisos(niveles: dict) -> list[str]:
-    return [k if niveles[k] == "editar" else f"{k}:ver" for k in ALL_SECTIONS if niveles.get(k) in NIVELES]
+def leer_acciones(lista) -> set:
+    """Las acciones delicadas de la lista (las demás entradas son secciones)."""
+    return {str(p) for p in lista or [] if str(p) in ACCION_SECCION}
+
+
+def escribir_permisos(niveles: dict, acciones=()) -> list[str]:
+    """Secciones con su nivel y, después, las acciones cuya sección queda con «Ver y editar»."""
+    res = [k if niveles[k] == "editar" else f"{k}:ver" for k in ALL_SECTIONS if niveles.get(k) in NIVELES]
+    acciones = set(acciones or ())
+    return res + [a for a, sec, _e in ACCIONES if a in acciones and niveles.get(sec) == "editar"]
 
 
 def _sumar(a: dict, b: dict) -> dict:
@@ -134,10 +223,12 @@ _PERFILES = "perfiles_acceso"
 
 
 def get_perfiles() -> list[dict]:
-    """[{id, nombre, cargos: [..], permisos: {seccion: nivel}}] — se editan en Usuarios (solo administradores)."""
+    """[{id, nombre, permisos: {seccion: nivel}, acciones: [..]}] — plantillas para llenar los permisos de un usuario
+    o de un cargo sin marcarlos uno por uno. Se editan en Usuarios (solo administradores)."""
     doc = _db.config.find_one({"_id": _PERFILES}) or {}
-    return [{"id": p.get("id"), "nombre": p.get("nombre") or "", "cargos": p.get("cargos") or [],
-             "permisos": leer_permisos(p.get("permisos"))} for p in doc.get("valores") or [] if p.get("id")]
+    return [{"id": p.get("id"), "nombre": p.get("nombre") or "",
+             "permisos": leer_permisos(p.get("permisos")), "acciones": sorted(leer_acciones(p.get("permisos")))}
+            for p in doc.get("valores") or [] if p.get("id")]
 
 
 def set_perfiles(perfiles: list) -> list[dict]:
@@ -155,11 +246,42 @@ def set_perfiles(perfiles: list) -> list[dict]:
             pid, n = f"{base}-{n}", n + 1
         vistos.add(pid)
         niveles = {k: v for k, v in (p.get("permisos") or {}).items() if k in ALL_SECTIONS and v in NIVELES}
-        cargos = sorted({str(c).strip() for c in p.get("cargos") or [] if str(c).strip()})
-        limpio.append({"id": pid, "nombre": nombre, "cargos": cargos, "permisos": escribir_permisos(niveles)})
+        limpio.append({"id": pid, "nombre": nombre, "permisos": escribir_permisos(niveles, p.get("acciones") or [])})
     _db.config.replace_one({"_id": _PERFILES}, {"_id": _PERFILES, "valores": limpio}, upsert=True)
     invalidar_accesos()
     return get_perfiles()
+
+
+# ── Permisos por cargo del consejo (Usuarios → Cargos del consejo) ─────────
+# {_id: "permisos_cargos", valores: {cargo en minúsculas: {cargo, permisos: [..]}}}. El cargo es el del catálogo
+# `cargos_consejo`; varias plazas con el mismo nombre (Vocal) comparten permisos.
+_PERMISOS_CARGOS = "permisos_cargos"
+
+
+def _clave_cargo(cargo: str) -> str:
+    return " ".join(str(cargo or "").split()).lower()
+
+
+def get_permisos_cargos() -> dict:
+    """{clave: {cargo, permisos: {seccion: nivel}, acciones: [..]}}."""
+    doc = _db.config.find_one({"_id": _PERMISOS_CARGOS}) or {}
+    return {k: {"cargo": v.get("cargo") or k, "permisos": leer_permisos(v.get("permisos")),
+                "acciones": sorted(leer_acciones(v.get("permisos")))}
+            for k, v in (doc.get("valores") or {}).items() if isinstance(v, dict)}
+
+
+def set_permisos_cargo(cargo: str, niveles: dict, acciones=()) -> None:
+    """Lo que ve quien ocupe hoy ese cargo. Sin ninguna sección, el cargo no da acceso (se borra la entrada)."""
+    clave = _clave_cargo(cargo)
+    if not clave:
+        raise ValueError("Falta el cargo.")
+    permisos = escribir_permisos({k: v for k, v in niveles.items() if k in ALL_SECTIONS and v in NIVELES}, acciones)
+    if permisos:
+        cambio = {"$set": {f"valores.{clave}": {"cargo": " ".join(str(cargo).split()), "permisos": permisos}}}
+    else:
+        cambio = {"$unset": {f"valores.{clave}": ""}}
+    _db.config.update_one({"_id": _PERMISOS_CARGOS}, cambio, upsert=True)
+    invalidar_accesos()
 
 
 def cargos_vigentes(email: str) -> list[dict]:
@@ -186,8 +308,9 @@ def invalidar_accesos() -> None:
 
 
 def acceso(email: str) -> dict | None:
-    """Lo que puede hacer hoy esta cuenta: {email, role, permisos: {seccion: nivel}, propios, por_cargo: [{cargo,
-    perfil}]} o None si no existe o está desactivada. Se recalcula cada minuto (cambios de permisos o del consejo)."""
+    """Lo que puede hacer hoy esta cuenta: {email, role, permisos: {seccion: nivel}, acciones: [..], propios,
+    por_cargo: [{cargo}]} o None si no existe o está desactivada. Se recalcula cada minuto (cambios de
+    permisos o del consejo)."""
     import time
     email = (email or "").strip().lower()
     hit = _cache_accesos.get(email)
@@ -198,16 +321,21 @@ def acceso(email: str) -> dict | None:
         res = None
     else:
         propios = leer_permisos(u.get("permisos"))
-        por_cargo, total = [], dict(propios)
-        if u.get("role") != "admin":
-            perfiles = get_perfiles()
+        por_cargo, total, acciones = [], dict(propios), leer_acciones(u.get("permisos"))
+        es_admin = u.get("role") == "admin"
+        if not es_admin:
+            por_cargo_cfg = get_permisos_cargos()
             for c in cargos_vigentes(email):
-                for p in perfiles:
-                    if c["cargo"].strip().lower() in {x.lower() for x in p["cargos"]}:
-                        por_cargo.append({"cargo": c["cargo"], "perfil": p["nombre"]})
-                        total = _sumar(total, p["permisos"])
+                pc = por_cargo_cfg.get(_clave_cargo(c["cargo"]))
+                if pc and c["cargo"] not in [x["cargo"] for x in por_cargo]:
+                    por_cargo.append({"cargo": c["cargo"]})
+                    total = _sumar(total, pc["permisos"])
+                    acciones |= set(pc["acciones"])
+        # Una acción solo vale con «Ver y editar» en su sección. Un administrador las tiene todas.
+        acciones = (sorted(ACCION_SECCION) if es_admin
+                    else sorted(a for a in acciones if total.get(ACCION_SECCION[a]) == "editar"))
         res = {"email": email, "role": u.get("role") or "viewer", "permisos": total, "propios": propios,
-               "por_cargo": por_cargo}
+               "acciones": acciones, "por_cargo": por_cargo}
     _cache_accesos[email] = (time.time(), res)
     return res
 
@@ -220,17 +348,30 @@ def nivel(email: str, seccion: str) -> str:
     return "editar" if a["role"] == "admin" else a["permisos"].get(seccion, "")
 
 
+def puede(email: str, accion: str) -> bool:
+    """¿Puede hoy esta cuenta hacer esa acción delicada (ACCIONES)? Un administrador puede todas."""
+    a = acceso(email)
+    return bool(a and (a["role"] == "admin" or accion in a["acciones"]))
+
+
+def puede_req(request, accion: str) -> bool:
+    return puede(request.session.get("user_email", ""), accion)
+
+
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
 
-def verify_password(password: str, hashed: str) -> bool:
+def verify_password(password: str, hashed: str | None) -> bool:
+    """Una cuenta sin contraseña entra solo con un código a su correo."""
+    if not hashed or not password:
+        return False
     return bcrypt.checkpw(password.encode(), hashed.encode())
 
 
 def _serialize(doc: dict) -> dict:
     doc["_id"] = str(doc["_id"])
-    doc.pop("password_hash", None)
+    doc["tiene_clave"] = bool(doc.pop("password_hash", None))
     if isinstance(doc.get("created_at"), datetime):
         doc["created_at"] = doc["created_at"].isoformat()
     return doc
@@ -252,30 +393,88 @@ def list_users() -> list:
     return [_serialize(dict(d)) for d in users_col.find({}).sort("email", 1)]
 
 
-def create_user(email: str, password: str, role: str = "viewer",
+MIN_CLAVE = 10
+
+
+def error_clave(password: str) -> str:
+    """'' si sirve. Vacía también sirve: la cuenta entra solo con un código a su correo."""
+    if password and len(password) < MIN_CLAVE:
+        return f"La contraseña debe tener al menos {MIN_CLAVE} caracteres."
+    return ""
+
+
+def create_user(email: str, password: str = "", role: str = "viewer",
                 permisos: list[str] | None = None) -> str:
+    """Crea una cuenta nueva. Si el correo ya tiene cuenta → ValueError (se edita en la lista; antes se pisaban su
+    contraseña y sus permisos sin avisar). Sin contraseña, entra solo con un código a su correo."""
     email = email.lower().strip()
-    if permisos is None:
-        permisos = ALL_SECTIONS if role == "viewer" else []
-    existing = users_col.find_one({"email": email})
-    if existing:
-        users_col.update_one(
-            {"email": email},
-            {"$set": {"active": True, "password_hash": hash_password(password),
-                      "role": role, "permisos": permisos}},
-        )
-        invalidar_accesos()
-        return str(existing["_id"])
-    invalidar_accesos()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise ValueError("Escribe un correo válido.")
+    if users_col.count_documents({"email": email}, limit=1):
+        raise ValueError(f"{email} ya tiene una cuenta: edítala en la lista.")
+    if error_clave(password):
+        raise ValueError(error_clave(password))
     result = users_col.insert_one({
         "email": email,
-        "password_hash": hash_password(password),
-        "role": role,
-        "permisos": permisos,
+        "password_hash": hash_password(password) if password else None,
+        "role": "admin" if role == "admin" else "viewer",
+        "permisos": permisos or [],
         "active": True,
         "created_at": datetime.now(timezone.utc),
     })
+    invalidar_accesos()
     return str(result.inserted_id)
+
+
+def _admins_activos(excepto: str = "") -> int:
+    q: dict = {"role": "admin", "active": {"$ne": False}}
+    if excepto:
+        q["_id"] = {"$ne": ObjectId(excepto)}
+    return users_col.count_documents(q)
+
+
+def _cuenta(user_id: str) -> dict:
+    u = users_col.find_one({"_id": ObjectId(user_id)}, {"role": 1, "email": 1}) if ObjectId.is_valid(user_id) else None
+    if not u:
+        raise ValueError("No existe esa cuenta.")
+    return u
+
+
+def set_role(user_id: str, role: str) -> None:
+    """Cambia el rol. Nunca deja la plataforma sin un administrador activo."""
+    u = _cuenta(user_id)
+    role = "admin" if role == "admin" else "viewer"
+    if u.get("role") == "admin" and role != "admin" and not _admins_activos(excepto=user_id):
+        raise ValueError("Debe quedar al menos un administrador activo.")
+    users_col.update_one({"_id": u["_id"]}, {"$set": {"role": role}})
+    invalidar_accesos()
+
+
+def set_active(user_id: str, activo: bool) -> None:
+    """Desactivar no borra nada (se puede reactivar) y cierra su sesión en su siguiente clic."""
+    u = _cuenta(user_id)
+    if not activo and u.get("role") == "admin" and not _admins_activos(excepto=user_id):
+        raise ValueError("Debe quedar al menos un administrador activo.")
+    users_col.update_one({"_id": u["_id"]}, {"$set": {"active": bool(activo)}})
+    invalidar_accesos()
+
+
+def set_password(user_id: str, password: str) -> None:
+    """Pone una contraseña nueva; vacía la quita (entra solo con un código a su correo)."""
+    u = _cuenta(user_id)
+    if error_clave(password):
+        raise ValueError(error_clave(password))
+    users_col.update_one({"_id": u["_id"]}, {"$set": {"password_hash": hash_password(password) if password else None,
+                                                      "clave_cambiada_at": datetime.now(timezone.utc)}})
+
+
+def registrar_ingreso(email: str, ip: str, metodo: str) -> None:
+    """Último ingreso y los 20 más recientes (fecha, IP y si entró con contraseña o con código)."""
+    ahora = datetime.now(timezone.utc)
+    users_col.update_one({"email": (email or "").lower().strip()}, {
+        "$set": {"ultimo_ingreso": ahora},
+        "$push": {"ingresos": {"$each": [{"fecha": ahora, "ip": (ip or "")[:64], "metodo": metodo}], "$slice": -20}},
+    })
 
 
 def update_user_permisos(user_id: str, permisos: list[str]):
@@ -287,10 +486,16 @@ def update_user_permisos(user_id: str, permisos: list[str]):
 
 
 def delete_user(user_id: str):
-    users_col.delete_one({"_id": ObjectId(user_id)})
+    u = _cuenta(user_id)
+    if u.get("role") == "admin" and not _admins_activos(excepto=user_id):
+        raise ValueError("Debe quedar al menos un administrador activo.")
+    users_col.delete_one({"_id": u["_id"]})
     invalidar_accesos()
 
 
 def seed_admin():
     if users_col.count_documents({}) == 0 and ADMIN_EMAIL and ADMIN_PASSWORD:
-        create_user(ADMIN_EMAIL, ADMIN_PASSWORD, role="admin")
+        try:
+            create_user(ADMIN_EMAIL, ADMIN_PASSWORD, role="admin")
+        except ValueError as e:
+            print(f"[auth] No se creó el administrador inicial: {e}")

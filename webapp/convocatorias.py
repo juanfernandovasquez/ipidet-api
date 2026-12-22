@@ -436,8 +436,10 @@ def siguiente_ruta(request: Request, cid: str):
 
 @router.post("/postulantes/convocatorias/{cid}/eliminar")
 def eliminar_ruta(request: Request, cid: str):
-    if request.session.get("user_role") != "admin":
-        return _volver("/postulantes/convocatorias", error="Solo un administrador puede eliminar una convocatoria.")
+    from webapp import auth
+    if not auth.puede_req(request, "postulantes.convocatorias"):
+        return _volver("/postulantes/convocatorias", error="No tienes permiso para eliminar convocatorias. "
+                                                           "Pídeselo a un administrador.")
     if db.postulantes.count_documents({"convocatoria_id": cid}):
         return _volver("/postulantes/convocatorias", error="Tiene postulaciones: pásalas a otra convocatoria antes de eliminarla.")
     if ObjectId.is_valid(cid):

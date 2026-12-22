@@ -11,7 +11,7 @@
   <input type="month" name="mes" value="{{ request.state.mes_contabilidad or '' }}" required class="text-sm border-0 focus:ring-0 py-1.5 w-36" aria-label="Mes a exportar">
   <button class="btn-ghost text-sm border-0 border-l border-slate-200 rounded-none rounded-r-lg">Exportar mes</button>
 </form>
-<button type="button" class="btn-ghost" onclick="document.getElementById('modal-xml').classList.remove('hidden')">
+<button type="button" class="btn-ghost" data-escribe onclick="document.getElementById('modal-xml').classList.remove('hidden')">
   <i class="fa-solid fa-file-import" aria-hidden="true"></i> Importar XML
 </button>
 <button type="button" class="btn-primary" onclick="document.getElementById('modal-nuevo').classList.remove('hidden'); window.dispatchEvent(new CustomEvent('comp-nuevo'))">
@@ -224,6 +224,7 @@
           {% elif c.efecto_pago == 'reemplazo' %}<span class="badge badge-amber" title="{{ efectos_nc.reemplazo[1] }}">Pago sin comprobante</span>
           {% elif c.efecto_pago == 'ninguno' %}<span class="badge badge-gray">Sin cambio en cobranza</span>
           {% elif not c.doc_ref_id %}<span class="badge badge-amber" title="Importa el XML de {{ c.doc_ref_numero }}: la nota se une sola">Falta {{ c.doc_ref_numero or 'el comprobante' }}</span>
+          {% elif not puede('billing.anular') %}<span class="badge badge-amber">Efecto por definir</span>
           {% else %}
           <button type="button" class="badge badge-amber hover:brightness-95 whitespace-nowrap"
                   onclick="window.dispatchEvent(new CustomEvent('nc-abrir', {detail: {id: '{{ c._id }}'}}))">
@@ -239,10 +240,12 @@
           {{ menu_boton() }}
           {{ menu_inicio() }}
             {% if c.sunat_estado == 'emitido' %}<a href="/comprobantes/{{ c._id }}/sunat/xml" class="{{ item }}"><i class="fa-solid fa-file-code w-4 text-sky-600"></i>Descargar XML</a>{% endif %}
+            {% if puede('billing.anular') %}
             <div class="border-t border-slate-100 my-1"></div>
             <button type="button" class="{{ item_rojo }}"
                     onclick="(async () => { if (!await confirmar('¿Quitar la nota de crédito {{ c.numero }} de la plataforma? Los pagos que cambió no se restauran: corrígelos en Cobranzas. Si ya la emitiste en SUNAT, sigue vigente allá.')) return; const r = await fetch('/comprobantes/{{ c._id }}/delete', {method: 'POST'}); if (r.ok) actualizarListaComprobantes(); })()">
               <i class="fa-solid fa-trash-can w-4"></i>Quitar la nota de la plataforma</button>
+            {% endif %}
           </div>
         </td>
       </tr>
@@ -251,7 +254,7 @@
       {# ── Fila COMPROBANTE (boleta / factura / recibo) ─────────────────────── #}
       {% elif c._tipo_doc == 'comprobante' %}
       {% set comp_data = {"id": c._id|string, "numero": c.numero or "", "tipo": c.tipo or "boleta", "fecha_emision": c.fecha_emision or "", "fecha_pago": c.fecha_pago or "", "fecha_carga": c.fecha_carga or "", "empresa": c.empresa or "", "concepto": c.concepto or "", "medio_pago": c.medio_pago or "", "fecha_vencimiento": c.fecha_vencimiento or "", "estado_credito": c.estado_credito or "", "cuotas_credito": c.cuotas_vista or [], "items": c.lineas, "socios_info": c.socios_info or [], "empresa_id": c.empresa_id or "", "ruc_empresa": c.ruc_empresa or "", "origen_emision": c.origen_emision or "", "sunat_estado": c.sunat_estado or "", "destinatario_id": c.destinatario_id or "", "destinatario_nombre": c.destinatario_nombre or "", "destinatario_dni": c.destinatario_dni or "", "orden_compra": c.orden_compra or ""} %}
-      {% set puede_emitir = c.sunat_estado != 'emitido' and c.estado != 'anulado' and c.tipo in ('boleta', 'factura') and c.origen_emision != 'sol'
+      {% set puede_emitir = puede('billing.emitir') and c.sunat_estado != 'emitido' and c.estado != 'anulado' and c.tipo in ('boleta', 'factura') and c.origen_emision != 'sol'
                             and (c.estado == 'pre_registrado' or c.sunat_estado or (c.numero or '')[:4] in series_plataforma) %}
       {% set credito_pendiente = c.fecha_vencimiento and c.estado_credito != 'cobrado' and c.estado != 'anulado' and not c.anulado_por_nc %}
       {% set anulado = c.estado == 'anulado' or c.anulado_por_nc or c.sunat_estado == 'anulado_sunat' %}
@@ -403,7 +406,7 @@
           {% if puede_emitir and c.estado == 'pre_registrado' %}
             <button type="button" @click="emitirSunat()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-brand-700 hover:bg-brand-800 px-2.5 py-1.5 rounded-lg"><i class="fa-solid fa-stamp"></i>Emitir</button>
           {% elif credito_pendiente %}
-            <button type="button" @click="cobrar()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1.5 rounded-lg"><i class="fa-solid fa-sack-dollar"></i>Cobrar cuota</button>
+            <button type="button" data-escribe @click="cobrar()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1.5 rounded-lg"><i class="fa-solid fa-sack-dollar"></i>Cobrar cuota</button>
           {% else %}
             <a href="/comprobantes/{{ c._id }}/pdf" target="_blank" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-lg"><i class="fa-solid fa-file-pdf text-rose-600"></i>PDF</a>
           {% endif %}
@@ -415,7 +418,7 @@
             {% if c.sunat_estado == 'emitido' %}<a href="/comprobantes/{{ c._id }}/sunat/xml" class="{{ item }}"><i class="fa-solid fa-file-code w-4 text-sky-600"></i>Descargar XML de SUNAT</a>{% endif %}
             <button type="button" class="{{ item }}" onclick="window.dispatchEvent(new CustomEvent('comp-enviar', {detail: '{{ c._id }}'}))" @click="menu = false"><i class="fa-solid fa-envelope w-4 text-emerald-600"></i>Enviar por correo</button>
             {% if credito_pendiente %}<button type="button" class="{{ item }}" @click="menu = false; cobrar()"><i class="fa-solid fa-sack-dollar w-4 text-amber-600"></i>Registrar el cobro de una cuota</button>{% endif %}
-            {% if puede_emitir or (c.numero and c.estado != 'pre_registrado' and (c.origen_emision == 'plataforma' or c.sunat_estado)) or (c.sunat_estado == 'emitido' and ((c.sunat_baja and c.sunat_baja.estado == 'en_proceso') or (c.tipo == 'factura' and c.estado == 'emitido' and not c.notas_credito))) %}
+            {% if puede_emitir or (c.numero and c.estado != 'pre_registrado' and (c.origen_emision == 'plataforma' or c.sunat_estado)) or (c.sunat_estado == 'emitido' and ((c.sunat_baja and c.sunat_baja.estado == 'en_proceso') or (c.tipo == 'factura' and c.estado == 'emitido' and not c.notas_credito and puede('billing.anular')))) %}
             <div class="border-t border-slate-100 my-1"></div>
             {{ menu_titulo('SUNAT') }}
             {% if puede_emitir %}<button type="button" class="{{ item }}" @click="menu = false; emitirSunat()"><i class="fa-solid fa-stamp w-4 text-emerald-600"></i>Emitir a SUNAT (con vista previa)</button>{% endif %}
@@ -423,7 +426,7 @@
             <button type="button" class="{{ item }}" @click="menu = false; verificar()" :disabled="verificando"><i class="fa-solid w-4 text-sky-600" :class="verificando ? 'fa-circle-notch fa-spin' : 'fa-magnifying-glass-chart'"></i>Verificar en SUNAT</button>{% endif %}
             {% if c.sunat_estado == 'emitido' and c.sunat_baja and c.sunat_baja.estado == 'en_proceso' %}
             <button type="button" class="{{ item }}" @click="menu = false; consultarBaja()"><i class="fa-solid fa-hourglass-half w-4 text-amber-600"></i>Consultar la baja</button>
-            {% elif c.sunat_estado == 'emitido' and c.tipo == 'factura' and c.estado == 'emitido' and not c.notas_credito %}
+            {% elif c.sunat_estado == 'emitido' and c.tipo == 'factura' and c.estado == 'emitido' and not c.notas_credito and puede('billing.anular') %}
             <button type="button" class="{{ item }}" @click="menu = false" onclick="window.dispatchEvent(new CustomEvent('sunat-anular',{detail:'{{ c._id | string }}'}))" title="Hasta 7 días desde la emisión, si no se entregó al cliente"><i class="fa-solid fa-ban w-4 text-red-500"></i>Comunicar baja (factura)</button>
             {% endif %}
             {% endif %}
@@ -436,14 +439,14 @@
             {% endif %}
             {{ menu_titulo('Corregir') }}
             <button type="button" class="{{ item }}" @click="menu = false; editar()"><i class="fa-solid fa-pen w-4 text-slate-500"></i>Abrir y editar</button>
-            {% if c.tipo in ('boleta', 'factura') and c.estado == 'emitido' and not c.anulado_por_nc %}
+            {% if c.tipo in ('boleta', 'factura') and c.estado == 'emitido' and not c.anulado_por_nc and puede('billing.anular') %}
             <button type="button" class="{{ item }}" @click="menu = false" onclick="window.dispatchEvent(new CustomEvent('nc-abrir', {detail: {id: '{{ c._id }}'}}))"><i class="fa-solid fa-file-circle-minus w-4 text-red-500"></i>Nota de crédito</button>{% endif %}
             <button type="button" class="{{ item }}" @click="menu = false; sincronizar()" :disabled="sincronizando"><i class="fa-solid w-4 text-blue-500" :class="sincronizando ? 'fa-circle-notch fa-spin' : 'fa-rotate'"></i>Vincular pagos automáticamente</button>
-            {% if c.estado == 'anulado' and not c.sunat_estado and current_user_role == 'admin' %}
+            {% if c.estado == 'anulado' and not c.sunat_estado and puede('billing.eliminar') %}
             <div class="border-t border-slate-100 my-1"></div>
             <button type="button" class="{{ item_rojo }}" @click="menu = false; eliminarRegistro()" title="Solo si no existe en SUNAT: registro equivocado o duplicado"><i class="fa-solid fa-eraser w-4"></i>Eliminar registro</button>
             {% endif %}
-            {% if c.estado != 'anulado' and c.sunat_estado != 'emitido' %}
+            {% if c.estado != 'anulado' and c.sunat_estado != 'emitido' and (c.estado == 'pre_registrado' or puede('billing.anular')) %}
             <div class="border-t border-slate-100 my-1"></div>
             <button type="button" class="{{ item_rojo }}" @click="menu = false; eliminar()"><i class="fa-solid fa-trash-can w-4"></i>{{ 'Descartar borrador' if c.estado == 'pre_registrado' else 'Anular en la plataforma' }}</button>
             {% endif %}

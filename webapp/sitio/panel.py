@@ -34,9 +34,16 @@ def _es_admin(request: Request) -> bool:
     return request.session.get("user_role") == "admin"
 
 
+def _exigir(request: Request, accion: str) -> None:
+    """Acción delicada de la sección (auth.ACCIONES): sitio.contenido, sitio.cuentas_pago, sitio.pagos."""
+    from webapp import auth
+    if not auth.puede_req(request, accion):
+        raise HTTPException(403, f"No tienes permiso para: {auth.ACCION_ETIQUETA[accion].lower()}.")
+
+
 def _solo_admin(request: Request) -> None:
-    if not _es_admin(request):
-        raise HTTPException(403, "Solo un administrador puede cambiar esto.")
+    """Publicar la página web y cambiar sus ajustes, contenido y biblioteca."""
+    _exigir(request, "sitio.contenido")
 
 
 def _pintar(request: Request, plantilla: str, **kw):
@@ -163,7 +170,7 @@ def metodos(request: Request):
 
 @router.post("/sitio/metodos/guardar")
 async def metodo_guardar(request: Request, tareas: BackgroundTasks):
-    _solo_admin(request)
+    _exigir(request, "sitio.cuentas_pago")
     form = await request.form()
     datos = {k: v for k, v in form.items() if isinstance(v, str)}
     datos["para"] = form.getlist("para")
@@ -197,7 +204,7 @@ def _destino(volver) -> str:
 
 @router.post("/sitio/metodos/{metodo_id}/eliminar")
 def metodo_eliminar(request: Request, metodo_id: str, tareas: BackgroundTasks, volver: str = Form("")):
-    _solo_admin(request)
+    _exigir(request, "sitio.cuentas_pago")
     m = pagos.por_id(metodo_id)
     pagos.eliminar(metodo_id)
     tareas.add_task(avisos.equipo, f"🏦 Se quitó un medio de pago de la web: {(m or {}).get('nombre', metodo_id)} · {_usuario(request)}")
@@ -239,6 +246,10 @@ def lista_pagos(request: Request, estado: str = "", tipo: str = "", evento: str 
 async def pago_accion(request: Request, orden_id: str, accion: str, tareas: BackgroundTasks):
     from fastapi.concurrency import run_in_threadpool
     f, usuario = await _form(request), _usuario(request)
+    from webapp import auth
+    if accion in ("confirmar", "observar", "anular") and not auth.puede_req(request, "sitio.pagos"):
+        return _volver("/sitio/pagos", error="No tienes permiso para confirmar, observar o anular pagos web. "
+                                             "Pídeselo a un administrador.")
     mensaje = ""
     try:
         if accion == "confirmar":

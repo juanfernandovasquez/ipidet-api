@@ -56,6 +56,6 @@
     </div>
   </details>
   {% endfor %}
-  {% if es_admin %}<button class="btn-primary text-sm">Guardar contenido</button>{% endif %}
+  {% if puede('sitio.contenido') %}<button class="btn-primary text-sm">Guardar contenido</button>{% endif %}
 </form>
 {% endblock %}

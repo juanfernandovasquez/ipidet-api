@@ -64,20 +64,29 @@ def permitido(clave: str, maximo: int, segundos: int) -> bool:
 
 # ── Código de ingreso ─────────────────────────────────────────────────────────
 
-def crear_codigo(email: str) -> tuple[str, str]:
-    """(reto, código). El código no se guarda: solo su HMAC."""
+def _hash_codigo(reto: str, codigo: str, proposito: str) -> str:
+    return _hash(reto, codigo) if proposito == "web" else _hash(reto, codigo, proposito)
+
+
+def crear_codigo(email: str, proposito: str = "web") -> tuple[str, str]:
+    """(reto, código). El código no se guarda: solo su HMAC. `proposito`: «web» (Mi cuenta) o «panel» (panel de
+    administración): un código sirve solo para lo que se pidió, así uno de la web nunca abre el panel."""
     reto, codigo = secrets.token_urlsafe(24), f"{secrets.randbelow(1_000_000):06d}"
-    codigos_col.insert_one({"_id": reto, "email": email, "hash": _hash(reto, codigo), "intentos": 0,
-                            "expira": config.ahora() + timedelta(minutes=MINUTOS_CODIGO)})
+    doc = {"_id": reto, "email": email, "hash": _hash_codigo(reto, codigo, proposito), "intentos": 0,
+           "expira": config.ahora() + timedelta(minutes=MINUTOS_CODIGO)}
+    if proposito != "web":
+        doc["proposito"] = proposito
+    codigos_col.insert_one(doc)
     return reto, codigo
 
 
-def verificar_codigo(reto: str, codigo: str) -> str | None:
+def verificar_codigo(reto: str, codigo: str, proposito: str = "web") -> str | None:
     """Correo verificado, o None. Cada intento cuenta antes de comparar y el código sirve una vez."""
     doc = codigos_col.find_one_and_update(
-        {"_id": str(reto or ""), "intentos": {"$lt": MAX_INTENTOS}, "expira": {"$gt": config.ahora()}},
+        {"_id": str(reto or ""), "intentos": {"$lt": MAX_INTENTOS}, "expira": {"$gt": config.ahora()},
+         "proposito": proposito if proposito != "web" else {"$exists": False}},
         {"$inc": {"intentos": 1}})
-    if not doc or not hmac.compare_digest(doc["hash"], _hash(doc["_id"], str(codigo or ""))):
+    if not doc or not hmac.compare_digest(doc["hash"], _hash_codigo(doc["_id"], str(codigo or ""), proposito)):
         return None
     if not codigos_col.delete_one({"_id": doc["_id"]}).deleted_count:
         return None

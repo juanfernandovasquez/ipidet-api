@@ -159,3 +159,9 @@ td.font-mono, td > .font-mono, td > a.font-mono, td > div > .font-mono { white-s
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Permiso «Ver»: formularios que la cuenta no puede guardar (ipidet.js los desactiva). */
+form.sin-permiso button:disabled { opacity: .45; cursor: not-allowed; }
+/* En una sección con permiso «Ver» se ocultan la acción principal de la cabecera («Nuevo …») y lo marcado
+   con data-escribe (abre un formulario para guardar). */
+html.solo-lectura header button.btn-primary, html.solo-lectura [data-escribe] { display: none !important; }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-escritura='{{ mapa_escritura | default([]) | tojson }}'{% if solo_lectura %} class="solo-lectura"{% endif %}>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -109,11 +109,15 @@
       {{ nav('/empresas', 'fa-solid fa-building', 'Empresas', ruta.startswith('/empresas')) }}
       {% endif %}
 
+      {% if is_admin or ['billing', 'fraccionamientos', 'productos', 'egresos', 'bancos', 'finanzas'] | select('in', p) | list %}
       <div class="sidebar-section">Finanzas</div>
+      {% endif %}
       {% if is_admin or 'billing' in p %}
       {{ nav('/billing', 'fa-solid fa-money-bill-wave', 'Cobranzas', ruta.startswith('/billing')) }}
       {% endif %}
+      {% if is_admin or 'billing' in p or 'fraccionamientos' in p or 'bancos' in p %}
       {{ nav('/comprobantes', 'fa-solid fa-receipt', 'Comprobantes', ruta == '/comprobantes') }}
+      {% endif %}
       {% if is_admin or 'fraccionamientos' in p %}
       {{ nav('/fraccionamientos', 'fa-solid fa-calendar-days', 'Fraccionamientos', ruta.startswith('/fraccionamientos')) }}
       {% endif %}
@@ -156,7 +160,9 @@
       {{ nav('/redes/posts', 'fa-solid fa-grip', 'Posts', ruta.startswith('/redes/posts')) }}
       {% endif %}
 
+      {% if is_admin or ['organizacion', 'sitio', 'alianzas', 'pendientes', 'finanzas', 'configuracion'] | select('in', p) | list %}
       <div class="sidebar-section">Gestión</div>
+      {% endif %}
       {% if is_admin or 'organizacion' in p %}
       {{ nav('/organizacion', 'fa-solid fa-landmark', 'IPIDET y consejo', ruta.startswith('/organizacion')) }}
       {% endif %}
@@ -186,10 +192,10 @@
         <div class="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center shrink-0 text-slate-200 text-xs font-bold" aria-hidden="true">
           {{ current_user_email[0].upper() if current_user_email else '?' }}
         </div>
-        <div class="sidebar-texto flex-1 min-w-0">
-          <div class="text-slate-100 text-xs font-medium truncate" title="{{ current_user_email }}">{{ current_user_email }}</div>
-          <div class="text-[#a9b8ae] text-[11px]">{{ 'Administrador' if current_user_role == 'admin' else 'Visualizador' }}</div>
-        </div>
+        <a href="/mi-cuenta" class="sidebar-texto flex-1 min-w-0 rounded-md hover:bg-white/10 -my-1 py-1 px-1 transition-colors" title="Mi cuenta: permisos y contraseña">
+          <div class="text-slate-100 text-xs font-medium truncate">{{ current_user_email }}</div>
+          <div class="text-[#a9b8ae] text-[11px]">{{ 'Administrador' if current_user_role == 'admin' else 'Usuario con permisos' }}</div>
+        </a>
         <a href="/logout" title="Cerrar sesión"
            class="text-[#a9b8ae] hover:text-white hover:bg-white/10 p-1.5 rounded-md transition-colors shrink-0">
           <i class="fa-solid fa-right-from-bracket text-xs" aria-hidden="true"></i>
@@ -219,7 +225,7 @@
       {% if solo_lectura %}
       <div class="mb-4 text-sm text-blue-800 bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5" role="status">
         <i class="fa-solid fa-eye mr-1.5" aria-hidden="true"></i>
-        Tienes permiso para <b>ver</b> esta sección. Los cambios que intentes no se guardarán.
+        Tienes permiso para <b>ver</b> esta sección: los formularios para guardar están desactivados.
       </div>
       {% endif %}
       {% block content %}{% endblock %}

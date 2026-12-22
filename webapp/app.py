@@ -138,7 +138,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-WC-Webhook-Signature"],
 )
 
-_PUBLIC_PATHS = {"/login", "/logout", "/web"}
+_PUBLIC_PATHS = {"/login", "/logout", "/web", "/login/codigo", "/login/verificar"}
 _PUBLIC_PREFIXES = ("/webhook/", "/api/portal/", "/api/web/", "/static/", "/correo-img/", "/vendor/", "/org/", "/web/")
 
 class _AuthMiddleware:
@@ -174,10 +174,12 @@ class _AuthMiddleware:
                 response = RedirectResponse("/", status_code=302)
                 await response(scope, receive, send)
                 return
-            nivel = acc["permisos"].get(section) if section else "editar"
+            nivel = auth.nivel_en(acc["permisos"], section) if section else "editar"
             escribe = metodo not in ("GET", "HEAD")
             if not nivel or (escribe and nivel != "editar"):
-                etiqueta = next((s[1] for s in auth.SECCIONES if s[0] == section), section)
+                if section == auth.SIN_SECCION:
+                    print(f"[permisos] {metodo} {path} no tiene sección en auth._PATH_MAP: se negó a {acc['email']}")
+                etiqueta = auth.etiqueta_seccion(section)
                 motivo = (f"Solo tienes permiso para ver {etiqueta}: no puedes cambiar nada aquí." if nivel
                           else f"No tienes acceso a {etiqueta}.")
                 cabeceras = dict(scope.get("headers") or [])
@@ -295,8 +297,14 @@ def _ctx(request: Request, **kwargs):
         "current_user_role":    request.session.get("user_role", ""),
         # Secciones con algún nivel (el menú solo pregunta si entra); el nivel de la página actual, para el aviso
         "current_user_permisos": list(_acc["permisos"]) if _acc else [],
-        "solo_lectura": bool(_acc and _acc["role"] != "admin"
-                             and _acc["permisos"].get(auth.section_for_path(request.scope["path"]) or "") == "ver"),
+        "solo_lectura": bool(_acc and _acc["role"] != "admin" and auth.section_for_path(request.scope["path"])
+                             and auth.nivel_en(_acc["permisos"], auth.section_for_path(request.scope["path"])) == "ver"),
+        # Acciones delicadas (auth.ACCIONES) y secciones: para mostrar u ocultar botones y bloques
+        "puede": lambda accion: bool(_acc and (_acc["role"] == "admin" or accion in _acc["acciones"])),
+        "ve": lambda *secciones: bool(_acc and (_acc["role"] == "admin"
+                                                or any(s in _acc["permisos"] for s in secciones))),
+        # Rutas donde no puede guardar: la página desactiva esos formularios (ipidet.js)
+        "mapa_escritura": auth.mapa_escritura(_acc),
         "secciones": auth.SECCIONES,
         "inbox_count": inbox_count,
         "alianzas_por_revisar": catalogos.get_alianzas_por_revisar(),
@@ -361,14 +369,16 @@ def dashboard(request: Request):
             if sec in permisos:
                 return RedirectResponse(path, status_code=302)
         return HTMLResponse("<h2 style='font-family:sans-serif;padding:2rem'>Sin acceso asignado. Contacta al administrador.</h2>")
+    # Cada bloque solo con su permiso: sin Cobranzas no se ven cifras de cobranza ni morosos.
+    ve = lambda s: role == "admin" or s in permisos  # noqa: E731
     from billing.db import get_overdue_cuotas
-    vencidas = get_overdue_cuotas()
+    vencidas = get_overdue_cuotas() if ve("fraccionamientos") else []
     return templates.TemplateResponse(request, "dashboard.html", _ctx(
         request,
         resumen=pdb.get_resumen_inicio(),
-        stats_publico=pdb.get_publico_stats(),
-        pendientes=pdb.get_pendientes_stats(),
-        eventos=pdb.get_eventos_proximos(4),
+        stats_publico=pdb.get_publico_stats() if ve("publico") or ve("postulantes") else {},
+        pendientes=pdb.get_pendientes_stats() if ve("pendientes") else {},
+        eventos=pdb.get_eventos_proximos(4) if ve("eventos") else [],
         cuotas_vencidas=len(vencidas),
         socios_con_vencidas=len({v["payment"]["member_id"] for v in vencidas}),
         monto_vencido=sum(pdb._sf(v["cuota"].get("monto")) for v in vencidas),
@@ -581,10 +591,10 @@ def _duplicados_de(member_id: str) -> list[dict]:
 
 @app.post("/members/{member_id}/unir")
 async def member_unir(request: Request, member_id: str, duplicado: str = Form(...)):
-    """Une una ficha duplicada a esta (solo administradores). Ver webapp/socios_unir.py."""
+    """Une una ficha duplicada a esta (acción «members.unir»). Ver webapp/socios_unir.py."""
     from webapp import socios_unir
-    if request.session.get("user_role") != "admin":
-        return RedirectResponse(f"/members/{member_id}?error=" + _quote("Solo un administrador puede unir fichas."), status_code=303)
+    if not auth.puede_req(request, "members.unir"):
+        return _sin_accion("members.unir", f"/members/{member_id}")
     try:
         r = socios_unir.unir(member_id, duplicado.strip(), request.session.get("user_email", ""))
     except ValueError as e:
@@ -2141,7 +2151,16 @@ def api_empresa_comprobantes(empresa: str = ""):
 
 # Qué grupo de la búsqueda global necesita qué sección (sin la sección, esos resultados no salen).
 _SECCION_BUSQUEDA = {"Socio": "members", "Empresa": "empresas", "Público": "publico",
-                     "Alianza": "alianzas", "Ponente": "eventos", "Comprobante": None}
+                     "Alianza": "alianzas", "Ponente": "eventos", "Comprobante": auth.SECCIONES_COMPROBANTES}
+
+
+def _sin_accion(accion: str, volver: str = ""):
+    """Respuesta cuando falta una acción delicada (auth.ACCIONES): JSON 403 para fetch o vuelta con el aviso."""
+    motivo = (f"No tienes permiso para: {auth.ACCION_ETIQUETA.get(accion, accion).lower()}. "
+              "Pídeselo a un administrador.")
+    if volver:
+        return RedirectResponse(volver + ("&" if "?" in volver else "?") + "error=" + _quote(motivo), status_code=303)
+    return JSONResponse({"ok": False, "error": motivo}, status_code=403)
 
 
 def _secciones_de(request: Request) -> dict:
@@ -2154,7 +2173,7 @@ def api_buscar(request: Request, q: str = ""):
     """Resultados de la búsqueda global (Ctrl+K), solo de las secciones a las que entra quien busca."""
     secciones = _secciones_de(request)
     return [r for r in pdb.buscar_global(q)
-            if _SECCION_BUSQUEDA.get(r.get("grupo")) is None or _SECCION_BUSQUEDA[r["grupo"]] in secciones]
+            if _SECCION_BUSQUEDA.get(r.get("grupo")) is None or auth.nivel_en(secciones, _SECCION_BUSQUEDA[r["grupo"]])]
 
 
 # El buscador de socios está en muchas pantallas (eventos, pendientes, comprobantes…). Quien no ve Socios ni
@@ -3603,10 +3622,10 @@ async def comprobante_descartar_borrador(comprobante_id: str):
 
 @app.post("/comprobantes/{comprobante_id}/eliminar-registro")
 def comprobante_eliminar_registro(comprobante_id: str, request: Request):
-    """Elimina un registro anulado que nunca llegó a SUNAT (registro equivocado o duplicado). Solo administradores;
+    """Elimina un registro anulado que nunca llegó a SUNAT (registro equivocado o duplicado). Acción «billing.eliminar»;
     queda copia en `comprobantes_eliminados`."""
-    if request.session.get("user_role") != "admin":
-        return JSONResponse({"ok": False, "error": "Solo un administrador puede eliminar registros."}, status_code=403)
+    if not auth.puede_req(request, "billing.eliminar"):
+        return _sin_accion("billing.eliminar")
     try:
         comp = pdb.eliminar_registro_comprobante(comprobante_id, request.session.get("user_email", ""))
     except ValueError as e:
@@ -3631,6 +3650,8 @@ async def comprobante_delete(comprobante_id: str, request: Request):
     if comp.get("estado") == "pre_registrado" or comp.get("estado") == "anulado":
         pdb.delete_comprobante(comprobante_id)
         return {"ok": True}
+    if not auth.puede_req(request, "billing.anular"):   # descartar un borrador sí lo hace quien edita Cobranzas
+        return _sin_accion("billing.anular")
     if comp.get("tipo") == "nota_credito":
         if comp.get("sunat_estado") == "emitido":
             return JSONResponse({"ok": False, "error": "Esta nota de crédito está aceptada en SUNAT: no se quita de la "
@@ -3851,6 +3872,8 @@ def _siguiente_numero_plataforma(tipo: str) -> str:
 
 @app.post("/comprobantes/{comp_id}/sunat/emitir")
 async def sunat_emitir(comp_id: str, request: Request):
+    if not auth.puede_req(request, "billing.emitir"):
+        return _sin_accion("billing.emitir")
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
     from webapp.sunat_client import emitir_boleta, emitir_factura, check_configured, validate_comprobante, ya_registrado
@@ -4086,6 +4109,8 @@ async def sunat_anular(comp_id: str, request: Request):
     """Comunicación de baja de una factura de la plataforma. SUNAT responde con un ticket; la factura queda anulada
     recién cuando SUNAT acepta la baja (se consulta en el acto y con «Consultar baja»). Una boleta se anula con nota
     de crédito."""
+    if not auth.puede_req(request, "billing.anular"):
+        return _sin_accion("billing.anular")
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
     from webapp.sunat_client import anular_factura, check_configured, plazo_baja
@@ -4209,6 +4234,8 @@ async def comprobante_nota_credito(comp_id: str, request: Request):
     """Registra una nota de crédito sobre el comprobante.
     modo «manual»: ya se emitió en SUNAT (portal SOL); se registra con su número.
     modo «sunat»: la plataforma la emite por APISPERU (solo si el original salió por aquí)."""
+    if not auth.puede_req(request, "billing.anular"):
+        return _sin_accion("billing.anular")
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
     data = await request.json()
@@ -4284,6 +4311,8 @@ async def comprobante_nota_credito(comp_id: str, request: Request):
 @app.post("/comprobantes/{nc_id}/nota-credito/efecto")
 async def nota_credito_efecto(nc_id: str, request: Request):
     """Define qué pasa con la cobranza en una nota que quedó pendiente (importada por XML)."""
+    if not auth.puede_req(request, "billing.anular"):
+        return _sin_accion("billing.anular")
     if not request.session.get("user_email"):
         raise HTTPException(401, "No autenticado")
     if not _oid_valido(nc_id):
@@ -4339,6 +4368,8 @@ def campana_detalle(request: Request, campana_id: str):
 
 @app.post("/campanas/{campana_id}/enviar-lote")
 async def campana_enviar_lote(request: Request, campana_id: str):
+    if not auth.puede_req(request, "comunicaciones.enviar"):
+        return _sin_accion("comunicaciones.enviar")
     from bson import ObjectId
     from datetime import datetime, timezone
     data = await request.json()
@@ -4653,6 +4684,8 @@ def _valores_muestra(data: dict) -> tuple[dict, dict]:
 
 @app.post("/api/comunicaciones/enviar")
 async def comunicaciones_enviar(request: Request):
+    if not auth.puede_req(request, "comunicaciones.enviar"):
+        return _sin_accion("comunicaciones.enviar")
     data          = await request.json()
     asunto        = (data.get("asunto") or "").strip()
     cuerpo        = (data.get("cuerpo") or "").strip()
@@ -4844,6 +4877,8 @@ async def comunicaciones_enviar_prueba(request: Request):
 
 @app.post("/api/comunicaciones/programar")
 async def comunicaciones_programar(request: Request):
+    if not auth.puede_req(request, "comunicaciones.enviar"):
+        return _sin_accion("comunicaciones.enviar")
     data = await request.json()
     asunto        = (data.get("asunto") or "").strip()
     cuerpo        = (data.get("cuerpo") or "").strip()
@@ -5519,9 +5554,9 @@ async def configuracion_organizacion(request: Request):
 
 @app.post("/configuracion/facturacion")
 async def configuracion_facturacion(request: Request):
-    """Tasa e IGV por tipo de venta. Solo administradores: decide qué impuesto sale en cada comprobante."""
-    if request.session.get("user_role") != "admin":
-        raise HTTPException(403, "Solo un administrador cambia la facturación.")
+    """Tasa e IGV por tipo de venta (acción «configuracion.facturacion»): decide qué impuesto sale en cada comprobante."""
+    if not auth.puede_req(request, "configuracion.facturacion"):
+        return _sin_accion("configuracion.facturacion", "/configuracion")
     form = await request.form()
     volver = lambda **q: RedirectResponse("/configuracion?" + urlencode(q), status_code=303)  # noqa: E731
     tasa = _safe_float(str(form.get("tasa_igv") or "").replace(",", "."), 0)
@@ -5927,52 +5962,150 @@ async def portal_update_dni(request: Request):
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
+# Dos formas de entrar con la misma cuenta (users): contraseña, si tiene, o un código de 6 dígitos a su correo,
+# como en la página web. El código del panel es aparte (propósito «panel»): uno de la web nunca abre el panel,
+# y la sesión de la web (cookie ipidet_web) tampoco. Solo recibe código un correo con cuenta activa en Usuarios;
+# la respuesta es la misma exista o no, para no revelar quién tiene acceso.
+
+def _abrir_sesion_panel(request: Request, user: dict, metodo: str, next_: str) -> RedirectResponse:
+    _clear_login_attempts(user["email"])
+    request.session.clear()  # evita fijar la sesión
+    request.session["user_email"] = user["email"]
+    request.session["user_role"] = user["role"]
+    try:
+        auth.registrar_ingreso(user["email"], seguridad.ip_cliente(request), metodo)
+    except Exception as e:  # noqa: BLE001 — anotar el ingreso nunca impide entrar
+        print(f"[auth] No se anotó el ingreso: {e}")
+    return RedirectResponse(seguridad.ruta_interna(next_), status_code=302)
+
+
+def _login(request: Request, **kw):
+    datos = {"next": "/", "error": "", "paso": "", "email": "", "reto": "", "aviso": ""}
+    datos.update(kw)
+    return templates.TemplateResponse(request, "login.html", datos)
+
 
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, next: str = "/", error: str = ""):
     if request.session.get("user_email"):
         return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(request, "login.html", {"next": next, "error": error})
+    return _login(request, next=next, error=error)
 
 
 @app.post("/login")
 async def login_post(
     request: Request,
     email: str = Form(...),
-    password: str = Form(...),
+    password: str = Form(""),
     next: str = Form("/"),
 ):
     email_norm = email.strip().lower()
     ip = seguridad.ip_cliente(request)
     if not _login_por_ip.permitido(ip) or not _check_login_allowed(email_norm):
-        return templates.TemplateResponse(request, "login.html", {
-            "next": next,
-            "error": "Demasiados intentos fallidos. Intenta de nuevo en 15 minutos.",
-        })
+        return _login(request, next=next, email=email_norm,
+                      error="Demasiados intentos fallidos. Intenta de nuevo en 15 minutos.")
     user = auth.get_user(email)
-    if not user or not auth.verify_password(password, user["password_hash"]):
+    if not user or not auth.verify_password(password, user.get("password_hash")):
         _login_por_ip.sumar(ip)
         count = _record_login_failure(email_norm)
         remaining = max(0, 5 - count)
-        msg = "Correo o contraseña incorrectos."
+        msg = "Correo o contraseña incorrectos. Si tu cuenta no tiene contraseña, pide un código a tu correo."
         if remaining < 3:
             msg += f" {remaining} intento(s) restante(s) antes del bloqueo."
-        return templates.TemplateResponse(request, "login.html", {
-            "next": next,
-            "error": msg,
-        })
-    _clear_login_attempts(email_norm)
-    request.session.clear()  # prevent session fixation
-    request.session["user_email"]   = user["email"]
-    request.session["user_role"]    = user["role"]
-    request.session["user_permisos"]= user.get("permisos", auth.ALL_SECTIONS)
-    return RedirectResponse(seguridad.ruta_interna(next), status_code=302)
+        return _login(request, next=next, email=email_norm, error=msg)
+    return _abrir_sesion_panel(request, user, "contraseña", next)
+
+
+@app.post("/login/codigo")
+def login_codigo(request: Request, tareas: BackgroundTasks, email: str = Form(...), next: str = Form("/")):
+    """Manda un código de 6 dígitos al correo, si tiene una cuenta activa del panel."""
+    from webapp.sitio import avisos as _avisos_web, cuentas as _cuentas_web
+    email_norm = email.strip().lower()[:200]
+    ip = seguridad.ip_cliente(request)
+    if not _cuentas_web.permitido(f"panel-codigo-ip:{ip}", 10, 3600) or \
+            not _cuentas_web.permitido(f"panel-codigo:{email_norm}", 5, 3600):
+        return _login(request, next=next, email=email_norm,
+                      error="Pediste varios códigos seguidos. Espera unos minutos e inténtalo de nuevo.")
+    reto, numero = _cuentas_web.crear_codigo(email_norm, proposito="panel")
+    if auth.get_user(email_norm):
+        tareas.add_task(_avisos_web.correo, email_norm, f"{numero} es tu código para el panel de IPIDET", [
+            "Usa este código para entrar al panel de administración de IPIDET.",
+            f"Vence en {_cuentas_web.MINUTOS_CODIGO} minutos y sirve una sola vez. Si no lo pediste, ignora este correo "
+            "y avisa al equipo: nadie puede entrar sin el código.",
+        ], None, numero)
+    resp = _login(request, next=next, email=email_norm, reto=reto, paso="codigo",
+                  aviso="Si ese correo tiene acceso al panel, te llegó un código. Revisa también la carpeta de spam.")
+    resp.background = tareas
+    return resp
+
+
+@app.post("/login/verificar")
+def login_verificar(request: Request, reto: str = Form(...), codigo: str = Form(...), email: str = Form(""),
+                    next: str = Form("/")):
+    from webapp.sitio import cuentas as _cuentas_web
+    ip = seguridad.ip_cliente(request)
+    if not _cuentas_web.permitido(f"panel-verificar-ip:{ip}", 30, 3600):
+        return _login(request, next=next, email=email, error="Demasiados intentos. Espera unos minutos.")
+    correo = _cuentas_web.verificar_codigo(reto[:80], re.sub(r"\D", "", codigo), proposito="panel")
+    user = auth.get_user(correo) if correo else None
+    if not user:
+        return _login(request, next=next, email=email, reto=reto, paso="codigo",
+                      error="El código no es correcto o ya venció. Puedes pedir otro.")
+    return _abrir_sesion_panel(request, user, "código al correo", next)
 
 
 @app.get("/logout")
 def logout(request: Request):
     request.session.clear()
     return RedirectResponse("/login", status_code=302)
+
+
+# ── Mi cuenta (cualquier usuario del panel) ───────────────────────────────────
+
+def _fecha_hora_lima(valor) -> str:
+    if not isinstance(valor, datetime):
+        return ""
+    from zoneinfo import ZoneInfo
+    if valor.tzinfo is None:
+        valor = valor.replace(tzinfo=timezone.utc)   # MongoDB devuelve las fechas sin zona (UTC)
+    return valor.astimezone(ZoneInfo("America/Lima")).strftime("%d/%m/%Y %H:%M")
+
+
+def _ingresos_txt(doc: dict, n: int = 10) -> list[dict]:
+    return [{"fecha": _fecha_hora_lima(i.get("fecha")), "metodo": i.get("metodo") or "", "ip": i.get("ip") or ""}
+            for i in reversed((doc.get("ingresos") or [])[-n:])]
+
+
+@app.get("/mi-cuenta", response_class=HTMLResponse)
+def mi_cuenta(request: Request):
+    email = request.session.get("user_email", "")
+    doc = auth.users_col.find_one({"email": email}) or {}
+    acc = auth.acceso(email) or {"role": "viewer", "permisos": {}, "acciones": [], "por_cargo": []}
+    return templates.TemplateResponse(request, "mi_cuenta.html", _ctx(
+        request, cuenta_acc=acc, tiene_clave=bool(doc.get("password_hash")), min_clave=auth.MIN_CLAVE,
+        ingresos_txt=_ingresos_txt(doc), acciones_etiqueta=auth.ACCION_ETIQUETA, niveles=auth.NIVELES))
+
+
+@app.post("/mi-cuenta/clave")
+async def mi_cuenta_clave(request: Request):
+    """Cambia la contraseña propia. Si ya tiene una, pide la actual; si entra solo con código, puede crear una."""
+    form = await request.form()
+    email = request.session.get("user_email", "")
+    doc = auth.users_col.find_one({"email": email}, {"password_hash": 1})
+    if not doc:
+        return RedirectResponse("/login", status_code=302)
+    actual, nueva = str(form.get("actual") or ""), str(form.get("nueva") or "")
+    if doc.get("password_hash") and not auth.verify_password(actual, doc["password_hash"]):
+        return RedirectResponse("/mi-cuenta?error=" + _quote("La contraseña actual no es correcta."), status_code=303)
+    if not nueva:
+        return RedirectResponse("/mi-cuenta?error=" + _quote("Escribe la contraseña nueva."), status_code=303)
+    if nueva != str(form.get("repetir") or ""):
+        return RedirectResponse("/mi-cuenta?error=" + _quote("Las dos contraseñas nuevas no coinciden."), status_code=303)
+    try:
+        auth.set_password(str(doc["_id"]), nueva)
+    except ValueError as e:
+        return RedirectResponse("/mi-cuenta?error=" + _quote(str(e)), status_code=303)
+    return RedirectResponse("/mi-cuenta?ok=" + _quote("Contraseña guardada."), status_code=303)
 
 
 # ── Admin: gestión de usuarios ────────────────────────────────────────────────
@@ -5982,52 +6115,195 @@ def _niveles_del_form(form) -> dict:
     return {k: form.get(f"nivel_{k}") for k in auth.ALL_SECTIONS if form.get(f"nivel_{k}") in auth.NIVELES}
 
 
+def _permisos_del_form(form) -> list[str]:
+    """Secciones con su nivel y las acciones delicadas marcadas (<input name="accion">)."""
+    return auth.escribir_permisos(_niveles_del_form(form), form.getlist("accion"))
+
+
+def _solo_admin_usuarios(request: Request) -> bool:
+    return request.session.get("user_role") == "admin"
+
+
+def _volver_usuarios(ok: str = "", error: str = "") -> RedirectResponse:
+    return RedirectResponse("/admin/users?" + urlencode({"error": error} if error else {"ok": ok}), status_code=303)
+
+
 @app.get("/admin/users", response_class=HTMLResponse)
 def admin_users(request: Request, email: str = ""):
-    if request.session.get("user_role") != "admin":
+    if not _solo_admin_usuarios(request):
         return RedirectResponse("/", status_code=302)
     users = auth.list_users()
     for u in users:
         u["niveles"] = auth.leer_permisos(u.get("permisos"))
+        u["acciones"] = sorted(auth.leer_acciones(u.get("permisos")))
         a = auth.acceso(u["email"]) if u.get("active", True) else None
         u["por_cargo"] = (a or {}).get("por_cargo") or []
-        u["efectivos"] = (a or {}).get("permisos") or {}
+        u["efectivos"] = (a or {}).get("permisos") or u["niveles"]
+        u["acciones_efectivas"] = (a or {}).get("acciones") or u["acciones"]
+        u["ultimo_txt"] = _fecha_hora_lima(u.get("ultimo_ingreso"))
+        u["ingresos_txt"] = _ingresos_txt(u)
+        u.pop("ingresos", None)
+        u.pop("ultimo_ingreso", None)
+        u.pop("clave_cambiada_at", None)
+    # Activos primero; dentro, administradores primero y luego por correo.
+    users.sort(key=lambda u: (u.get("active") is False, u.get("role") != "admin", u["email"]))
+    # El panel está en desarrollo: partes nuevas sin sección (solo las usa un administrador hasta asignarlas).
+    sin_seccion = auth.rutas_sin_seccion(app, lambda r: r in _PUBLIC_PATHS or r.startswith(_PUBLIC_PREFIXES))
+    acciones_por = {}
+    for acc, sec, etiqueta in auth.ACCIONES:
+        acciones_por.setdefault(sec, []).append((acc, etiqueta))
     grupos: dict = {}
     for k, label, icon, grupo in auth.SECCIONES:
-        grupos.setdefault(grupo, []).append((k, label, icon))
-    cargos = list(dict.fromkeys(c for c in catalogos.get_catalogo("cargos_consejo") if c))
+        grupos.setdefault(grupo, []).append((k, label, icon, acciones_por.get(k, [])))
     return templates.TemplateResponse(request, "users.html", _ctx(request,
         users=users, grupos_secciones=grupos, niveles=auth.NIVELES, perfiles=auth.get_perfiles(),
-        secciones_orden=[[k, label] for k, label, _i, _g in auth.SECCIONES],
-        cargos_consejo=cargos, email_nuevo=(email or "").strip()[:200]))
+        secciones_orden=[[k, label, [list(a) for a in acciones_por.get(k, [])]] for k, label, _i, _g in auth.SECCIONES],
+        acciones_etiqueta=auth.ACCION_ETIQUETA, min_clave=auth.MIN_CLAVE, sin_seccion=sin_seccion,
+        inactivos=sum(1 for u in users if u.get("active") is False),
+        cargos_consejo=_cargos_del_consejo(), email_nuevo=(email or "").strip()[:200]))
+
+
+def _cargos_del_consejo() -> list[dict]:
+    """Una fila por cargo (del catálogo y los vigentes que no están en él) con quién lo ocupa hoy, su cuenta del
+    panel y lo que ve el cargo. Pocas consultas: consejo, socios y usuarios de una vez."""
+    from webapp import organizacion
+    catalogo = [c for c in catalogos.get_catalogo("cargos_consejo") if c]
+    filas = [f for f in organizacion.consejo_col.find({}, {"member_id": 1, "cargo": 1, "desde": 1, "hasta": 1})
+             if organizacion.es_vigente(f)]
+    socios = {m["member_id"]: m for m in pdb.members_col.find(
+        {"member_id": {"$in": [f.get("member_id") for f in filas]}},
+        {"member_id": 1, "apellidos": 1, "nombres": 1, "emails": 1})}
+    correos = {e["email"].strip().lower() for m in socios.values() for e in m.get("emails") or [] if e.get("email")}
+    cuentas = {u["email"]: u for u in auth.users_col.find({"email": {"$in": list(correos)}},
+                                                          {"email": 1, "role": 1, "active": 1})}
+    permisos = auth.get_permisos_cargos()
+    nombres = list(dict.fromkeys(catalogo + [f.get("cargo") or "" for f in filas if f.get("cargo")]))
+    res, vistos = [], set()
+    for cargo in nombres:
+        clave = auth._clave_cargo(cargo)
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        ocupantes = []
+        for f in filas:
+            if auth._clave_cargo(f.get("cargo")) != clave:
+                continue
+            m = socios.get(f.get("member_id")) or {}
+            emails = [e["email"].strip().lower() for e in m.get("emails") or []
+                      if e.get("email") and e.get("estado") != "inhabilitado"]
+            cuenta = next((cuentas[e] for e in emails if e in cuentas), None)
+            ocupantes.append({
+                "member_id": f.get("member_id"), "hasta": f.get("hasta") or "",
+                "nombre": f"{(m.get('nombres') or '').strip()} {(m.get('apellidos') or '').strip()}".strip() or f.get("member_id"),
+                "cuenta": cuenta["email"] if cuenta else "", "admin": bool(cuenta and cuenta.get("role") == "admin"),
+                "inactiva": bool(cuenta and cuenta.get("active") is False),
+                "email_sugerido": emails[0] if emails else ""})
+        pc = permisos.get(clave) or {"permisos": {}, "acciones": []}
+        res.append({"cargo": cargo, "clave": clave, "plazas": sum(1 for c in catalogo if auth._clave_cargo(c) == clave),
+                    "fuera_catalogo": clave not in {auth._clave_cargo(c) for c in catalogo},
+                    "ocupantes": ocupantes, "niveles": pc["permisos"], "acciones": pc["acciones"]})
+    return res
+
+
+@app.post("/admin/cargos")
+async def admin_cargos(request: Request):
+    """Qué ve quien ocupe hoy un cargo del consejo (Usuarios → Cargos del consejo)."""
+    if not _solo_admin_usuarios(request):
+        return RedirectResponse("/", status_code=302)
+    form = await request.form()
+    cargo = str(form.get("cargo") or "").strip()
+    validos = {c["clave"] for c in _cargos_del_consejo()}
+    if auth._clave_cargo(cargo) not in validos:
+        return _volver_usuarios(error="Ese cargo no está en el catálogo ni en el consejo vigente.")
+    auth.set_permisos_cargo(cargo, _niveles_del_form(form), form.getlist("accion"))
+    return RedirectResponse("/admin/users?" + urlencode({"ok": f"Permisos del cargo {cargo} guardados"}) + "#cargos",
+                            status_code=303)
 
 
 @app.post("/admin/users/add")
 async def admin_add_user(request: Request):
-    if request.session.get("user_role") != "admin":
+    if not _solo_admin_usuarios(request):
         return RedirectResponse("/", status_code=302)
     form = await request.form()
-    email    = form.get("email", "")
-    password = form.get("password", "")
-    role     = "admin" if form.get("role") == "admin" else "viewer"
-    permisos = auth.escribir_permisos(_niveles_del_form(form)) if role == "viewer" else []
-    auth.create_user(email, password, role, permisos)
-    return RedirectResponse("/admin/users?ok=" + _quote("Usuario creado"), status_code=303)
+    role = "admin" if form.get("role") == "admin" else "viewer"
+    permisos = _permisos_del_form(form) if role == "viewer" else []
+    try:
+        auth.create_user(str(form.get("email") or ""), str(form.get("password") or ""), role, permisos)
+    except ValueError as e:
+        return _volver_usuarios(error=str(e))
+    return _volver_usuarios("Usuario creado. Puede entrar con un código a su correo"
+                            + (" o con la contraseña que le diste." if form.get("password") else "."))
 
 
 @app.post("/admin/users/{user_id}/permisos")
 async def admin_update_permisos(request: Request, user_id: str):
-    if request.session.get("user_role") != "admin":
+    if not _solo_admin_usuarios(request):
         return RedirectResponse("/", status_code=302)
     form = await request.form()
-    auth.update_user_permisos(user_id, auth.escribir_permisos(_niveles_del_form(form)))
-    return RedirectResponse("/admin/users?ok=" + _quote("Permisos guardados"), status_code=303)
+    auth.update_user_permisos(user_id, _permisos_del_form(form))
+    return _volver_usuarios("Permisos guardados")
+
+
+def _no_a_si_mismo(request: Request, user_id: str) -> str:
+    u = auth.users_col.find_one({"_id": _oid(user_id)}, {"email": 1}) if _oid(user_id) else None
+    if not u:
+        return "No existe esa cuenta."
+    if u["email"] == request.session.get("user_email"):
+        return "No puedes cambiar tu propia cuenta desde aquí: pídeselo a otro administrador."
+    return ""
+
+
+@app.post("/admin/users/{user_id}/rol")
+async def admin_user_rol(request: Request, user_id: str):
+    if not _solo_admin_usuarios(request):
+        return RedirectResponse("/", status_code=302)
+    form = await request.form()
+    error = _no_a_si_mismo(request, user_id)
+    if not error:
+        try:
+            auth.set_role(user_id, str(form.get("role") or ""))
+        except ValueError as e:
+            error = str(e)
+    return _volver_usuarios("Rol cambiado", error)
+
+
+@app.post("/admin/users/{user_id}/activo")
+async def admin_user_activo(request: Request, user_id: str):
+    if not _solo_admin_usuarios(request):
+        return RedirectResponse("/", status_code=302)
+    form = await request.form()
+    activo = form.get("activo") == "1"
+    error = _no_a_si_mismo(request, user_id)
+    if not error:
+        try:
+            auth.set_active(user_id, activo)
+        except ValueError as e:
+            error = str(e)
+    return _volver_usuarios("Cuenta reactivada" if activo else "Cuenta desactivada", error)
+
+
+@app.post("/admin/users/{user_id}/clave")
+async def admin_user_clave(request: Request, user_id: str):
+    if not _solo_admin_usuarios(request):
+        return RedirectResponse("/", status_code=302)
+    form = await request.form()
+    error = _no_a_si_mismo(request, user_id)
+    quitar = form.get("quitar") == "1"
+    clave = "" if quitar else str(form.get("password") or "")
+    if not error and not quitar and not clave:
+        error = "Escribe la contraseña nueva."
+    if not error:
+        try:
+            auth.set_password(user_id, clave)
+        except ValueError as e:
+            error = str(e)
+    return _volver_usuarios("Contraseña quitada: entrará solo con código." if quitar else "Contraseña guardada.", error)
 
 
 @app.post("/admin/perfiles")
 async def admin_perfiles(request: Request):
-    """Perfiles de acceso (JSON {perfiles: [{id, nombre, cargos, permisos: {seccion: nivel}}]})."""
-    if request.session.get("user_role") != "admin":
+    """Perfiles de acceso (JSON {perfiles: [{id, nombre, cargos, permisos: {seccion: nivel}, acciones: [..]}]})."""
+    if not _solo_admin_usuarios(request):
         return JSONResponse({"ok": False, "error": "Solo un administrador edita los perfiles"}, status_code=403)
     data = await request.json()
     return {"ok": True, "perfiles": auth.set_perfiles(data.get("perfiles") or [])}
@@ -6035,10 +6311,15 @@ async def admin_perfiles(request: Request):
 
 @app.post("/admin/users/{user_id}/delete")
 async def admin_delete_user(request: Request, user_id: str):
-    if request.session.get("user_role") != "admin":
+    if not _solo_admin_usuarios(request):
         return RedirectResponse("/", status_code=302)
-    auth.delete_user(user_id)
-    return RedirectResponse("/admin/users", status_code=303)
+    error = _no_a_si_mismo(request, user_id)
+    if not error:
+        try:
+            auth.delete_user(user_id)
+        except ValueError as e:
+            error = str(e)
+    return _volver_usuarios("Usuario eliminado", error)
 
 
 # ── Cola de emails (agente de correos) ────────────────────────────────────────
@@ -7285,6 +7566,8 @@ async def api_publico_preview(request: Request):
 
 @app.post("/api/publico/enviar-comunicacion")
 async def api_publico_enviar(request: Request):
+    if not auth.puede_req(request, "comunicaciones.enviar"):
+        return _sin_accion("comunicaciones.enviar")
     data          = await request.json()
     asunto        = (data.get("asunto") or "").strip()
     cuerpo        = (data.get("cuerpo") or "").strip()

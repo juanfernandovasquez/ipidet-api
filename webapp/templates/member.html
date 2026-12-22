@@ -238,10 +238,10 @@
             <p class="text-xs text-red-700 mt-1"><i class="fa-solid fa-ban mr-1"></i>No se puede unir todavía: {{ d.conflictos | join('; ') }}. Corrige el pago que no corresponde en Cobranzas.</p>
             {% else %}
             <p class="text-xs text-slate-500 mt-1">Al unir quedan estos pagos: {% for x in d.pagos %}{{ x.periodo }} <span class="badge {{ 'badge-green' if x.estado == 'pagado' else 'badge-amber' }}">{{ status_labels[x.estado][0] if x.estado in status_labels else x.estado }}</span>{% if x.queda == 'duplicada' %} <span class="text-slate-400">(de {{ d.member_id }})</span>{% endif %}{% if not loop.last %}, {% endif %}{% else %}ninguno{% endfor %}.</p>
-            {% if current_user_role == 'admin' %}
+            {% if puede('members.unir') %}
             <form method="post" action="/members/{{ member.member_id }}/unir" class="mt-2" data-confirm="¿Unir {{ d.member_id }} a esta ficha? La ficha {{ d.member_id }} se borra y todo pasa aquí.">
               <input type="hidden" name="duplicado" value="{{ d.member_id }}"><button class="btn-primary text-xs">Unir a esta ficha</button></form>
-            {% else %}<p class="text-xs text-slate-400 mt-1">Un administrador puede unirlas.</p>{% endif %}
+            {% else %}<p class="text-xs text-slate-400 mt-1">Pide a un administrador que las una (o el permiso para hacerlo).</p>{% endif %}
             {% endif %}
           {% else %}
             <p class="text-xs text-slate-500 mt-1">Parece otra persona que usa el mismo correo (por ejemplo, quien paga en su empresa). Si ese correo no es suyo, quítalo de una de las dos fichas.</p>
@@ -591,6 +591,7 @@
             </div>
             {% endif %}
 
+            {% if ve('billing', 'fraccionamientos', 'bancos') %}
             <div class="flex flex-wrap gap-2 pt-1">
               <a href="/comprobantes/{{ c._id }}/pdf" target="_blank" rel="noopener" class="btn-ghost text-xs px-2.5 py-1">
                 <i class="fa-solid fa-file-pdf mr-1"></i> Ver PDF</a>
@@ -601,12 +602,13 @@
               <a href="/comprobantes?search={{ (c.numero or '') | urlencode }}" class="btn-ghost text-xs px-2.5 py-1">
                 <i class="fa-solid fa-arrow-up-right-from-square mr-1"></i> Ver en Comprobantes</a>
             </div>
+            {% endif %}
             {% else %}
             <div class="flex items-start gap-2 text-xs text-amber-800">
               <i class="fa-solid fa-link-slash mt-0.5"></i>
               <div>
                 <strong>{{ e.parte }}:</strong> anotado como <span class="font-mono">{{ e.num_texto }}</span>, pero no está vinculado a un comprobante de la plataforma.
-                <a href="/comprobantes?search={{ e.num_texto | urlencode }}" class="text-blue-600 hover:underline ml-1">Buscarlo</a>
+                {% if ve('billing', 'fraccionamientos', 'bancos') %}<a href="/comprobantes?search={{ e.num_texto | urlencode }}" class="text-blue-600 hover:underline ml-1">Buscarlo</a>{% endif %}
               </div>
             </div>
             {% endif %}

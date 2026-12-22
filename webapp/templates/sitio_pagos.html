@@ -44,7 +44,9 @@
     {% endif %}
   </div>
 
-  {% if o.estado in ('por_pagar', 'en_revision', 'observada') %}
+  {% if (o.estado in ('por_pagar', 'en_revision', 'observada') or (o.estado == 'confirmada' and o.tipo == 'evento')) and not puede('sitio.pagos') %}
+  <p class="text-xs text-slate-500 mt-2"><i class="fa-solid fa-lock mr-1" aria-hidden="true"></i>Confirmar, observar o anular lo hace quien tiene ese permiso.</p>
+  {% elif o.estado in ('por_pagar', 'en_revision', 'observada') %}
   <details class="mt-2" {% if o.estado == 'en_revision' %}open{% endif %}>
     <summary class="text-sm text-blue-700 cursor-pointer">Confirmar, observar o anular</summary>
     <form method="post" action="/sitio/pagos/{{ o._id }}/confirmar" class="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-3 items-end">

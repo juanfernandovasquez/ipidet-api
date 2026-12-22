@@ -27,7 +27,8 @@ def main(probar: bool) -> None:
             cambios += 1
             print(f"{u.get('email')}: + {', '.join(sorted(set(nuevos) - set(niveles)))}")
             if not probar:
-                auth.update_user_permisos(str(u["_id"]), auth.escribir_permisos(nuevos))
+                auth.update_user_permisos(str(u["_id"]), auth.escribir_permisos(
+                    nuevos, auth.leer_acciones(u.get("permisos"))))
     print(f"Usuarios actualizados: {cambios}" + (" (prueba: no se escribió nada)" if probar else ""))
 
 

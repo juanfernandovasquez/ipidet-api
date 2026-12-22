@@ -1739,8 +1739,10 @@ def guardar_archivo(estado_id: str, archivo_url: str = Form("")):
 
 @router.post("/bancos/{estado_id}/eliminar")
 def eliminar_estado(request: Request, estado_id: str):
-    if request.session.get("user_role") != "admin":
-        return _volver(f"/bancos/{estado_id}", error="Solo un administrador elimina un estado de cuenta.")
+    from webapp import auth
+    if not auth.puede_req(request, "bancos.eliminar"):
+        return _volver(f"/bancos/{estado_id}", error="No tienes permiso para eliminar estados de cuenta. "
+                                                    "Pídeselo a un administrador.")
     e = estados_col.find_one({"_id": _oid(estado_id)}, {"_id": 1})
     if e:
         movimientos_col.delete_many({"estado_id": e["_id"]})

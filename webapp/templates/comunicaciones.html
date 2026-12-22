@@ -3,6 +3,12 @@
 {% block heading %}Comunicaciones{% endblock %}
 
 {% block content %}
+{% if not puede('comunicaciones.enviar') %}
+<div class="mb-4 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5" role="status">
+  <i class="fa-solid fa-lock mr-1.5" aria-hidden="true"></i>
+  Puedes preparar el mensaje y enviarte una prueba. El envío masivo lo hace quien tiene ese permiso (pídeselo a un administrador).
+</div>
+{% endif %}
 {% if from_members %}
 <div class="mb-4 flex items-center gap-2 text-sm text-blue-700 bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5">
   <i class="fa-solid fa-filter text-blue-500"></i>

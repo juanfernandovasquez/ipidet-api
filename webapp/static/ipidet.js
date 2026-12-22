@@ -183,3 +183,62 @@ function plegarMenu() {
   const plegado = document.documentElement.classList.toggle('menu-plegado');
   try { localStorage.setItem('menu_plegado', plegado ? '1' : '0'); } catch (e) {}
 }
+
+
+/* Permiso «Ver»: el servidor rechaza lo que la cuenta no puede guardar; aquí se desactiva antes, para no
+   llenar un formulario en vano. <html data-escritura='[[prefijo, true|false], …]'> en el orden en que decide
+   el servidor (auth.mapa_escritura). Lista vacía (administrador) = puede todo; una ruta que no está en la lista
+   no tiene sección asignada y, como en el servidor, queda cerrada (R15). */
+(function () {
+  let mapa = [];
+  try { mapa = JSON.parse(document.documentElement.dataset.escritura || '[]'); } catch (e) { mapa = []; }
+  window.puedeEscribir = url => {
+    let u;
+    try { u = new URL(url || location.href, location.href); } catch (e) { return true; }
+    if (u.origin !== location.origin) return true;
+    for (const [prefijo, ok] of mapa) {
+      if (prefijo === '/' ? u.pathname === '/' : (u.pathname === prefijo || u.pathname.startsWith(prefijo + '/'))) return ok;
+    }
+    return !mapa.length;   // sin sección asignada: cerrado (salvo administradores, que no llevan mapa)
+  };
+  if (!mapa.length) return;
+  const MENSAJE = 'Solo tienes permiso para ver esta parte: no puedes guardar cambios aquí.';
+  const esPost = f => (f.getAttribute('method') || 'get').toLowerCase() === 'post';
+  const bloquear = raiz => {
+    const forms = raiz.matches && raiz.matches('form') ? [raiz] : raiz.querySelectorAll('form');
+    forms.forEach(f => {
+      if (!esPost(f) || f.dataset.sinPermiso || window.puedeEscribir(f.getAttribute('action') || location.href)) return;
+      f.dataset.sinPermiso = '1';
+      f.classList.add('sin-permiso');
+      f.querySelectorAll('input:not([type=hidden]), select, textarea, button').forEach(el => {
+        el.disabled = true;
+        el.title = MENSAJE;
+      });
+    });
+  };
+  document.addEventListener('DOMContentLoaded', () => {
+    bloquear(document);
+    new MutationObserver(cambios => cambios.forEach(c => c.addedNodes.forEach(n => {
+      if (n.nodeType === 1) bloquear(n);
+    }))).observe(document.body, { childList: true, subtree: true });
+  });
+  document.addEventListener('submit', e => {
+    const f = e.target;
+    if (f && esPost(f) && !window.puedeEscribir(f.getAttribute('action') || location.href)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      window.avisar(MENSAJE, 'error');
+    }
+  }, true);
+  const fetchOriginal = window.fetch.bind(window);
+  window.fetch = (recurso, opciones) => {
+    const metodo = String((opciones && opciones.method) || (recurso instanceof Request ? recurso.method : 'GET')).toUpperCase();
+    const url = recurso instanceof Request ? recurso.url : String(recurso);
+    if (metodo !== 'GET' && metodo !== 'HEAD' && !window.puedeEscribir(url)) {
+      window.avisar(MENSAJE, 'error');
+      return Promise.resolve(new Response(JSON.stringify({ ok: false, error: MENSAJE }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } }));
+    }
+    return fetchOriginal(recurso, opciones);
+  };
+})();

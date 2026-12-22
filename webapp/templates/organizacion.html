@@ -44,8 +44,8 @@
     {% if pn.usuario %}
     <div class="text-slate-700"><i class="fa-solid fa-user-check text-brand-600 mr-1" aria-hidden="true"></i>{{ pn.usuario }}</div>
     {% if pn.admin %}<div class="text-purple-700">Administrador</div>
-    {% elif pn.perfiles %}<div class="text-slate-500">Perfil «{{ pn.perfiles | join('», «') }}» por su cargo</div>
-    {% else %}<div class="text-amber-700">Ningún perfil ligado a su cargo{% if not pn.secciones %}: no ve ninguna sección{% endif %}</div>{% endif %}
+    {% elif pn.por_cargo %}<div class="text-slate-500">Recibe los permisos de su cargo (<a href="/admin/users#cargos" class="text-blue-700 hover:underline">Usuarios → Cargos</a>)</div>
+    {% else %}<div class="text-amber-700">Su cargo aún no tiene permisos{% if not pn.secciones %}: no ve ninguna sección{% endif %}</div>{% endif %}
     {% else %}
     <span class="badge badge-amber">Sin cuenta</span>
     {% if current_user_role == 'admin' and pn.email_sugerido %}

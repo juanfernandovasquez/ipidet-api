@@ -1011,8 +1011,9 @@ async def anular(request: Request, egreso_id: str):
     e = egresos_col.find_one({"_id": _oid(egreso_id)}) if _oid(egreso_id) else None
     if not e:
         raise HTTPException(404)
-    if e["estado"] == "pagado" and request.session.get("user_role") != "admin":
-        return _volver(f"/egresos/{egreso_id}", error="Un egreso pagado solo lo anula un administrador.")
+    if e["estado"] == "pagado" and not auth.puede_req(request, "egresos.anular_pagado"):
+        return _volver(f"/egresos/{egreso_id}", error="No tienes permiso para anular egresos pagados. "
+                                                     "Pídeselo a un administrador.")
     egresos_col.update_one({"_id": e["_id"]}, {"$set": {"estado": "anulado", "motivo_anulacion": motivo},
                                                "$push": {"historial": _hist("anulado", _usuario(request), motivo)}})
     quitar_de_pago(e, _usuario(request))
@@ -1124,8 +1125,8 @@ async def guardar_proveedor(request: Request):
 @router.post("/egresos/configuracion")
 async def configuracion(request: Request):
     """Qué cargo del consejo aprueba (por defecto «Tesorero»). La persona sale siempre del consejo vigente."""
-    if request.session.get("user_role") != "admin":
-        raise HTTPException(403, "Solo un administrador define qué cargo aprueba.")
+    if not auth.puede_req(request, "egresos.configuracion"):
+        return _volver("/egresos", error="No tienes permiso para cambiar la aprobación de los egresos.")
     form = await request.form()
     cargo = str(form.get("cargo_aprobador") or "").strip()
     if cargo not in catalogos.get_catalogo("cargos_consejo"):

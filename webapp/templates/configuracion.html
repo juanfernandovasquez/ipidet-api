@@ -84,7 +84,7 @@
         <p class="text-xs text-slate-500">Lo habilitó {{ facturacion.habilitado_por }}.</p>
         {% endif %}
       </div>
-      {% if current_user_role == 'admin' %}
+      {% if puede('configuracion.facturacion') %}
       <div class="sm:col-span-2 lg:col-span-3"><button class="btn-primary text-sm"><i class="fa-solid fa-floppy-disk mr-1.5"></i>Guardar facturación</button></div>
       {% endif %}
     </form>

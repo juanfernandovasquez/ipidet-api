@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Mi cuenta — IPIDET{% endblock %}
+{% block heading %}Mi cuenta{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl space-y-5">
+
+  <section class="bg-white rounded-xl border border-slate-200 p-5">
+    <h2 class="text-sm font-semibold text-slate-800 mb-3">Tu acceso</h2>
+    <p class="text-sm text-slate-700"><b>{{ current_user_email }}</b> ·
+      {{ 'Administrador: entras a todo y puedes hacer todas las acciones.' if cuenta_acc.role == 'admin' else 'Usuario con permisos' }}</p>
+    {% if cuenta_acc.role != 'admin' %}
+    <div class="flex flex-wrap gap-1 mt-3">
+      {% for key, label, icon, grupo in secciones %}
+      {% set n = cuenta_acc.permisos.get(key) %}
+      {% if n %}
+      <span class="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded border
+                   {{ 'bg-brand-50 text-brand-800 border-brand-100' if n == 'editar' else 'bg-blue-50 text-blue-800 border-blue-100' }}">
+        <i class="fa-solid {{ 'fa-pen' if n == 'editar' else 'fa-eye' }} text-[9px]" aria-hidden="true"></i> {{ label }} · {{ niveles[n] }}
+      </span>
+      {% endif %}
+      {% endfor %}
+      {% for acc in cuenta_acc.acciones %}
+      <span class="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded border bg-amber-50 text-amber-900 border-amber-200">
+        <i class="fa-solid fa-key text-[9px]" aria-hidden="true"></i> {{ acciones_etiqueta[acc] }}
+      </span>
+      {% endfor %}
+    </div>
+    {% for c in cuenta_acc.por_cargo %}
+    <p class="text-xs text-slate-500 mt-2"><i class="fa-solid fa-landmark mr-1 text-slate-400" aria-hidden="true"></i>
+      Como <b>{{ c.cargo }}</b> recibes además los permisos de ese cargo mientras lo ocupes.</p>
+    {% endfor %}
+    <p class="text-xs text-slate-500 mt-3">Si necesitas otro permiso, pídeselo a un administrador.</p>
+    {% endif %}
+  </section>
+
+  <section class="bg-white rounded-xl border border-slate-200 p-5">
+    <h2 class="text-sm font-semibold text-slate-800 mb-1">Contraseña</h2>
+    <p class="text-xs text-slate-500 mb-4">Siempre puedes entrar con un código a tu correo.
+      {{ 'También tienes contraseña: cámbiala aquí.' if tiene_clave else 'Si prefieres, crea una contraseña para entrar sin esperar el código.' }}</p>
+    <form method="post" action="/mi-cuenta/clave" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+      {% if tiene_clave %}
+      <label class="block text-xs font-medium text-slate-600">Contraseña actual
+        <input type="password" name="actual" required autocomplete="current-password" class="input w-full mt-1 font-normal">
+      </label>
+      {% endif %}
+      <label class="block text-xs font-medium text-slate-600">Contraseña nueva
+        <input type="password" name="nueva" required minlength="{{ min_clave }}" autocomplete="new-password" class="input w-full mt-1 font-normal">
+      </label>
+      <label class="block text-xs font-medium text-slate-600">Repítela
+        <input type="password" name="repetir" required minlength="{{ min_clave }}" autocomplete="new-password" class="input w-full mt-1 font-normal">
+      </label>
+      <div class="sm:col-span-3 flex items-center gap-3">
+        <button class="btn-primary text-sm">Guardar contraseña</button>
+        <span class="text-xs text-slate-500">Mínimo {{ min_clave }} caracteres.</span>
+      </div>
+    </form>
+  </section>
+
+  <section class="bg-white rounded-xl border border-slate-200 p-5">
+    <h2 class="text-sm font-semibold text-slate-800 mb-3">Tus últimos ingresos</h2>
+    {% if ingresos_txt %}
+    <table class="w-full text-xs">
+      <thead><tr class="text-left text-slate-500"><th class="py-1 font-medium">Fecha y hora (Lima)</th><th class="py-1 font-medium">Cómo</th><th class="py-1 font-medium">IP</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for i in ingresos_txt %}
+        <tr><td class="py-1 tabular-nums">{{ i.fecha }}</td><td class="py-1">{{ i.metodo }}</td><td class="py-1 font-mono text-slate-500">{{ i.ip }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="text-xs text-slate-500 mt-2">Si ves un ingreso que no reconoces, cambia tu contraseña y avisa a un administrador.</p>
+    {% else %}
+    <p class="text-xs text-slate-500">Aún no hay ingresos registrados.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% include "_aviso_query.html" %}
+{% endblock %}

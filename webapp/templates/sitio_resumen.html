@@ -18,7 +18,7 @@
     <div class="flex gap-4 text-xs text-slate-500 mb-4">
       <span>{{ n_cuentas }} cuentas registradas</span><span>{{ n_inscripciones }} inscripciones confirmadas</span>
     </div>
-    {% if es_admin %}
+    {% if puede('sitio.contenido') %}
     <form method="post" action="/sitio/publicar" data-confirm="{% if cfg.publicada %}¿Quitar la web de internet? Solo la verá el equipo.{% else %}¿Publicar la web? Cualquiera podrá verla, crear una cuenta e inscribirse.{% endif %}">
       <input type="hidden" name="publicada" value="{{ '0' if cfg.publicada else '1' }}">
       <button class="{{ 'btn-danger' if cfg.publicada else 'btn-primary' }} text-sm">{{ 'Volver a vista previa' if cfg.publicada else 'Publicar la web' }}</button>
@@ -38,7 +38,7 @@
         <input name="max_codigos_dia" type="number" min="20" max="2000" value="{{ cfg.max_codigos_dia }}" class="input w-full">
         <p class="text-[11px] text-slate-400 mt-1">Salen de la cuota de correos de Brevo.</p></div>
       <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="mostrar_cifra_socios" value="1" {% if cfg.mostrar_cifra_socios %}checked{% endif %}> Mostrar la cifra de socios</label>
-      {% if es_admin %}<div class="sm:col-span-2"><button class="btn-primary text-sm">Guardar ajustes</button></div>{% endif %}
+      {% if puede('sitio.contenido') %}<div class="sm:col-span-2"><button class="btn-primary text-sm">Guardar ajustes</button></div>{% endif %}
     </form>
   </section>
 </div>

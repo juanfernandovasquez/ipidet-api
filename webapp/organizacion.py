@@ -111,7 +111,7 @@ def _acceso_panel(socio: dict) -> dict:
     a = auth.acceso(u["email"]) if u else None
     return {"usuario": u["email"] if u else "", "email_sugerido": emails[0] if emails else "",
             "admin": bool(a and a["role"] == "admin"),
-            "perfiles": [c["perfil"] for c in (a or {}).get("por_cargo") or []],
+            "por_cargo": bool((a or {}).get("por_cargo")),
             "secciones": len((a or {}).get("permisos") or {})}
 
 

@@ -86,7 +86,7 @@ class Seguridad:
         publica = self.es_publica(ruta)
         if metodo not in ("GET", "HEAD", "OPTIONS"):
             de_otro_sitio = cab.get("sec-fetch-site") in ("cross-site", "same-site")
-            if de_otro_sitio and (not publica or ruta == "/login"):
+            if de_otro_sitio and (not publica or ruta == "/login" or ruta.startswith("/login/")):
                 await JSONResponse({"error": "Solicitud de otro sitio"}, status_code=403)(scope, receive, enviar)
                 return
         if not publica or metodo in ("GET", "HEAD", "OPTIONS"):

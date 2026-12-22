@@ -93,7 +93,7 @@
   <div class="flex flex-wrap gap-2 mt-3">
     <form method="post" action="/postulantes/convocatorias/{{ c._id }}/siguiente" data-confirm="¿Crear la convocatoria {{ (c.anio | int) + 1 }} con las mismas fases y las fechas un año después? Quedará sin publicar para que ajustes los días.">
       <button class="btn-ghost text-sm"><i class="fa-solid fa-copy mr-1" aria-hidden="true"></i> Crear la del año siguiente</button></form>
-    {% if current_user_role == 'admin' and not (fila.n.abiertas or fila.n.socios or fila.n.cerradas) %}
+    {% if puede('postulantes.convocatorias') and not (fila.n.abiertas or fila.n.socios or fila.n.cerradas) %}
     <form method="post" action="/postulantes/convocatorias/{{ c._id }}/eliminar" data-confirm="¿Eliminar {{ c.nombre }}?"><button class="btn-danger text-sm">Eliminar</button></form>
     {% endif %}
   </div>
