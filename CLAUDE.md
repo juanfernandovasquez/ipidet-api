@@ -407,7 +407,6 @@ config/
 gmail/
   client.py          — IMAP/SMTP de la cuenta del agente: lectura por UID, hilo por X-GM-THRID,
                        parseo (HTML→texto, adjuntos), detección de correos automáticos, respuestas encadenadas
-  auth.py            — Configuración de autenticación
 
 workflows/
   event_manager.py   — Comandos de Telegram para crear/listar/cancelar eventos

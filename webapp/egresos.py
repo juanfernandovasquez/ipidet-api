@@ -141,10 +141,11 @@ _ABREV_DOC = {"factura": "F", "recibo por honorarios": "RH", "boleta": "B", "fac
               "sin comprobante": "SC", "tasa": "Tasa"}
 
 
-def nombre_documento(e: dict, proveedor: dict | None = None) -> str:
+def nombre_documento(e: dict, proveedor: dict | None = None, reembolso: dict | None = None) -> str:
     """Nombre propuesto para el archivo del egreso, con la costumbre del equipo («02.07.2026_F004 - 0000153 …»):
     fecha del documento, N.º de egreso, tipo y número del comprobante y a quién se le paga (o el concepto).
-    Sin caracteres que el Drive o Windows no aceptan."""
+    Sin caracteres que el Drive o Windows no aceptan. En una lista, pasar `proveedor` y `reembolso` ya leídos
+    (también {} si no hay): así no hace una consulta por fila."""
     f = e.get("fecha_documento") or ""
     fecha = f"{f[8:10]}.{f[5:7]}.{f[:4]}" if len(f) >= 10 else "sin-fecha"
     tipo = (e.get("tipo_doc") or "").strip()
@@ -154,8 +155,9 @@ def nombre_documento(e: dict, proveedor: dict | None = None) -> str:
     doc = " ".join(x for x in (abrev, num) if x)
     if proveedor is None and e.get("proveedor_id"):
         proveedor = proveedores_col.find_one({"_id": _oid(e["proveedor_id"])}, {"nombre": 1})
-    reemb = proveedores_col.find_one({"_id": _oid(e["reembolsar_a_id"])}, {"nombre": 1}) if e.get("reembolsar_a_id") and not proveedor else None
-    quien = (proveedor or {}).get("nombre") or (reemb or {}).get("nombre") or e.get("concepto") or ""
+    if reembolso is None and not proveedor and e.get("reembolsar_a_id"):
+        reembolso = proveedores_col.find_one({"_id": _oid(e["reembolsar_a_id"])}, {"nombre": 1})
+    quien = (proveedor or {}).get("nombre") or (reembolso or {}).get("nombre") or e.get("concepto") or ""
     partes = [fecha, f"EG-{int(e.get('numero') or 0):03d}"] + ([doc] if doc else []) + ([quien.strip()] if quien.strip() else [])
     nombre = "_".join(partes)
     nombre = re.sub(r'[\\/:*?"<>|\n\r\t]+', " ", nombre)
@@ -598,7 +600,7 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
         e["a_pagar"] = a_pagar(e)
         e["proveedor"] = provs.get(e.get("proveedor_id") or "", {})
         e["reembolso"] = provs.get(e.get("reembolsar_a_id") or "", {})
-        e["nombre_doc"] = nombre_documento(e, e["proveedor"] or None)
+        e["nombre_doc"] = nombre_documento(e, e["proveedor"], e["reembolso"])
         e["eliminable"] = e.get("estado") != "pagado" and not e.get("pago_id")
     from webapp import bancos
     bancos.marcar_en_banco(filas, "egreso")   # ¿ya aparece en un estado de cuenta conciliado?

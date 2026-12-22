@@ -1388,13 +1388,7 @@ async function actualizarListaComprobantes() {
               <label class="block text-xs font-medium text-slate-600 mb-1">Medio de pago</label>
               <select x-model="form.medio_pago" class="input w-full text-sm">
                 <option value="">— Sin especificar —</option>
-                <option>Transferencia bancaria</option>
-                <option>Depósito bancario</option>
-                <option>Efectivo</option>
-                <option>Yape / Plin</option>
-                <option>Niubiz</option>
-                <option>Cheque</option>
-                <option>Otro</option>
+                {% for m in medios_pago %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
               </select>
             </div>
             <div class="col-span-2">

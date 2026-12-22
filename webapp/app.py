@@ -324,8 +324,8 @@ async def _startup():
     asyncio.create_task(scheduler.run_agente_correo_scheduler())
     # Backfills de datos históricos: como máximo una vez al día (Render despierta la web muchas veces).
     def _backfills():
-        for nombre, fn in (("comprobantes_payment_ids", pdb.backfill_comprobantes_payment_ids),
-                           ("resync_comprobantes", pdb.backfill_resync_comprobantes_with_payment_id),
+        # Sin inferencias (R8): solo se resincroniza lo que ya está ligado por FK.
+        for nombre, fn in (("resync_comprobantes", pdb.backfill_resync_comprobantes_with_payment_id),
                            ("payments_fecha_pago", pdb.backfill_payments_fecha_pago),
                            ("cuotas_codigo", pdb.backfill_cuotas_codigo)):
             pdb.correr_backfill_si_toca(nombre, fn)
@@ -1103,10 +1103,10 @@ async def billing_generar_periodo(
     redirect_to: str = Form("/billing"),
 ):
     result = pdb.generar_cobros_periodo(periodo)
-    return RedirectResponse(
-        f"{redirect_to}&_gen={result['creados']}",
-        status_code=303,
-    )
+    destino = seguridad.ruta_interna(redirect_to or "/billing")
+    n = result["creados"]
+    aviso = _quote(f"Período {periodo}: {n} registro{'s' if n != 1 else ''} de cobranza nuevo{'s' if n != 1 else ''}")
+    return RedirectResponse(f"{destino}{'&' if '?' in destino else '?'}ok={aviso}", status_code=303)
 
 
 @app.post("/billing/{payment_id}/update")
@@ -1145,7 +1145,7 @@ async def set_cuota_objetivo(
     redirect_to: str = Form("/billing"),
 ):
     pdb.set_monto_objetivo(payment_id, monto_objetivo)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 @app.post("/billing/{payment_id}/cuotas/add")
@@ -1188,7 +1188,7 @@ async def update_cuota(
                      tipo_comprobante or None, link_constancia or None,
                      banco_origen or None, monto_f, fecha_venc or None,
                      comprobante_id=comprobante_id or None)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 @app.post("/billing/{payment_id}/cuotas/{numero}/delete")
@@ -1198,7 +1198,7 @@ async def delete_cuota(
     redirect_to: str = Form("/billing"),
 ):
     pdb.delete_cuota(payment_id, numero)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 @app.post("/billing/{payment_id}/parciales/init")
@@ -1208,7 +1208,7 @@ async def init_parcial(
     redirect_to: str = Form("/billing"),
 ):
     pdb.set_monto_total(payment_id, monto_total)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 @app.post("/billing/{payment_id}/parciales/add")
@@ -1226,7 +1226,7 @@ async def add_pago_parcial(
     pdb.add_pago_parcial(payment_id, monto, fecha_pago or None, medio or None,
                          num_comprobante or None, tipo_comprobante or None,
                          link_constancia or None, banco_origen or None)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 @app.post("/billing/{payment_id}/parciales/{numero}/update")
@@ -1246,7 +1246,7 @@ async def update_pago_parcial(
                             medio or None, num_comprobante or None,
                             tipo_comprobante or None, link_constancia or None,
                             banco_origen or None)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 @app.post("/billing/{payment_id}/parciales/{numero}/delete")
@@ -1256,7 +1256,7 @@ async def delete_pago_parcial(
     redirect_to: str = Form("/billing"),
 ):
     pdb.delete_pago_parcial(payment_id, numero)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 @app.post("/billing/{payment_id}/socio/estado")
@@ -1268,7 +1268,7 @@ async def update_socio_estado_from_billing(
     p = pdb.payments_col.find_one({"_id": _oid(payment_id)}, {"member_id": 1})
     if p and p.get("member_id"):
         pdb.update_member_estado(p["member_id"], estado_socio)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 # ── Billing — JSON API para modal ────────────────────────────────────────────
@@ -1741,10 +1741,10 @@ async def frac_emitir_comprobante(
     from datetime import date as _date_cls
     pmt = pdb.payments_col.find_one({"_id": _oid(payment_id)})
     if not pmt:
-        return RedirectResponse(redirect_to, status_code=303)
+        return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
     cuota = next((c for c in pmt.get("cuotas", []) if c["numero"] == cuota_n), None)
     if not cuota:
-        return RedirectResponse(redirect_to, status_code=303)
+        return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
     fecha = fecha_emision.strip() or _date_cls.today().isoformat()
     periodo = pmt.get("periodo", "")
     prod_name = cuota.get("producto_nombre") or pdb.get_nombre_producto_fraccionamiento()
@@ -1774,7 +1774,7 @@ async def frac_emitir_comprobante(
     pdb.update_cuota(payment_id, cuota_n, estado="pagado",
                      num_comprobante=numero.strip(), tipo_comprobante=tipo,
                      fecha_pago=existing_fp, comprobante_id=comp_id)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 # ── FAQs ──────────────────────────────────────────────────────────────────────
@@ -5256,7 +5256,7 @@ async def pendiente_update(
             nombre_miembro = f"{m.get('apellidos','')} {m.get('nombres','')}".strip()
     pdb.update_pendiente(pendiente_id, titulo, descripcion, prioridad, estado,
                          member_id, nombre_miembro)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 @app.post("/pendientes/{pendiente_id}/estado")
@@ -5273,7 +5273,7 @@ async def pendiente_estado(
             p.get("prioridad", "media"), estado,
             p.get("member_id") or "", p.get("nombre_miembro") or "",
         )
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 @app.post("/pendientes/{pendiente_id}/delete")
@@ -5282,7 +5282,7 @@ async def pendiente_delete(
     redirect_to: str = Form("/pendientes"),
 ):
     pdb.delete_pendiente(pendiente_id)
-    return RedirectResponse(redirect_to, status_code=303)
+    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
 
 
 # ── Tareas IA ─────────────────────────────────────────────────────────────────
@@ -7099,6 +7099,10 @@ def postulantes_list(request: Request, search: str = "", etapa: str = "abiertas"
                                               responsable=responsable, seguimiento=seguimiento,
                                               origen=origen, page=1, per_page=_TOPE_LISTA_POSTULANTES,
                                               convocatoria=convocatoria, entrevista=entrevista, falta=falta)
+    # Sin filtros, la lista ya son las abiertas: el tablero se arma con ellas en vez de leerlas otra vez.
+    sin_filtros = etapa in ("abiertas", "") and not any((search, tipo_socio, responsable, seguimiento, origen,
+                                                         convocatoria, entrevista, falta))
+    tablero = pdb.tablero_postulantes(docs if sin_filtros else None)
     if accion in pdb.ACCIONES_POSTULANTE:
         docs = [d for d in docs if accion in d["acciones"]]
     grupos = []
@@ -7115,7 +7119,7 @@ def postulantes_list(request: Request, search: str = "", etapa: str = "abiertas"
     requisitos = catalogos.get_catalogo("requisitos_admision")
     return templates.TemplateResponse(request, "postulantes.html", _ctx(request,
         grupos=grupos, mostrados=len(docs), total=total, conteo=conteo, tope=_TOPE_LISTA_POSTULANTES,
-        tablero=pdb.tablero_postulantes(), acciones_def=pdb.ACCIONES_POSTULANTE,
+        tablero=tablero, acciones_def=pdb.ACCIONES_POSTULANTE,
         etapas=catalogos.ETAPAS_POSTULANTE,
         abiertas=catalogos.ETAPAS_POSTULANTE_ABIERTAS, origenes=catalogos.ORIGENES_POSTULANTE,
         usuarios=_usuarios_equipo(), requisitos=requisitos, tiene_requisitos=bool(requisitos),

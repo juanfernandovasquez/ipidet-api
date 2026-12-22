@@ -118,7 +118,7 @@ def _documentos(m: dict, cache: dict) -> list[dict]:
                              "concepto": x.get("concepto") or "", "monto": round(egresos.a_pagar(x), 2),
                              "medio": x.get("medio_pago") or "", "egreso": x.get("numero"), "pago": pago_txt,
                              "categoria": x.get("categoria") or "", "reembolso": reemb.get("nombre") or "",
-                             "archivo": egresos.nombre_documento(x, proveedor=prov or reemb or {})})
+                             "archivo": egresos.nombre_documento(x, proveedor=prov, reembolso=reemb)})
     return docs
 
 

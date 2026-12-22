@@ -5632,69 +5632,6 @@ def get_factura_credito_email_info(factura_id: str) -> dict | None:
     }
 
 
-def backfill_comprobantes_payment_ids() -> dict:
-    """
-    Startup migration: for each non-anulado comprobante whose items have member_id
-    but no payment_id (missing OR null), resolves payment_id via producto_id or
-    producto_nombre → productos → periodo → payments, persists the resolved items,
-    and syncs payments. Idempotent — only touches items still missing payment_id.
-    """
-    fixed_comps = 0
-    fixed_items = 0
-    # $in:[None,""] matches both null values and absent fields (MongoDB treats missing as null)
-    cursor = comprobantes_col.find(
-        {"estado": {"$nin": ["anulado", "pre_registrado"]},   # un borrador todavía no es un cobro
-         "items": {"$elemMatch": {"member_id": {"$exists": True, "$nin": [None, ""]},
-                                  "payment_id": {"$in": [None, ""]}}}}
-    )
-    for comp in cursor:
-        items = list(comp.get("items") or [])
-        changed = False
-        for item in items:
-            if item.get("payment_id") or not item.get("member_id") or item.get("evento_id"):
-                continue
-            prod = None
-            prod_id = item.get("producto_id")
-            if prod_id:
-                try:
-                    prod = productos_col.find_one({"_id": ObjectId(prod_id)})
-                except Exception:
-                    pass
-            if not prod and item.get("producto_nombre"):
-                prod = productos_col.find_one(
-                    {"nombre": {"$regex": f"^{_re.escape(item['producto_nombre'].strip())}$",
-                                "$options": "i"}}
-                )
-            if not prod:
-                continue
-            if prod.get("tipo") in ("cuota_anual", "cuota_provincia") and prod.get("periodo"):
-                pmt = payments_col.find_one(
-                    {"member_id": item["member_id"], "periodo": prod["periodo"]}
-                )
-                if pmt:
-                    item["payment_id"]  = str(pmt["_id"])
-                    item["tipo_pago"]   = "principal"
-                    item["producto_id"] = str(prod["_id"])
-                    changed = True
-                    fixed_items += 1
-        if changed:
-            comp_id = str(comp["_id"])
-            comprobantes_col.update_one(
-                {"_id": comp["_id"]}, {"$set": {"items": items}}
-            )
-            sync_comprobante_to_payments(
-                items=items,
-                numero=comp.get("numero", ""),
-                tipo=comp.get("tipo", "boleta"),
-                fecha_emision=comp.get("fecha_emision", ""),
-                empresa=comp.get("empresa", ""),
-                comprobante_id=comp_id,
-                fecha_pago=comp.get("fecha_pago", ""),
-            )
-            fixed_comps += 1
-    return {"fixed_comprobantes": fixed_comps, "fixed_items": fixed_items}
-
-
 def backfill_resync_comprobantes_with_payment_id() -> dict:
     """
     Startup migration: re-syncs all non-anulado comprobantes whose items already have
@@ -7215,9 +7152,11 @@ def acciones_de_postulante(d: dict) -> set:
     return a
 
 
-def tablero_postulantes() -> dict:
-    """Contadores de «Qué toca hoy» y, de quienes reúnen requisitos, cuántos aún no cumplen cada uno."""
-    docs, _, _ = get_postulantes(etapa="abiertas", per_page=1000)
+def tablero_postulantes(docs: list | None = None) -> dict:
+    """Contadores de «Qué toca hoy» y, de quienes reúnen requisitos, cuántos aún no cumplen cada uno.
+    `docs`: las postulaciones abiertas ya leídas (la lista sin filtros), para no volver a consultarlas."""
+    if docs is None:
+        docs, _, _ = get_postulantes(etapa="abiertas", per_page=1000)
     cuenta = {k: 0 for k in ACCIONES_POSTULANTE}
     faltan: dict = {}
     for d in docs:
