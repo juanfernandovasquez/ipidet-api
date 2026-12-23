@@ -66,6 +66,26 @@ class PrevioAEstado(unittest.TestCase):
         self.assertEqual(db.bancos_movimientos.count_documents({}), 2)   # nada duplicado
         self.assertIsNotNone(self.en_banco())
 
+    def test_dos_abonos_iguales_no_se_cruzan(self):
+        """Misma persona, mismo día, mismo monto y misma descripción: solo los distingue la operación. Cada uno
+        conserva su depósito aunque el PDF los traiga en otro orden."""
+        a, b = self.previo("2026-03-11", 500.0, "7111222"), self.previo("2026-03-11", 500.0, "7333444")
+        dep_a, dep_b = self.conciliar_depositos([(a, "7111222", 500), (b, "7333444", 500)])
+        _, res = self.llega_el_pdf([("2026-03-11", 500.0, "333444", DESC), ("2026-03-11", 500.0, "111222", DESC)])
+        self.assertEqual((res["confirmados"], res["nuevos"]), (2, 0))
+        for mid, dep, op in ((a, dep_a, "7111222"), (b, dep_b, "7333444")):
+            m = db.bancos_movimientos.find_one({"_id": mid})
+            self.assertEqual(m["operacion"], op)
+            self.assertEqual([v["id"] for v in m["conciliacion"]["vinculos"]], [str(dep["_id"])])
+        self.assertIsNotNone(self.en_banco())
+        # Cada abono, por su llave, encuentra solo su depósito
+        for mid, dep in ((a, dep_a), (b, dep_b)):
+            bancos.desconciliar(str(mid))
+        for mid, dep in ((a, dep_a), (b, dep_b)):
+            m = db.bancos_movimientos.find_one({"_id": mid})
+            llaves = [s for s in bancos.sugerencias(m, {}) if s.get("por_llave")]
+            self.assertEqual([[v["id"] for v in s["vinculos"]] for s in llaves], [[str(dep["_id"])]])
+
     def test_descripcion_distinta_misma_operacion(self):
         """Si el PDF escribe la descripción distinto que el Excel, la operación (últimos 6) y el monto los unen."""
         m1 = self.previo("2026-03-11", 600.0, "7111222", desc="TRAN.CTAS.TERC.BM EMPRESA INV")
