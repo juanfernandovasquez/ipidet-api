@@ -1,0 +1,76 @@
+"""Consulta de RUC y DNI: respuestas simuladas (nunca internet) y datos inventados."""
+import tests  # noqa: F401  (base local, antes que webapp)
+import unittest
+from unittest import mock
+
+import httpx
+
+from config import settings
+from webapp import app as panel, auth, consulta_documento as cd, db as pdb
+
+RUC, OTRO, DNI = "20100000009", "20100000017", "00000011"
+FICHA = {"ruc": RUC, "razonSocial": "EMPRESA  DE PRUEBA S.A.C.", "nombreComercial": "-", "direccion": "AV. FICTICIA 123",
+         "distrito": "LIMA", "provincia": "LIMA", "departamento": "LIMA", "estado": "ACTIVO", "condicion": "HABIDO"}
+
+
+class TestConsulta(unittest.TestCase):
+    def setUp(self):
+        for c in (cd.cache_col, pdb.companies_col, pdb.members_col):
+            c.delete_many({})
+        p = mock.patch.object(settings, "APISPERU_DNIRUC_TOKEN", "token-inventado")
+        p.start(); self.addCleanup(p.stop)
+
+    def api(self, cuerpo, estado=200):
+        p = mock.patch.object(cd.httpx, "get", return_value=httpx.Response(estado, json=cuerpo))
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def test_ruc_se_recuerda_y_no_crea_empresas(self):
+        get = self.api(FICHA)
+        r = cd.consultar(RUC)
+        self.assertEqual((r["razon_social"], r["nombre_comercial"], r["direccion"], r["alerta"], r["empresa"]),
+                         ("EMPRESA DE PRUEBA S.A.C.", "", "AV. FICTICIA 123, LIMA - LIMA - LIMA", "", None))
+        cd.consultar(RUC)
+        self.assertEqual(get.call_count, 1)
+        self.assertNotIn("token", get.call_args.args[0])
+        self.assertEqual(pdb.companies_col.count_documents({}), 0)
+
+    def test_avisa_si_no_esta_habido(self):
+        self.api({**FICHA, "estado": "BAJA DE OFICIO", "condicion": "NO HABIDO"})
+        self.assertEqual(cd.consultar(RUC)["alerta"], "BAJA DE OFICIO y NO HABIDO")
+
+    def test_empresa_registrada_aunque_falle_el_servicio(self):
+        pdb.add_company("Prueba", RUC, "Empresa de Prueba")
+        self.api({"message": "x"}, 500)
+        r = cd.consultar(RUC)
+        self.assertTrue(r["ok"] and r["error"])
+        self.assertEqual(r["empresa"]["nombre"], "Prueba")
+
+    def test_numero_malo_o_sin_token_no_consulta(self):
+        get = self.api(FICHA)
+        for n in ("20100000001", "123", ""):
+            self.assertFalse(cd.consultar(n)["ok"])
+        with mock.patch.object(settings, "APISPERU_DNIRUC_TOKEN", ""):
+            self.assertTrue(cd.consultar(RUC)["sin_token"])
+        get.assert_not_called()
+
+    def test_respuesta_de_otro_numero_se_rechaza(self):
+        self.api({**FICHA, "ruc": OTRO})
+        self.assertFalse(cd.consultar(RUC)["ok"])
+        self.assertEqual(cd.cache_col.count_documents({}), 0)
+
+    def test_dni_socio_sale_del_padron_y_lo_demas_no_se_guarda(self):
+        get = self.api({"dni": DNI, "nombres": "ANA", "apellidoPaterno": "PRUEBA", "apellidoMaterno": "FICTICIA"})
+        self.assertEqual(cd.consultar(DNI)["nombre"], "PRUEBA FICTICIA ANA")
+        self.assertEqual(cd.cache_col.count_documents({}), 0)
+        pdb.members_col.insert_one({"member_id": "IPIDET-9101", "dni": DNI, "apellidos": "OTRA", "nombres": "Ana"})
+        self.assertEqual(cd.consultar(DNI)["member_id"], "IPIDET-9101")
+        self.assertEqual(get.call_count, 1)
+
+    def test_ruta_de_cobranzas(self):
+        self.assertEqual(auth.section_for_path("/api/facturacion/consulta"), "billing")
+        self.assertTrue(any(getattr(r, "path", "") == "/api/facturacion/consulta" for r in panel.app.routes))
+
+
+if __name__ == "__main__":
+    unittest.main()

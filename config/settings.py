@@ -60,6 +60,7 @@ SCHEDULER_ESTADOS        = os.getenv("SCHEDULER_ESTADOS", "debe,fraccionamiento,
 
 # SUNAT / APISPERU — facturación electrónica
 APISPERU_TOKEN         = os.getenv("APISPERU_TOKEN", "")          # Bearer token company-level (no expira)
+APISPERU_DNIRUC_TOKEN  = os.getenv("APISPERU_DNIRUC_TOKEN", "")   # otro token: consulta de RUC y DNI (dniruc.apisperu.com)
 IPIDET_RUC             = os.getenv("IPIDET_RUC", "")              # RUC de IPIDET (20 dígitos)
 IPIDET_RAZON_SOCIAL    = os.getenv("IPIDET_RAZON_SOCIAL", "IPIDET")
 IPIDET_NOMBRE_COMERCIAL= os.getenv("IPIDET_NOMBRE_COMERCIAL", "IPIDET")

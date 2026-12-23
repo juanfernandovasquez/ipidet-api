@@ -115,7 +115,9 @@
               </template>
             </div>
             <p x-show="recipSearch.length > 1 && empSearchRes.length === 0 && socSearchRes.length === 0" x-cloak
-               class="text-xs text-slate-400 mt-1 italic">Sin resultados.</p>
+               class="text-xs text-slate-400 mt-1"><span class="italic">Sin resultados.</span>
+              <button type="button" x-show="form.tipo !== 'boleta' && /^\d{11}$/.test(recipSearch.trim())" class="text-sky-700 underline"
+                      @click="empNewForm.ruc = recipSearch.trim(); empNewForm.show = true; consultarRuc()">Registrar este RUC</button></p>
           </div>
 
           <!-- Empresa elegida -->
@@ -151,14 +153,14 @@
                   @click="externo = true; destinatario.nombre = ''; destinatario.dni = ''"
                   class="btn-ghost text-xs shrink-0 whitespace-nowrap"><i class="fa-solid fa-user-plus mr-1"></i>No es socio</button>
           <div x-show="!editId && form.tipo !== 'factura' && externo && !destinatario.member_id" x-cloak class="flex items-center gap-2 flex-wrap">
-            <input type="text" x-model="destinatario.nombre" maxlength="120" placeholder="Nombre del comprador" class="input text-sm w-52">
-            <input type="text" x-model="destinatario.dni" maxlength="8" inputmode="numeric" placeholder="DNI" class="input text-sm font-mono w-28">
+            <input type="text" x-model="destinatario.dni" @input="consultarDni(destinatario.dni, 'externo')" maxlength="8" inputmode="numeric" placeholder="DNI" aria-label="DNI del comprador" class="input text-sm font-mono w-28">
+            <input type="text" x-model="destinatario.nombre" maxlength="120" placeholder="Nombre del comprador" aria-label="Nombre del comprador" class="input text-sm w-52">
             <button type="button" @click="externo = false; destinatario.nombre = ''; destinatario.dni = ''" class="text-slate-400 hover:text-red-500" title="Quitar comprador">
               <i class="fa-solid fa-xmark text-xs"></i></button>
           </div>
 
           <!-- DNI del socio, si falta -->
-          <input type="text" x-model="dniInput" maxlength="8" inputmode="numeric"
+          <input type="text" x-model="dniInput" @input="consultarDni(dniInput, 'socio')" maxlength="8" inputmode="numeric"
                  x-show="!editId && destinatario.member_id && !destinatario.dni && !form.empresa" x-cloak
                  @keydown.enter.prevent="guardarDni()"
                  placeholder="DNI (8 dígitos)" class="input text-sm font-mono shrink-0 w-32">
@@ -184,20 +186,29 @@
           </label>
         </div>
 
+        <p x-show="consulta.texto && !empNewForm.show && !form.empresa" x-cloak role="status" class="text-xs mt-2"
+           :class="consulta.alerta ? 'text-amber-700' : 'text-slate-500'" x-text="consulta.texto"></p>
+
         <!-- Formulario de nueva empresa -->
         <div x-show="empNewForm.show" x-cloak class="mt-3 space-y-2 border border-slate-200 rounded-xl p-3 bg-slate-50">
           <div class="grid grid-cols-2 gap-2">
             <div>
-              <label class="block text-[10px] font-medium text-slate-500 mb-0.5">Nombre <span class="text-red-500">*</span></label>
-              <input type="text" x-model="empNewForm.nombre" placeholder="Nombre comercial" class="input w-full text-xs py-1.5">
+              <label for="emp-nueva-ruc" class="block text-[10px] font-medium text-slate-500 mb-0.5">RUC</label>
+              <input id="emp-nueva-ruc" type="text" x-model="empNewForm.ruc" @input="consultarRuc()" maxlength="11" inputmode="numeric" placeholder="20XXXXXXXXX" class="input w-full text-xs py-1.5 font-mono">
             </div>
             <div>
-              <label class="block text-[10px] font-medium text-slate-500 mb-0.5">RUC</label>
-              <input type="text" x-model="empNewForm.ruc" placeholder="20XXXXXXXXX" class="input w-full text-xs py-1.5 font-mono">
+              <label for="emp-nueva-nombre" class="block text-[10px] font-medium text-slate-500 mb-0.5">Nombre <span class="text-red-500">*</span></label>
+              <input id="emp-nueva-nombre" type="text" x-model="empNewForm.nombre" placeholder="Nombre comercial" class="input w-full text-xs py-1.5">
             </div>
+            <p x-show="consulta.texto" x-cloak role="status" class="col-span-2 text-xs"
+               :class="consulta.alerta ? 'text-amber-700' : 'text-slate-500'" x-text="consulta.texto"></p>
             <div class="col-span-2">
               <label class="block text-[10px] font-medium text-slate-500 mb-0.5">Razón social</label>
               <input type="text" x-model="empNewForm.razon_social" placeholder="Razón social completa" class="input w-full text-xs py-1.5">
+            </div>
+            <div class="col-span-2">
+              <label for="emp-nueva-dir" class="block text-[10px] font-medium text-slate-500 mb-0.5">Dirección fiscal</label>
+              <input id="emp-nueva-dir" type="text" x-model="empNewForm.direccion" maxlength="300" class="input w-full text-xs py-1.5">
             </div>
           </div>
           <button type="button" @click="registrarNuevaEmpresa()" :disabled="!empNewForm.nombre.trim() || empSaving" class="btn-primary w-full justify-center text-xs">
@@ -653,8 +664,10 @@ function editorComprobante() {
     copied: null,
     resultado: null,
     recipSearch: '', empSearchRes: [], socSearchRes: [],
-    empNewForm: { show: false, nombre: '', ruc: '', razon_social: '' },
+    empNewForm: { show: false, nombre: '', ruc: '', razon_social: '', direccion: '' },
     empSaving: false,
+    consulta: { texto: '', alerta: false, numero: '' },   // RUC o DNI consultado en APISPERU
+    llenado: [],
     dniInput: '', dniGuardando: false,
     siguienteInfo: null,
 
@@ -697,8 +710,9 @@ function editorComprobante() {
       this.agregarLinea();
       this.resultado = null;
       this.recipSearch = ''; this.empSearchRes = []; this.socSearchRes = [];
-      this.empNewForm = { show: false, nombre: '', ruc: '', razon_social: '' };
+      this.empNewForm = { show: false, nombre: '', ruc: '', razon_social: '', direccion: '' };
       this.dniInput = '';
+      this.consulta = { texto: '', alerta: false, numero: '' };
       this.cargarSiguienteCorrelativo();
     },
 
@@ -906,6 +920,59 @@ function editorComprobante() {
       this.recipSearch = ''; this.empSearchRes = []; this.socSearchRes = [];
       this.empNewForm.show = false;
     },
+    // Completa los datos con el RUC o el DNI. Solo llena lo vacío; si el servicio falla se escribe a mano.
+    // Lo que se llenó solo se borra al cambiar el número (si nadie lo editó): nunca queda el nombre de otro RUC o DNI.
+    _llenar(obj, campo, valor) {
+      if (obj[campo].trim() || !valor) return;
+      obj[campo] = valor;
+      this.llenado.push({ obj, campo, valor });
+    },
+    async _consultar(numero, largo) {
+      numero = (numero || '').trim();
+      if (numero === this.consulta.numero) return null;
+      this.llenado.forEach(x => { if (x.obj[x.campo] === x.valor) x.obj[x.campo] = ''; });
+      this.llenado = [];
+      this.consulta = { texto: '', alerta: false, numero };
+      if (numero.length !== largo || !/^\d+$/.test(numero)) return null;
+      this.consulta.texto = 'Consultando…';
+      let d;
+      try {
+        const r = await fetch('/api/facturacion/consulta', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ numero }) });
+        d = await r.json();
+      } catch (e) { d = { ok: false, error: 'No se pudo consultar. Escribe los datos a mano.' }; }
+      if (this.consulta.numero !== numero) return null;      // ya se escribió otro número
+      this.consulta.texto = d.sin_token ? '' : (d.error || '');
+      this.consulta.alerta = !!this.consulta.texto;
+      return d;
+    },
+    async consultarRuc() {
+      const d = await this._consultar(this.empNewForm.ruc, 11);
+      if (!d || !d.ok || !this.empNewForm.show) return;
+      const alerta = d.alerta ? 'Ojo: SUNAT la muestra como ' + d.alerta + '.' : '';
+      if (d.empresa) {
+        this.elegirEmpresa(d.empresa);
+        avisar('Ya estaba en Empresas: quedó elegida. ' + alerta, alerta ? 'error' : undefined);
+        return;
+      }
+      const f = this.empNewForm;
+      this._llenar(f, 'razon_social', d.razon_social);
+      this._llenar(f, 'nombre', d.nombre_comercial || d.razon_social);
+      this._llenar(f, 'direccion', d.direccion);
+      this.consulta.alerta = !!alerta;
+      this.consulta.texto = alerta || 'SUNAT: ' + [d.estado, d.condicion].filter(Boolean).join(' y ').toLowerCase() + '. Revisa y registra.';
+    },
+    async consultarDni(dni, para) {
+      const d = await this._consultar(dni, 8);
+      if (!d || !d.ok) return;
+      if (d.member_id && d.member_id !== this.destinatario.member_id) {
+        this.consulta.alerta = true;
+        this.consulta.texto = 'Ese DNI es del socio ' + d.nombre + ' (' + d.member_id + ').' + (para === 'externo' ? ' Elígelo en el buscador para unir su boleta.' : '');
+        return;
+      }
+      if (para === 'externo') this._llenar(this.destinatario, 'nombre', d.nombre);
+      this.consulta.texto = 'Ese DNI corresponde a ' + d.nombre + '.';
+    },
     quitarEmpresa() {
       this.form.empresa = ''; this.form.ruc = ''; this.form.empresa_id = '';
       this.recipSearch = ''; this.empSearchRes = []; this.socSearchRes = [];
@@ -945,7 +1012,8 @@ function editorComprobante() {
         const r = await fetch('/api/companies', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ nombre: this.empNewForm.nombre.trim(), ruc: this.empNewForm.ruc.trim(),
-                                 razon_social: this.empNewForm.razon_social.trim(), tipo: 'empresa' }),
+                                 razon_social: this.empNewForm.razon_social.trim(),
+                                 direccion: this.empNewForm.direccion.trim(), tipo: 'empresa' }),
         });
         const d = await r.json();
         if (d.ok) this.elegirEmpresa(d);

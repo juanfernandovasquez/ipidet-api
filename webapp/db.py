@@ -1813,7 +1813,8 @@ def _build_empresa_filter(empresa: str) -> dict:
 
 def add_company(nombre: str, ruc: str = "", razon_social: str = "",
                 tipo: str = "empresa", contacto_nombre: str = "",
-                contacto_email: str = "", contacto_telefono: str = "") -> str:
+                contacto_email: str = "", contacto_telefono: str = "",
+                direccion: str = "") -> str:
     result = companies_col.insert_one({
         "nombre":            nombre.strip(),
         "razon_social":      razon_social.strip(),
@@ -1822,6 +1823,7 @@ def add_company(nombre: str, ruc: str = "", razon_social: str = "",
         "contacto_nombre":   contacto_nombre.strip(),
         "contacto_email":    contacto_email.strip(),
         "contacto_telefono": contacto_telefono.strip(),
+        "direccion":         " ".join(direccion.split())[:300],
         "activo":            True,
         "created_at":        datetime.now(timezone.utc),
     })

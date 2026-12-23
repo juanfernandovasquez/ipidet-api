@@ -3,7 +3,7 @@ import re
 import base64 as _b64
 from markupsafe import Markup, escape
 from html import escape as _html_escape
-from fastapi import FastAPI, Request, Form, Query, UploadFile, File, HTTPException, BackgroundTasks
+from fastapi import FastAPI, Request, Form, Query, UploadFile, File, HTTPException, BackgroundTasks, Body
 from bson import ObjectId
 from typing import List
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, StreamingResponse, Response
@@ -1255,6 +1255,17 @@ def _puede_billing(request: Request) -> bool:
     return auth.nivel(request.session.get("user_email"), "billing") == "editar"
 
 
+@app.post("/api/facturacion/consulta")
+def api_consulta_documento(request: Request, datos: dict = Body(...)):
+    """RUC o DNI → datos para el comprobante (webapp/consulta_documento.py). Solo propone, no guarda en Empresas ni en
+    socios. Es POST para que el DNI no quede en direcciones ni registros."""
+    from webapp import consulta_documento
+    from webapp.sitio import cuentas
+    if not cuentas.permitido(f"consulta-doc:{request.session.get('user_email')}", 60, 3600):
+        return JSONResponse({"ok": False, "error": "Hiciste muchas consultas seguidas. Espera un rato o escribe los datos a mano."}, 429)
+    return consulta_documento.consultar(datos.get("numero"))
+
+
 @app.get("/api/facturacion/precio-socio")
 def api_precio_socio(member_id: str = "", producto_id: str = ""):
     """Precio del producto y descuento ya registrado en el pago de ese socio (para el constructor de comprobantes)."""
@@ -1837,17 +1848,19 @@ async def api_add_company(request: Request):
     tipo         = (data.get("tipo", "empresa") or "empresa").strip()
     if not nombre:
         raise HTTPException(400, "nombre requerido")
-    # Return existing if already registered
+    # Ya registrada: por su RUC; por el nombre, solo si esa ficha no tiene otro RUC (R16)
     existing = pdb.companies_col.find_one(
         {"$or": [
-            {"nombre": {"$regex": f"^{re.escape(nombre)}$", "$options": "i"}},
+            {"nombre": {"$regex": f"^{re.escape(nombre)}$", "$options": "i"},
+             **({"ruc": {"$in": ["", None, ruc]}} if ruc else {})},
             *([{"ruc": ruc}] if ruc else []),
         ]}
     )
     if existing:
         return {"ok": True, "_id": str(existing["_id"]), "nombre": existing["nombre"],
                 "ruc": existing.get("ruc", ""), "razon_social": existing.get("razon_social", "")}
-    new_id = pdb.add_company(nombre=nombre, ruc=ruc, razon_social=razon_social, tipo=tipo)
+    new_id = pdb.add_company(nombre=nombre, ruc=ruc, razon_social=razon_social, tipo=tipo,
+                             direccion=str(data.get("direccion") or ""))
     return {"ok": True, "_id": new_id, "nombre": nombre, "ruc": ruc, "razon_social": razon_social}
 
 

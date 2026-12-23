@@ -1019,6 +1019,7 @@ WC_STORE_URL                — URL tienda (default: https://ipidet.org)
 
 # SUNAT / APISPERU — facturación electrónica (UBL 2.1)
 APISPERU_TOKEN              — Bearer token company-level (no expira)
+APISPERU_DNIRUC_TOKEN       — Token de la consulta de RUC y DNI (otro servicio de APISPERU; sin él se escribe a mano)
 IPIDET_RUC                  — RUC de IPIDET (11 dígitos)
 IPIDET_RAZON_SOCIAL         — Razón social legal
 IPIDET_NOMBRE_COMERCIAL     — Nombre comercial
@@ -1910,6 +1911,8 @@ Un XML importado es SOL salvo que su serie sea de la plataforma. Solo se importa
 **Borradores primero** (pedido del usuario, 2026-12-23: «no lo encuentro»): un borrador no tiene número ni fecha de emisión, así que `get_comprobantes_unified` los pone siempre arriba; el filtro Estado tiene «Borradores (sin emitir)» (`estado=borradores`) y la búsqueda acepta el N.º IPIDET-…. `?ver=<id>` abre ese comprobante en el constructor (debe estar en la página). «Preparar borrador» en Pagos web lleva directo ahí (`/comprobantes?estado=borradores&ver=…`), y el pago muestra «Abrir borrador».
 
 **Líneas completas en todo borrador** (pedido del usuario, 2026-12-23: «corregido desde raíz»): `db.completar_lineas` (lo llaman `create_comprobante` y `update_comprobante`) pone a cada línea su `producto_id` (por FK del pago que salda) y su `codigo_sunat` (por FK del producto), sin pisar lo que trae ni adivinar por nombre. Así un borrador de la página web, Cobranzas o Fraccionamientos queda igual que uno del constructor. El constructor reconoce el producto por `producto_id` (el nombre solo para documentos antiguos) y un borrador sin número abre con la fecha de hoy. `migrate_borradores_lineas.py` completó los borradores que ya existían.
+
+**Consulta de RUC y DNI** (`webapp/consulta_documento.py`, `POST /api/facturacion/consulta`, 2026-12-23): en el constructor, el RUC de «Nueva empresa» trae razón social, dirección, estado y condición (aviso ámbar si no está ACTIVO y HABIDO), y el DNI de quien no es socio trae su nombre (si es de un socio, lo dice). Mira primero Empresas y el padrón; el RUC se recuerda 15 días (`consultas_ruc`), el DNI no se guarda. Solo propone: no pisa lo escrito y lo llenado solo se borra al cambiar el número. Servicio `dniruc.apisperu.com` con su propio token (`APISPERU_DNIRUC_TOKEN`), en la cabecera; plan gratuito de 1000 consultas al mes. No emite nada: no confundir con `/send`.
 
 **La lista se actualiza sola:** tras emitir, anular, verificar o registrar un cobro, `comprobantes.html` llama a `actualizarListaComprobantes()`, que trae la página con los mismos filtros y reemplaza solo `#comprobantes-lista` (contadores, tabla y paginación); los modales quedan abiertos y Alpine inicia las filas nuevas. No usar `location.reload()` ahí. `?emitir=<id>` abre la emisión una sola vez y se quita de la dirección (antes la recarga lo volvía a abrir).
 
