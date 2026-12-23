@@ -2961,6 +2961,16 @@ def save_comunicacion_log(asunto: str, plantilla: str, filtros: dict,
     if cuerpo:
         # Texto del mensaje (sin personalizar): el agente de correos lo usa para responder consultas sobre él.
         doc["cuerpo"] = cuerpo[:20000]
+    try:   # cobranza: se marca y se guarda la deuda de cada uno al enviar, para medir después lo que se recuperó
+        from webapp import cobranza
+        if cobranza.es_de_cobranza(asunto, cuerpo, plantilla, filtros):
+            doc["cobranza"] = True
+            fallidos = {f.get("email") for f in fd}
+            ok_ids = [d.get("member_id") for d in destinatarios if d.get("member_id") and d.get("email") not in fallidos]
+            doc["member_ids_enviados"] = ok_ids
+            doc["deuda_al_enviar"] = cobranza.foto_de_deuda(ok_ids)
+    except Exception as e:   # noqa: BLE001 — el registro del envío nunca falla por esto
+        print(f"[comunicaciones] marca de cobranza: {e}")
     return str(comunicaciones_col.insert_one(doc).inserted_id)
 
 

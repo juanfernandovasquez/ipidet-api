@@ -41,13 +41,21 @@
         <!-- Modo de segmentación -->
         <div class="mb-4">
           <label class="block text-xs font-medium text-slate-600 mb-2">Modo de segmentación</label>
-          <div class="flex rounded-lg border border-slate-200 overflow-hidden text-xs font-medium">
+          <div class="grid grid-cols-2 rounded-lg border border-slate-200 overflow-hidden text-xs font-medium">
+            <button type="button"
+                    @click="filtros.modo = 'cobranza'; showPreview=false; destinatarios=[]; cargarPlantillas(); cargarCobranza()"
+                    :class="filtros.modo === 'cobranza'
+                      ? 'bg-brand-700 text-white'
+                      : 'bg-white text-slate-600 hover:bg-slate-50'"
+                    class="px-3 py-2 transition-colors text-center border-b border-r border-slate-200">
+              <i class="fa-solid fa-hand-holding-dollar mr-1"></i> Cobranza
+            </button>
             <button type="button"
                     @click="filtros.modo = 'padron'; cargarPlantillas()"
                     :class="filtros.modo === 'padron'
                       ? 'bg-brand-700 text-white'
                       : 'bg-white text-slate-600 hover:bg-slate-50'"
-                    class="flex-1 px-3 py-2 transition-colors text-center">
+                    class="px-3 py-2 transition-colors text-center border-b border-slate-200">
               <i class="fa-solid fa-users mr-1"></i> Padrón completo
             </button>
             <button type="button"
@@ -55,7 +63,7 @@
                     :class="filtros.modo === 'periodo'
                       ? 'bg-brand-700 text-white'
                       : 'bg-white text-slate-600 hover:bg-slate-50'"
-                    class="flex-1 px-3 py-2 border-l border-slate-200 transition-colors text-center">
+                    class="px-3 py-2 border-r border-slate-200 transition-colors text-center">
               <i class="fa-solid fa-coins mr-1"></i> Por período de pago
             </button>
             <button type="button"
@@ -63,15 +71,91 @@
                     :class="filtros.modo === 'publico'
                       ? 'bg-violet-600 text-white'
                       : 'bg-white text-slate-600 hover:bg-slate-50'"
-                    class="flex-1 px-3 py-2 border-l border-slate-200 transition-colors text-center">
+                    class="px-3 py-2 transition-colors text-center">
               <i class="fa-solid fa-address-book mr-1"></i> Público
             </button>
           </div>
           <p class="text-xs text-slate-400 mt-1.5">
+            <span x-show="filtros.modo === 'cobranza'">Socios con deuda vencida, con su estado de cuenta. Nunca a quien no corresponde: ver abajo.</span>
             <span x-show="filtros.modo === 'padron'">Todos los socios activos con email habilitado, independientemente de su deuda.</span>
             <span x-show="filtros.modo === 'periodo'">Filtra por estado de pago de un período específico.</span>
             <span x-show="filtros.modo === 'publico'">Prospectos del público — personas interesadas en IPIDET que aún no son socios.</span>
           </p>
+        </div>
+
+        <!-- ── Cobranza (webapp/cobranza.py) ── -->
+        <div x-show="filtros.modo === 'cobranza'" x-cloak class="mb-5 space-y-3">
+          <template x-if="cobranza.cargando && !cobranza.resumen">
+            <p class="text-xs text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i>Calculando la cartera…</p>
+          </template>
+          <template x-if="cobranza.resumen">
+            <div class="space-y-3">
+              <div class="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div class="text-[11px] uppercase tracking-wide text-slate-500">Por cobrar</div>
+                <div class="text-xl font-bold text-slate-800" x-text="soles(cobranza.resumen.totales.exigible)"></div>
+                <div class="text-xs text-slate-500">
+                  vencido de <span x-text="cobranza.resumen.totales.socios"></span> socios
+                  <template x-if="cobranza.resumen.totales.por_vencer > 0">
+                    <span>· <span x-text="soles(cobranza.resumen.totales.por_vencer)"></span> en cuotas que aún no vencen</span>
+                  </template>
+                </div>
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                  <template x-for="(v, per) in cobranza.resumen.por_periodo" :key="per">
+                    <span class="badge badge-gray" x-text="per + ': ' + v.socios + ' · ' + soles(v.monto)"></span>
+                  </template>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1.5">¿A quiénes?</label>
+                <div class="space-y-1.5">
+                  <template x-for="(sg, clave) in cobranza.resumen.segmentos" :key="clave">
+                    <button type="button" @click="elegirSegmento(clave)"
+                            class="w-full flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors"
+                            :class="filtros.segmento === clave ? 'border-brand-600 bg-brand-50' : 'border-slate-200 hover:bg-slate-50'">
+                      <span class="text-slate-700" x-text="clave === 'actual' ? ('Deben la cuota ' + cobranza.resumen.periodo) : sg.nombre"></span>
+                      <span class="text-xs text-slate-500 shrink-0"><strong class="text-slate-800" x-text="sg.socios"></strong> · <span x-text="soles(sg.monto)"></span></span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2 text-xs">
+                <label class="block">
+                  <span class="text-slate-600">No repetir a quien recibió una cobranza hace menos de</span>
+                  <span class="flex items-center gap-1 mt-1"><input type="number" min="0" max="90" x-model="filtros.dias_sin_contacto" class="input text-xs py-1 w-16"> días</span>
+                </label>
+                <label class="block">
+                  <span class="text-slate-600">Solo si lo vencido es al menos</span>
+                  <span class="flex items-center gap-1 mt-1">S/ <input type="number" min="0" step="10" x-model="filtros.monto_min" placeholder="0" class="input text-xs py-1 w-20"></span>
+                </label>
+              </div>
+
+              <div class="text-xs text-slate-500 space-y-1 border-t border-slate-100 pt-2">
+                <p class="font-medium text-slate-600">Nunca se les escribe (se descuentan solos):</p>
+                <p>· Deuda a cargo de su empresa: <strong x-text="cobranza.resumen.totales.empresa"></strong> (se le cobra a la empresa)</p>
+                <p>· Pago informado en la página web sin verificar: <strong x-text="cobranza.resumen.totales.revision"></strong> (<a href="/sitio/pagos" class="text-blue-700 hover:underline">verificar</a>)</p>
+                <p>· Fraccionamiento al día: <strong x-text="cobranza.resumen.totales.fracc_al_dia"></strong> (sus cuotas se recuerdan en <a href="/fraccionamientos" class="text-blue-700 hover:underline">Fraccionamientos</a>)</p>
+                <p>· Sin correo habilitado: <strong x-text="cobranza.resumen.totales.sin_correo"></strong> · excluidos de comunicaciones: <strong x-text="cobranza.resumen.totales.excluido_permanente"></strong></p>
+              </div>
+
+              <template x-if="(cobranza.resumen.resultados || []).length">
+                <div class="border-t border-slate-100 pt-2">
+                  <p class="text-xs font-medium text-slate-600 mb-1">Resultado de las últimas cobranzas</p>
+                  <template x-for="rr in cobranza.resumen.resultados" :key="rr.id">
+                    <div class="text-xs text-slate-600 py-1 border-b border-slate-50 last:border-0">
+                      <div class="truncate" :title="rr.asunto" x-text="fechaPe(rr.fecha.slice(0,10)) + ' · ' + rr.asunto"></div>
+                      <div class="text-slate-500">
+                        <span x-text="rr.enviados + ' avisados · '"></span>
+                        <strong class="text-emerald-700" x-text="rr.pagaron + ' ya pagaron'"></strong>
+                        <template x-if="rr.con_foto"><span x-text="' · recuperado ' + soles(rr.recuperado)"></span></template>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </template>
         </div>
 
         <!-- Período (solo modo periodo) -->
@@ -473,6 +557,16 @@
             </div>
             <span class="text-xs text-blue-500 font-medium">Ver / editar <i class="fa-solid fa-arrow-right ml-1"></i></span>
           </button>
+          <template x-if="filtros.modo === 'cobranza' && excluidosCobranza">
+            <div class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 space-y-0.5">
+              <p><strong x-text="soles(destinatarios.filter(d => d.selected).reduce((a, d) => a + (d.deuda_exigible || 0), 0))"></strong> vencido entre los seleccionados.</p>
+              <template x-if="excluidosCobranza.contactado"><p>· <span x-text="excluidosCobranza.contactado"></span> fuera por haber recibido una cobranza hace poco</p></template>
+              <template x-if="excluidosCobranza.revision"><p>· <span x-text="excluidosCobranza.revision"></span> fuera por tener un pago web por verificar</p></template>
+              <template x-if="excluidosCobranza.fracc_al_dia"><p>· <span x-text="excluidosCobranza.fracc_al_dia"></span> fuera por fraccionamiento al día</p></template>
+              <template x-if="excluidosCobranza.empresa"><p>· <span x-text="excluidosCobranza.empresa"></span> fuera porque paga su empresa</p></template>
+              <template x-if="excluidosCobranza.monto"><p>· <span x-text="excluidosCobranza.monto"></span> fuera por deber menos del mínimo</p></template>
+            </div>
+          </template>
           <!-- Banner lotes: quedan pendientes -->
           <div x-show="lotes.activo && lotesPendientes > 0" x-cloak
                class="flex items-center gap-2 text-xs bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-amber-800">
@@ -1233,7 +1327,19 @@
             <div class="min-w-0 flex-1">
               <div class="text-sm font-medium text-slate-800 truncate" x-text="d.nombre"></div>
               <div class="text-xs text-slate-400 truncate font-mono" x-text="d.email"></div>
+              <template x-if="d.deuda_total !== undefined">
+                <div class="text-xs mt-0.5">
+                  <span class="text-red-700 font-medium" x-text="soles(d.deuda_exigible) + ' vencido'"></span>
+                  <span class="text-slate-500" x-text="' · ' + d.periodos_adeudados"></span>
+                  <span class="text-slate-400" x-text="d.ultimo_contacto ? (' · última cobranza ' + fechaPe(d.ultimo_contacto.slice(0,10))) : ' · sin cobranza previa'"></span>
+                </div>
+              </template>
             </div>
+            <button @click.prevent.stop="muestraId = d.member_id; verPreview()"
+                    title="Ver el correo que recibiría"
+                    class="text-slate-400 hover:text-blue-600 flex-shrink-0">
+              <i class="fa-solid fa-eye text-xs"></i>
+            </button>
             <span x-show="d.estado_pago"
                   class="flex-shrink-0 text-xs px-2 py-0.5 rounded-full font-medium"
               :class="{
@@ -1353,7 +1459,7 @@
       <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 flex-shrink-0">
         <div>
           <h2 class="font-semibold text-slate-800">Vista previa del email</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Así lo verá el destinatario (con "Juan Pérez" de ejemplo)</p>
+          <p class="text-xs text-slate-400 mt-0.5" x-text="previewDe ? ('Así lo recibirá ' + previewDe + ', con sus datos reales') : 'Así lo verá el destinatario (sin destinatarios elegidos, las variables salen como «variable»)'"></p>
         </div>
         <button @click="showPreviewModal = false" class="text-slate-400 hover:text-slate-600">
           <i class="fa-solid fa-xmark text-lg"></i>
@@ -1588,7 +1694,14 @@ function comunicaciones() {
       keywords:      '',
       evento_id:     '',
       evento_relacion: 'asistio',
+      segmento:      'todos',
+      dias_sin_contacto: 7,
+      monto_min:     '',
     },
+    cobranza: { resumen: null, cargando: false },
+    excluidosCobranza: null,
+    muestraId: null,
+    previewDe: '',
 
     exclusiones: {
       estados_pago:   [],
@@ -1723,12 +1836,34 @@ function comunicaciones() {
       return lista;
     },
 
+    soles(n) { return 'S/ ' + Number(n || 0).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); },
+
+    async cargarCobranza() {
+      this.cobranza.cargando = true;
+      try { this.cobranza.resumen = await (await fetch('/api/cobranza/resumen')).json(); } catch (e) {}
+      this.cobranza.cargando = false;
+    },
+
+    // Elegir un segmento propone su plantilla de cobranza (si el mensaje está vacío o era otra de cobranza)
+    elegirSegmento(clave) {
+      this.filtros.segmento = clave;
+      this.showPreview = false; this.destinatarios = []; this.excluidosCobranza = null;
+      const sg = (this.cobranza.resumen || {}).segmentos?.[clave];
+      const actual = this.plantillasList.find(x => x._id === this.plantillaSelId);
+      const libre = !this.cuerpo.trim() || (actual && /^(cobranza|recordatorio|mora)/.test(actual.key || ''));
+      if (sg && sg.plantilla && libre) this.setPlantilla(sg.plantilla);
+    },
+
     async init() {
       this.cargarExcluidos();
       this.cargarCampaniasRecientes();
       // Segmento que llega por enlace (por ejemplo, desde el seguimiento comercial de un evento)
       const q = new URLSearchParams(location.search);
-      if (q.get('modo') === 'publico') {
+      if (q.get('modo') === 'cobranza') {
+        this.filtros.modo = 'cobranza';
+        if (q.get('segmento')) this.filtros.segmento = q.get('segmento');
+        this.cargarCobranza();
+      } else if (q.get('modo') === 'publico') {
         this.filtros.modo = 'publico';
         ['zoom_evento_id', 'zoom_asistio', 'interes', 'asistencias_min', 'actividad', 'estado', 'es_socio', 'nuevos_evento',
          'ciudad', 'titulo', 'fuente', 'tag']
@@ -1738,6 +1873,7 @@ function comunicaciones() {
         if (q.get('evento_relacion')) this.filtros.evento_relacion = q.get('evento_relacion');
       }
       await this.cargarPlantillas();
+      if (q.get('plantilla')) this.setPlantilla(q.get('plantilla'));
       {% if pre_member %}
       this.manuales.push({ ...{{ pre_member | tojson }}, selected: true });
       {% endif %}
@@ -1936,6 +2072,7 @@ function comunicaciones() {
       });
       const data = await r.json();
       const todos = data.destinatarios || [];
+      this.excluidosCobranza = data.excluidos || null;
       this.lotes.totalSinLimite = todos.length;
       const limite = this.lotes.activo ? Math.max(1, parseInt(this.lotes.limite) || 250) : Infinity;
       this.destinatarios = todos.map((d, i) => ({ ...d, selected: i < limite }));
@@ -2101,7 +2238,9 @@ function comunicaciones() {
     // La vista previa y la prueba usan los datos reales de un destinatario seleccionado (de preferencia, uno que deba).
     _muestraVars() {
       const conId = this.filtros.modo === 'publico' ? [] : this.seleccionados.filter(x => x.member_id);
-      const d = conId.find(x => ['debe', 'parcial', 'fraccionamiento'].includes(x.estado_pago)) || conId[0];
+      const elegido = this.muestraId && [...this.destinatarios, ...this.manuales].find(x => x.member_id === this.muestraId);
+      const d = elegido || conId.find(x => x.deuda_total || ['debe', 'parcial', 'fraccionamiento'].includes(x.estado_pago)) || conId[0];
+      this.previewDe = d ? d.nombre : '';
       return { periodo: this._periodoParaFiltro(), muestra: d ? { member_id: d.member_id, nombre: d.nombre } : null };
     },
 

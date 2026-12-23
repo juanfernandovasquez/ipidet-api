@@ -93,6 +93,9 @@ python migrate_cuota_ingreso.py --probar
 # Carga las plantillas de cobranza de Comunicaciones (idempotente; no pisa las editadas; ver sección 22)
 python migrate_plantillas_cobranza.py --probar
 
+# Cobranza repotenciada: plantillas de cobranza v2 (solo las no editadas) y marca de envíos de cobranza ya hechos (idempotente)
+python migrate_cobranza.py --probar
+
 # Conecta el Google Drive de IPIDET para subir documentos de egresos (una vez; muestra las variables GOOGLE_DRIVE_* para Render)
 python conectar_drive.py ruta/al/cliente_oauth.json
 
@@ -2034,7 +2037,16 @@ Un solo lugar para las `{{variables}}` del envío directo, las campañas por lot
 - **No se avisa una deuda a quien no la tiene:** si el mensaje usa `monto`, `periodos_adeudados` o `deuda_total`, el envío y la programación se rechazan cuando algún destinatario no debe (`sin_deuda`). En campañas y programados, quien pagó después queda sin envío.
 - **`[COMPLETAR: …]`** (por ejemplo la fecha límite) bloquea el envío hasta reemplazarlo; la prueba sí sale.
 - La vista previa y la prueba usan los datos reales de un destinatario seleccionado.
-- **Plantillas de cobranza** (`migrate_plantillas_cobranza.py`, marcadas con `origen: plantillas_cobranza`): cuota del nuevo período, recordatorio, cuota vencida, último aviso por pérdida de la condición de asociado, deuda de varios períodos y agradecimiento. Piden escribir a `{{org_email}}`, no «responder este correo», porque el pie puede decir que no se responda.
+- **Plantillas de cobranza** (`origen: plantillas_cobranza`, `version: 2` desde `migrate_cobranza.py`): 1 cuota del nuevo período, 2 recordatorio, 3 cuota vencida, 4 último aviso (pérdida de la condición, Estatuto art. 13 b), 5 estado de cuenta (todo lo que debe), 6 propuesta de fraccionamiento y 7 gracias. Usan `{{detalle_deuda}}` y `{{como_pagar}}`: nunca montos ni cuentas escritos. Piden escribir a `{{org_email}}`, no «responder este correo», porque el pie puede decir que no se responda. Una plantilla editada por el equipo no se reemplaza.
+- **Variables de deuda** (todas salen de `cobranza.cartera`, la misma cuenta que muestran Cobranzas y la ficha): `monto` (período elegido), `periodos_adeudados`, `deuda_total`, `deuda_vencida` (sin cuotas de fraccionamiento que aún no vencen), `detalle_deuda` (tabla período por período con sus cuotas vencidas y la próxima), `como_pagar` (botón «Ver y pagar mi deuda» → `/web/cuenta#cuotas` si la página web está publicada, las cuentas de IPIDET si están cargadas —si no, pide escribir— y cómo enviar la constancia) y `enlace_pago`. Un mensaje que usa una variable de deuda es de cobranza (`VARS_DE_DEUDA`).
+
+### Cobranza (`webapp/cobranza.py`, decisión del usuario 2026-12-22: «repotenciar las cobranzas, cobrar todo lo que nos deben»)
+
+- **Cartera** (`cartera(member_ids)`): por socio, cada período con saldo (`saldo_de_pago`), lo **exigible** (cuota completa o cuotas de fraccionamiento vencidas) y lo que aún no vence. Tres consultas para toda la lista. La usan las variables de los correos, los segmentos, la ficha del socio («Debe S/ X», con «Enviar estado de cuenta») y `/api/cobranza/socio/{id}`.
+- **Comunicaciones → modo «Cobranza»**: tablero (por cobrar, vencido, por período), segmentos (`SEGMENTOS`: todos, deben la cuota del período de trabajo, años anteriores, dos años o más) con su plantilla sugerida, «no repetir a quien recibió una cobranza hace menos de N días» (por defecto 7; cuenta también los recordatorios aprobados en Fraccionamientos, `payments.recordatorios`) y monto mínimo. **Nunca se le escribe** (y se cuenta en pantalla): deuda a cargo de su empresa, pago web por verificar, fraccionamiento al día (sus cuotas se recuerdan en Fraccionamientos), sin correo habilitado o excluido de comunicaciones. La lista de destinatarios muestra lo vencido, los períodos y la última cobranza de cada uno, con «Ver el correo que recibiría» (vista previa con sus datos reales). Enlaces: Cobranzas → «Escribir a los que deben» (`/comunicaciones?modo=cobranza`), `?segmento=` y `?plantilla=<key>`.
+- **Resultados**: cada envío de cobranza (`es_de_cobranza`: modo Cobranza, variables de deuda o plantilla de cobranza) queda con `comunicaciones.cobranza: True` y `deuda_al_enviar` {member_id: deuda} (`save_comunicacion_log`). El tablero muestra de los últimos envíos cuántos ya pagaron y cuánto se recuperó (los envíos antiguos sin foto solo cuentan quién ya no debe el período del filtro).
+- **Sin envío automático**: el antiguo `scheduler.run_scheduler` (recordatorio de cuota cada N horas con `SCHEDULER_ENABLED`) se eliminó; las variables `SCHEDULER_*` de `config/settings.py` ya no se usan. Todo aviso de cobro lo aprueba una persona (Comunicaciones, campañas, programados o Fraccionamientos). No volver a agregar envíos automáticos de cobranza.
+- **Pendiente del equipo**: cargar las cuentas de IPIDET (IPIDET y consejo → Cuentas, o Sitio web → Medios de pago) para que `{{como_pagar}}` y la página web muestren dónde depositar.
 
 ---
 

@@ -114,6 +114,16 @@
             {% if member.tipo_socio and member.tipo_socio not in ('ordinario', 'filial') %}
             <span class="badge badge-gray">{{ member.tipo_socio | title }}</span>
             {% endif %}
+            {% set cs = cobranza_socio or {} %}
+            {% if cs.lineas %}
+            <a href="/comunicaciones?pre_member_id={{ member.member_id }}&plantilla=cobranza_varios_periodos"
+               class="badge {{ 'badge-red' if cs.exigible > 0 else 'badge-amber' }}"
+               title="{% for x in cs.lineas %}{{ x.periodo }}: {{ x.saldo | soles }}{% if not loop.last %} · {% endif %}{% endfor %}{% if cs.ultimo_contacto %} — última cobranza {{ cs.ultimo_contacto | format_fecha }}{% else %} — sin cobranza previa{% endif %}. Clic: enviar estado de cuenta">
+              <i class="fa-solid fa-hand-holding-dollar mr-1"></i>Debe {{ cs.total | soles }}{% if cs.exigible > 0 and cs.exigible < cs.total %} ({{ cs.exigible | soles }} vencido){% endif %}
+            </a>
+            {% elif cs.a_cargo_empresa %}
+            <span class="badge badge-gray" title="Su deuda está en una factura al crédito de su empresa">Deuda a cargo de su empresa</span>
+            {% endif %}
             {% for a in cat.avisos or [] %}
             <span class="badge badge-amber" title="{{ a }}"><i class="fa-solid fa-triangle-exclamation mr-1"></i>{{ a }}</span>
             {% endfor %}
@@ -143,6 +153,13 @@
                 <i class="fa-solid fa-layer-group text-blue-500 text-xs w-4 text-center"></i>
                 Ver Fraccionamientos
               </a>
+              {% if cobranza_socio and cobranza_socio.lineas %}
+              <a href="/comunicaciones?pre_member_id={{ member.member_id }}&plantilla=cobranza_varios_periodos"
+                 class="flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50 transition-colors">
+                <i class="fa-solid fa-file-invoice-dollar text-red-500 text-xs w-4 text-center"></i>
+                Enviar estado de cuenta
+              </a>
+              {% endif %}
               <div class="my-1 border-t border-slate-100"></div>
               <button type="button"
                       @click="open = false; $dispatch('open-constancia')"

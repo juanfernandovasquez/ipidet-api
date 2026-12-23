@@ -25,6 +25,10 @@ VARIABLES: list[tuple[str, str]] = [
     ("monto",              "Lo que debe del período elegido"),
     ("periodos_adeudados", "Todos los períodos con deuda: «2025 y 2026»"),
     ("deuda_total",        "Suma de lo que debe en todos los períodos"),
+    ("deuda_vencida",      "Lo que ya venció (sin las cuotas de fraccionamiento que aún no vencen)"),
+    ("detalle_deuda",      "Tabla con lo que debe, período por período (y sus cuotas vencidas)"),
+    ("como_pagar",         "Bloque «¿Cómo pagar?»: enlace para pagar en línea y cuentas de IPIDET"),
+    ("enlace_pago",        "Dirección para pagar en línea desde su cuenta de la página web"),
     ("medios_pago",        "Medios de pago (catálogo de Configuración)"),
     ("cuentas_pago",       "Cuentas de IPIDET para pagar, una por línea (IPIDET y consejo → Cuentas)"),
     ("org_email",          "Email de contacto de la organización"),
@@ -36,7 +40,8 @@ VARIABLES: list[tuple[str, str]] = [
 
 # Variables que solo tienen sentido si el socio debe algo.
 _VARS_DEUDA_PERIODO = ("monto",)
-_VARS_DEUDA_TOTAL = ("periodos_adeudados", "deuda_total")
+_VARS_DEUDA_TOTAL = ("periodos_adeudados", "deuda_total", "deuda_vencida", "detalle_deuda")
+VARS_DE_DEUDA = _VARS_DEUDA_PERIODO + _VARS_DEUDA_TOTAL   # un mensaje que las usa es de cobranza
 
 _RE_VAR = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
 _PARTICULAS = {"de", "del", "la", "las", "los", "y", "san"}
@@ -100,31 +105,89 @@ def saldo_de_pago(pago: dict, cache: dict | None = None) -> float:
     return round(total, 2)
 
 
+def _fecha(f: str) -> str:
+    return f"{f[8:10]}/{f[5:7]}/{f[:4]}" if len(f or "") == 10 else ""
+
+
+def _detalle_html(c: dict) -> str:
+    """Tabla de lo que debe (correo HTML con estilos en línea)."""
+    td = 'style="padding:7px 14px 7px 0;border-bottom:1px solid #e2e8f0;vertical-align:top"'
+    filas = []
+    for x in c.get("lineas") or []:
+        nota = ""
+        if x["vencidas"]:
+            v = x["vencidas"]
+            s_ = "s" if len(v) > 1 else ""
+            nota = (f'<br><span style="color:#b91c1c;font-size:12px">Vencida{s_}: cuota{s_} '
+                    f'{_lista([str(q["numero"]) for q in v])} de {v[0]["de"]}</span>')
+        if x["proximas"]:
+            q = x["proximas"][0]
+            nota += (f'<br><span style="color:#64748b;font-size:12px">Próxima: cuota {q["numero"]} de {q["de"]}, '
+                     f'vence el {_fecha(q["fecha_venc"])}</span>')
+        filas.append(f'<tr><td {td}><strong>{_esc(x["periodo"])}</strong></td><td {td}>{_esc(x["concepto"])}{nota}</td>'
+                     f'<td {td} align="right"><strong>{_soles(x["saldo"])}</strong></td></tr>')
+    if not filas:
+        return ""
+    th = 'style="padding:6px 14px 6px 0;color:#64748b;font-weight:600;border-bottom:2px solid #cbd5e1"'
+    total = (f'<tr><td colspan="2" style="padding:9px 14px 7px 0"><strong>Total pendiente</strong></td>'
+             f'<td style="padding:9px 0 7px" align="right"><strong>{_soles(c["total"])}</strong></td></tr>')
+    return ('<table style="border-collapse:collapse;margin:12px 0;font-size:14px;color:#1e293b;min-width:320px">'
+            f'<tr><th align="left" {th}>Período</th><th align="left" {th}>Concepto</th><th align="right" {th}>Pendiente</th></tr>'
+            + "".join(filas) + total + "</table>")
+
+
+def enlace_pago() -> str:
+    """Mi cuenta → Cuotas de la página web, donde el socio ve lo que debe y lo paga ("" si la web no está publicada)."""
+    from webapp import mailer
+    from webapp.sitio import config as sitio_config
+    base = mailer._url_publica()
+    return f"{base}/web/cuenta#cuotas" if base and sitio_config.publicada() else ""
+
+
+def _como_pagar(org: dict, cuentas: list[str]) -> str:
+    email = _esc(org.get("email", ""))
+    partes = ['<p style="margin:16px 0 6px"><strong>¿Cómo pagar?</strong></p>']
+    url = enlace_pago()
+    if url:
+        partes.append(f'<p style="margin:8px 0"><a href="{url}" style="display:inline-block;background:#1f5130;color:#ffffff;'
+                      'padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Ver y pagar mi deuda</a>'
+                      '<br><span style="color:#64748b;font-size:12px">Ingrese con su correo: verá lo que debe y podrá '
+                      'pagarlo o informar su depósito.</span></p>')
+    if cuentas:
+        partes.append('<p style="margin:8px 0">También puede depositar o transferir a:<br>'
+                      + "<br>".join(_esc(x) for x in cuentas) + "</p>")
+    else:
+        partes.append(f'<p style="margin:8px 0">Si prefiere depositar o transferir, escríbanos a {email} y le '
+                      'enviamos los datos de la cuenta.</p>')
+    partes.append(f'<p style="margin:8px 0">Después de pagar, envíenos la constancia a {email}'
+                  + (" o infórmela desde su cuenta en la página web" if url else "")
+                  + " para registrarlo y emitir su comprobante.</p>")
+    return "".join(partes)
+
+
 def contexto(member_ids: list[str], periodo: str | None) -> dict[str, dict]:
-    """Valores por socio. Dos consultas a la base para toda la lista."""
+    """Valores por socio. Pocas consultas para toda la lista: la deuda sale de `cobranza.cartera` (la misma que
+    usan los segmentos de cobranza), así el correo dice exactamente lo que muestra la plataforma."""
+    from webapp import cobranza
     periodo = periodo or catalogos.get_periodo_actual()
     org = catalogos.get_organizacion()
+    cuentas = _cuentas()
     comunes = {
         "periodo":        periodo,
         "medios_pago":    _lista(catalogos.get_catalogo("medios_pago")),
-        "cuentas_pago":   "<br>".join(_esc(x) for x in _cuentas()),
+        "cuentas_pago":   "<br>".join(_esc(x) for x in cuentas),
         "org_email":      org.get("email", ""),
         "org_telefono":   org.get("telefono", ""),
         "org_web":        org.get("web", ""),
         "firmante":       _titulo_propio(org.get("firmante_nombre", "")),
         "firmante_cargo": org.get("firmante_cargo", ""),
+        "como_pagar":     _como_pagar(org, cuentas),
+        "enlace_pago":    enlace_pago(),
     }
     ids = [m for m in dict.fromkeys(member_ids) if m]
     socios = {m["member_id"]: m for m in pdb.members_col.find(
         {"member_id": {"$in": ids}}, {"member_id": 1, "nombres": 1, "apellidos": 1, "titulo": 1})}
-    deudas: dict[str, dict[str, float]] = {}
-    cache: dict = {}
-    for p in pdb.payments_col.find({"member_id": {"$in": ids}, "estado": {"$in": list(ESTADOS_CON_DEUDA)}},
-                                   {"member_id": 1, "periodo": 1, "estado": 1, "producto_id": 1, "cuotas": 1,
-                                    "monto_objetivo": 1, "monto_total": 1, "pagos_parciales": 1, "descuento": 1}):
-        saldo = saldo_de_pago(p, cache)
-        if saldo > 0:
-            deudas.setdefault(p["member_id"], {})[p.get("periodo", "")] = saldo
+    car = cobranza.cartera(ids) if ids else {}
 
     out = {}
     for mid in ids:
@@ -134,7 +197,8 @@ def contexto(member_ids: list[str], periodo: str | None) -> dict[str, dict]:
         primer_apellido = apellidos.split(" ")[0] if apellidos else ""
         if primer_apellido.lower() in _PARTICULAS:  # «De la Cruz»: se deja completo
             primer_apellido = apellidos
-        d = deudas.get(mid, {})
+        c = car.get(mid) or {"lineas": [], "total": 0.0, "exigible": 0.0}
+        d = {x["periodo"]: x["saldo"] for x in c["lineas"]}
         out[mid] = {
             **comunes,
             "nombres":            nombres,
@@ -145,7 +209,10 @@ def contexto(member_ids: list[str], periodo: str | None) -> dict[str, dict]:
             "member_id":          mid,
             "monto":              _soles(d[periodo]) if d.get(periodo) else "",
             "periodos_adeudados": _lista(sorted(d)),
-            "deuda_total":        _soles(sum(d.values())) if d else "",
+            "deuda_total":        _soles(c["total"]) if c["total"] > 0 else "",
+            "deuda_vencida":      _soles(c["exigible"]) if c["exigible"] > 0 else "",
+            "detalle_deuda":      _detalle_html(c),
+            "deuda_num":          c["total"],   # no es variable: para medir lo recuperado después
         }
     return out
 
@@ -155,7 +222,7 @@ def muestra(periodo: str | None) -> dict:
     vals = {k: f"«{k}»" for k, _ in VARIABLES}
     vals.update(contexto(["__muestra__"], periodo)["__muestra__"])
     for k in ("nombres", "apellidos", "nombre_corto", "tratamiento", "numero_registro", "member_id",
-              "monto", "periodos_adeudados", "deuda_total"):
+              "monto", "periodos_adeudados", "deuda_total", "deuda_vencida", "detalle_deuda"):
         vals[k] = f"«{k}»"
     return vals
 

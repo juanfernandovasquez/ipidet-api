@@ -111,6 +111,7 @@ _PATH_MAP = [
     ("/comunicaciones",   "comunicaciones"),
     ("/api/comunicaciones", "comunicaciones"),
     ("/api/plantillas",   "comunicaciones"),
+    ("/api/cobranza",     ("billing", "comunicaciones", "members", "fraccionamientos")),   # cartera y tablero de cobranza
     ("/campanas",         "comunicaciones"),   # crear, enviar por lotes y borrar campañas
     ("/api/email",        "comunicaciones"),
     ("/inbox",            "inbox"),

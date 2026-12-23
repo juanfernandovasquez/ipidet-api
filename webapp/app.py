@@ -318,7 +318,6 @@ def _ctx(request: Request, **kwargs):
 async def _startup():
     auth.seed_admin()
     import asyncio
-    asyncio.create_task(scheduler.run_scheduler())
     asyncio.create_task(scheduler.run_programados_scheduler())
     asyncio.create_task(scheduler.run_agente_correo_scheduler())
     # Backfills de datos históricos: como máximo una vez al día (Render despierta la web muchas veces).
@@ -560,6 +559,7 @@ def member_detail(request: Request, member_id: str):
         pagos_eventos=pdb.pagos_eventos_de_socio(doc.get("member_id") or member_id),
         cargos_consejo=_org.cargos_de_socio(doc.get("member_id") or member_id),
         categoria=pdb.categoria_socio(doc, doc.get("payments") or []),
+        cobranza_socio=_cobranza_de_socio(doc.get("member_id") or member_id),
         **_web_de_socio(doc),
         duplicados=_duplicados_de(member_id),
         sociedades=sorted(pdb.companies_col.find({}, {"nombre": 1, "razon_social": 1, "grupo": 1}),
@@ -568,6 +568,15 @@ def member_detail(request: Request, member_id: str):
         titulos=pdb.get_member_titulos(),
         ubicaciones=pdb.get_member_ubicaciones(),
     ))
+
+
+def _cobranza_de_socio(member_id: str) -> dict:
+    """Lo que debe el socio (webapp/cobranza.py) y su último aviso de cobranza, para la cabecera de la ficha."""
+    from webapp import cobranza
+    c = cobranza.cartera([member_id]).get(member_id) or {"lineas": [], "total": 0.0, "exigible": 0.0,
+                                                          "a_cargo_empresa": [], "en_revision": []}
+    u = cobranza.ultimo_contacto([member_id]).get(member_id)
+    return {**c, "ultimo_contacto": u.date().isoformat() if u else ""}
 
 
 def _duplicados_de(member_id: str) -> list[dict]:
@@ -4110,7 +4119,7 @@ def comunicaciones(
             })
 
     elif pre_member_id:
-        m = pdb.get_member(pre_member_id)
+        m = pdb.get_member(pre_member_id)   # ?plantilla=<key> la deja elegida (p. ej. el estado de cuenta)
         if m:
             ep = next(
                 (e["email"] for e in m.get("emails", []) if e.get("estado") == "habilitado"),
@@ -4195,6 +4204,22 @@ async def comunicaciones_preview(request: Request):
     excluir_ids       = data.get("excluir_ids", [])
     evento_id         = data.get("evento_id", "")
     evento_relacion   = data.get("evento_relacion", "")
+    if data.get("modo") == "cobranza":
+        # Segmento de cobranza sobre los mismos filtros de socio (ubicación, título, centro, evento, excluidos)
+        from webapp import cobranza
+        base = pdb.get_comunicacion_destinatarios(
+            periodo=None, ubicacion=ubicacion, titulo=titulo, centro_trabajo=centro_trabajo, keywords=keywords,
+            excluir_ubicacion=excluir_ubicacion, excluir_titulo=excluir_titulo,
+            excluir_centro_trabajo=excluir_centro, excluir_keywords=excluir_keywords,
+            excluir_ids=excluir_ids or None, evento_id=evento_id, evento_relacion=evento_relacion)
+        try:
+            dias = int(data.get("dias_sin_contacto") if data.get("dias_sin_contacto") not in (None, "") else cobranza.DIAS_SIN_CONTACTO)
+            monto_min = float(data.get("monto_min") or 0)
+        except (TypeError, ValueError):
+            dias, monto_min = cobranza.DIAS_SIN_CONTACTO, 0
+        segmento = data.get("segmento") if data.get("segmento") in cobranza.SEGMENTOS else "todos"
+        r = cobranza.destinatarios(segmento, max(0, dias), max(0.0, monto_min), base=base)
+        return {"total": len(r["destinatarios"]), **r}
     destinatarios = pdb.get_comunicacion_destinatarios(
         periodo=periodo, estados_pago=estados or None,
         empresa=empresa, ubicacion=ubicacion, titulo=titulo,
@@ -4209,6 +4234,22 @@ async def comunicaciones_preview(request: Request):
         evento_id=evento_id, evento_relacion=evento_relacion,
     )
     return {"total": len(destinatarios), "destinatarios": destinatarios}
+
+
+@app.get("/api/cobranza/resumen")
+def api_cobranza_resumen(request: Request):
+    """Cuánto se debe, por segmento, lo que queda fuera de los envíos y el resultado de las últimas cobranzas."""
+    from webapp import cobranza
+    return cobranza.resumen()
+
+
+@app.get("/api/cobranza/socio/{member_id}")
+def api_cobranza_socio(request: Request, member_id: str):
+    """Estado de cuenta de un socio (ficha, Cobranzas): lo que debe, lo exigible y su último aviso de cobranza."""
+    from webapp import cobranza
+    c = cobranza.cartera([member_id]).get(member_id) or {"lineas": [], "total": 0, "exigible": 0}
+    u = cobranza.ultimo_contacto([member_id]).get(member_id)
+    return {**c, "ultimo_contacto": u.isoformat() if u else ""}
 
 
 @app.get("/api/comunicaciones/excluidos")

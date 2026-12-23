@@ -4,6 +4,9 @@
 
 {% block header_actions %}
 <span class="text-sm text-slate-500">{{ total }} socio{% if total != 1 %}s{% endif %}</span>
+<a href="/comunicaciones?modo=cobranza" class="btn-primary text-sm" title="Comunicaciones en modo Cobranza: quién debe, cuánto y el correo de cada uno">
+  <i class="fa-solid fa-hand-holding-dollar mr-1"></i> Escribir a los que deben
+</a>
 {% endblock %}
 
 {% block content %}
