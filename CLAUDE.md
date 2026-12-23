@@ -108,6 +108,9 @@ python migrate_reembolsos_proveedores.py --probar
 # Completa producto y código SUNAT de las líneas de los borradores de comprobantes (idempotente; solo borradores)
 python migrate_borradores_lineas.py --probar
 
+# Vincula cada comprobante con su empresa por RUC y crea «por revisar» las que falten (idempotente)
+python migrate_empresas_ruc.py --probar
+
 # Pasa los pagos con estados eliminados (Pendiente, Por cobrar, Revisar, En revisión) a los que quedan (idempotente)
 python migrate_estados_pago.py --probar
 
@@ -802,8 +805,13 @@ ruc          string
 razon_social string
 tipo         string    "auditora" | "banco" | "estudio" | "empresa" | "otro"
 activo       bool
+direccion    string    dirección fiscal (la trae el comprobante o la página web)
+por_revisar  bool      se registró sola con el RUC de un comprobante; pasa a False al guardarla en Empresas
+origen       string    "comprobante" si se creó así
 created_at   datetime
 ```
+
+**El RUC es el DNI de la empresa** (decisión del usuario, 2026-12-23): índice único (`ruc`, si no está vacío). Un comprobante se vincula a su empresa **solo por RUC** (`db.empresa_por_ruc`, `_empresa_del_comprobante`, usados por `create_comprobante` y `update_comprobante`); si el RUC es válido (`db.ruc_valido`, dígito verificador; la web usa la misma regla) y no está en Empresas, se crea con la razón social y la dirección, «Por revisar». Sin RUC válido (boletas con DNI, recibos, antiguos) se vincula solo si el nombre es exactamente el de una empresa. El constructor manda `empresa_ruc` también al editar (no cambia lo que ya está en SUNAT). `migrate_empresas_ruc.py` vinculó lo anterior.
 
 ### 7.7 Colección `facturas_credito` (retirada)
 
@@ -2159,7 +2167,7 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 
 **IGV del evento:** `tipo_afectacion` en la ficha (obligatorio si es de pago; sin elegir toma el de Configuración → Facturación). La orden lo congela con su tasa al inscribirse y el borrador lo hereda (R14). Los precios de la ficha son finales.
 
-**Facturación:** «Preparar borrador» crea un `pre_registrado` con `orden_id` y, si es evento, `evento_id` (nunca se cruza con cuotas). **La web nunca emite a SUNAT** (sección 19).
+**Facturación:** lo pagado en la página web se emite **por la plataforma**, nunca por SOL (decisión del usuario, 2026-12-23): sus borradores nacen con `origen_emision: "plataforma"` y la empresa del RUC queda registrada. «Preparar borrador» crea un `pre_registrado` con `orden_id` y, si es evento, `evento_id` (nunca se cruza con cuotas). **La web nunca emite a SUNAT** (sección 19).
 
 **Avisos:** quien no los autorizó al registrarse queda con `publico.sin_avisos` y sale de los envíos a Público.
 

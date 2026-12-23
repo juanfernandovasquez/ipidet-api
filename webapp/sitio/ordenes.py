@@ -366,12 +366,8 @@ def pagar_empresa(persona: dict, claves: list[str], sociedad_id: str) -> tuple[d
 # ── Informar el pago ──────────────────────────────────────────────────────────
 
 def ruc_valido(ruc: str) -> bool:
-    """11 dígitos, prefijo de SUNAT (10, 15, 16, 17, 20) y dígito verificador (módulo 11)."""
-    if not re.fullmatch(r"(10|15|16|17|20)\d{9}", ruc or ""):
-        return False
-    suma = sum(int(d) * p for d, p in zip(ruc[:10], (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)))
-    dv = 11 - suma % 11
-    return {10: 0, 11: 1}.get(dv, dv) == int(ruc[10])
+    """11 dígitos, prefijo de SUNAT y dígito verificador (una sola regla: db.ruc_valido)."""
+    return pdb.ruc_valido(ruc)
 
 
 def _facturacion(datos: dict, monto: float) -> dict:
@@ -691,7 +687,9 @@ def preparar_comprobante(orden_id: str, usuario: str) -> str:
         destinatario_id="" if factura else (o.get("member_id") or ""),
         destinatario_nombre="" if factura else (f.get("nombre") or o.get("nombre", "")),
         destinatario_dni="" if factura else (f.get("dni") or (socio or {}).get("dni") or ""),
-        medio_pago=o.get("medio_pago", ""), fecha_pago=o.get("fecha_pago", ""))
+        medio_pago=o.get("medio_pago", ""), fecha_pago=o.get("fecha_pago", ""),
+        origen_emision="plataforma",   # lo pagado en la página web se emite por la plataforma, nunca por SOL
+        direccion=f.get("direccion", "") if factura else "")
     if ap.get("tipo_pago") == "parcial":
         # Sin este vínculo, al completar el borrador el cruce registraría otra vez el mismo parcial.
         pdb.update_pago_parcial(o["payment_id"], ap["numero"], comprobante_id=cid)
@@ -724,7 +722,9 @@ def _comprobante_ingreso(o: dict, usuario: str) -> str:
         ruc=f.get("ruc", "") if factura else "", estado="pre_registrado", destinatario_id="",
         destinatario_nombre="" if factura else (f.get("nombre") or o.get("nombre", "")),
         destinatario_dni="" if factura else f.get("dni", ""),
-        medio_pago=o.get("medio_pago", ""), fecha_pago=o.get("fecha_pago", ""))
+        medio_pago=o.get("medio_pago", ""), fecha_pago=o.get("fecha_pago", ""),
+        origen_emision="plataforma",   # lo pagado en la página web se emite por la plataforma, nunca por SOL
+        direccion=f.get("direccion", "") if factura else "")
     ordenes_col.update_one({"_id": ObjectId(o["_id"])}, {
         "$set": {"comprobante_id": cid, "updated_at": config.ahora()},
         "$push": {"historial": _hist("borrador de comprobante", usuario)}})
@@ -756,7 +756,9 @@ def _comprobante_empresa(o: dict, usuario: str) -> str:
         ruc=(f.get("ruc") or emp.get("ruc", "")) if factura else "", estado="pre_registrado",
         destinatario_id="", destinatario_nombre="" if factura else f.get("nombre", ""),
         destinatario_dni="" if factura else f.get("dni", ""),
-        medio_pago=o.get("medio_pago", ""), fecha_pago=o.get("fecha_pago", ""))
+        medio_pago=o.get("medio_pago", ""), fecha_pago=o.get("fecha_pago", ""),
+        origen_emision="plataforma",   # lo pagado en la página web se emite por la plataforma, nunca por SOL
+        direccion=f.get("direccion", "") if factura else "")
     for it in o["items"]:
         ap = aplicados.get(it["payment_id"], {})
         if ap.get("tipo_pago") == "parcial":

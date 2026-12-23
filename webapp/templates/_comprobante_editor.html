@@ -1008,7 +1008,8 @@ function editorComprobante() {
       if (this.editId) {
         // Mismos campos que el antiguo modal de edición (POST /comprobantes/{id}/update)
         return { numero: this.form.numero.trim(), tipo: this.form.tipo, fecha_emision: this.form.fecha,
-                 fecha_pago: this.form.fecha_pago, empresa: this.form.empresa, concepto: this.form.concepto,
+                 fecha_pago: this.form.fecha_pago, empresa: this.form.empresa, empresa_ruc: this.form.ruc || '',
+                 concepto: this.form.concepto,
                  medio_pago: this.form.medio_pago, fecha_vencimiento: this.es_credito ? this.form.fecha_vencimiento : '',
                  items, monto_total: this.total, orden_compra: this.form.tipo === 'factura' ? this.form.orden_compra : '', ...credito };
       }

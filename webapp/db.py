@@ -2080,6 +2080,7 @@ def update_company(company_id: str, nombre: str, ruc: str = "",
             "contacto_nombre":   contacto_nombre.strip(),
             "contacto_email":    contacto_email.strip(),
             "contacto_telefono": contacto_telefono.strip(),
+            "por_revisar": False,     # alguien la revisó
         }},
     )
 
@@ -4193,6 +4194,57 @@ def completar_lineas(items: list) -> list:
     return items
 
 
+def ruc_valido(ruc: str) -> bool:
+    """11 dígitos, prefijo de SUNAT (10, 15, 16, 17, 20) y dígito verificador (módulo 11)."""
+    if not _re.fullmatch(r"(10|15|16|17|20)\d{9}", ruc or ""):
+        return False
+    suma = sum(int(d) * p for d, p in zip(ruc[:10], (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)))
+    dv = 11 - suma % 11
+    return {10: 0, 11: 1}.get(dv, dv) == int(ruc[10])
+
+
+def empresa_por_ruc(ruc: str, razon_social: str = "", direccion: str = "", crear: bool = True) -> dict | None:
+    """La empresa se identifica por su RUC, como una persona por su DNI (decisión del usuario, 2026-12-23): nunca por
+    el nombre. Si el RUC es válido y no está en Empresas, la crea con la razón social y la dirección del comprobante,
+    marcada «por revisar» (para completar su contacto). Devuelve {_id, ruc, razon_social, nombre} o None."""
+    ruc = _re.sub(r"\D", "", str(ruc or ""))
+    if not ruc_valido(ruc):
+        return None
+    campos = {"ruc": 1, "razon_social": 1, "nombre": 1}
+    emp = companies_col.find_one({"ruc": ruc}, campos)
+    if emp or not crear or not (razon_social or "").strip():
+        return emp
+    nombre = " ".join(razon_social.split())[:200]
+    try:
+        companies_col.insert_one({
+            "nombre": nombre, "razon_social": nombre, "ruc": ruc, "direccion": " ".join((direccion or "").split())[:300],
+            "tipo": "empresa", "contacto_nombre": "", "contacto_email": "", "contacto_telefono": "",
+            "activo": True, "por_revisar": True, "origen": "comprobante", "created_at": datetime.now(timezone.utc),
+        })
+    except DuplicateKeyError:
+        pass    # otra solicitud la creó en el mismo instante (índice único por RUC)
+    return companies_col.find_one({"ruc": ruc}, campos)
+
+
+def _empresa_del_comprobante(empresa: str, ruc: str, direccion: str = "") -> tuple[str, str, str | None]:
+    """(empresa, ruc, empresa_id) de un comprobante. Con RUC manda el RUC; sin RUC (registros antiguos o recibos) se
+    conserva el texto y solo se vincula si el nombre es exactamente el de una empresa registrada."""
+    emp, ruc = (empresa or "").strip(), _re.sub(r"\D", "", str(ruc or ""))
+    if ruc_valido(ruc):
+        e = empresa_por_ruc(ruc, emp, direccion)
+        if e:
+            return emp or e.get("razon_social") or e.get("nombre") or "", ruc, str(e["_id"])
+        return emp, ruc, None
+    # Sin RUC válido (boletas con DNI, recibos, registros antiguos): el número se conserva tal cual
+    if emp:
+        e = companies_col.find_one({"$or": [
+            {"nombre": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
+            {"razon_social": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}}]}, {"ruc": 1})
+        if e:
+            return emp, ruc or e.get("ruc", "") or "", str(e["_id"])
+    return emp, ruc, None
+
+
 def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: float,
                         producto_nombre: str, concepto: str, empresa: str,
                         socios: list, items: list = None, ruc: str = "",
@@ -4205,7 +4257,8 @@ def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: 
                         fecha_vencimiento: str = "",
                         estado_credito: str = "",
                         fecha_pago: str = "", tributos_xml: dict | None = None,
-                        cuotas_credito: list | None = None, origen_emision: str = "") -> str:
+                        cuotas_credito: list | None = None, origen_emision: str = "",
+                        direccion: str = "") -> str:
     # Derive socios from items if provided
     if items:
         completar_lineas(items)
@@ -4213,20 +4266,7 @@ def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: 
         seen = set()
         socios = [it["member_id"] for it in items
                   if it.get("member_id") and it["member_id"] not in seen and not seen.add(it["member_id"])]
-    emp = empresa.strip()
-    ruc_emp = ruc.strip()
-    empresa_id = None
-    if emp:
-        comp = companies_col.find_one(
-            {"$or": [
-                {"nombre":      {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-                {"razon_social": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-            ]},
-            {"ruc": 1},
-        )
-        if comp:
-            ruc_emp = ruc_emp or comp.get("ruc", "")
-            empresa_id = str(comp["_id"])
+    emp, ruc_emp, empresa_id = _empresa_del_comprobante(empresa, ruc, direccion)
     doc = {
         "numero":               numero.strip(),
         "tipo":                 tipo,
@@ -4353,24 +4393,16 @@ def update_comprobante(comprobante_id: str, fields: dict) -> None:
     if update.get("items"):
         completar_lineas(update["items"])
         tributos.sellar(update["items"], historico=True)
-    if "empresa" in update:
-        emp = (update["empresa"] or "").strip()
-        if emp:
-            comp = companies_col.find_one(
-                {"$or": [
-                    {"nombre":      {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-                    {"razon_social": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-                ]},
-                {"_id": 1, "ruc": 1},
-            )
-            if comp:
-                if not update.get("ruc_empresa"):
-                    update["ruc_empresa"] = comp.get("ruc", "")
-                update["empresa_id"] = str(comp["_id"])
-            else:
-                update["empresa_id"] = None
-        else:
-            update["empresa_id"] = None
+    if "empresa" in update or "ruc_empresa" in update:
+        if "empresa" in update and "ruc_empresa" not in update:
+            actual = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)}, {"ruc_empresa": 1, "empresa": 1}) or {}
+            # Mismo cliente: conserva su RUC; otro nombre sin RUC nuevo = sin RUC (se vincula solo por nombre exacto)
+            mismo = (actual.get("empresa") or "").strip().lower() == (update["empresa"] or "").strip().lower()
+            update["ruc_empresa"] = actual.get("ruc_empresa", "") if mismo else ""
+        emp, ruc, eid = _empresa_del_comprobante(update.get("empresa", ""), update.get("ruc_empresa", ""))
+        if "empresa" in update:
+            update["empresa"] = emp
+        update["ruc_empresa"], update["empresa_id"] = ruc, eid
     if update:
         comprobantes_col.update_one({"_id": ObjectId(comprobante_id)}, {"$set": update})
 
@@ -6997,6 +7029,7 @@ def _ensure_indexes() -> None:
         (payments_col, [("empresa_id", A)], {}),
         (payments_col, [("comprobante_id", A)], {}),
         (comprobantes_col, [("numero", A)], {}),
+        (companies_col, [("ruc", A)], {"unique": True, "partialFilterExpression": {"ruc": {"$gt": ""}}}),  # el RUC es su DNI
         (comprobantes_col, [("fecha_emision", D)], {}),
         (comprobantes_col, [("empresa_id", A)], {}),
         (comprobantes_col, [("items.payment_id", A)], {}),             # ficha del socio (pago → comprobantes)

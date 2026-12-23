@@ -3066,6 +3066,8 @@ async def comprobante_update(comprobante_id: str, request: Request):
     # La orden de compra va en el XML: una vez en SUNAT no se cambia.
     if "orden_compra" in data and not emitido:
         fields["orden_compra"] = str(data.get("orden_compra") or "").strip()[:20]
+    if "empresa_ruc" in data and not en_sunat:
+        fields["ruc_empresa"] = "".join(ch for ch in str(data.get("empresa_ruc") or "") if ch.isdigit())[:11]
     if not cuotas_credito:
         fields["estado_credito"] = ""
     if items:
