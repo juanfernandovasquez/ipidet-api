@@ -105,6 +105,9 @@ python migrate_depositos_ingresos.py --probar
 # Liga «Reembolsar a» (texto libre antiguo) con Proveedores, creando a la persona si no estaba (idempotente)
 python migrate_reembolsos_proveedores.py --probar
 
+# Completa producto y código SUNAT de las líneas de los borradores de comprobantes (idempotente; solo borradores)
+python migrate_borradores_lineas.py --probar
+
 # Pasa los pagos con estados eliminados (Pendiente, Por cobrar, Revisar, En revisión) a los que quedan (idempotente)
 python migrate_estados_pago.py --probar
 
@@ -1865,6 +1868,8 @@ Un XML importado es SOL salvo que su serie sea de la plataforma. Solo se importa
 **La tabla de la lista** (rediseño pedido por el usuario, 2026-12-15: «más ordenado y vistoso, sin restar funciones»): 10 columnas — Comprobante (N.º, tipo y dónde se emitió), Cliente (empresa o persona y sus socios), **Emisión**, **Pago** (ordenables; `sort_by=fecha_pago`), Forma de pago (contado o crédito con cuotas pagadas y **vence** — el vencimiento solo existe al crédito —, y la OC), Monto (+IGV), Estado (documento, SUNAT y NC en una columna), **Banco** (`bancos.estado_cobro`: Conciliado con fecha y banco, Por cobrar, Fuera del banco, Sin depósito, Sin estado de cuenta; los mismos grupos que Bancos → Comprobantes y banco) y Acciones: un botón con texto según el caso (Emitir / Cobrar cuota / PDF) y el resto en el menú «⋯» agrupado (Ver y enviar · SUNAT · Corregir · Anular), fijo en pantalla para que la tabla no lo corte. Toda acción nueva de una fila va en ese menú.
 
 **Borradores primero** (pedido del usuario, 2026-12-23: «no lo encuentro»): un borrador no tiene número ni fecha de emisión, así que `get_comprobantes_unified` los pone siempre arriba; el filtro Estado tiene «Borradores (sin emitir)» (`estado=borradores`) y la búsqueda acepta el N.º IPIDET-…. `?ver=<id>` abre ese comprobante en el constructor (debe estar en la página). «Preparar borrador» en Pagos web lleva directo ahí (`/comprobantes?estado=borradores&ver=…`), y el pago muestra «Abrir borrador».
+
+**Líneas completas en todo borrador** (pedido del usuario, 2026-12-23: «corregido desde raíz»): `db.completar_lineas` (lo llaman `create_comprobante` y `update_comprobante`) pone a cada línea su `producto_id` (por FK del pago que salda) y su `codigo_sunat` (por FK del producto), sin pisar lo que trae ni adivinar por nombre. Así un borrador de la página web, Cobranzas o Fraccionamientos queda igual que uno del constructor. El constructor reconoce el producto por `producto_id` (el nombre solo para documentos antiguos) y un borrador sin número abre con la fecha de hoy. `migrate_borradores_lineas.py` completó los borradores que ya existían.
 
 **La lista se actualiza sola:** tras emitir, anular, verificar o registrar un cobro, `comprobantes.html` llama a `actualizarListaComprobantes()`, que trae la página con los mismos filtros y reemplaza solo `#comprobantes-lista` (contadores, tabla y paginación); los modales quedan abiertos y Alpine inicia las filas nuevas. No usar `location.reload()` ahí. `?emitir=<id>` abre la emisión una sola vez y se quita de la dirección (antes la recarga lo volvía a abrir).
 

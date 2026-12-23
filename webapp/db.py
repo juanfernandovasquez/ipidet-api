@@ -4170,6 +4170,29 @@ def get_comprobantes(search: str = "", tipo: str = "", empresa: str = "",
     return docs, total
 
 
+def completar_lineas(items: list) -> list:
+    """Completa cada línea con su producto y su código SUNAT, solo por FK (R8): una línea que salda un pago toma el
+    producto de ese pago (`payments.producto_id`) y toda línea con producto toma su código. No pisa lo que la línea ya
+    trae ni adivina por nombre. Lo usan create_comprobante y update_comprobante, así un borrador armado desde la página
+    web, Cobranzas o Fraccionamientos queda igual que uno del constructor (pedido del usuario, 2026-12-23)."""
+    if not items:
+        return items
+    pids = {it["payment_id"] for it in items
+            if not it.get("producto_id") and ObjectId.is_valid(str(it.get("payment_id") or ""))}
+    prod_de_pago = {str(p["_id"]): str(p.get("producto_id") or "") for p in payments_col.find(
+        {"_id": {"$in": [ObjectId(x) for x in pids]}}, {"producto_id": 1})} if pids else {}
+    for it in items:
+        if not it.get("producto_id") and prod_de_pago.get(str(it.get("payment_id") or "")):
+            it["producto_id"] = prod_de_pago[str(it["payment_id"])]
+    ids = {it["producto_id"] for it in items if not it.get("codigo_sunat") and ObjectId.is_valid(str(it.get("producto_id") or ""))}
+    codigos = {str(p["_id"]): p.get("codigo_sunat") or "" for p in productos_col.find(
+        {"_id": {"$in": [ObjectId(x) for x in ids]}}, {"codigo_sunat": 1})} if ids else {}
+    for it in items:
+        if not it.get("codigo_sunat") and codigos.get(str(it.get("producto_id") or "")):
+            it["codigo_sunat"] = codigos[str(it["producto_id"])]
+    return items
+
+
 def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: float,
                         producto_nombre: str, concepto: str, empresa: str,
                         socios: list, items: list = None, ruc: str = "",
@@ -4185,6 +4208,7 @@ def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: 
                         cuotas_credito: list | None = None, origen_emision: str = "") -> str:
     # Derive socios from items if provided
     if items:
+        completar_lineas(items)
         tributos.sellar(items)
         seen = set()
         socios = [it["member_id"] for it in items
@@ -4327,6 +4351,7 @@ def update_comprobante(comprobante_id: str, fields: dict) -> None:
                "origen_emision", "sunat_baja", "sunat_verificacion", "orden_compra"}
     update = {k: v for k, v in fields.items() if k in allowed}
     if update.get("items"):
+        completar_lineas(update["items"])
         tributos.sellar(update["items"], historico=True)
     if "empresa" in update:
         emp = (update["empresa"] or "").strip()

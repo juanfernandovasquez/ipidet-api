@@ -708,7 +708,8 @@ function editorComprobante() {
       this.editId = comp.id;
       this.edit = comp;
       Object.assign(this.form, {
-        numero: comp.numero || '', tipo: comp.tipo || 'boleta', fecha: comp.fecha_emision || '',
+        numero: comp.numero || '', tipo: comp.tipo || 'boleta',
+        fecha: comp.fecha_emision || (comp.numero ? '' : hoyLocal()),
         fecha_pago: comp.fecha_pago || '', fecha_carga: comp.fecha_carga || '',
         empresa: comp.empresa || '', empresa_id: comp.empresa_id || '', ruc: comp.ruc_empresa || '',
         concepto: comp.concepto || '', medio_pago: comp.medio_pago || '', orden_compra: comp.orden_compra || '',
@@ -722,7 +723,8 @@ function editorComprobante() {
       (comp.socios_info || []).forEach(s => { sm[s.member_id] = s.nombre; });
       if (comp.items && comp.items.length) {
         this.lineas = comp.items.map(it => {
-          const p = this.productos.find(p => p.nombre === it.producto_nombre) || null;
+          const p = (it.producto_id && this.productos.find(p => p.id === it.producto_id))
+                    || this.productos.find(p => p.nombre === it.producto_nombre) || null;
           const sid = it.member_id || '';
           const snombre = sid ? (sm[sid] || sid) : '';
           // Sin la marca: comprobante anterior al IGV, cuando todo era exonerado.
@@ -730,7 +732,7 @@ function editorComprobante() {
           return {
             ...this.lineaVacia(), orig: it, afect, sid, snombre, sSearch: snombre,
             pid: p ? p.id : '', pnombre: it.producto_nombre || '', pSearchQ: it.producto_nombre || '',
-            pcode: it.codigo_sunat || '', monto: it.monto || '', precio: 0,
+            pcode: it.codigo_sunat || (p && p.codigo_sunat) || '', monto: it.monto || '', precio: 0,
             payment_id: it.payment_id || null, tipo_pago: it.tipo_pago || 'principal',
             cuota: !!(p && ['cuota_anual', 'cuota_provincia'].includes(p.tipo)),
           };
