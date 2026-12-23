@@ -858,20 +858,21 @@ async def guardar_factura_empresa(request: Request):
             pay = pdb.get_payment_with_member(payment_id)
             if pay and pay.get("email_principal"):
                 fp_pago, fp_medio = _pago_del_comprobante(comp_id)
+                trato = _trato_de_socio(member_id)
                 html = mailer.tpl_comprobante(
-                    nombre=pay["nombre_completo"],
+                    nombre=trato.get("saludo") or pay["nombre_completo"],
                     num_comprobante=num_comprobante,
                     tipo=tipo_comprobante,
                     periodo=periodo,
                     fecha_emision=fecha_emision,
-                    fecha_pago=fp_pago, medio_pago=fp_medio,
+                    fecha_pago=fp_pago, medio_pago=fp_medio, empresa=empresa,
                 )
                 try:
                     await mailer.send_email(
                         to=pay["email_principal"],
-                        subject=f"Comprobante IPIDET {periodo} — {num_comprobante}",
+                        subject=f"Comprobante N° {num_comprobante} — Cuota {periodo} de {trato.get('nombre_corto') or pay['nombre_completo']} — IPIDET",
                         html_body=html,
-                        cc=_copias([], pay["email_principal"]) or None,
+                        cc=_copias([_correo_de_empresa(empresa)], pay["email_principal"]) or None,
                     )
                 except Exception:
                     pass
@@ -947,20 +948,22 @@ async def emitir_comprobante(
         pay = pdb.get_payment_with_member(payment_id)
         if pay and pay.get("email_principal"):
             fp_pago, fp_medio = _pago_del_comprobante(comp_id)
+            trato = _trato_de_socio(pay.get("member_id", ""))
+            emp_pago = pay.get("empresa_pagadora") or ""
             html = mailer.tpl_comprobante(
-                nombre=pay["nombre_completo"],
+                nombre=trato.get("saludo") or pay["nombre_completo"],
                 num_comprobante=num,
                 tipo=tipo_comprobante,
                 periodo=pay.get("periodo", periodo),
                 fecha_emision=fecha_emision,
-                fecha_pago=fp_pago, medio_pago=fp_medio,
+                fecha_pago=fp_pago, medio_pago=fp_medio, empresa=emp_pago,
             )
             try:
                 await mailer.send_email(
                     to=pay["email_principal"],
-                    subject=f"Comprobante IPIDET {periodo} — {num}",
+                    subject=f"Comprobante N° {num} — Cuota {pay.get('periodo', periodo)} de {trato.get('nombre_corto') or pay['nombre_completo']} — IPIDET",
                     html_body=html,
-                    cc=_copias([], pay["email_principal"]) or None,
+                    cc=_copias([_correo_de_empresa(emp_pago)], pay["email_principal"]) or None,
                 )
             except Exception:
                 pass  # no bloquear el flujo si el email falla
@@ -1995,8 +1998,7 @@ async def comprobante_enviar_email(comp_id: str, request: Request):
         comp_tpl["xml_raw"] = True
 
     html_body  = mailer.tpl_comprobante_pago(comp_tpl, socios_info)
-    tipo_label = {"boleta": "Boleta de Venta", "factura": "Factura", "recibo": "Recibo"}.get(tipo, tipo.capitalize())
-    subject    = f"{tipo_label} N° {numero} — IPIDET"
+    subject    = mailer.asunto_comprobante(comp, socios_info)
 
     try:
         await mailer.send_email(
@@ -2035,7 +2037,9 @@ async def comprobante_enviar_sunat_docs(comp_id: str, request: Request):
     info        = pdb.get_comprobante_email_info(comp_id) or {}
     socios_info = info.get("socios_info") or []
 
-    to_emails = [s["email"] for s in socios_info if s.get("email")]
+    # Asociados en «Para» y, si paga una empresa registrada, su correo en copia (db.get_comprobante_email_info)
+    to_emails = info.get("para_sugeridos") or []
+    cc_emails = info.get("cc_sugeridos") or []
     if not to_emails:
         return _JR({"ok": False, "error": "No se encontró email del destinatario"})
 
@@ -2066,17 +2070,16 @@ async def comprobante_enviar_sunat_docs(comp_id: str, request: Request):
     if any(a["filename"].endswith(".xml") for a in attachments):
         comp_tpl["xml_raw"] = True  # activa la mención al XML en tpl_comprobante_pago
 
-    tipo_label = {"boleta": "Boleta de Venta", "factura": "Factura", "recibo": "Recibo"}.get(tipo, tipo.capitalize())
-    subject    = f"{tipo_label} N° {numero} — IPIDET"
+    subject    = mailer.asunto_comprobante(comp, socios_info)
     html_body  = mailer.tpl_comprobante_pago(comp_tpl, socios_info)
 
     try:
         await mailer.send_email(to=to_emails, subject=subject,
-                                html_body=html_body, attachments=attachments, cc=_copias([], to_emails) or None)
+                                html_body=html_body, attachments=attachments, cc=_copias(cc_emails, to_emails) or None)
     except Exception as exc:
         return _JR({"ok": False, "error": str(exc)}, status_code=500)
 
-    return _JR({"ok": True, "enviados": len(to_emails), "a": to_emails})
+    return _JR({"ok": True, "enviados": len(to_emails), "a": to_emails, "cc": cc_emails})
 
 
 # ── Email / Comunicaciones ────────────────────────────────────────────────────
@@ -2562,6 +2565,24 @@ def _texto_ya_facturado(ya: list[dict]) -> str:
                           "cambiarlo, usa una nota de crédito")
     texto = "; ".join(partes)
     return texto[:1].upper() + texto[1:] + "."
+
+
+def _trato_de_socio(member_id: str) -> dict:
+    """Saludo y nombre de un socio para un correo (variables_correo.trato_de)."""
+    m = pdb.members_col.find_one({"member_id": member_id}, {"nombres": 1, "apellidos": 1, "titulo": 1}) if member_id else None
+    return vcorreo.trato_de(m) if m else {}
+
+
+def _correo_de_empresa(empresa: str) -> str:
+    """El correo registrado de una empresa (Empresas → contacto), por nombre o razón social; "" si no hay."""
+    if not (empresa or "").strip():
+        return ""
+    import re as _re_e
+    emp = pdb.companies_col.find_one({"$or": [
+        {"nombre": {"$regex": f"^{_re_e.escape(empresa.strip())}$", "$options": "i"}},
+        {"razon_social": {"$regex": f"^{_re_e.escape(empresa.strip())}$", "$options": "i"}},
+    ]}, {"contacto_email": 1})
+    return ((emp or {}).get("contacto_email") or "").strip()
 
 
 def _copias(cc: list | None, para) -> list[str]:

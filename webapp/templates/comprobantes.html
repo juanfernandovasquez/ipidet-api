@@ -1407,13 +1407,9 @@ function sendCompModal() {
 
     _popularDestinatarios() {
       if (!this.info) return;
-      this.toEmails = this.info.para_sugerido ? [this.info.para_sugerido] : [];
-      const socios  = this.info.socios_info || [];
-      // Si pagó empresa: todos los socios van en CC.
-      // Si es pago individual con múltiples socios: desde el 2° van en CC.
-      const desde = this.info.empresa ? 0 : 1;
-      this.ccEmails = socios.slice(desde)
-        .map(s => s.email).filter(e => e && !this.toEmails.includes(e));
+      // Asociados en «Para» y, si paga una empresa registrada, su correo en copia (db.get_comprobante_email_info)
+      this.toEmails = [...(this.info.para_sugeridos || (this.info.para_sugerido ? [this.info.para_sugerido] : []))];
+      this.ccEmails = (this.info.cc_sugeridos || []).filter(e => e && !this.toEmails.includes(e));
     },
 
     async abrir(compId) {

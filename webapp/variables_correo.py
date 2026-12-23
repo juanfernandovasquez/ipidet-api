@@ -52,6 +52,20 @@ def _titulo_propio(texto: str) -> str:
     return " ".join(p if (i and p in _PARTICULAS) else p[:1].upper() + p[1:] for i, p in enumerate(palabras))
 
 
+def trato_de(m: dict) -> dict:
+    """Nombre de un socio para un correo: «Juan Carlos Pérez Gómez», «Juan Pérez», su tratamiento («C.P.C.») y el
+    saludo «Estimado(a) C.P.C. Juan Pérez». `m` = ficha de members (nombres, apellidos, titulo)."""
+    nombres = _titulo_propio(m.get("nombres", ""))
+    apellidos = _titulo_propio(m.get("apellidos", ""))
+    primer_apellido = apellidos.split(" ")[0] if apellidos else ""
+    if primer_apellido.lower() in _PARTICULAS:
+        primer_apellido = apellidos
+    corto = " ".join(x for x in (nombres.split(" ")[0] if nombres else "", primer_apellido) if x)
+    trat = catalogos.get_tratamiento(m.get("titulo"))
+    return {"nombre_completo": " ".join(x for x in (nombres, apellidos) if x), "nombre_corto": corto,
+            "tratamiento": trat, "saludo": "Estimado(a) " + " ".join(x for x in (trat, corto or "asociado(a)") if x)}
+
+
 def _soles(monto: float) -> str:
     return f"S/ {monto:,.2f}"  # mismo formato que el filtro `soles` de la web
 

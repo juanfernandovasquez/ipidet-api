@@ -5099,8 +5099,16 @@ def update_sunat_estado(
 
 
 def get_comprobante_email_info(comp_id: str) -> dict | None:
-    """Devuelve la info necesaria para el modal de envío de email."""
+    """Datos para el correo de un comprobante y su ventana de envío (pedido del usuario, 2026-12-23: «no se ve
+    en ningún lugar cuál es el asociado al que le están pagando su cuota»):
+
+    - `socios_info`: cada asociado del comprobante con su nombre para el correo (`variables_correo.trato_de`),
+      su correo y lo que el comprobante le cobra (concepto, período por FK al pago, monto).
+    - Empresa por FK (`empresa_id`) y, si no, por nombre o razón social; su correo es `contacto_email`.
+    - Destinatarios sugeridos: los asociados en «Para» y, si paga una empresa registrada, su correo en copia.
+      Si ningún asociado tiene correo, va la empresa en «Para»."""
     import re as _re2
+    from webapp import variables_correo
     try:
         comp = comprobantes_col.find_one({"_id": ObjectId(comp_id)})
     except Exception:
@@ -5108,12 +5116,17 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
     if not comp:
         return None
 
+    items = comp.get("items") or []
+    mids = list(dict.fromkeys([*(comp.get("socios") or []), *[it.get("member_id") for it in items if it.get("member_id")]]))
+    fichas = {m["member_id"]: m for m in members_col.find(
+        {"member_id": {"$in": mids}},
+        {"member_id": 1, "nombres": 1, "apellidos": 1, "titulo": 1, "celular": 1, "dni": 1, "emails": 1})}
+    pids = [ObjectId(str(it["payment_id"])) for it in items if ObjectId.is_valid(str(it.get("payment_id") or ""))]
+    periodos = {str(p["_id"]): str(p.get("periodo") or "") for p in payments_col.find({"_id": {"$in": pids}}, {"periodo": 1})}
+
     socios_info = []
-    for mid in (comp.get("socios") or []):
-        m = members_col.find_one(
-            {"member_id": mid},
-            {"nombres": 1, "apellidos": 1, "celular": 1, "dni": 1, "emails": 1},
-        )
+    for mid in mids:
+        m = fichas.get(mid)
         if not m:
             continue
         email_principal = next(
@@ -5122,18 +5135,33 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
             next((e["email"] for e in m.get("emails", [])
                   if e.get("estado") == "habilitado"), None),
         )
+        conceptos = []
+        for it in items:
+            if it.get("member_id") != mid:
+                continue
+            per = periodos.get(str(it.get("payment_id") or ""), "")
+            nombre = str(it.get("producto_nombre") or comp.get("producto_nombre") or "Cuota")
+            if it.get("tipo_pago") == "cuota" and it.get("cuota_numero"):
+                nombre += f" (cuota {it['cuota_numero']})"
+            conceptos.append({"concepto": nombre, "periodo": per, "monto": float(it.get("monto") or 0)})
         socios_info.append({
             "member_id": mid,
             "nombre": f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip(),
+            **variables_correo.trato_de(m),
             "email": email_principal or "",
             "celular": m.get("celular") or "",
             "dni": m.get("dni") or "",
+            "conceptos": conceptos,
+            "periodos": sorted({c["periodo"] for c in conceptos if c["periodo"]}),
         })
 
     empresa = comp.get("empresa") or ""
     empresa_email = ""
     empresa_contacto = ""
-    if empresa:
+    emp = None
+    if ObjectId.is_valid(str(comp.get("empresa_id") or "")):
+        emp = companies_col.find_one({"_id": ObjectId(str(comp["empresa_id"]))}, {"contacto_email": 1, "contacto_nombre": 1})
+    if not emp and empresa:
         emp = companies_col.find_one(
             {"$or": [
                 {"nombre":      {"$regex": f"^{_re2.escape(empresa)}$", "$options": "i"}},
@@ -5141,19 +5169,22 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
             ]},
             {"contacto_email": 1, "contacto_nombre": 1},
         )
-        if emp:
-            empresa_email    = emp.get("contacto_email") or ""
-            empresa_contacto = emp.get("contacto_nombre") or ""
+    if emp:
+        empresa_email    = (emp.get("contacto_email") or "").strip()
+        empresa_contacto = emp.get("contacto_nombre") or ""
 
+    para = [s_["email"] for s_ in socios_info if s_["email"]]
+    cc = []
     if empresa and empresa_email:
-        para_sugerido = empresa_email
-        para_label = f"{empresa_contacto} ({empresa})" if empresa_contacto else empresa
-    elif socios_info and socios_info[0]["email"]:
-        para_sugerido = socios_info[0]["email"]
-        para_label = socios_info[0]["nombre"]
+        if para:
+            cc = [empresa_email]
+        else:
+            para = [empresa_email]
+    para = list(dict.fromkeys(para))
+    if para and socios_info and socios_info[0]["email"] in para:
+        para_label = socios_info[0]["nombre_completo"] + (f" y {len(para) - 1} más" if len(para) > 1 else "")
     else:
-        para_sugerido = ""
-        para_label = ""
+        para_label = (f"{empresa_contacto} ({empresa})" if empresa_contacto else empresa) if para else ""
 
     return {
         "_id":              str(comp["_id"]),
@@ -5166,10 +5197,12 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
         "has_xml":          bool(comp.get("xml_raw") or comp.get("sunat_xml")),
         "monto_total":      comp.get("monto_total") or 0,
         "tributos":         tributos.resumen(comp),
-        "items":            comp.get("items") or [],
+        "items":            items,
         "concepto":         comp.get("concepto") or comp.get("producto_nombre") or "",
         "socios_info":      socios_info,
-        "para_sugerido":    para_sugerido,
+        "para_sugeridos":   para,
+        "cc_sugeridos":     cc,
+        "para_sugerido":    para[0] if para else "",
         "para_label":       para_label,
     }
 
