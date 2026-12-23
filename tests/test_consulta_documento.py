@@ -67,6 +67,23 @@ class TestConsulta(unittest.TestCase):
         self.assertEqual(cd.consultar(DNI)["member_id"], "IPIDET-9101")
         self.assertEqual(get.call_count, 1)
 
+    def test_la_web_solo_da_lo_publico_del_ruc(self):
+        pdb.add_company("Prueba", RUC, "Empresa de Prueba")
+        get = self.api(FICHA)
+        self.assertEqual(set(cd.ruc_para_la_web(RUC)), {"encontrado", "razon_social", "direccion", "alerta"})
+        self.assertEqual(cd.ruc_para_la_web(DNI), {"encontrado": False})
+        self.assertEqual(get.call_count, 1)
+
+    def test_la_web_pide_cuenta(self):
+        from fastapi.testclient import TestClient
+        get = self.api(FICHA)
+        r = TestClient(panel.app).post("/web/api/ruc", json={"ruc": RUC})
+        self.assertGreaterEqual(r.status_code, 400)
+        get.assert_not_called()
+
+    def test_ruta_de_egresos(self):
+        self.assertEqual(auth.section_for_path("/egresos/api/consulta"), "egresos")
+
     def test_ruta_de_cobranzas(self):
         self.assertEqual(auth.section_for_path("/api/facturacion/consulta"), "billing")
         self.assertTrue(any(getattr(r, "path", "") == "/api/facturacion/consulta" for r in panel.app.routes))

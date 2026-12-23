@@ -365,6 +365,34 @@
     });
   }
 
+  /* Factura: con el RUC se llenan la razón social y la dirección. Lo que la persona escribió no se toca; lo demás
+     se cambia al cambiar el RUC, para que nunca quede el nombre de otra empresa. */
+  function buscarRuc() {
+    $$("[data-ruc]").forEach((ruc) => {
+      const f = ruc.form, aviso = $("[data-ruc-aviso]", f);
+      const campos = ["razon_social", "direccion"].map((n) => f.elements[n]);
+      const manual = new Map();
+      let ultimo = ruc.value.trim();
+      campos.forEach((c) => c.addEventListener("input", () => manual.set(c, Boolean(c.value.trim()))));
+      ruc.addEventListener("input", async () => {
+        const n = ruc.value.replace(/\D/g, "");
+        if (n === ultimo) return;
+        ultimo = n;
+        const inicial = n === ruc.defaultValue.trim();
+        campos.forEach((c) => { if (!manual.get(c)) c.value = inicial ? c.defaultValue : ""; });
+        aviso.textContent = "";
+        if (n.length !== 11 || inicial) return;
+        aviso.textContent = "Buscando en SUNAT…";
+        let d = {};
+        try { d = await enviar(ruc.dataset.ruc, { ruc: n }); } catch (_) { /* se escribe a mano */ }
+        if (ultimo !== n) return;
+        if (!d.encontrado) { aviso.textContent = "No pudimos traer los datos: revisa el RUC o escríbelos."; return; }
+        [d.razon_social, d.direccion].forEach((v, i) => { if (!manual.get(campos[i]) && v) campos[i].value = v; });
+        aviso.textContent = d.alerta ? `SUNAT lo muestra como ${d.alerta}. Verifica que sea el RUC correcto.` : "Datos de SUNAT. Revísalos.";
+      });
+    });
+  }
+
   function comprobante() {
     $$("[data-comprobante]").forEach((sel) => {
       const aplicar = () => $$("[data-solo]", sel.form).forEach((x) => {
@@ -549,7 +577,7 @@
     });
   }
 
-  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, comprobante, empresa, medioDePago, galeria, filas, proponentes, errores].forEach((f) => f());
+  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, buscarRuc, comprobante, empresa, medioDePago, galeria, filas, proponentes, errores].forEach((f) => f());
 })();
 
 // Copiar el número de cuenta, el celular del Yape o el CCI (para pagar desde el mismo celular, sin escanear el QR).

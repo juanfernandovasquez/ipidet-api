@@ -1,4 +1,5 @@
-"""Consulta de RUC (padrón de SUNAT) y DNI en APISPERU, para llenar los datos del cliente al facturar.
+"""Consulta de RUC (padrón de SUNAT) y DNI en APISPERU, para no escribir a mano los datos de quien factura o cobra.
+La usan el constructor de comprobantes, los proveedores de Egresos y, solo con RUC, la página web.
 
 - Solo lee y propone: no crea ni cambia empresas ni socios; quien factura revisa y guarda.
 - Primero mira lo propio (Empresas por RUC, padrón por DNI). Un RUC consultado se recuerda unos días para no gastar
@@ -88,3 +89,21 @@ def consultar(numero: str) -> dict:
         return _ruc(numero)
     return {"ok": False, "error": "El RUC no es válido: revisa los 11 dígitos." if len(numero) == 11
             else "Escribe un RUC de 11 dígitos o un DNI de 8."}
+
+
+def desde_el_panel(numero: str, email: str) -> dict:
+    """La consulta del equipo, con un tope por persona para no agotar el plan."""
+    from webapp.sitio import cuentas
+    if not cuentas.permitido(f"consulta-doc:{email}", 60, 3600):
+        return {"ok": False, "error": "Hiciste muchas consultas seguidas. Espera un rato o escribe los datos a mano."}
+    return consultar(numero)
+
+
+def ruc_para_la_web(ruc: str) -> dict:
+    """Solo lo público del RUC. Nunca un DNI (serviría para averiguar nombres) ni si la empresa ya está registrada."""
+    ruc = str(ruc or "").strip()
+    d = _ruc(ruc) if pdb.ruc_valido(ruc) else {}
+    if not d.get("razon_social"):
+        return {"encontrado": False}
+    return {"encontrado": True, "razon_social": d["razon_social"][:160], "direccion": d["direccion"][:200],
+            "alerta": d["alerta"]}

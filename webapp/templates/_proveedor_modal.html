@@ -25,11 +25,15 @@
         </div>
         <div class="md:col-span-2">
           <label for="prov-ruc" class="block text-xs font-medium text-slate-600 mb-1" x-text="p.tipo === 'persona' ? 'DNI (o RUC si emite recibos)' : 'RUC (o DNI)'"></label>
-          <input id="prov-ruc" x-model="p.ruc" @input="p.ruc = p.ruc.replace(/\D/g, '').slice(0, 11); revisarRuc()" @blur="tocado.ruc = true"
+          <input id="prov-ruc" x-model="p.ruc" @input="p.ruc = p.ruc.replace(/\D/g, '').slice(0, 11); revisarRuc(); consultar()" @blur="tocado.ruc = true"
                  inputmode="numeric" class="input w-full font-mono" :class="err('ruc') && 'border-red-400'" :aria-invalid="!!err('ruc')">
           <p class="text-xs text-red-700 mt-1" x-show="err('ruc')" x-text="err('ruc')"></p>
           <p class="text-xs text-brand-700 mt-1" x-show="p.ruc.length === 11 && !errores.ruc && !rucServidor"><i class="fa-solid fa-check mr-0.5" aria-hidden="true"></i>RUC válido</p>
         </div>
+        <p class="md:col-span-6 text-xs" x-show="consulta.texto" x-cloak role="status" :class="consulta.alerta ? 'text-amber-700' : 'text-slate-500'">
+          <span x-text="consulta.texto"></span>
+          <button type="button" class="text-sky-700 underline ml-1" x-show="consulta.nombre && consulta.nombre !== p.nombre"
+                  @click="p.nombre = llenado = consulta.nombre">Usar este nombre</button></p>
         <div class="md:col-span-2">
           <label for="prov-banco" class="block text-xs font-medium text-slate-600 mb-1">Banco</label>
           <select id="prov-banco" x-model="p.banco" class="input w-full">
@@ -86,6 +90,7 @@ function proveedorModal() {
   const vacio = () => ({ _id: '', nombre: '', ruc: '', tipo: 'empresa', banco: '', cuenta: '', cci: '', email: '', notas: '' });
   return {
     abierto: false, p: vacio(), destino: 'proveedor', bancos: [], tocado: {}, intento: false, servidor: {}, rucServidor: '', guardando: false, _t: null,
+    consulta: { numero: '', texto: '', nombre: '', alerta: false }, llenado: '',
     digitos(v) { return String(v || '').replace(/\D/g, '').length; },
     get errores() {
       const e = {}, p = this.p;
@@ -110,11 +115,34 @@ function proveedorModal() {
       if (!this.p.tipo) this.p.tipo = 'empresa';
       this.destino = d.destino || 'proveedor';
       this.tocado = {}; this.intento = false; this.servidor = {}; this.rucServidor = ''; this.guardando = false;
+      this.consulta = { numero: '', texto: '', nombre: '', alerta: false }; this.llenado = '';
       this.abierto = true;
       this.$nextTick(() => this.$refs.nombre.focus());
       if (this.p.ruc) this.revisarRuc();
     },
     cerrar() { this.abierto = false; },
+    // RUC o DNI → nombre (SUNAT / RENIEC). Llena solo si está vacío; lo llenado se quita al cambiar el número.
+    async consultar() {
+      const numero = this.p.ruc;
+      if (numero === this.consulta.numero) return;
+      this.consulta = { numero, texto: '', nombre: '', alerta: false };
+      if (this.llenado && this.p.nombre === this.llenado) this.p.nombre = '';
+      this.llenado = '';
+      const listo = numero.length === 11 ? rucValido(numero) : numero.length === 8 && this.p.tipo === 'persona';
+      if (!listo) return;             // 8 dígitos en una empresa suele ser un RUC a medio escribir
+      let d;
+      try {
+        const r = await fetch('/egresos/api/consulta', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ numero }) });
+        d = await r.json();
+      } catch (e) { return; }
+      if (this.consulta.numero !== numero || !this.abierto) return;
+      if (!d.nombre) { this.consulta.texto = d.error || ''; this.consulta.alerta = !!d.error; return; }
+      this.consulta.nombre = d.nombre;
+      if (!this.p.nombre.trim()) this.p.nombre = this.llenado = d.nombre;
+      this.consulta.alerta = !!d.alerta;
+      this.consulta.texto = 'Corresponde a ' + d.nombre + (d.alerta ? ' · Ojo: SUNAT lo muestra como ' + d.alerta : '');
+    },
     revisarRuc() {
       this.rucServidor = ''; delete this.servidor.ruc;
       clearTimeout(this._t);

@@ -22,7 +22,7 @@ from datetime import date, datetime, timezone
 from urllib.parse import urlencode
 
 from bson import ObjectId
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 from config import catalogos
@@ -1099,6 +1099,15 @@ def _proveedor_limpio(form, pid=None) -> dict:
 def api_ruc(ruc: str = "", id: str = ""):
     """Mientras se escribe el RUC: si es válido y si ya es de otro proveedor."""
     return {"error": _error_ruc(re.sub(r"\D", "", ruc or "")[:11], _oid(id))}
+
+
+@router.post("/egresos/api/consulta")
+def api_consulta_documento(request: Request, datos: dict = Body(...)):
+    """RUC o DNI → nombre del proveedor (webapp/consulta_documento.py). Solo propone, no guarda."""
+    from webapp import consulta_documento
+    d = consulta_documento.desde_el_panel(datos.get("numero"), request.session.get("user_email"))
+    return {"ok": d["ok"], "nombre": d.get("razon_social") or d.get("nombre") or "", "alerta": d.get("alerta") or "",
+            "error": "" if d.get("sin_token") else d.get("error") or ""}
 
 
 @router.post("/egresos/proveedores/guardar")

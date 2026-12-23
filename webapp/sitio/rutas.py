@@ -1086,6 +1086,17 @@ def _recordar_facturacion(p: dict, fact: dict | None, marcado) -> None:
         pass
 
 
+@router.post("/api/ruc")
+def api_ruc(request: Request, datos: dict = Body(...)):
+    """Razón social y dirección de un RUC, para la factura. Con cuenta y con topes: el plan de consultas es limitado y
+    lo comparte el panel. Pasado el tope del día, se escribe a mano."""
+    from webapp import consulta_documento
+    p = _con_cuenta(request)
+    _limite(f"ruc:{p['id']}", 10)
+    _limite("ruc-web", 100, 86400)
+    return JSONResponse({"ok": True, **consulta_documento.ruc_para_la_web(datos.get("ruc"))})
+
+
 @router.post("/api/facturacion")
 def api_facturacion(request: Request, datos: dict = Body(...)):
     """Mis datos → Datos para tus comprobantes (SUNAT)."""

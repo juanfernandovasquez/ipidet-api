@@ -1260,10 +1260,7 @@ def api_consulta_documento(request: Request, datos: dict = Body(...)):
     """RUC o DNI → datos para el comprobante (webapp/consulta_documento.py). Solo propone, no guarda en Empresas ni en
     socios. Es POST para que el DNI no quede en direcciones ni registros."""
     from webapp import consulta_documento
-    from webapp.sitio import cuentas
-    if not cuentas.permitido(f"consulta-doc:{request.session.get('user_email')}", 60, 3600):
-        return JSONResponse({"ok": False, "error": "Hiciste muchas consultas seguidas. Espera un rato o escribe los datos a mano."}, 429)
-    return consulta_documento.consultar(datos.get("numero"))
+    return consulta_documento.desde_el_panel(datos.get("numero"), request.session.get("user_email"))
 
 
 @app.get("/api/facturacion/precio-socio")
