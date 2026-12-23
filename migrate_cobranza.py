@@ -104,8 +104,7 @@ PLANTILLAS = [
                    + "{{como_pagar}}"
                    + "<p>Si ya realizó el pago, envíenos hoy mismo la constancia a {{org_email}} para evitar su retiro.</p>"
                    + "<p>Si su decisión es no continuar, le agradecemos sinceramente el tiempo compartido con IPIDET.</p>"
-                   + "<p>Atentamente,<br><strong>{{firmante}}</strong><br>{{firmante_cargo}} — IPIDET<br>"
-                     "{{org_email}} · {{org_telefono}}</p>"),
+                   + _FIRMA),
     },
     {
         "key": "cobranza_varios_periodos", "orden": 5,
