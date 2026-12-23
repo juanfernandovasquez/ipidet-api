@@ -168,7 +168,7 @@
       {% endif %}
       {% if is_admin or 'sitio' in p %}
       {{ nav('/sitio', 'fa-solid fa-globe', 'Sitio web', ruta.startswith('/sitio') and not ruta.startswith('/sitio/pagos')) }}
-      {{ nav('/sitio/pagos?estado=en_revision', 'fa-solid fa-money-check', 'Pagos web', ruta.startswith('/sitio/pagos'), pagos_web_por_verificar | default(0)) }}
+      {{ nav('/sitio/pagos', 'fa-solid fa-money-check', 'Pagos web', ruta.startswith('/sitio/pagos'), pagos_web_por_verificar | default(0)) }}
       {% endif %}
       {% if is_admin or 'alianzas' in p %}
       {{ nav('/alianzas', 'fa-solid fa-handshake', 'Alianzas', ruta.startswith('/alianzas'), alianzas_por_revisar | default(0)) }}

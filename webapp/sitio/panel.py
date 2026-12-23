@@ -215,9 +215,33 @@ def metodo_eliminar(request: Request, metodo_id: str, tareas: BackgroundTasks, v
 
 # ── Pagos e inscripciones ─────────────────────────────────────────────────────
 
+_VISTAS_PAGOS = {
+    "recibidos":       {"estado": "confirmada", "monto": {"$gt": 0}},
+    "por_verificar":   {"estado": "en_revision"},
+    "sin_comprobante": {"estado": "confirmada", "monto": {"$gt": 0}, "comprobante_id": {"$in": [None, ""]}},
+}
+
+
+def _conteo_vistas() -> dict:
+    """Cuántos hay en cada pestaña y lo recibido este mes (una consulta)."""
+    mes = config.hoy()[:7]
+    f = {k: [{"$match": v}, {"$count": "n"}] for k, v in _VISTAS_PAGOS.items()}
+    f["mes"] = [{"$match": {"estado": "confirmada", "monto": {"$gt": 0}, "fecha_pago": {"$regex": f"^{mes}"}}},
+                {"$group": {"_id": None, "n": {"$sum": 1}, "monto": {"$sum": {"$ifNull": ["$monto_pagado", "$monto"]}}}}]
+    r = next(ordenes.ordenes_col.aggregate([{"$facet": f}]), {})
+    out = {k: (r.get(k) or [{}])[0].get("n", 0) for k in _VISTAS_PAGOS}
+    out["mes"] = {"n": (r.get("mes") or [{}])[0].get("n", 0), "monto": round((r.get("mes") or [{}])[0].get("monto", 0) or 0, 2)}
+    return out
+
+
 @router.get("/sitio/pagos")
-def lista_pagos(request: Request, estado: str = "", tipo: str = "", evento: str = "", search: str = "", page: int = 1):
-    q: dict = {}
+def lista_pagos(request: Request, estado: str = "", tipo: str = "", evento: str = "", search: str = "", page: int = 1,
+                vista: str = ""):
+    """Pagos e inscripciones de la página web. Pestañas: Recibidos (también los que Niubiz confirmó solo, con
+    tarjeta), Por verificar (depósitos informados), Sin comprobante y Todos. Cada pago recibido muestra su comprobante
+    (el de la orden o el del pago en Cobranzas, por FK) y si ya está conciliado en el banco (pedido del usuario,
+    2026-12-23: «poder ver estos pagos… y ligarlos a sus comprobantes, bancos, etc.»)."""
+    q: dict = dict(_VISTAS_PAGOS.get(vista, {}))
     if estado in ordenes.ESTADOS:
         q["estado"] = estado
     if tipo in ("evento", "cuota", "empresa", "ingreso"):
@@ -234,12 +258,31 @@ def lista_pagos(request: Request, estado: str = "", tipo: str = "", evento: str 
     ids = [ObjectId(o["comprobante_id"]) for o in filas if ObjectId.is_valid(o.get("comprobante_id") or "")]
     comps = {str(c["_id"]): c for c in pdb.comprobantes_col.find(
         {"_id": {"$in": ids}, "estado": {"$ne": "anulado"}}, {"numero": 1, "estado": 1, "tipo": 1})}
+    # Comprobante emitido aparte en Comprobantes para el mismo pago de Cobranzas (por FK del pago)
+    pids = [ObjectId(o["payment_id"]) for o in filas if not comps.get(o.get("comprobante_id") or "")
+            and ObjectId.is_valid(str(o.get("payment_id") or ""))]
+    del_pago = {str(p["_id"]): p for p in pdb.payments_col.find(
+        {"_id": {"$in": pids}}, {"comprobante_id": 1, "num_comprobante": 1, "cuotas": 1})}
     for o in filas:
         o["_id"] = str(o["_id"])
         o["comprobante"] = comps.get(o.get("comprobante_id") or "")
+        p = del_pago.get(str(o.get("payment_id") or ""))
+        if not o["comprobante"] and p and o.get("estado") == "confirmada":
+            if o.get("cuota_numero"):
+                c = next((c for c in p.get("cuotas") or [] if c.get("numero") == o["cuota_numero"]), {})
+                num = c.get("num_comprobante")
+            else:
+                num = p.get("num_comprobante")
+            if num:
+                o["comprobante"] = {"numero": num, "estado": "emitido", "del_pago": True}
+    from webapp import bancos
+    try:
+        bancos.marcar_en_banco([o for o in filas if o.get("estado") == "confirmada"], "orden")
+    except Exception:   # noqa: BLE001 — el cruce con el banco es informativo
+        pass
     return _pintar(request, "sitio_pagos.html", ordenes_web=filas, total=total, page=page, paginas=paginas,
-                   estados=ordenes.ESTADOS, hoy=config.hoy(),
-                   f={"estado": estado, "tipo": tipo, "evento": evento, "search": search})
+                   estados=ordenes.ESTADOS, hoy=config.hoy(), conteo=_conteo_vistas(),
+                   f={"estado": estado, "tipo": tipo, "evento": evento, "search": search, "vista": vista})
 
 
 @router.post("/sitio/pagos/{orden_id}/{accion}")

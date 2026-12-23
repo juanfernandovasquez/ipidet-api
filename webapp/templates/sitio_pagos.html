@@ -3,7 +3,21 @@
 {% block heading %}Sitio web{% endblock %}
 {% block content %}
 {% include "_tabs_sitio.html" %}
+{# Pestañas: lo recibido por la página web (también lo que Niubiz confirma solo), lo por verificar y lo sin comprobante #}
+<div class="flex flex-wrap items-center gap-2 mb-3">
+  {% for clave, rotulo, n, color in [('recibidos', 'Recibidos', conteo.recibidos, 'badge-green'),
+                                     ('por_verificar', 'Por verificar', conteo.por_verificar, 'badge-amber'),
+                                     ('sin_comprobante', 'Sin comprobante', conteo.sin_comprobante, 'badge-red'),
+                                     ('', 'Todos', None, '')] %}
+  <a href="/sitio/pagos{{ '?vista=' ~ clave if clave }}"
+     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm {{ 'bg-brand-700 text-white border-brand-700' if f.vista == clave else 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50' }}">
+    {{ rotulo }}{% if n is not none %} <span class="badge {{ color }}">{{ n }}</span>{% endif %}
+  </a>
+  {% endfor %}
+  <span class="text-xs text-slate-500 ml-auto">Recibido este mes por la página web: <strong>{{ conteo.mes.n }}</strong> pago(s) · <strong>{{ conteo.mes.monto | soles }}</strong></span>
+</div>
 <form method="get" class="flex flex-wrap items-end gap-2 mb-4">
+  {% if f.vista %}<input type="hidden" name="vista" value="{{ f.vista }}">{% endif %}
   <input name="search" value="{{ f.search }}" placeholder="Nombre, correo, evento u operación" class="input text-sm w-72">
   <select name="estado" class="input text-sm"><option value="">Todos los estados</option>{% for k, v in estados.items() %}<option value="{{ k }}" {% if f.estado == k %}selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select>
   <select name="tipo" class="input text-sm"><option value="">Eventos y cuotas</option><option value="evento" {% if f.tipo == 'evento' %}selected{% endif %}>Eventos</option><option value="cuota" {% if f.tipo == 'cuota' %}selected{% endif %}>Cuotas</option><option value="empresa" {% if f.tipo == 'empresa' %}selected{% endif %}>Pagos de empresas</option><option value="ingreso" {% if f.tipo == 'ingreso' %}selected{% endif %}>Ingreso de admitidos</option></select>
@@ -21,6 +35,10 @@
       <div class="font-medium text-slate-800">{% if o.tipo == 'evento' %}<a class="hover:underline" href="/eventos/{{ o.evento_id }}#web">{{ o.descripcion }}</a>{% elif o.tipo == 'ingreso' %}<a class="hover:underline" href="/postulantes/{{ o.postulante_id }}">{{ o.descripcion }}</a> <span class="badge badge-blue">Admitido</span>{% else %}{{ o.descripcion }}{% endif %}</div>
       <div class="text-xs text-slate-500 break-words">{{ o.nombre }} · {{ o.email }}{% if o.member_id %} · <a class="text-blue-700 hover:underline" href="/members/{{ o.member_id }}">{{ o.member_id }}</a>{% else %} · no socio{% endif %}</div>
       {% if o.metodo or o.operacion %}<div class="text-xs text-slate-500">{{ (o.metodo or {}).get('nombre', '') }}{% if o.operacion %} · operación <span class="font-mono">{{ o.operacion }}</span>{% endif %}{% if o.fecha_pago %} · {{ o.fecha_pago | format_fecha }}{% endif %}</div>{% endif %}
+      {% set pz = o.pasarela or {} %}
+      {% if pz.estado == 'autorizada' %}
+      <div class="text-xs text-slate-500">Tarjeta {{ (pz.marca or '') | upper }} {{ pz.tarjeta or '' }} · ID de operación Niubiz <span class="font-mono">{{ pz.transaccion }}</span>{% if pz.autorizacion %} · autorización <span class="font-mono">{{ pz.autorizacion }}</span>{% endif %}{% if o.confirmada_at %} · confirmado {{ o.confirmada_at.strftime('%d/%m/%Y %H:%M') if o.confirmada_at.strftime is defined else o.confirmada_at }}{% endif %}</div>
+      {% endif %}
       {% set fc = o.facturacion or {} %}
       {% if fc.tipo == 'factura' %}<div class="text-xs text-slate-500">Factura · RUC {{ fc.ruc }} · {{ fc.razon_social }} · {{ fc.direccion }}</div>
       {% elif fc.tipo == 'boleta' %}<div class="text-xs text-slate-500">Boleta · {{ fc.nombre }}{% if fc.dni %} · DNI {{ fc.dni }}{% endif %}</div>{% endif %}
@@ -33,11 +51,14 @@
     <div class="text-right">
       <div class="font-semibold">{% if o.monto %}{{ (o.monto_pagado or o.monto) | soles }}{% else %}Sin costo{% endif %}</div>
       <span class="badge badge-{{ estados[o.estado][1] }}">{{ estados[o.estado][0] }}</span>
-      {% if o.comprobante %}<div class="text-xs text-slate-500 mt-1">{% if o.comprobante.numero %}{{ o.comprobante.numero }}{% else %}Borrador en Comprobantes{% endif %}</div>{% endif %}
+      {% if o.comprobante %}<div class="text-xs mt-1">{% if o.comprobante.numero %}<a class="text-blue-700 hover:underline" href="/comprobantes?search={{ o.comprobante.numero | urlencode }}">{{ o.comprobante.numero }}</a>{% else %}<a class="text-blue-700 hover:underline" href="/comprobantes?search={{ (o.member_id or o.nombre) | urlencode }}">Borrador en Comprobantes</a>{% endif %}</div>
+      {% elif o.estado == 'confirmada' and o.monto %}<div class="mt-1"><span class="badge badge-red">Sin comprobante</span></div>{% endif %}
+      {% if o.estado == 'confirmada' and o.monto %}<div class="mt-1">{% if o.en_banco %}<span class="badge badge-green">En el banco {{ o.en_banco.fecha | format_fecha if o.en_banco.fecha is defined else '' }}</span>{% else %}<span class="badge badge-gray" title="Se liga en Bancos al conciliar el abono de Niubiz o el depósito">Sin conciliar</span>{% endif %}</div>{% endif %}
     </div>
   </div>
 
   <div class="flex flex-wrap items-center gap-2 mt-3">
+    {% if o.member_id %}<a class="btn-ghost text-sm" href="/billing?search={{ o.member_id }}"><i class="fa-solid fa-money-bill-wave mr-1"></i> Ver en Cobranzas</a>{% endif %}
     {% if o.voucher_id %}<a class="btn-ghost text-sm" href="/sitio/pagos/{{ o._id }}/constancia"><i class="fa-solid fa-download mr-1"></i> Constancia</a>{% endif %}
     {% if o.estado == 'confirmada' and o.monto and not o.comprobante %}
     <form method="post" action="/sitio/pagos/{{ o._id }}/comprobante"><button class="btn-ghost text-sm">Preparar borrador de comprobante</button></form>

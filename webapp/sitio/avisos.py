@@ -23,7 +23,9 @@ def _logo() -> list[dict]:
 
 
 def correo(para: str, asunto: str, parrafos: list[str], boton: tuple[str, str] | None = None,
-           destacado: str = "") -> bool:
+           destacado: str = "", copia: bool = False) -> bool:
+    """`copia=True`: va con copia a la administración (Configuración → Facturación; vacío = email de la organización),
+    para que el equipo se entere de cada pago aunque no esté en Telegram (pedido del usuario, 2026-12-23)."""
     cuerpo = "".join(f'<p style="color:#475569;line-height:1.7;margin:0 0 14px">{escape(p)}</p>' for p in parrafos)
     if destacado:
         cuerpo += ('<p style="font-size:30px;font-weight:700;letter-spacing:8px;color:#0f4a2c;margin:18px 0;'
@@ -35,7 +37,12 @@ def correo(para: str, asunto: str, parrafos: list[str], boton: tuple[str, str] |
                    f'{escape(boton[0])}</a></p>')
     asunto = " ".join(asunto.split())[:180]
     try:
-        asyncio.run(mailer.send_email(para, asunto, mailer._base_html(cuerpo), _logo()))
+        cc = None
+        if copia:
+            from config import catalogos
+            c = (catalogos.copia_comprobantes() or "").strip().lower()
+            cc = [c] if c and c != (para or "").strip().lower() else None
+        asyncio.run(mailer.send_email(para, asunto, mailer._base_html(cuerpo), _logo(), cc=cc))
         return True
     except Exception as e:  # noqa: BLE001 — un correo caído no deshace una inscripción o un pago
         logger.error("sitio: no se pudo enviar «%s»: %s", asunto, e)
@@ -116,12 +123,13 @@ def de_orden(orden: dict) -> None:
         if orden.get("monto"):
             partes.append(f"Recibimos tu pago de {config.soles(orden.get('monto_pagado') or orden['monto'])}.")
         partes.append("En Mi cuenta encontrarás los datos para participar.")
-        correo(orden["email"], f"Inscripción confirmada: {que}", partes, ("Ver el evento", f"/eventos/{orden['evento_id']}"))
+        correo(orden["email"], f"Inscripción confirmada: {que}", partes, ("Ver el evento", f"/eventos/{orden['evento_id']}"),
+               copia=bool(orden.get("monto")))
     elif estado == "confirmada":
         correo(orden["email"], f"Pago confirmado: {que}", [
             f"Confirmamos tu pago de {config.soles(orden.get('monto_pagado') or orden['monto'])} por {que}. Gracias.",
             "Verás tu comprobante en Mi cuenta cuando sea emitido.",
-        ], ("Ver Mi cuenta", "/cuenta"))
+        ], ("Ver Mi cuenta", "/cuenta"), copia=True)
     elif estado == "por_pagar":
         correo(orden["email"], f"Completa tu pago: {que}", [
             f"Separamos tu solicitud: {que}, por {config.soles(orden['monto'])}.",
@@ -131,7 +139,7 @@ def de_orden(orden: dict) -> None:
     elif estado == "en_revision":
         correo(orden["email"], f"Recibimos los datos de tu pago: {que}", [
             f"Vamos a verificar tu pago de {config.soles(orden['monto'])} por {que}. Te avisaremos al confirmarlo.",
-        ], ruta)
+        ], ruta, copia=True)
     elif estado == "observada":
         correo(orden["email"], f"Revisa tu pago: {que}", [
             f"Todavía no pudimos confirmar tu pago por {que}.",
