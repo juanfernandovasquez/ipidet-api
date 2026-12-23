@@ -8,6 +8,7 @@ Una orden es una inscripción a un evento (gratuita o de pago) o un pago de cuot
 Cobranzas se toca solo con las funciones de webapp.db (R3), por FK directa (R8). Aquí NUNCA se emite a SUNAT:
 solo se prepara un borrador (pre_registrado).
 """
+import logging
 import re
 import threading
 from datetime import date, timedelta
@@ -21,6 +22,8 @@ from webapp import db as pdb
 from webapp import tributos
 from webapp import variables_correo
 from webapp.sitio import config, eventos, pagos
+
+logger = logging.getLogger(__name__)
 
 ordenes_col = db.web_ordenes
 archivos_col = db.web_archivos
@@ -516,7 +519,20 @@ def confirmar(orden_id: str, usuario: str, monto=None, fecha_pago: str = "", med
         ordenes_col.update_one({"_id": ObjectId(orden_id)}, {"$set": {"estado": orden["estado"]}})
         raise
     catalogos.invalidar()
+    if recibido > 0:
+        cambios["comprobante_id"] = borrador_automatico(orden_id)
     return {**orden, **cambios}
+
+
+def borrador_automatico(orden_id: str) -> str:
+    """Todo pago confirmado de la página web deja su borrador en Comprobantes, listo para revisar y emitir por la
+    plataforma (decisión del usuario, 2026-12-23). Nunca emite. Si no se puede (por ejemplo, ese pago ya tiene
+    comprobante), el pago queda confirmado igual y Pagos web lo muestra «Sin comprobante»."""
+    try:
+        return str(preparar_comprobante(orden_id, "web (automático)") or "")
+    except Exception as e:  # noqa: BLE001 — un borrador que no se arma no deshace un pago confirmado
+        logger.warning("Pago web %s: no se preparó el borrador: %s", orden_id, e)
+        return ""
 
 
 def _aplicar_cuota(orden: dict, recibido: float, fecha: str, medio: str, solo_validar: bool = False,
@@ -664,6 +680,15 @@ def preparar_comprobante(orden_id: str, usuario: str) -> str:
     item = {"member_id": o.get("member_id") or "", "producto_nombre": o["descripcion"], "monto": monto,
             "orden_id": o["_id"]}
     ap = o.get("pago_aplicado") or {}
+    if o["tipo"] in ("cuota", "empresa"):
+        aplicados = ap if isinstance(ap, list) else [{**ap, "payment_id": o.get("payment_id")}]
+        lineas = [{"payment_id": a.get("payment_id"), "tipo_pago": a.get("tipo_pago", "principal"),
+                   "cuota_numero": a.get("numero") if a.get("tipo_pago") == "cuota" else None}
+                  for a in aplicados if isinstance(a, dict)]
+        ya = pdb.pagos_ya_facturados(lineas)
+        if ya:
+            raise Invalido("Ese pago ya tiene comprobante en Comprobantes ("
+                           + ", ".join(x.get("numero") or "borrador" for x in ya) + "): no se prepara otro.")
     if o["tipo"] == "empresa":
         return _comprobante_empresa(o, usuario)
     if o["tipo"] == "ingreso":

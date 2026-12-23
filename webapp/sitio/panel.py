@@ -301,10 +301,9 @@ async def pago_accion(request: Request, orden_id: str, accion: str, tareas: Back
             o = await run_in_threadpool(ordenes.confirmar, orden_id, usuario, f.get("monto"),
                                         f.get("fecha_pago", ""), f.get("medio", ""))
             tareas.add_task(avisos.de_orden, o)
-            mensaje = "Pago confirmado y avisado a la persona."
-            if f.get("preparar") == "1":
-                await run_in_threadpool(ordenes.preparar_comprobante, orden_id, usuario)
-                mensaje += " Quedó el borrador en Comprobantes (no se emitió)."
+            mensaje = "Pago confirmado y avisado a la persona." + (
+                " Quedó su borrador en Comprobantes, sin emitir." if o.get("comprobante_id") else
+                " No se pudo preparar el borrador: revísalo en «Sin comprobante».")
         elif accion == "observar":
             o = await run_in_threadpool(ordenes.observar, orden_id, f.get("motivo", ""), usuario)
             tareas.add_task(avisos.de_orden, o)

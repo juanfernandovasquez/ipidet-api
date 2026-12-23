@@ -2167,7 +2167,7 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 
 **IGV del evento:** `tipo_afectacion` en la ficha (obligatorio si es de pago; sin elegir toma el de Configuración → Facturación). La orden lo congela con su tasa al inscribirse y el borrador lo hereda (R14). Los precios de la ficha son finales.
 
-**Facturación:** lo pagado en la página web se emite **por la plataforma**, nunca por SOL (decisión del usuario, 2026-12-23): sus borradores nacen con `origen_emision: "plataforma"` y la empresa del RUC queda registrada. «Preparar borrador» crea un `pre_registrado` con `orden_id` y, si es evento, `evento_id` (nunca se cruza con cuotas). **La web nunca emite a SUNAT** (sección 19).
+**Facturación:** lo pagado en la página web se emite **por la plataforma**, nunca por SOL (decisión del usuario, 2026-12-23): sus borradores nacen con `origen_emision: "plataforma"` y la empresa del RUC queda registrada. **Todo pago confirmado deja su borrador solo** (`ordenes.borrador_automatico`, al final de `confirmar`: tarjeta de Niubiz y depósitos que el equipo confirma); **nunca se emite solo**: se revisa y se emite desde Comprobantes. Si el pago ya tiene comprobante (`db.pagos_ya_facturados`) no se prepara otro y el pago queda «Sin comprobante». Un depósito hecho fuera de la página web no pasa por aquí: se registra en Cobranzas o se ve al conciliar en Bancos. `migrate_borradores_web.py` preparó los de pagos anteriores. «Preparar borrador» crea un `pre_registrado` con `orden_id` y, si es evento, `evento_id` (nunca se cruza con cuotas). **La web nunca emite a SUNAT** (sección 19).
 
 **Avisos:** quien no los autorizó al registrarse queda con `publico.sin_avisos` y sale de los envíos a Público.
 

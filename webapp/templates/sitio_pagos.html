@@ -75,7 +75,7 @@
       <div><label class="block text-xs text-slate-600 mb-1">Fecha del abono</label><input name="fecha_pago" type="date" max="{{ hoy }}" value="{{ o.fecha_pago or hoy }}" class="input w-full text-sm" required></div>
       <div><label class="block text-xs text-slate-600 mb-1">Medio de pago</label><select name="medio" class="input w-full text-sm"><option value="">{{ (o.metodo or {}).get('nombre') or 'Sin especificar' }}</option>{% for m in medios_pago %}<option value="{{ m }}">{{ m }}</option>{% endfor %}</select></div>
       <label class="text-xs flex items-center gap-2"><input type="checkbox" name="abono_verificado" value="1" required> Vi el abono en el banco</label>
-      <label class="text-xs flex items-center gap-2"><input type="checkbox" name="preparar" value="1" checked> Preparar borrador (no emite a SUNAT)</label>
+      <p class="text-xs text-slate-500">Al confirmar queda su borrador en Comprobantes (no se emite).</p>
       <button class="btn-primary text-sm">Confirmar pago</button>
     </form>
     <div class="flex flex-wrap gap-3 mt-3 pt-3 border-t border-slate-100">
