@@ -113,7 +113,7 @@
                     <button type="button" @click="elegirSegmento(clave)"
                             class="w-full flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors"
                             :class="filtros.segmento === clave ? 'border-brand-600 bg-brand-50' : 'border-slate-200 hover:bg-slate-50'">
-                      <span class="text-slate-700" x-text="clave === 'actual' ? ('Deben la cuota ' + cobranza.resumen.periodo) : sg.nombre"></span>
+                      <span class="text-slate-700" x-text="clave === 'solo_actual' ? ('Deben solo la cuota ' + cobranza.resumen.periodo) : (clave === 'actual' ? ('Deben la cuota ' + cobranza.resumen.periodo + ' (con o sin años anteriores)') : sg.nombre)"></span>
                       <span class="text-xs text-slate-500 shrink-0"><strong class="text-slate-800" x-text="sg.socios"></strong> · <span x-text="soles(sg.monto)"></span></span>
                     </button>
                   </template>

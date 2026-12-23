@@ -21,7 +21,8 @@ from webapp import db as pdb
 # Segmentos de cobranza (lógica, no datos): clave → (nombre, plantilla sugerida)
 SEGMENTOS = {
     "todos":      ("Todos los que deben", "cobranza_varios_periodos"),
-    "actual":     ("Deben la cuota del período de trabajo", "recordatorio"),
+    "solo_actual": ("Deben solo la cuota del período de trabajo", "recordatorio"),
+    "actual":     ("Deben la cuota del período de trabajo (con o sin años anteriores)", "recordatorio"),
     "anteriores": ("Deben cuotas de años anteriores", "cobranza_perdida_condicion"),
     "varios":     ("Deben dos años o más", "cobranza_varios_periodos"),
 }
@@ -93,6 +94,8 @@ def en_segmento(c: dict, segmento: str, periodo_actual: str) -> bool:
     if not exigibles:
         return False
     pers = {x["periodo"] for x in exigibles}
+    if segmento == "solo_actual":
+        return pers == {periodo_actual}
     if segmento == "actual":
         return periodo_actual in pers
     if segmento == "anteriores":
