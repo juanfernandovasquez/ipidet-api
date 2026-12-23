@@ -3252,9 +3252,14 @@ async def comprobante_deposito(comprobante_id: str, request: Request):
             cuenta=data.get("cuenta") or "", medio=data.get("medio") or "")
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+    from webapp import bancos as _bancos
     n = len({p["comprobante_id"] for p in dep.get("partes") or []})
     msg = f"Depósito N.º {dep['numero']} · operación {dep['operacion']}" + (f" · {n} comprobantes" if n > 1 else "")
-    if soltado:
+    if _bancos.ligar_operacion(dep["operacion"], dep.get("fecha") or ""):
+        msg += ". Ligado en Bancos con su abono (misma operación y monto)."
+    elif _bancos.abonos_de_operacion(dep["operacion"], dep.get("fecha") or "", conciliados=False):
+        msg += ". En Bancos el abono de esa operación sigue sin ligar: el monto no cuadra."
+    elif soltado:
         msg += ". Su conciliación en Bancos volvió a pendiente: vuelve a ligarla."
     return {"ok": True, "mensaje": msg, "deposito": _ingresos.resumen(dep)}
 
@@ -3267,8 +3272,11 @@ async def comprobante_deposito_editar(deposito_id: str, request: Request):
         dep, soltado = _ingresos.editar(deposito_id, data, _usuario(request))
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+    from webapp import bancos as _bancos
+    ligado = _bancos.ligar_operacion(dep["operacion"], dep.get("fecha") or "")
     return {"ok": True, "mensaje": f"Depósito N.º {dep['numero']} corregido."
-                                   + (" Su conciliación en Bancos volvió a pendiente." if soltado else ""),
+                                   + (" Ligado en Bancos con su abono." if ligado else
+                                      " Su conciliación en Bancos volvió a pendiente." if soltado else ""),
             "deposito": _ingresos.resumen(dep)}
 
 
@@ -3280,7 +3288,10 @@ async def comprobante_deposito_quitar(deposito_id: str, request: Request):
         dep, soltado = _ingresos.quitar(deposito_id, data.get("comprobante_id") or "", data.get("cuota"), _usuario(request))
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
-    return {"ok": True, "mensaje": "Quitado del depósito." + (" Su conciliación en Bancos volvió a pendiente." if soltado else "")}
+    from webapp import bancos as _bancos
+    ligado = dep.get("estado") == "vigente" and _bancos.ligar_operacion(dep["operacion"], dep.get("fecha") or "")
+    return {"ok": True, "mensaje": "Quitado del depósito." + (" Ligado en Bancos con su abono." if ligado else
+                                                             " Su conciliación en Bancos volvió a pendiente." if soltado else "")}
 
 
 # ── SUNAT preflight (validación pre-emisión) ──────────────────────────────────

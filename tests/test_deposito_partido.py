@@ -47,6 +47,33 @@ class DepositoPartido(unittest.TestCase):
         bancos.conciliar(str(m2["_id"]), [{"tipo": "deposito", "id": str(d2["_id"])}], usuario="prueba")
         self.assertEqual(self.en_banco()["fecha"], "2026-03-12")   # la fecha del último depósito
 
+    def test_al_registrar_se_liga_solo_y_no_se_suma_a_otro(self):
+        """El abono ya está en el banco: registrar el depósito en Comprobantes lo liga en el acto, y no deja sumar a esa
+        operación un comprobante que no cabe en lo que entró al banco."""
+        m1, m2 = self.mov(600.0, "2026-03-11", "7111222"), self.mov(400.0, "2026-03-12", "7333444")
+        d1, _ = ingresos.registrar([{"comprobante_id": self.comp, "monto": 600}], "2026-03-11", "111222", "prueba")
+        self.assertEqual(bancos.ligar_operacion(d1["operacion"], d1["fecha"]), 1)
+        self.assertEqual(db.bancos_movimientos.find_one({"_id": m1["_id"]})["conciliacion"]["estado"], "conciliado")
+        otro = str(db.comprobantes.insert_one({"numero": "F001-10", "tipo": "factura", "estado": "emitido", "monto_total": 400.0,
+                                               "fecha_emision": "2026-03-10", "socios": [], "items": []}).inserted_id)
+        with self.assertRaises(ValueError) as e:   # 600 + 400 no entra en un abono de 600
+            ingresos.registrar([{"comprobante_id": otro, "monto": 400}], "2026-03-11", "7111222", "prueba")
+        self.assertIn("600.00", str(e.exception))
+        d2, _ = ingresos.registrar([{"comprobante_id": self.comp, "monto": 400}], "2026-03-12", "7333444", "prueba")
+        self.assertEqual(bancos.ligar_operacion(d2["operacion"], d2["fecha"]), 1)
+        self.assertEqual(self.en_banco()["fecha"], "2026-03-12")
+        self.assertEqual(db.bancos_movimientos.find_one({"_id": m2["_id"]})["conciliacion"]["vinculos"][0]["id"], str(d2["_id"]))
+
+    def test_quitar_en_bancos_deshace_el_deposito_que_formo(self):
+        m = self.mov(1000.0, "2026-03-11", "7555666")
+        bancos.conciliar(str(m["_id"]), [{"tipo": "comprobante", "id": self.comp}], usuario="prueba")
+        dep = db.ingresos_depositos.find_one({"partes.comprobante_id": self.comp, "estado": "vigente"})
+        self.assertEqual((dep["origen"], dep["movimiento_id"]), ("banco", str(m["_id"])))
+        bancos.desconciliar(str(m["_id"]))
+        self.assertTrue(ingresos.deshacer_de_banco(str(dep["_id"]), str(m["_id"]), "prueba"))
+        self.assertEqual(db.ingresos_depositos.count_documents({"partes.comprobante_id": self.comp, "estado": "vigente"}), 0)
+        self.assertEqual(ingresos.por_depositar(db.comprobantes.find_one({"numero": "F001-9"})), 1000.0)
+
     def test_depositado_a_medias(self):
         d1, _ = ingresos.registrar([{"comprobante_id": self.comp, "monto": 600}], "2026-03-11", "111222", "prueba")
         m1 = self.mov(600.0, "2026-03-11", "111222")

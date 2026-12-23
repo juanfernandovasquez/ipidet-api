@@ -1021,25 +1021,55 @@ def auto_conciliar(estado_id) -> dict:
             _guardar_conciliacion(m, [], regla["categoria"], f"Regla: «{regla['contiene'].strip()}»", "regla", "automático")
             hechos["reglas"] += 1
             continue
-        # Solo por llave exacta (N.º de operación, o el depósito de Niubiz con todas sus ventas por su ID de operación).
-        # Nada por monto, fecha, DNI ni «monto único»: eso lo decide una persona.
-        llaves = [s for s in sugerencias(m, cache) if s.get("por_llave")]
-        if len(llaves) != 1:
-            continue
-        s = llaves[0]
-        categoria = s.get("categoria") or ""
-        if abs(s["diferencia"]) >= TOLERANCIA and categoria not in catalogos.get_catalogo("categorias_movimiento_banco"):
-            continue
-        try:
-            conciliar(str(m["_id"]), [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")} for v in s["vinculos"]],
-                      categoria=categoria if abs(s["diferencia"]) >= TOLERANCIA else "",
-                      nota="Por llave: " + ", ".join(s["razones"]), usuario="automático", origen="llave")
+        if _ligar_por_llave(m, cache):
             hechos["ligados"] += 1
-        except ValueError:
-            pass
-        # Ligar reserva claves y puede crear un depósito: lo que sigue se mira con datos nuevos
-        cache = {"lote": bancos_lote.Lote()}
+            # Ligar reserva claves y puede crear un depósito: lo que sigue se mira con datos nuevos
+            cache = {"lote": bancos_lote.Lote()}
     return hechos
+
+
+def _ligar_por_llave(m: dict, cache: dict) -> bool:
+    """Liga el movimiento solo si tiene UNA sugerencia por llave exacta (N.º de operación, o el depósito de Niubiz con
+    todas sus ventas por su ID de operación). Nada por monto, fecha, DNI ni «monto único»: eso lo decide una persona."""
+    llaves = [s for s in sugerencias(m, cache) if s.get("por_llave")]
+    if len(llaves) != 1:
+        return False
+    s = llaves[0]
+    categoria = s.get("categoria") or ""
+    if abs(s["diferencia"]) >= TOLERANCIA and categoria not in catalogos.get_catalogo("categorias_movimiento_banco"):
+        return False
+    try:
+        conciliar(str(m["_id"]), [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")} for v in s["vinculos"]],
+                  categoria=categoria if abs(s["diferencia"]) >= TOLERANCIA else "",
+                  nota="Por llave: " + ", ".join(s["razones"]), usuario="automático", origen="llave")
+        return True
+    except ValueError:
+        return False
+
+
+def abonos_de_operacion(operacion, fecha: str = "", conciliados: bool = True) -> list[dict]:
+    """Los abonos del banco con ese N.º de operación (comparado por bancos_bcp.normal_operacion), a lo más 45 días de
+    `fecha` si se da. Es la llave entre un depósito de Comprobantes y el banco."""
+    op_n = bancos_bcp.normal_operacion(operacion)
+    if not re.search(r"\d", op_n):
+        return []
+    q = {"monto": {"$gt": 0}, "operacion": {"$regex": re.escape(op_n)}}
+    if not conciliados:
+        q["conciliacion.estado"] = {"$ne": "conciliado"}
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha or ""):
+        f = date.fromisoformat(fecha)
+        q["fecha"] = {"$gte": (f - timedelta(days=45)).isoformat(), "$lte": (f + timedelta(days=45)).isoformat()}
+    return [m for m in movimientos_col.find(q) if bancos_bcp.normal_operacion(m.get("operacion")) == op_n]
+
+
+def ligar_operacion(operacion, fecha: str = "") -> int:
+    """Tras registrar o corregir un depósito en Comprobantes: liga en el acto los abonos pendientes con esa operación,
+    solo por llave (operación y monto exactos). Devuelve cuántos ligó."""
+    n = 0
+    for m in abonos_de_operacion(operacion, fecha, conciliados=False):
+        if _ligar_por_llave(m, {"lote": bancos_lote.Lote()}):
+            n += 1
+    return n
 
 
 # ── Cargar un estado de cuenta ───────────────────────────────────────────────
@@ -1927,5 +1957,12 @@ def api_confirmar(request: Request, mov_id: str):
 
 @router.post("/bancos/movimientos/{mov_id}/quitar")
 def api_quitar(request: Request, mov_id: str):
+    from webapp import ingresos
+    mov = movimientos_col.find_one({"_id": _oid(mov_id)}, {"conciliacion.vinculos": 1}) or {}
+    deps = [v["id"] for v in (mov.get("conciliacion") or {}).get("vinculos") or [] if v.get("tipo") == "deposito"]
     desconciliar(mov_id, _usuario(request))
+    # El depósito que se formó al ligar este abono (y nadie cambió después) se deshace con él: si no, sus
+    # comprobantes seguirían «depositados» en esa operación sin estar en el banco
+    for d in deps:
+        ingresos.deshacer_de_banco(d, str(_oid(mov_id)), _usuario(request))
     return {"ok": True}

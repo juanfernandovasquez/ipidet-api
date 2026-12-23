@@ -163,6 +163,8 @@ def registrar(partes: list[dict], fecha: str, operacion: str, usuario: str, comi
         nuevas.append({"comprobante_id": cid, "cuota": cuota, "monto": monto, "numero": comp.get("numero") or ""})
     if not nuevas:
         raise ValueError("Elige al menos un comprobante.")
+    if origen != "banco":
+        _cabe_en_el_banco(op, fecha, existente, nuevas, comision)
     if existente:
         partes_todas = (existente.get("partes") or []) + nuevas
         cambios = {"partes": partes_todas}
@@ -187,6 +189,37 @@ def registrar(partes: list[dict], fecha: str, operacion: str, usuario: str, comi
         raise ValueError("La comisión no puede ser mayor que lo depositado.")
     doc["_id"] = depositos_col.insert_one(doc).inserted_id
     return doc, False
+
+
+def _cabe_en_el_banco(op: str, fecha: str, existente: dict | None, nuevas: list[dict], comision) -> None:
+    """Si el abono de esa operación ya está en un estado de cuenta, el depósito no puede pasar de lo que entró al banco
+    (así no se suma por error un comprobante al depósito de otro cliente)."""
+    from webapp import bancos
+    abonos = bancos.abonos_de_operacion(op, fecha)
+    if len(abonos) != 1:
+        return
+    banco = round(abonos[0]["monto"], 2)
+    antes = (existente.get("partes") or []) if existente else []
+    total = round(sum(float(p["monto"]) for p in antes + nuevas), 2)
+    com = _monto(comision, "Comisión") if comision not in (None, "") else float((existente or {}).get("comision") or 0)
+    if total - com - banco >= TOLERANCIA:
+        ya = ", ".join(f"{p.get('numero') or '?'} (S/ {float(p['monto']):,.2f})" for p in antes)
+        raise ValueError(f"En el banco, la operación {abonos[0].get('operacion')} del {abonos[0]['fecha']} es un abono de "
+                         f"S/ {banco:,.2f}" + (f" y ya tiene {ya}" if ya else "")
+                         + f". Con esto sumaría S/ {total - com:,.2f}. Revisa el N.º de operación o el monto"
+                         + " (si la diferencia es comisión, escríbela en «Comisión»).")
+
+
+def deshacer_de_banco(deposito_id: str, movimiento_id: str, usuario: str) -> bool:
+    """Al quitar en Bancos la conciliación de un abono, el depósito que se formó al ligarlo se anula, solo si salió de
+    ese abono y nadie lo cambió después (lo registrado en Comprobantes se queda)."""
+    dep = depositos_col.find_one({"_id": _oid(deposito_id), "estado": "vigente"})
+    if (not dep or dep.get("origen") != "banco" or dep.get("movimiento_id") != movimiento_id
+            or len(dep.get("historial") or []) > 1):
+        return False
+    depositos_col.update_one({"_id": dep["_id"]}, {"$set": {"estado": "anulado"}, "$push": {"historial": _hist(
+        "Anulado: se quitó la conciliación del abono en Bancos", usuario)}})
+    return True
 
 
 def editar(deposito_id: str, datos: dict, usuario: str) -> tuple[dict, bool]:
