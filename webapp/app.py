@@ -2163,7 +2163,7 @@ def comprobantes_list(
     sort_dir: str = "desc",
     page:     int = 1,
 ):
-    estado = estado if estado in ("vigentes", "anulados") else ""
+    estado = estado if estado in ("vigentes", "anulados", "borradores") else ""
     docs, total = pdb.get_comprobantes_unified(
         search=search, tipo=tipo, empresa=empresa, sunat=sunat, origen=origen,
         sort_by=sort_by, sort_dir=sort_dir, page=page, estado_doc=estado,

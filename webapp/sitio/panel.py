@@ -314,8 +314,10 @@ async def pago_accion(request: Request, orden_id: str, accion: str, tareas: Back
             tareas.add_task(avisos.de_orden, o)
             mensaje = "Solicitud anulada."
         elif accion == "comprobante":
-            await run_in_threadpool(ordenes.preparar_comprobante, orden_id, usuario)
-            mensaje = "Borrador listo en Comprobantes. No se emitió nada."
+            comp_id = await run_in_threadpool(ordenes.preparar_comprobante, orden_id, usuario)
+            # Lleva directo al borrador en Comprobantes, abierto para revisarlo y emitirlo
+            return _volver("/comprobantes", estado="borradores", ver=str(comp_id),
+                           ok="Borrador listo. Revísalo y emítelo cuando quieras: aún no se emitió nada.")
         else:
             raise HTTPException(404)
     except ordenes.Invalido as e:

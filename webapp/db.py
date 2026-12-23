@@ -4019,6 +4019,8 @@ def get_comprobantes_unified(
             q["anulado_por_nc"] = {"$ne": True}
         elif estado_doc == "anulados":
             q["$and"] = [{"$or": [{"estado": "anulado"}, {"anulado_por_nc": True}]}]
+        elif estado_doc == "borradores":
+            q["estado"] = "pre_registrado"
         if tipo == "credito":
             q.setdefault("$and", []).append(
                 {"$or": [{"cuotas_credito.0": {"$exists": True}}, {"fecha_vencimiento": {"$nin": [None, ""]}}]})
@@ -4055,6 +4057,8 @@ def get_comprobantes_unified(
             ))
             if mtch:
                 or_c.append({"socios": {"$in": [m["member_id"] for m in mtch]}})
+            if _re.fullmatch(r"(?i)ipidet-\d+", search.strip()):
+                or_c.append({"socios": search.strip().upper()})
             # N.º de operación del banco: los comprobantes de los depósitos con esa operación (últimos 6 dígitos)
             from webapp import ingresos as _ing
             _op = _ing.operacion_valida(search)
@@ -4099,6 +4103,8 @@ def get_comprobantes_unified(
         all_docs = con + sin
     else:
         all_docs.sort(key=lambda d: d.get("fecha_emision") or "", reverse=rev)
+    # Los borradores (sin número ni fecha) van siempre arriba: son lo que falta emitir
+    all_docs.sort(key=lambda d: 0 if d.get("estado") == "pre_registrado" else 1)
 
     total = len(all_docs)
     start = (page - 1) * per_page

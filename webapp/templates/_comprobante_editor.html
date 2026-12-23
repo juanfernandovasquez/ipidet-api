@@ -665,6 +665,17 @@ function editorComprobante() {
       this.agregarLinea();
       // /comprobantes?nuevo=1 (la antigua «Preparar comprobante»): abre el constructor una sola vez
       const u = new URL(location.href);
+      // /comprobantes?ver=<id> (p. ej. desde Pagos web): abre ese comprobante en el constructor una sola vez
+      const ver = u.searchParams.get('ver');
+      if (ver && /^[0-9a-f]{24}$/.test(ver)) {
+        u.searchParams.delete('ver');
+        history.replaceState(null, '', u);
+        this.$nextTick(() => {
+          const fila = [...document.querySelectorAll('tr[data-comp]')].find(tr => { try { return JSON.parse(tr.dataset.comp).id === ver; } catch (e) { return false; } });
+          if (fila) this.cargarEdicion(JSON.parse(fila.dataset.comp));
+          else avisar('No encontré ese comprobante en esta página de la lista.', 'error');
+        });
+      }
       if (u.searchParams.get('nuevo')) {
         u.searchParams.delete('nuevo');
         history.replaceState(null, '', u);

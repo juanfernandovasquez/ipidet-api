@@ -51,7 +51,7 @@
     <div class="text-right">
       <div class="font-semibold">{% if o.monto %}{{ (o.monto_pagado or o.monto) | soles }}{% else %}Sin costo{% endif %}</div>
       <span class="badge badge-{{ estados[o.estado][1] }}">{{ estados[o.estado][0] }}</span>
-      {% if o.comprobante %}<div class="text-xs mt-1">{% if o.comprobante.numero %}<a class="text-blue-700 hover:underline" href="/comprobantes?search={{ o.comprobante.numero | urlencode }}">{{ o.comprobante.numero }}</a>{% else %}<a class="text-blue-700 hover:underline" href="/comprobantes?search={{ (o.member_id or o.nombre) | urlencode }}">Borrador en Comprobantes</a>{% endif %}</div>
+      {% if o.comprobante %}<div class="text-xs mt-1">{% if o.comprobante.numero %}<a class="text-blue-700 hover:underline" href="/comprobantes?search={{ o.comprobante.numero | urlencode }}">{{ o.comprobante.numero }}</a>{% else %}<a class="text-blue-700 hover:underline" href="/comprobantes?estado=borradores&ver={{ o.comprobante._id | string }}">Abrir borrador</a>{% endif %}</div>
       {% elif o.estado == 'confirmada' and o.monto %}<div class="mt-1"><span class="badge badge-red">Sin comprobante</span></div>{% endif %}
       {% if o.estado == 'confirmada' and o.monto %}<div class="mt-1">{% if o.en_banco %}<span class="badge badge-green">En el banco {{ o.en_banco.fecha | format_fecha if o.en_banco.fecha is defined else '' }}</span>{% else %}<span class="badge badge-gray" title="Se liga en Bancos al conciliar el abono de Niubiz o el depósito">Sin conciliar</span>{% endif %}</div>{% endif %}
     </div>
