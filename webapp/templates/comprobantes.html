@@ -1486,6 +1486,31 @@ function sendCompModal() {
   resultado: null,
   enviarPdf: true,
   enviarXml: true,
+  envio: { para: [], cc: [], copiaFija: '', paraInput: '', ccInput: '', error: '', cargando: false },
+
+  // Destinatarios sugeridos (asociados en «Para»; la empresa registrada en copia) y editables antes de emitir
+  async _cargarDestinatarios(id) {
+    this.envio = { para: [], cc: [], copiaFija: '', paraInput: '', ccInput: '', error: '', cargando: true };
+    try {
+      const info = await (await fetch('/api/comprobantes/' + id + '/email-info')).json();
+      this.envio.para = [...(info.para_sugeridos || [])];
+      this.envio.cc = (info.cc_sugeridos || []).filter(e => !this.envio.para.includes(e));
+      this.envio.copiaFija = info.copia_fija || '';
+    } catch (e) {}
+    this.envio.cargando = false;
+  },
+  _agregarCorreo(campo) {
+    const k = campo + 'Input';
+    const valores = (this.envio[k] || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+    const malo = valores.find(v => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v));
+    if (malo) { this.envio.error = '«' + malo + '» no es un correo válido.'; return; }
+    this.envio.error = '';
+    for (const v of valores) {
+      if (!this.envio.para.includes(v) && !this.envio.cc.includes(v)) this.envio[campo].push(v);
+    }
+    this.envio[k] = '';
+  },
+  _quitarCorreo(campo, e) { this.envio[campo] = this.envio[campo].filter(x => x !== e); },
 
   _btnShow(show) {
     if (!this.$refs.emitBtn) return;
@@ -1508,6 +1533,7 @@ function sendCompModal() {
     this.enviarXml = true;
     this.abierto = true;
     this.cargando = true;
+    this._cargarDestinatarios(id);
     // Reset result divs y botón
     if (this.$refs.resultadoOk)  this.$refs.resultadoOk.style.display  = 'none';
     if (this.$refs.resultadoErr) this.$refs.resultadoErr.style.display = 'none';
@@ -1550,7 +1576,8 @@ function sendCompModal() {
           await fetch('/comprobantes/' + this.compId + '/enviar-sunat-docs', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({pdf: this.enviarPdf, xml: this.enviarXml})
+            body: JSON.stringify({pdf: this.enviarPdf, xml: this.enviarXml,
+                                  to: this.envio.para, cc: this.envio.cc})
           });
         } catch(e) { /* silencioso — no bloquea el flujo */ }
         this._btnShow(false);
@@ -1746,6 +1773,28 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
                 XML SUNAT
               </span>
             </label>
+            <div x-show="enviarPdf || enviarXml" class="pt-2 border-t border-slate-100 space-y-2">
+              <p x-show="envio.cargando" class="text-xs text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i>Cargando destinatarios…</p>
+              <template x-for="campo in ['para', 'cc']" :key="campo">
+                <div>
+                  <p class="text-xs font-medium text-slate-600 mb-1" x-text="campo === 'para' ? 'Para' : 'Copia'"></p>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <template x-for="e in envio[campo]" :key="e">
+                      <span class="inline-flex items-center gap-1 bg-slate-100 text-slate-700 text-xs rounded-full px-2.5 py-1">
+                        <span x-text="e"></span>
+                        <button type="button" class="text-slate-400 hover:text-red-600" @click="_quitarCorreo(campo, e)" title="Quitar">&times;</button>
+                      </span>
+                    </template>
+                    <input type="text" class="input text-xs py-1 flex-1 min-w-[12rem]" x-model="envio[campo + 'Input']"
+                           :placeholder="campo === 'para' ? 'Agregar destinatario y Enter' : 'Agregar a alguien en copia y Enter'"
+                           @keydown.enter.prevent="_agregarCorreo(campo)" @blur="envio[campo + 'Input'] && _agregarCorreo(campo)">
+                  </div>
+                </div>
+              </template>
+              <p x-show="envio.error" class="text-xs text-red-600" x-text="envio.error"></p>
+              <p x-show="!envio.cargando && envio.para.length === 0" class="text-xs text-amber-700">Sin destinatario: agrega un correo en «Para» o no se enviará.</p>
+              <p x-show="envio.copiaFija" class="text-xs text-slate-500">Siempre va copia a <span x-text="envio.copiaFija"></span>.</p>
+            </div>
           </div>
 
         </div>

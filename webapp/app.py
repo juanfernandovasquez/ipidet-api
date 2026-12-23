@@ -1948,7 +1948,7 @@ def api_comprobante_email_info(comp_id: str):
     info = pdb.get_comprobante_email_info(comp_id)
     if not info:
         return JSONResponse({"error": "no encontrado"}, status_code=404)
-    return info
+    return {**info, "copia_fija": catalogos.copia_comprobantes()}
 
 
 @app.post("/comprobantes/{comp_id}/enviar-email")
@@ -2014,6 +2014,9 @@ async def comprobante_enviar_email(comp_id: str, request: Request):
     return JSONResponse({"ok": True, "enviados": len(to_emails)})
 
 
+_re_email = __import__("re").compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
+
+
 @app.post("/comprobantes/{comp_id}/enviar-sunat-docs")
 async def comprobante_enviar_sunat_docs(comp_id: str, request: Request):
     """Envía PDF y/o XML SUNAT al receptor del comprobante, detectando el email automáticamente."""
@@ -2037,9 +2040,16 @@ async def comprobante_enviar_sunat_docs(comp_id: str, request: Request):
     info        = pdb.get_comprobante_email_info(comp_id) or {}
     socios_info = info.get("socios_info") or []
 
-    # Asociados en «Para» y, si paga una empresa registrada, su correo en copia (db.get_comprobante_email_info)
-    to_emails = info.get("para_sugeridos") or []
-    cc_emails = info.get("cc_sugeridos") or []
+    # Lo que el equipo dejó en la ventana de emisión; si no mandó nada, los sugeridos: asociados en «Para» y, si paga
+    # una empresa registrada, su correo en copia (db.get_comprobante_email_info). Solo direcciones válidas.
+    def _validos(lista) -> list[str]:
+        return list(dict.fromkeys(e.strip().lower() for e in lista or []
+                                  if isinstance(e, str) and _re_email.fullmatch(e.strip())))[:15]
+    if "to" in body or "cc" in body:
+        to_emails, cc_emails = _validos(body.get("to")), _validos(body.get("cc"))
+    else:
+        to_emails = info.get("para_sugeridos") or []
+        cc_emails = info.get("cc_sugeridos") or []
     if not to_emails:
         return _JR({"ok": False, "error": "No se encontró email del destinatario"})
 
