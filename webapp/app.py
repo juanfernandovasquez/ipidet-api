@@ -2173,14 +2173,16 @@ def comprobantes_list(
     sunat:    str = "",
     origen:   str = "",
     estado:   str = "",
+    medio:    str = "",
     sort_by:  str = "fecha_emision",
     sort_dir: str = "desc",
     page:     int = 1,
 ):
     estado = estado if estado in ("vigentes", "anulados", "borradores") else ""
+    medio = medio.strip()[:80]
     docs, total = pdb.get_comprobantes_unified(
         search=search, tipo=tipo, empresa=empresa, sunat=sunat, origen=origen,
-        sort_by=sort_by, sort_dir=sort_dir, page=page, estado_doc=estado,
+        sort_by=sort_by, sort_dir=sort_dir, page=page, estado_doc=estado, medio=medio,
     )
     _cache_productos: dict = {}   # una sola consulta de productos para toda la lista
     for d in docs:
@@ -2224,6 +2226,10 @@ def comprobantes_list(
         sunat          = sunat,
         origen         = origen,
         estado         = estado,
+        medio          = medio,
+        # El catálogo y, después, los valores antiguos que aún tienen los comprobantes
+        medios_filtro  = list(dict.fromkeys(pdb.get_medios_pago() + sorted(
+            m.strip() for m in pdb.comprobantes_col.distinct("medio_pago") if isinstance(m, str) and m.strip()))),
         origenes       = catalogos.ORIGENES_EMISION,
         motivos_anular = catalogos.MOTIVOS_ANULAR_REGISTRO,
         series_plataforma = list(_series_plataforma().values()),

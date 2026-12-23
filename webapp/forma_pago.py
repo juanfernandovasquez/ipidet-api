@@ -38,7 +38,6 @@ def fecha_y_medio(comp: dict) -> tuple[str, str]:
     fecha = la escrita en el comprobante, la de sus cuotas cobradas o la del depósito conciliado en el banco;
     método = el del comprobante o el de los pagos que salda (FK `payment_id`). La fecha del pago del socio no sirve:
     al registrar el comprobante se le copia su fecha de emisión. Mismas reglas que el Excel de contabilidad."""
-    from bson import ObjectId
     cobradas = [c["fecha_pago"] for c in cuotas_de(comp) if c.get("fecha_pago")]
     fecha = comp.get("fecha_pago") or (max(cobradas) if cobradas else "")
     medio = (comp.get("medio_pago") or "").strip()
@@ -53,19 +52,8 @@ def fecha_y_medio(comp: dict) -> tuple[str, str]:
                 deps = ingresos.de_comprobantes([str(comp["_id"])]).get(str(comp["_id"])) or []
                 fecha = deps[-1]["fecha"] if deps else ""
         if not medio:
-            medios = []
-            for it in comp.get("items") or []:
-                if not ObjectId.is_valid(str(it.get("payment_id"))):
-                    continue
-                p = pdb.payments_col.find_one({"_id": ObjectId(it["payment_id"])},
-                                              {"medio_pago": 1, "cuotas": 1, "pagos_parciales": 1}) or {}
-                fila = p
-                if it.get("tipo_pago") in ("cuota", "parcial"):
-                    fila = next((x for x in p.get("cuotas" if it["tipo_pago"] == "cuota" else "pagos_parciales") or []
-                                 if str(x.get("numero")) == str(it.get("cuota_numero"))), {})
-                if fila.get("medio_pago"):
-                    medios.append(fila["medio_pago"])
-            medio = ", ".join(dict.fromkeys(medios))
+            pdb.medios_por_fk([doc])
+            medio = doc["medio_efectivo"]
     return fecha, medio
 
 

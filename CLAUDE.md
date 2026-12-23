@@ -119,6 +119,9 @@ python migrate_lineas_producto.py --probar
 python migrate_medios_web.py --probar
 python migrate_borradores_web.py --probar
 
+# Pone a los comprobantes sin método de pago el de los pagos que salda, solo por FK (idempotente)
+python migrate_medio_comprobantes.py --probar
+
 # Pasa los pagos con estados eliminados (Pendiente, Por cobrar, Revisar, En revisión) a los que quedan (idempotente)
 python migrate_estados_pago.py --probar
 
@@ -1907,6 +1910,8 @@ Un XML importado es SOL salvo que su serie sea de la plataforma. Solo se importa
 **Un solo constructor** (`_comprobante_editor.html`, decisión del usuario 2026-12-13): crear y editar se hace en un panel dentro de Comprobantes, con la vista previa y el desglose para SOL, el DNI del destinatario, el comprador que no es socio, el descuento del socio (`/api/facturacion/precio-socio`), el vínculo con su pago (`/api/billing/find-payment`, solo para mostrarlo: el servidor lo resuelve igual), el crédito con cuotas, la fecha de pago y la edición. Guarda por `POST /comprobantes/add` y `POST /comprobantes/{id}/update` (el servidor no cambió). Se verificó que manda lo mismo que los dos constructores anteriores. Va en el bloque `fuera_del_contenido` de `base.html`: dentro de `#contenido` quedaría bajo el menú (su animación crea una capa propia). No volver a crear otra pantalla para armar comprobantes.
 
 **La tabla de la lista** (rediseño pedido por el usuario, 2026-12-15: «más ordenado y vistoso, sin restar funciones»): 10 columnas — Comprobante (N.º, tipo y dónde se emitió), Cliente (empresa o persona y sus socios), **Emisión**, **Pago** (ordenables; `sort_by=fecha_pago`), Forma de pago (contado o crédito con cuotas pagadas y **vence** — el vencimiento solo existe al crédito —, y la OC), Monto (+IGV), Estado (documento, SUNAT y NC en una columna), **Banco** (`bancos.estado_cobro`: Conciliado con fecha y banco, Por cobrar, Fuera del banco, Sin depósito, Sin estado de cuenta; los mismos grupos que Bancos → Comprobantes y banco) y Acciones: un botón con texto según el caso (Emitir / Cobrar cuota / PDF) y el resto en el menú «⋯» agrupado (Ver y enviar · SUNAT · Corregir · Anular), fijo en pantalla para que la tabla no lo corte. Toda acción nueva de una fila va en ese menú.
+
+**Método de pago en la lista** (pedido del usuario, 2026-12-23): la columna «Forma y método de pago» y el filtro «Método de pago» (`medio`, opciones = catálogo + valores antiguos; «Sin método») usan `db.medios_por_fk`: el `medio_pago` del comprobante o, si no tiene, el de los pagos que salda por FK (cuota o parcial por su número), con una consulta para toda la lista. `create_comprobante` guarda ese método si no lo traen; `forma_pago.fecha_y_medio` usa la misma función.
 
 **Borradores primero** (pedido del usuario, 2026-12-23: «no lo encuentro»): un borrador no tiene número ni fecha de emisión, así que `get_comprobantes_unified` los pone siempre arriba; el filtro Estado tiene «Borradores (sin emitir)» (`estado=borradores`) y la búsqueda acepta el N.º IPIDET-…. `?ver=<id>` abre ese comprobante en el constructor (debe estar en la página). «Preparar borrador» en Pagos web lleva directo ahí (`/comprobantes?estado=borradores&ver=…`), y el pago muestra «Abrir borrador».
 

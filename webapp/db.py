@@ -3748,13 +3748,41 @@ def get_comprobante_stats() -> dict:
 SIN_XML = {"xml_raw": 0, "sunat_xml": 0}
 
 
+def medios_por_fk(docs: list) -> None:
+    """Pone `medio_efectivo` en cada comprobante: su `medio_pago` o, si no lo tiene, el de los pagos que salda por FK
+    (`payment_id`; una cuota o un parcial, por su número). Una sola consulta para toda la lista; nada por nombre."""
+    falta = [d for d in docs if not (d.get("medio_pago") or "").strip()]
+    pids = {str(it.get("payment_id")) for d in falta for it in d.get("items") or []
+            if ObjectId.is_valid(str(it.get("payment_id") or ""))}
+    pagos = ({str(p["_id"]): p for p in payments_col.find({"_id": {"$in": [ObjectId(i) for i in pids]}},
+                                                         {"medio_pago": 1, "cuotas": 1, "pagos_parciales": 1})}
+             if pids else {})
+    for d in docs:
+        medio = (d.get("medio_pago") or "").strip()
+        if not medio:
+            medios = []
+            for it in d.get("items") or []:
+                p = pagos.get(str(it.get("payment_id") or ""))
+                if not p:
+                    continue
+                fila = p
+                if it.get("tipo_pago") in ("cuota", "parcial"):
+                    fila = next((x for x in p.get("cuotas" if it["tipo_pago"] == "cuota" else "pagos_parciales") or []
+                                 if str(x.get("numero")) == str(it.get("cuota_numero"))), {})
+                if (fila.get("medio_pago") or "").strip():
+                    medios.append(fila["medio_pago"].strip())
+            medio = ", ".join(dict.fromkeys(medios))
+        d["medio_efectivo"] = medio
+
+
 def get_comprobantes_unified(
     search: str = "", tipo: str = "", empresa: str = "",
     fecha: str = "", sunat: str = "", origen: str = "",
     sort_by: str = "fecha_emision", sort_dir: str = "desc",
-    page: int = 1, per_page: int = 50, estado_doc: str = "",
+    page: int = 1, per_page: int = 50, estado_doc: str = "", medio: str = "",
 ) -> tuple:
-    """Lista de comprobantes. tipo «credito» = los que son al crédito (cuotas o vencimiento)."""
+    """Lista de comprobantes. tipo «credito» = los que son al crédito (cuotas o vencimiento). `medio` = método de pago
+    (el del comprobante o, si no tiene, el de los pagos que salda: medios_por_fk); «sin» = sin método."""
     include_comp = tipo in ("", "boleta", "factura", "recibo", "nota_credito", "credito")
     member_cache: dict = {}
     nombres_socios = _NombresSocios()
@@ -3848,6 +3876,12 @@ def get_comprobantes_unified(
                 d["cuotas_vista"] = forma_pago.cuotas_de(d)
                 d["estado_credito"] = forma_pago.estado(d, _date.today().isoformat())
             all_docs.append(d)
+
+    medios_por_fk(all_docs)
+    if medio == "sin":
+        all_docs = [d for d in all_docs if not d["medio_efectivo"]]
+    elif medio:
+        all_docs = [d for d in all_docs if medio in d["medio_efectivo"].split(", ")]
 
     rev = sort_dir == "desc"
     if sort_by == "monto":
@@ -4036,6 +4070,10 @@ def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: 
     # Derive socios from items if provided
     if items:
         completar_lineas(items)
+        if not (medio_pago or "").strip():   # nace con el método de los pagos que salda (por FK)
+            _tmp = {"items": items}
+            medios_por_fk([_tmp])
+            medio_pago = _tmp["medio_efectivo"]
         tributos.sellar(items)
         seen = set()
         socios = [it["member_id"] for it in items

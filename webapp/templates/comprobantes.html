@@ -154,6 +154,14 @@
         <option value="sin_definir" {% if origen == 'sin_definir' %}selected{% endif %}>Sin definir</option>
       </select>
     </div>
+    <div>
+      <label class="block text-xs font-medium text-slate-600 mb-1">Método de pago</label>
+      <select name="medio" class="input text-sm">
+        <option value="">Todos</option>
+        {% for m in medios_filtro %}<option value="{{ m }}" {% if medio == m %}selected{% endif %}>{{ m }}</option>{% endfor %}
+        <option value="sin" {% if medio == 'sin' %}selected{% endif %}>Sin método</option>
+      </select>
+    </div>
     <div class="flex gap-2 self-end">
       <button type="submit" class="btn-primary text-sm">Filtrar</button>
       <a href="/comprobantes" class="btn-ghost text-sm">Limpiar</a>
@@ -173,7 +181,7 @@
           {{ sort_th("Cliente", "empresa") }}
           {{ sort_th("Emisión", "fecha_emision") }}
           {{ sort_th("Pago", "fecha_pago") }}
-          <th class="text-left px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Forma de pago</th>
+          <th class="text-left px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Forma y método de pago</th>
           {{ sort_th("Monto", "monto", align='right') }}
           <th class="text-left px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Estado</th>
           <th class="text-left px-3 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Banco</th>
@@ -357,6 +365,8 @@
           {% else %}
             <span class="inline-flex items-center gap-1 text-xs font-medium bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded-full">Contado</span>
           {% endif %}
+          {% if c.medio_efectivo %}<div class="text-xs text-slate-700 mt-1" title="{{ 'Método de pago del comprobante' if c.medio_pago else 'Método de pago de los pagos que salda (Cobranzas)' }}"><i class="fa-regular fa-credit-card text-[10px] text-slate-400 mr-1"></i>{{ c.medio_efectivo }}</div>
+          {% elif c.estado != 'anulado' and c.tipo != 'nota_credito' %}<div class="text-[11px] text-slate-300 mt-1">Sin método</div>{% endif %}
           {% if c.orden_compra %}<div class="text-[10px] text-slate-400 mt-0.5 font-mono" title="Orden de compra del cliente">OC {{ c.orden_compra }}</div>{% endif %}
         </td>
         <td class="px-3 py-3 text-right whitespace-nowrap">
