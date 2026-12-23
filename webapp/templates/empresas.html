@@ -405,33 +405,18 @@ function empresaRow(nombre) {
       this.loadingDocs = true;
       this.documentos  = [];
       try {
-        const [rF, rC] = await Promise.all([
-          fetch('/api/empresas/facturas?empresa='     + encodeURIComponent(this.empresaNombre)),
-          fetch('/api/empresas/comprobantes?empresa=' + encodeURIComponent(this.empresaNombre)),
-        ]);
-        const facturas     = await rF.json();
+        const rC = await fetch('/api/empresas/comprobantes?empresa=' + encodeURIComponent(this.empresaNombre));
         const comprobantes = await rC.json();
-
-        const normF = facturas.map(f => ({
-          ...f,
-          _tipo_doc:        'credito',
-          numero:            f.numero_factura || '—',
-          monto_total:       f.monto || 0,
-          concepto:          f.concepto || '',
-          producto_nombre:   '',
-          estado_credito:    f.estado || 'pendiente',
-          fecha_vencimiento: f.fecha_vencimiento || '',
-          socios_info:       [],
-        }));
+        // Las facturas al crédito son comprobantes con cuotas (forma de pago crédito)
         const normC = comprobantes.map(c => ({
           ...c,
-          _tipo_doc:        'comprobante',
-          estado_credito:    null,
-          fecha_vencimiento: '',
-          socios:            [],
+          _tipo_doc:        c.es_credito ? 'credito' : 'comprobante',
+          estado_credito:    c.es_credito ? (c.estado_credito || 'pendiente') : null,
+          fecha_vencimiento: c.es_credito ? (c.fecha_vencimiento || '') : '',
+          socios:            c.socios_info || [],
         }));
 
-        const todos = [...normF, ...normC];
+        const todos = normC;
         todos.sort((a, b) => (b.fecha_emision || '').localeCompare(a.fecha_emision || ''));
         this.documentos = todos;
         this.docsLoaded  = true;

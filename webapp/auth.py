@@ -98,9 +98,7 @@ _PATH_MAP = [
     ("/api/billing",      "billing"),
     ("/api/payments",     "billing"),
     ("/api/facturacion",  "billing"),
-    ("/api/facturas-credito", "billing"),
     ("/api/sunat",        "billing"),
-    ("/facturas-credito", "billing"),   # enviar por correo una factura de Crédito empresa
     ("/comprobantes",     SECCIONES_COMPROBANTES),
     ("/api/comprobantes", SECCIONES_COMPROBANTES),
     ("/fraccionamientos", "fraccionamientos"),

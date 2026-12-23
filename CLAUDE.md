@@ -290,7 +290,7 @@ Los estilos viven en `webapp/static/ipidet.css` y la configuración de Tailwind 
 - Los contadores deben mostrar el total real, no solo los registros de la página visible.
 - **Celular y computadora** (pedido del usuario, 2026-12-22: «todo completamente responsive»): ninguna pantalla puede ensanchar la página a 375 px. Un `select` de opciones largas o un grupo con `shrink-0` dentro de una fila sin `flex-wrap` son la causa habitual; `ipidet.css` limita `select` y los hijos de `form.flex-wrap` al ancho, y `.sr-only` lleva `left/top: 0` (el texto oculto de una tabla ancha se escapaba de su caja: Egresos medía 1765 px). Cabeceras de fila con botones: `flex-wrap` y el grupo de botones `w-full sm:w-auto`.
 - **Menú lateral plegable** (escritorio, 2026-12-20): botón ««» en su cabecera → `plegarMenu()` (`ipidet.js`) pone `menu-plegado` en `<html>` y lo recuerda en `localStorage` (se aplica antes de pintar). Plegado queda una franja de 4rem con iconos, contadores y el nombre al pasar el mouse (`data-titulo`). Un elemento nuevo del menú usa el macro `nav()`; un texto que deba ocultarse plegado lleva `sidebar-texto`.
-- **Indicadores de crédito de Comprobantes** (`get_comprobante_stats`): suman las facturas de Crédito empresa y las facturas al crédito de Comprobantes (por cuotas, `forma_pago.estado`; monto = cuotas sin cobrar; sin las anuladas por NC).
+- **Indicadores de crédito de Comprobantes** (`get_comprobante_stats`): suman las facturas al crédito de Comprobantes (por cuotas, `forma_pago.estado`; monto = cuotas sin cobrar; sin las anuladas por NC).
 
 ### R12 — Agente de correos: un solo camino para responder
 
@@ -337,7 +337,7 @@ La web pública, el panel, los socios y los pagos comparten servidor y dominio: 
 - Lo aceptado por SUNAT no se edita (número, fecha, montos, IGV): se corrige con nota de crédito.
 - **Nunca probar contra APISPERU ni emitir sin autorización expresa del usuario.** Las pruebas sustituyen `sunat_client.httpx`. `/invoice/xml` y `/note/xml` generan el XML sin enviarlo a SUNAT; la consulta `/invoice/status` respondió contra producción aunque el usuario indicó beta (2026-11-27), así que no se usó `/send` en pruebas.
 - **Forma de pago** (`webapp/forma_pago.py`): una factura al crédito guarda `cuotas_credito` [{numero, monto, fecha_venc, estado, fecha_pago}] y se informa a SUNAT con el monto neto pendiente y cada cuota (RS 193-2020). Cada cuota vence después de la emisión y las cuotas suman el pendiente (hoy el total: sin detracción ni pago inicial). El estado (pendiente, vencido, cobrado) se calcula de las cuotas; se cobra por cuota (`POST /comprobantes/{id}/credito/cobrar` con `numero`). Un comprobante antiguo con solo `fecha_vencimiento` es una cuota.
-- **PDF al crédito** (2026-12-20): la cabecera dice «Forma de pago: Crédito - vence …» (o el n.º de cuotas) en vez de «Fecha pago», y debajo del total va «CONDICIONES DE PAGO»: forma, monto neto pendiente (`forma_pago.pendiente`), vencimiento y cada cuota con su estado. El envío de Crédito empresa (`/facturas-credito/{id}/enviar-email`) pasa vencimiento y cuotas; el constructor lista las cuotas en la vista previa.
+- **PDF al crédito** (2026-12-20): la cabecera dice «Forma de pago: Crédito - vence …» (o el n.º de cuotas) en vez de «Fecha pago», y debajo del total va «CONDICIONES DE PAGO»: forma, monto neto pendiente (`forma_pago.pendiente`), vencimiento y cada cuota con su estado. El constructor lista las cuotas en la vista previa.
 - **Fecha y método de pago en los correos** (2026-12-20): `forma_pago.fecha_y_medio(comp)` da la fecha real (la del comprobante, sus cuotas cobradas o el depósito conciliado; nunca la del pago del socio, que copia la emisión) y el método (el del comprobante o el de los pagos que salda, por FK). La usan `mailer.tpl_comprobante_pago` (Forma de pago · Fecha de pago · Método de pago; al crédito sin cobrar dice «Pendiente» y el correo se titula «Comprobante emitido» en vez de «Confirmación de pago») y `tpl_comprobante` (envíos desde Cobranzas y Facturación por empresa). Mismas reglas que el Excel de contabilidad.
 - **Copia:** todo correo con un comprobante lleva copia a `catalogos.copia_comprobantes()` (Configuración → Facturación; vacío = email de la organización). Usar `app._copias()` en cualquier envío nuevo de comprobantes.
 
@@ -538,7 +538,6 @@ Base: `ipidet_agent` — URI en `.env` como `MONGODB_URI`. En Atlas, el cliente 
 | `payments_col` | `payments` | `webapp/db.py` | Pagos/cobranzas por período |
 | `faqs_col` | `faqs` | `webapp/db.py` | Base de conocimiento del agente |
 | `companies_col` | `companies` | `webapp/db.py` | Empresas empleadoras |
-| `credito_col` | `facturas_credito` | `webapp/db.py` | Crédito empresa (facturas a cobrar) |
 | `productos_col` | `productos` | `webapp/db.py` | Productos facturables (cuotas, eventos) |
 | `comprobantes_col` | `comprobantes` | `webapp/db.py` | Comprobantes emitidos (boletas/facturas) |
 | `comunicaciones_col` | `comunicaciones` | `webapp/db.py` | Historial de emails masivos |
@@ -597,7 +596,7 @@ generar_cobros_periodo() · create_member() · get_or_create_payment()
     "pagado"        (auto cuando monto_pagado≥total)   │
     "debe"          (auto cuando no hay parciales)      │
         │                                               │
-        │ sync_credito_to_cobranzas()                  │
+        │ sync_comp_credito_to_payments()              │
         ▼                                               │
    "pagado" / "debe"   (la factura al crédito se cobró / aún no)┘
 ```
@@ -611,8 +610,8 @@ generar_cobros_periodo() · create_member() · get_or_create_payment()
 | `_sync_estado_from_parciales` | No hay pagos_parciales | `"debe"` |
 | `_sync_estado_from_parciales` | monto_pagado ≥ monto_total | `"pagado"` |
 | `_sync_estado_from_parciales` | monto_pagado < monto_total | `"parcial"` |
-| `sync_credito_to_cobranzas` | Factura de crédito cobrada | `"pagado"` en payments de socios vinculados |
-| `sync_credito_to_cobranzas` / `sync_comp_credito_to_payments` | Factura al crédito sin cobrar | `"debe"` (Cobranzas la muestra «a cargo de la empresa») |
+| `sync_comp_credito_to_payments` | Factura al crédito cobrada (todas sus cuotas) | `"pagado"` en los pagos de sus líneas |
+| `sync_comp_credito_to_payments` | Factura al crédito sin cobrar | `"debe"` (Cobranzas la muestra «a cargo de la empresa») |
 
 **Las transiciones manuales** (vía `update_payment`) son las únicas que cambian entre: `"debe"`, `"pagado"`, `"exonerado"`, `"no_aplica"`, `"retirar"`.
 
@@ -620,7 +619,7 @@ generar_cobros_periodo() · create_member() · get_or_create_payment()
 
 | Antes | Ahora | De dónde sale |
 |---|---|---|
-| «Por cobrar» (factura al crédito a una empresa) | «Debe» + **a cargo de la empresa** | `db.pagos_a_cargo_de_empresa()` / `a_cargo_de_empresa(pago)`: comprobantes al crédito sin cobrar y facturas de crédito, por FK (R8) |
+| «Por cobrar» (factura al crédito a una empresa) | «Debe» + **a cargo de la empresa** | `db.pagos_a_cargo_de_empresa()` / `a_cargo_de_empresa(pago)`: comprobantes al crédito sin cobrar, por FK (R8) |
 | «En revisión» (pago informado por la web) | Reloj azul en Cobranzas | `sitio.ordenes.pagos_por_verificar()`: órdenes `en_revision` |
 | «Pendiente» (recién generado) | «Debe» | — |
 
@@ -802,33 +801,13 @@ activo       bool
 created_at   datetime
 ```
 
-### 7.7 Colección `facturas_credito`
+### 7.7 Colección `facturas_credito` (retirada)
 
-Facturas emitidas a empresas en modalidad crédito (cobrar después).
-Al crear con socios+periodo, `sync_credito_to_cobranzas()` sincroniza el estado en `payments`.
-
-```
-empresa           string
-empresa_id        string | null    FK → companies._id  (auto-resuelto al crear/editar)
-numero_factura    string
-monto             float
-fecha_emision     string    "YYYY-MM-DD"
-fecha_vencimiento string    "YYYY-MM-DD"
-concepto          string
-socios            [string]  member_ids beneficiarios
-periodo           string    "2026" | "2025" | ""
-estado            string    "pendiente" | "cobrado" | "vencido"
-fecha_cobro       string | null
-comentarios       [{ texto: string, fecha: "YYYY-MM-DD HH:MM" }]
-cuotas            [{
-                    numero:     int
-                    monto:      float
-                    fecha_venc: string | null
-                    fecha_pago: string | null
-                    estado:     "pendiente" | "pagado"
-                  }]
-created_at        datetime
-```
+Era el sistema antiguo «Crédito empresa»: una ficha aparte con el número escrito a mano y los socios + período en
+texto. Se retiró el 2026-12-22: **una factura al crédito es un comprobante con forma de pago crédito** (`cuotas_credito`,
+sección 19 y R14), emitido por la plataforma o importado del XML de SOL. La colección conserva solo sus fichas
+antiguas (ya importadas como comprobantes con su cobro); ningún código la lee, salvo
+`socios_unir` al unir fichas duplicadas. No vuelvas a crear otra colección para facturas al crédito.
 
 ### 7.8 Colección `productos`
 
@@ -1136,17 +1115,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 
 #### Crédito empresa
 
-| Método | Ruta | Descripción |
-|--------|------|-------------|
-| `GET` | `/billing/credito` | Redirige a `/comprobantes?tipo=credito` (la vista de crédito vive en Comprobantes; estas rutas las usa su modal) |
-| `POST` | `/billing/credito/{id}/estado` | Cambiar estado (cobrado/pendiente) |
-| `POST` | `/billing/credito/{id}/delete` | Eliminar factura |
-| `POST` | `/billing/credito/{id}/comentarios/add` | Agregar comentario |
-| `POST` | `/billing/credito/{id}/comentarios/{idx}/delete` | Eliminar comentario |
-| `POST` | `/billing/credito/{id}/cuotas/add` | Agregar cuota |
-| `POST` | `/billing/credito/{id}/cuotas/{n}/update` | Actualizar cuota |
-| `POST` | `/billing/credito/{id}/cuotas/{n}/delete` | Eliminar cuota |
-| `POST` | `/billing/credito/{id}/update` | Editar datos de la factura |
+`GET /billing/credito` solo redirige a `/comprobantes?tipo=credito` («Solo crédito»: comprobantes con cuotas o vencimiento). Cobrar una cuota: `POST /comprobantes/{id}/credito/cobrar` (sección 19).
 
 #### Empresas
 
@@ -1431,26 +1400,6 @@ delete_comprobante(comprobante_id: str)  # soft delete: estado="anulado"
 get_comprobante_stats() → dict
 ```
 
-### Crédito empresa
-
-```python
-get_facturas_credito(empresa="", estado="") → docs[]
-create_factura_credito(empresa: str, numero_factura: str, monto: float,
-                       fecha_emision: str, fecha_vencimiento: str,
-                       concepto="", socios=None, periodo="") → str
-update_factura_credito_estado(factura_id: str, estado: str, fecha_cobro="")
-  # llama sync_credito_to_cobranzas() automáticamente
-update_factura_credito_fields(factura_id: str, fields: dict)
-delete_factura_credito(factura_id: str)
-add_comentario_credito(factura_id, texto)
-delete_comentario_credito(factura_id, idx)
-add_cuota_credito(factura_id: str, monto: float, fecha_venc: str) → dict
-update_cuota_credito(factura_id: str, numero: int, estado: str, fecha_pago="")
-delete_cuota_credito(factura_id: str, numero: int)
-get_credito_stats() → dict
-sync_credito_to_cobranzas(factura_id: str)  # sincroniza estado en payments
-```
-
 ### Vista fraccionamientos
 
 ```python
@@ -1725,7 +1674,6 @@ Normalización que aplica:
 - **`sync_comprobante_to_payments` — fast vs slow path:** Si `items[].payment_id` + `items[].tipo_pago` presentes → FK directa O(1). Si no → inferencia por nombre de producto (frágil, solo para documentos históricos). El fast path es el único camino correcto para documentos nuevos.
 - **Auto-sync en `update_comprobante`:** Editar un comprobante propaga los cambios a los `payments` vinculados automáticamente. No hay botón "Sincronizar" en la UI.
 - **`migrate_fks.py` para datos históricos:** Backfill idempotente de todos los campos FK en documentos pre-existentes. Corre solo cuando hay datos sin migrar; no toca estados ni montos.
-- **`sync_credito_to_cobranzas`:** Se llama automáticamente desde `create_factura_credito` y `update_factura_credito_estado`. Sincroniza el estado de `payments` de los socios vinculados a la factura de crédito.
 - **`certifi` en Atlas:** → ver R6.
 - **Índices:** `db._ensure_indexes()` crea cada índice por separado al arrancar; si uno falla (por ejemplo el único de `publico.email` con duplicados), el aviso queda en el log y los demás se crean igual. Toda consulta nueva frecuente necesita su índice ahí. Solo se vuelven a crear cuando cambia la lista (huella en `config.indices_db`): un índice nuevo se agrega a la lista y se crea en el siguiente arranque.
 - **Velocidad (2026-12-10):** Atlas está lejos del servidor y **cada consulta tarda ~0,2 s**, aunque traiga poco. Lo que hace lenta una pantalla es el número de consultas, no su tamaño. Reglas:

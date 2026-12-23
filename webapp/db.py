@@ -36,7 +36,6 @@ members_col = _db.members
 payments_col = _db.payments
 faqs_col = _db.faqs
 companies_col = _db.companies
-credito_col = _db.facturas_credito
 productos_col = _db.productos
 comprobantes_col = _db.comprobantes
 config_col = _db.config
@@ -914,7 +913,7 @@ def _cumple_estado(pago: dict | None, filtro: str, a_cargo: dict | None = None) 
 
 def pagos_a_cargo_de_empresa() -> dict[str, dict]:
     """{payment_id: {origen, id, numero, empresa}} de los pagos que salda una factura al crédito a una empresa que
-    todavía no se cobra (comprobante al crédito o factura de crédito), por FK (R8). Reemplaza al antiguo estado
+    todavía no se cobra (comprobante al crédito), por FK (R8). Reemplaza al antiguo estado
     «por cobrar»: se calcula de la factura, así nunca queda desfasado. Caché de 60 s (`catalogos.invalidar`)."""
     def calcular() -> dict[str, dict]:
         out: dict[str, dict] = {}
@@ -927,14 +926,6 @@ def pagos_a_cargo_de_empresa() -> dict[str, dict]:
                 if it.get("payment_id") and it.get("tipo_pago") == "principal" and not it.get("nc_id"):
                     out[str(it["payment_id"])] = {"origen": "comprobante", "id": str(c["_id"]),
                                                   "numero": c.get("numero") or "", "empresa": c.get("empresa") or ""}
-        for f in credito_col.find({"estado": {"$ne": "cobrado"}},
-                                  {"numero_factura": 1, "empresa": 1, "payment_ids": 1, "cuotas": 1}):
-            if f.get("cuotas") and all(c.get("estado") == "pagado" for c in f["cuotas"]):
-                continue
-            for pid in f.get("payment_ids") or []:
-                if pid:
-                    out.setdefault(str(pid), {"origen": "credito", "id": str(f["_id"]),
-                                              "numero": f.get("numero_factura") or "", "empresa": f.get("empresa") or ""})
         return out
     return catalogos._cached("pagos_a_cargo_de_empresa", calcular)
 
@@ -3191,303 +3182,6 @@ def get_wc_payment_by_email(email: str, periodo: str | None) -> dict | None:
 
 # ── Facturas a crédito ────────────────────────────────────────────────────────
 
-def _sync_credito_estado(doc: dict) -> str:
-    if doc.get("estado") == "cobrado":
-        return "cobrado"
-    venc = doc.get("fecha_vencimiento")
-    if venc and venc < _date.today().isoformat():
-        return "vencido"
-    return "pendiente"
-
-
-def get_facturas_credito(empresa: str = "", estado: str = "") -> list:
-    q: dict = {}
-    if estado:
-        q["estado"] = estado
-    docs = list(credito_col.find(q).sort("fecha_vencimiento", 1))
-    if empresa:
-        emp = empresa.strip()
-        company = companies_col.find_one(
-            {"$or": [
-                {"nombre":      {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-                {"razon_social": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-            ]},
-            {"nombre": 1, "razon_social": 1},
-        )
-        variants = {emp.lower()}
-        if company:
-            if company.get("nombre"):
-                variants.add(company["nombre"].lower())
-            if company.get("razon_social") and company["razon_social"].strip():
-                variants.add(company["razon_social"].lower().strip())
-        def _matches(de: str) -> bool:
-            de = (de or "").lower().strip()
-            return bool(de) and any(de in v or v in de for v in variants)
-        docs = [d for d in docs if _matches(d.get("empresa", ""))]
-    for d in docs:
-        d["estado"] = _sync_credito_estado(d)
-    docs = _clean(docs)
-    # Enriquecer socios: lista de IDs → lista de {member_id, nombre_completo}
-    all_ids = {mid for d in docs for mid in (d.get("socios") or [])}
-    if all_ids:
-        members_map = {
-            m["member_id"]: f"{m.get('apellidos','')} {m.get('nombres','')}".strip()
-            for m in members_col.find(
-                {"member_id": {"$in": list(all_ids)}},
-                {"member_id": 1, "apellidos": 1, "nombres": 1},
-            )
-        }
-        for d in docs:
-            d["socios"] = [
-                {"member_id": mid, "nombre": members_map.get(mid, mid)}
-                for mid in (d.get("socios") or [])
-            ]
-    # Añadir campos calculados de cuotas
-    for d in docs:
-        cuotas = d.get("cuotas") or []
-        d["cuotas_total"]   = len(cuotas)
-        d["cuotas_pagadas"] = sum(1 for c in cuotas if c.get("estado") == "pagado")
-        d["cuotas_completo"] = d["cuotas_total"] > 0 and d["cuotas_pagadas"] == d["cuotas_total"]
-    return docs
-
-
-def create_factura_credito(empresa: str, numero_factura: str, monto: float,
-                            fecha_emision: str, fecha_vencimiento: str,
-                            concepto: str = "", socios: list | None = None,
-                            periodo: str = "",
-                            comprobante_id: str = "") -> str:
-    emp = empresa.strip()
-    empresa_id = None
-    if emp:
-        existing = companies_col.find_one(
-            {"$or": [
-                {"nombre":      {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-                {"razon_social": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-            ]},
-            {"nombre": 1},
-        )
-        if existing:
-            emp = existing["nombre"]
-            empresa_id = str(existing["_id"])
-        else:
-            add_company(nombre=emp)
-    # Pre-resolve payment_ids FK for each socio in this period
-    socios_list = socios or []
-    payment_ids: list[str] = []
-    if socios_list and periodo:
-        for mid in socios_list:
-            p = payments_col.find_one({"member_id": mid, "periodo": periodo}, {"_id": 1})
-            if p:
-                payment_ids.append(str(p["_id"]))
-    doc = {
-        "empresa":           emp,
-        "empresa_id":        empresa_id,
-        "numero_factura":    numero_factura.strip(),
-        "monto":             monto,
-        "fecha_emision":     fecha_emision,
-        "fecha_vencimiento": fecha_vencimiento,
-        "concepto":          concepto.strip(),
-        "socios":            socios_list,
-        "periodo":           periodo,
-        "estado":            "pendiente",
-        "payment_ids":       payment_ids,
-        "comprobante_id":    comprobante_id.strip() if comprobante_id else "",
-        "created_at":        datetime.now(timezone.utc),
-    }
-    factura_id = str(credito_col.insert_one(doc).inserted_id)
-    if socios_list and periodo:
-        sync_credito_to_cobranzas(factura_id)
-    return factura_id
-
-
-def sync_credito_to_cobranzas(factura_id: str) -> None:
-    """Sincroniza el estado de pagos en Cobranzas según el estado de cobro de la factura de crédito."""
-    f = credito_col.find_one({"_id": ObjectId(factura_id)})
-    if not f:
-        return
-    socios_raw = f.get("socios") or []
-    periodo    = f.get("periodo") or ""
-    if not socios_raw or not periodo:
-        return
-
-    # Normalizar: socios puede ser lista de strings o lista de {member_id, nombre}
-    socios = [
-        s if isinstance(s, str) else s.get("member_id", "")
-        for s in socios_raw
-    ]
-    socios = [s for s in socios if s]
-
-    cuotas = f.get("cuotas") or []
-    estado = f.get("estado", "pendiente")
-    empresa     = f.get("empresa") or None
-    medio_pago  = f.get("medio_pago") or None
-    link_const  = f.get("link_constancia") or None
-
-    empresa_id = None
-    if empresa:
-        emp_doc = companies_col.find_one(
-            {"nombre": {"$regex": f"^{_re.escape(empresa)}$", "$options": "i"}},
-            {"_id": 1},
-        )
-        empresa_id = str(emp_doc["_id"]) if emp_doc else None
-
-    if estado == "cobrado" or (cuotas and all(c.get("estado") == "pagado" for c in cuotas)):
-        new_estado = "pagado"
-        fecha = f.get("fecha_cobro") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    else:
-        new_estado = "debe"   # la empresa debe: pagos_a_cargo_de_empresa() lo calcula de esta factura
-        fecha = None
-
-    # Build fast-path map: member_id → payment ObjectId from FK list
-    payment_ids_fk = f.get("payment_ids") or []
-    fk_map: dict[str, ObjectId] = {}
-    if payment_ids_fk:
-        for pay in payments_col.find(
-            {"_id": {"$in": [ObjectId(x) for x in payment_ids_fk if x]},
-             "member_id": {"$in": socios}},
-            {"_id": 1, "member_id": 1},
-        ):
-            fk_map[pay["member_id"]] = pay["_id"]
-
-    for member_id in socios:
-        if member_id in fk_map:
-            p_id = fk_map[member_id]
-            p = payments_col.find_one({"_id": p_id}, {"_id": 1})
-        else:
-            # Fallback: text-pair lookup for legacy docs without payment_ids
-            p = payments_col.find_one({"member_id": member_id, "periodo": periodo})
-        if p:
-            upd: dict = {"estado": new_estado, "factura_credito_id": factura_id}
-            if new_estado == "pagado":
-                upd["fecha_pago"]       = fecha
-                upd["empresa_pagadora"] = empresa
-                upd["empresa_id"]       = empresa_id
-                upd["medio_pago"]       = medio_pago
-                upd["link_constancia"]  = link_const
-            else:
-                upd["fecha_pago"]       = None
-                upd["empresa_pagadora"] = None
-                upd["empresa_id"]       = None
-                upd["medio_pago"]       = None
-                upd["link_constancia"]  = None
-            payments_col.update_one({"_id": p["_id"]}, {"$set": upd})
-
-
-def update_factura_credito_estado(factura_id: str, estado: str,
-                                   fecha_cobro: str = "",
-                                   medio_pago: str = "",
-                                   link_constancia: str = "") -> None:
-    fields: dict = {"estado": estado}
-    if estado == "cobrado":
-        if fecha_cobro:
-            fields["fecha_cobro"] = fecha_cobro
-        fields["medio_pago"]      = medio_pago or None
-        fields["link_constancia"] = link_constancia or None
-    else:
-        # Revertir: limpiar datos de cobro
-        fields["fecha_cobro"]     = None
-        fields["medio_pago"]      = None
-        fields["link_constancia"] = None
-    credito_col.update_one({"_id": ObjectId(factura_id)}, {"$set": fields})
-    sync_credito_to_cobranzas(factura_id)
-
-
-def delete_factura_credito(factura_id: str) -> None:
-    revert = {"$set": {"estado": "debe", "fecha_pago": None,
-                       "empresa_pagadora": None, "medio_pago": None,
-                       "link_constancia": None},
-              "$unset": {"factura_credito_id": ""}}
-    # Pagos con enlace explícito (nuevo)
-    payments_col.update_many({"factura_credito_id": factura_id}, revert)
-    # Pagos sin enlace explícito, compat con registros anteriores
-    f = credito_col.find_one({"_id": ObjectId(factura_id)})
-    if f:
-        socios_raw = f.get("socios") or []
-        periodo    = f.get("periodo") or ""
-        if socios_raw and periodo:
-            socios = [s if isinstance(s, str) else s.get("member_id", "") for s in socios_raw]
-            socios = [s for s in socios if s]
-            payments_col.update_many(
-                {"member_id": {"$in": socios}, "periodo": periodo,
-                 "estado": {"$in": ["debe", "pagado"]},
-                 "factura_credito_id": {"$exists": False}},
-                revert,
-            )
-    credito_col.delete_one({"_id": ObjectId(factura_id)})
-
-
-def add_comentario_credito(factura_id: str, texto: str) -> dict:
-    fecha = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
-    comentario = {"texto": texto, "fecha": fecha}
-    credito_col.update_one(
-        {"_id": ObjectId(factura_id)},
-        {"$push": {"comentarios": comentario}},
-    )
-    return comentario
-
-
-def delete_comentario_credito(factura_id: str, idx: int) -> None:
-    doc = credito_col.find_one({"_id": ObjectId(factura_id)}, {"comentarios": 1})
-    if not doc:
-        return
-    comentarios = doc.get("comentarios", [])
-    if 0 <= idx < len(comentarios):
-        comentarios.pop(idx)
-        credito_col.update_one(
-            {"_id": ObjectId(factura_id)},
-            {"$set": {"comentarios": comentarios}},
-        )
-
-
-def add_cuota_credito(factura_id: str, monto: float, fecha_venc: str) -> dict:
-    doc = credito_col.find_one({"_id": ObjectId(factura_id)}, {"cuotas": 1})
-    cuotas = (doc.get("cuotas") or []) if doc else []
-    numero = max((c["numero"] for c in cuotas), default=0) + 1
-    cuota = {
-        "numero": numero,
-        "monto": monto,
-        "fecha_venc": fecha_venc or None,
-        "fecha_pago": None,
-        "estado": "pendiente",
-    }
-    credito_col.update_one({"_id": ObjectId(factura_id)}, {"$push": {"cuotas": cuota}})
-    return cuota
-
-
-def update_cuota_credito(factura_id: str, numero: int, estado: str, fecha_pago: str = "") -> None:
-    update: dict = {"cuotas.$.estado": estado}
-    if estado == "pagado" and fecha_pago:
-        update["cuotas.$.fecha_pago"] = fecha_pago
-    elif estado == "pendiente":
-        update["cuotas.$.fecha_pago"] = None
-    credito_col.update_one(
-        {"_id": ObjectId(factura_id), "cuotas.numero": numero},
-        {"$set": update},
-    )
-    sync_credito_to_cobranzas(factura_id)
-
-
-def delete_cuota_credito(factura_id: str, numero: int) -> None:
-    credito_col.update_one(
-        {"_id": ObjectId(factura_id)},
-        {"$pull": {"cuotas": {"numero": numero}}},
-    )
-    sync_credito_to_cobranzas(factura_id)
-
-
-def get_credito_stats() -> dict:
-    docs = list(credito_col.find({}))
-    pendientes = [d for d in docs if _sync_credito_estado(d) == "pendiente"]
-    vencidos   = [d for d in docs if _sync_credito_estado(d) == "vencido"]
-    cobrados   = [d for d in docs if d.get("estado") == "cobrado"]
-    return {
-        "total_pendiente": sum(d.get("monto", 0) for d in pendientes),
-        "total_vencido":   sum(d.get("monto", 0) for d in vencidos),
-        "total_cobrado":   sum(d.get("monto", 0) for d in cobrados),
-        "n_pendientes": len(pendientes),
-        "n_vencidos":   len(vencidos),
-    }
-
 
 # ── Eventos ───────────────────────────────────────────────────────────────────
 
@@ -4254,9 +3948,9 @@ def get_comprobante_stats() -> dict:
     q = {"estado": {"$ne": "anulado"}}
     docs = list(comprobantes_col.find(q, {"tipo": 1, "fecha_emision": 1, "estado": 1, "monto_total": 1,
                                           "efecto_pago": 1}))
-    cs = get_credito_stats()   # facturas de Crédito empresa (colección aparte)
-    # + las facturas al crédito de Comprobantes (cuotas_credito / fecha_vencimiento): antes no se contaban y los
-    # indicadores salían en 0. Estado por cuotas (forma_pago.estado); el monto es lo que falta cobrar.
+    # Facturas al crédito de Comprobantes (cuotas_credito / fecha_vencimiento). Estado por cuotas
+    # (forma_pago.estado); el monto es lo que falta cobrar.
+    cs = {"total_pendiente": 0.0, "total_vencido": 0.0, "total_cobrado": 0.0, "n_pendientes": 0, "n_vencidos": 0}
     from webapp import forma_pago as _fp
     _hoy_iso = hoy.isoformat()
     for d in comprobantes_col.find(
@@ -4299,10 +3993,8 @@ def get_comprobantes_unified(
     sort_by: str = "fecha_emision", sort_dir: str = "desc",
     page: int = 1, per_page: int = 50, estado_doc: str = "",
 ) -> tuple:
-    """Lista unificada de comprobantes (boletas/facturas) + facturas_credito."""
-    include_comp = tipo in ("", "boleta", "factura", "recibo", "nota_credito")
-    # credito docs always render as "Factura" in the tipo-doc column
-    include_cred = tipo in ("", "credito", "factura")
+    """Lista de comprobantes. tipo «credito» = los que son al crédito (cuotas o vencimiento)."""
+    include_comp = tipo in ("", "boleta", "factura", "recibo", "nota_credito", "credito")
     member_cache: dict = {}
     nombres_socios = _NombresSocios()
 
@@ -4318,18 +4010,6 @@ def get_comprobantes_unified(
         doc["socios_info"] = info
 
     all_docs: list = []
-    # Track self-contained crédito comprobantes for deduplication against facturas_credito.
-    # credito_numeros: text fallback (numero string match)
-    # credito_comp_ids: FK match (_id of comprobante stored as comprobante_id on factura_credito)
-    credito_numeros: set = set()
-    credito_comp_ids: set = set()
-
-    # Filtro SUNAT u origen implica excluir crédito (no aplica)
-    if sunat or origen:
-        include_cred = False
-
-    if estado_doc == "anulados":
-        include_cred = False
     if include_comp:
         # Lo anulado con número se conserva como registro (baja, nota de crédito o registro equivocado);
         # un borrador descartado no tiene número y no se lista.
@@ -4339,7 +4019,10 @@ def get_comprobantes_unified(
             q["anulado_por_nc"] = {"$ne": True}
         elif estado_doc == "anulados":
             q["$and"] = [{"$or": [{"estado": "anulado"}, {"anulado_por_nc": True}]}]
-        if tipo and tipo not in ("credito",):
+        if tipo == "credito":
+            q.setdefault("$and", []).append(
+                {"$or": [{"cuotas_credito.0": {"$exists": True}}, {"fecha_vencimiento": {"$nin": [None, ""]}}]})
+        elif tipo:
             q["tipo"] = tipo
         if empresa:
             q["empresa"] = {"$regex": _re.escape(empresa), "$options": "i"}
@@ -4397,44 +4080,8 @@ def get_comprobantes_unified(
             _enrich(d)
             # Al crédito: el estado sale de sus cuotas (una cuota vencida se ve sola, sin guardarla)
             if forma_pago.es_credito(d):
-                credito_numeros.add(d["numero"])
-                credito_comp_ids.add(d["_id"])  # FK dedup
                 d["cuotas_vista"] = forma_pago.cuotas_de(d)
                 d["estado_credito"] = forma_pago.estado(d, _date.today().isoformat())
-            all_docs.append(d)
-
-    if include_cred:
-        qc: dict = {}
-        if empresa:
-            qc["empresa"] = {"$regex": _re.escape(empresa), "$options": "i"}
-        if fecha:
-            qc["fecha_emision"] = fecha
-        if search:
-            _srx = _re.escape(search)
-            qc["$or"] = [
-                {"numero_factura": {"$regex": _srx, "$options": "i"}},
-                {"empresa":        {"$regex": _srx, "$options": "i"}},
-                {"concepto":       {"$regex": _srx, "$options": "i"}},
-            ]
-        for d in credito_col.find(qc):
-            numero_fac = d.get("numero_factura") or ""
-            fc_comp_id = d.get("comprobante_id") or ""
-            # Skip facturas_credito already represented by a self-contained crédito comprobante
-            # Prefer FK match (comprobante_id), fall back to numero text match
-            if (fc_comp_id and fc_comp_id in credito_comp_ids) or (numero_fac and numero_fac in credito_numeros):
-                continue
-            d["_id"] = str(d["_id"])
-            d["_tipo_doc"] = "credito"
-            d["tipo"] = "credito"
-            d["numero"] = numero_fac
-            d["monto_total"] = _sf(d.get("monto"))
-            d["estado_credito"] = _sync_credito_estado(d)
-            d["display_producto"] = d.get("concepto") or "—"
-            d["lineas"] = []
-            d["fecha_carga"] = d.get("fecha_vencimiento") or ""
-            _enrich(d)
-            d["socios"] = [{"member_id": si["member_id"], "nombre": si["nombre"]} for si in d["socios_info"]]
-            d["socios_map"] = {si["member_id"]: si["nombre"] for si in d["socios_info"]}
             all_docs.append(d)
 
     rev = sort_dir == "desc"
@@ -5527,81 +5174,6 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
     }
 
 
-def get_factura_credito_email_info(factura_id: str) -> dict | None:
-    """Devuelve la info necesaria para el modal de envío de email de una factura crédito."""
-    try:
-        fac = credito_col.find_one({"_id": ObjectId(factura_id)})
-    except Exception:
-        return None
-    if not fac:
-        return None
-
-    socios_info = []
-    for mid in (fac.get("socios") or []):
-        m = members_col.find_one(
-            {"member_id": mid},
-            {"nombres": 1, "apellidos": 1, "celular": 1, "dni": 1, "emails": 1},
-        )
-        if not m:
-            continue
-        email_principal = next(
-            (e["email"] for e in m.get("emails", [])
-             if e.get("principal") and e.get("estado") == "habilitado"),
-            next((e["email"] for e in m.get("emails", [])
-                  if e.get("estado") == "habilitado"), None),
-        )
-        socios_info.append({
-            "member_id": mid,
-            "nombre": f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip(),
-            "email": email_principal or "",
-            "celular": m.get("celular") or "",
-            "dni": m.get("dni") or "",
-        })
-
-    empresa = fac.get("empresa") or ""
-    empresa_email = ""
-    empresa_contacto = ""
-    if empresa:
-        emp = companies_col.find_one(
-            {"$or": [
-                {"nombre":      {"$regex": f"^{_re.escape(empresa)}$", "$options": "i"}},
-                {"razon_social": {"$regex": f"^{_re.escape(empresa)}$", "$options": "i"}},
-            ]},
-            {"contacto_email": 1, "contacto_nombre": 1},
-        )
-        if emp:
-            empresa_email    = emp.get("contacto_email") or ""
-            empresa_contacto = emp.get("contacto_nombre") or ""
-
-    if empresa and empresa_email:
-        para_sugerido = empresa_email
-        para_label = f"{empresa_contacto} ({empresa})" if empresa_contacto else empresa
-    elif socios_info and socios_info[0]["email"]:
-        para_sugerido = socios_info[0]["email"]
-        para_label = socios_info[0]["nombre"]
-    else:
-        para_sugerido = ""
-        para_label = ""
-
-    return {
-        "_id":              str(fac["_id"]),
-        "numero":           fac.get("numero_factura") or "",
-        "tipo":             "factura",
-        "fecha_emision":    fac.get("fecha_emision") or "",
-        "empresa":          empresa,
-        "empresa_email":    empresa_email,
-        "empresa_contacto": empresa_contacto,
-        "has_xml":          False,
-        "monto_total":      _sf(fac.get("monto")),
-        "items":            [{"producto_nombre": fac.get("concepto") or f"Membresía {fac.get('periodo', '')}".strip(),
-                              "monto": _sf(fac.get("monto"))}],
-        "concepto":         fac.get("concepto") or "",
-        "socios_info":      socios_info,
-        "para_sugerido":    para_sugerido,
-        "para_label":       para_label,
-    }
-
-
 # Cambiar este valor cuando cambie la lógica de sync_comprobante_to_payments: al arrancar se resincronizan
 # una vez todos los comprobantes ligados. Lo nuevo ya se sincroniza al crear, editar o importar, así que no
 # hace falta reescribir los pagos cada día (eso tardaba ~50 s y deshacía en silencio correcciones de Cobranzas).
@@ -5751,6 +5323,11 @@ def get_comprobantes_por_empresa(empresa: str) -> list:
             {"member_id": mid, "nombre": members_map.get(mid, mid)}
             for mid in (d.get("socios") or [])
         ]
+        if forma_pago.es_credito(d):   # al crédito: estado y vencimiento salen de sus cuotas
+            cuotas = forma_pago.cuotas_de(d)
+            d["es_credito"] = True
+            d["estado_credito"] = forma_pago.estado(d, _date.today().isoformat())
+            d["fecha_vencimiento"] = max((c.get("fecha_venc") or "" for c in cuotas), default="") or d.get("fecha_vencimiento") or ""
         result.append(d)
     return result
 
@@ -5917,48 +5494,6 @@ def get_ingresos(fecha_desde: str = "", fecha_hasta: str = "",
 
 
 # ── Factura crédito: edición de campos ────────────────────────────────────────
-
-def update_factura_credito_fields(factura_id: str, fields: dict) -> None:
-    allowed = {"empresa", "numero_factura", "monto", "fecha_emision",
-               "fecha_vencimiento", "concepto", "periodo", "socios",
-               "payment_ids", "comprobante_id"}
-    update: dict = {}
-    for k, v in fields.items():
-        if k not in allowed or v is None:
-            continue
-        if k == "numero_factura":
-            update["numero"] = str(v).strip()   # el campo en BD se llama "numero"
-        elif k == "monto":
-            try:
-                update["monto"] = float(v)
-            except (ValueError, TypeError):
-                pass
-        elif k == "socios":
-            if isinstance(v, list):
-                update["socios"] = [str(s) for s in v if s]
-        elif k == "empresa":
-            emp = str(v).strip()
-            empresa_id = None
-            if emp:
-                existing = companies_col.find_one(
-                    {"$or": [
-                        {"nombre":       {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-                        {"razon_social": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-                    ]},
-                    {"nombre": 1},
-                )
-                if existing:
-                    emp = existing["nombre"]
-                    empresa_id = str(existing["_id"])
-                else:
-                    add_company(nombre=emp)
-            update["empresa"] = emp
-            update["empresa_id"] = empresa_id
-        else:
-            update[k] = str(v).strip()
-    if update:
-        credito_col.update_one({"_id": ObjectId(factura_id)}, {"$set": update})
-        sync_credito_to_cobranzas(factura_id)
 
 
 def get_pendientes_stats() -> dict:

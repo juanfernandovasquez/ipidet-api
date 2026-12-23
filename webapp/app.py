@@ -1857,14 +1857,6 @@ def api_empresa_socios(empresa: str = "", periodo: str | None = None):
     return pdb.get_socios_por_empresa(empresa.strip(), _periodo(periodo))
 
 
-@app.get("/api/empresas/facturas")
-def api_empresa_facturas(empresa: str = ""):
-    """Facturas de crédito giradas a una empresa (historial completo)."""
-    if not empresa.strip():
-        return []
-    return pdb.get_facturas_credito(empresa=empresa.strip())
-
-
 @app.get("/api/empresas/comprobantes")
 def api_empresa_comprobantes(empresa: str = ""):
     """Comprobantes emitidos (boletas/facturas) para una empresa."""
@@ -2087,77 +2079,10 @@ async def comprobante_enviar_sunat_docs(comp_id: str, request: Request):
     return _JR({"ok": True, "enviados": len(to_emails), "a": to_emails})
 
 
-@app.get("/api/facturas-credito/{factura_id}/email-info")
-def api_factura_credito_email_info(factura_id: str):
-    info = pdb.get_factura_credito_email_info(factura_id)
-    if not info:
-        return JSONResponse({"error": "no encontrado"}, status_code=404)
-    return info
-
-
-@app.post("/facturas-credito/{factura_id}/enviar-email")
-async def factura_credito_enviar_email(factura_id: str, request: Request):
-    from webapp.pdf_builder import build_comprobante_pdf
-    from bson import ObjectId as _ObjId
-
-    data      = await request.json()
-    to_emails = [e.strip() for e in (data.get("to") or []) if e.strip()]
-    cc_emails = [e.strip() for e in (data.get("cc") or []) if e.strip()]
-
-    if not to_emails:
-        return JSONResponse({"ok": False, "error": "Sin destinatarios"}, status_code=400)
-
-    info = pdb.get_factura_credito_email_info(factura_id)
-    if not info:
-        return JSONResponse({"ok": False, "error": "Factura no encontrada"}, status_code=404)
-
-    try:
-        fac = pdb.credito_col.find_one({"_id": _ObjId(factura_id)})
-    except Exception:
-        fac = None
-
-    comp_like = {
-        "numero":        info["numero"],
-        "tipo":          "factura",
-        "fecha_emision": info["fecha_emision"],
-        "empresa":       info["empresa"],
-        "ruc_empresa":   (fac or {}).get("ruc") or "",
-        "monto_total":   info["monto_total"],
-        "tipo_afectacion": tributos.EXONERADO,     # facturas al crédito: solo membresías
-        "items":         info["items"],
-        "concepto":      info["concepto"],
-        "socios":        (fac or {}).get("socios") or [],
-        # Al crédito: vencimiento y cuotas, para que el PDF y el correo lo digan
-        "fecha_vencimiento": (fac or {}).get("fecha_vencimiento") or "",
-        "cuotas_credito":    [{"numero": c.get("numero"), "monto": c.get("monto"), "fecha_venc": c.get("fecha_venc") or "",
-                               "estado": c.get("estado") or "pendiente", "fecha_pago": c.get("fecha_pago") or ""}
-                              for c in (fac or {}).get("cuotas") or []],
-        "estado_credito":    "cobrado" if (fac or {}).get("estado") == "cobrado" else "pendiente",
-        "fecha_cobro":       (fac or {}).get("fecha_cobro") or "",
-    }
-
-    pdf_bytes = build_comprobante_pdf(comp_like, info["socios_info"])
-    numero    = info["numero"] or factura_id
-    subject   = f"Factura N° {numero} — IPIDET"
-
-    attachments = [{"filename": f"{numero}.pdf", "data": pdf_bytes, "mime": "application/pdf"}]
-    html_body   = mailer.tpl_comprobante_pago(comp_like, info["socios_info"])
-
-    try:
-        await mailer.send_email(
-            to=to_emails, subject=subject, html_body=html_body,
-            attachments=attachments, cc=_copias(cc_emails, to_emails) or None,
-        )
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
-
-    return JSONResponse({"ok": True, "enviados": len(to_emails)})
-
-
 # ── Email / Comunicaciones ────────────────────────────────────────────────────
 
 
-# ── Facturas a crédito — redirige a comprobantes (vista unificada) ────────────
+# ── Facturas a crédito: viven en Comprobantes (forma de pago crédito); esta dirección antigua redirige ──
 
 @app.get("/billing/credito")
 def billing_credito(request: Request, empresa: str = "", estado: str = ""):
@@ -2165,75 +2090,6 @@ def billing_credito(request: Request, empresa: str = "", estado: str = ""):
     if empresa:
         qs += f"&empresa={empresa}"
     return RedirectResponse(f"/comprobantes{qs}", status_code=302)
-
-
-@app.post("/billing/credito/{factura_id}/estado")
-async def credito_estado(
-    request: Request,
-    factura_id: str,
-    estado: str          = Form(...),
-    fecha_cobro: str     = Form(""),
-    medio_pago: str      = Form(""),
-    link_constancia: str = Form(""),
-):
-    pdb.update_factura_credito_estado(factura_id, estado, fecha_cobro,
-                                       medio_pago, link_constancia)
-    ref = request.headers.get("referer", "/comprobantes?tipo=credito")
-    return RedirectResponse(ref, status_code=303)
-
-@app.post("/billing/credito/{factura_id}/delete")
-async def credito_delete(request: Request, factura_id: str):
-    pdb.delete_factura_credito(factura_id)
-    ref = request.headers.get("referer", "/comprobantes?tipo=credito")
-    return RedirectResponse(ref, status_code=303)
-
-
-@app.post("/billing/credito/{factura_id}/comentarios/add")
-async def credito_add_comentario(factura_id: str, request: Request):
-    data = await request.json()
-    texto = (data.get("texto") or "").strip()
-    if not texto:
-        return JSONResponse({"error": "Texto vacío"}, status_code=422)
-    comentario = pdb.add_comentario_credito(factura_id, texto)
-    return {"ok": True, "comentario": comentario}
-
-
-@app.post("/billing/credito/{factura_id}/comentarios/{idx}/delete")
-async def credito_delete_comentario(factura_id: str, idx: int):
-    pdb.delete_comentario_credito(factura_id, idx)
-    return {"ok": True}
-
-
-@app.post("/billing/credito/{factura_id}/cuotas/add")
-async def credito_add_cuota(factura_id: str, request: Request):
-    data = await request.json()
-    monto = _safe_float(data.get("monto"), 0)
-    if not monto or monto <= 0:
-        return JSONResponse({"error": "Monto inválido"}, status_code=422)
-    cuota = pdb.add_cuota_credito(factura_id, monto, data.get("fecha_venc", "") or "")
-    return {"ok": True, "cuota": cuota}
-
-
-@app.post("/billing/credito/{factura_id}/cuotas/{numero}/update")
-async def credito_update_cuota(factura_id: str, numero: int, request: Request):
-    data = await request.json()
-    estado = data.get("estado", "pendiente")
-    fecha_pago = data.get("fecha_pago") or ""
-    pdb.update_cuota_credito(factura_id, numero, estado, fecha_pago)
-    return {"ok": True}
-
-
-@app.post("/billing/credito/{factura_id}/cuotas/{numero}/delete")
-async def credito_delete_cuota(factura_id: str, numero: int):
-    pdb.delete_cuota_credito(factura_id, numero)
-    return {"ok": True}
-
-
-@app.post("/billing/credito/{factura_id}/update")
-async def credito_update_fields(factura_id: str, request: Request):
-    data = await request.json()
-    pdb.update_factura_credito_fields(factura_id, data)
-    return {"ok": True}
 
 
 # ── Ingresos (flujo de caja) ──────────────────────────────────────────────────
