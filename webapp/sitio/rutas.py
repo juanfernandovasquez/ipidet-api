@@ -736,8 +736,7 @@ def pagar(request: Request, orden_id: str):
                             if fraccionamiento.medio_permitido_web(o, m)],
                    solo_deposito=fraccionamiento.es_cuota_de_fraccionamiento(o),
                    fact={**f, "dni": f.get("dni") or ((p.get("socio") or {}).get("dni") or ""),
-                         "nombre": f.get("nombre") or p["nombre_completo"]},
-                   dni_desde=ordenes.BOLETA_CON_DNI_DESDE)
+                         "nombre": f.get("nombre") or p["nombre_completo"]})
     if con_tarjeta:
         resp.headers["x-csp-niubiz"] = "1"
     return resp

@@ -363,9 +363,14 @@
   }
 
   function comprobante() {
-    $$("[data-comprobante]").forEach((sel) => sel.addEventListener("change", () => {
-      $$("[data-solo]", sel.form).forEach((x) => { x.hidden = x.dataset.solo !== sel.value; });
-    }));
+    $$("[data-comprobante]").forEach((sel) => {
+      const aplicar = () => $$("[data-solo]", sel.form).forEach((x) => {
+        x.hidden = x.dataset.solo !== sel.value;
+        $$("input, select, textarea", x).forEach((c) => { c.disabled = x.hidden; });
+      });
+      sel.addEventListener("change", aplicar);
+      aplicar();
+    });
   }
 
   function empresa() {

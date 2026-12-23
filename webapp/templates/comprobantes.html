@@ -215,7 +215,7 @@
           {% if c.motivo and c.motivo | upper != motivos_nc.get(c.motivo_codigo, '') | upper %}<div class="text-[11px] text-slate-400 truncate max-w-56" title="{{ c.motivo }}">{{ c.motivo }}</div>{% endif %}
           {% set si = c.socios_info %}{% if si %}<div class="text-[11px] text-slate-400">{% for s in si[:2] %}{{ s.nombre }}{% if not loop.last %}, {% endif %}{% endfor %}{% if si | length > 2 %}, +{{ si | length - 2 }}{% endif %}</div>{% endif %}
         </td>
-        <td class="px-3 py-3 text-slate-600 text-xs font-mono whitespace-nowrap">{{ c.fecha_emision | format_fecha }}</td>
+        <td class="px-3 py-3 text-slate-600 text-xs font-mono whitespace-nowrap">{% if c.fecha_emision %}{{ c.fecha_emision | format_fecha }}{% elif c.estado == 'pre_registrado' %}<span class="font-sans text-slate-400" title="La fecha de emisión se pone el día en que se emite">Al emitir</span>{% endif %}</td>
         <td class="px-3 py-3 text-xs text-slate-300">—</td>
         <td class="px-3 py-3 text-xs text-slate-300">—</td>
         <td class="px-3 py-3 text-right font-semibold text-red-700 whitespace-nowrap">−{{ c.monto_total | soles }}</td>
@@ -341,7 +341,7 @@
           {% if si %}<div class="text-[11px] text-slate-500 truncate">{% for s in si[:2] %}<a href="/members/{{ s.member_id }}" class="hover:text-blue-600 hover:underline" onclick="event.stopPropagation()">{{ s.nombre }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if si | length > 2 %}, +{{ si | length - 2 }} más{% endif %}</div>
           {% elif c.destinatario_nombre and not c.empresa %}<div class="text-[11px] text-slate-400">no socio</div>{% endif %}
         </td>
-        <td class="px-3 py-3 text-slate-700 text-xs font-mono whitespace-nowrap">{{ c.fecha_emision | format_fecha }}</td>
+        <td class="px-3 py-3 text-slate-700 text-xs font-mono whitespace-nowrap">{% if c.fecha_emision %}{{ c.fecha_emision | format_fecha }}{% elif c.estado == 'pre_registrado' %}<span class="font-sans text-slate-400" title="La fecha de emisión se pone el día en que se emite">Al emitir</span>{% endif %}</td>
         <td class="px-3 py-3 text-xs font-mono whitespace-nowrap {{ 'text-slate-700' if c.fecha_pago else 'text-slate-300' }}">{{ c.fecha_pago | format_fecha if c.fecha_pago else '—' }}</td>
         {# Forma de pago; el vencimiento solo existe al crédito #}
         <td class="px-3 py-3">

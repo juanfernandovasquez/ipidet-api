@@ -3322,8 +3322,10 @@ def sunat_preflight(comp_id: str, request: Request):
                             "regístralo con su número."], "advertencias": [], "puede_emitir": False,
                 "resumen": {"tipo": tipo, "numero": comp.get("numero", "")}}
     if not (comp.get("numero") or "").strip() and tipo in _series_plataforma():
-        # Borrador: la plataforma le pondrá el siguiente número al emitir. Se valida con ese número.
-        comp = {**comp, "numero": _siguiente_numero_plataforma(tipo)}
+        # Borrador: la plataforma le pondrá el siguiente número y la fecha de hoy al emitir. Se valida (y la ventana
+        # muestra) el número y la fecha que tendrá, igual que la vista previa del PDF.
+        from webapp.sunat_client import hoy_lima as _hoy_emision
+        comp = {**comp, "numero": _siguiente_numero_plataforma(tipo), "fecha_emision": _hoy_emision()}
     ultimo_info = None
     try:
         serie = (comp.get("numero") or "").split("-", 1)[0]

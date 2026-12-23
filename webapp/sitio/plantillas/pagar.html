@@ -73,11 +73,11 @@
         <div class="ancho"><label for="o-tipo">Comprobante</label><select class="campo" id="o-tipo" name="comp_tipo" data-comprobante>
           <option value="boleta" {% if not es_factura %}selected{% endif %}>Boleta</option>
           <option value="factura" {% if es_factura %}selected{% endif %}>Factura</option></select></div>
-        <div data-solo="boleta" {% if es_factura %}hidden{% endif %}><label for="o-nombre">Nombre completo</label><input class="campo" id="o-nombre" name="comp_nombre" maxlength="120" value="{{ fact.nombre }}"></div>
-        <div data-solo="boleta" {% if es_factura %}hidden{% endif %}><label for="o-dni">DNI{% if orden.monto <= dni_desde %} <span class="ayuda">(opcional)</span>{% endif %}</label><input class="campo" id="o-dni" name="dni" inputmode="numeric" maxlength="8" value="{{ fact.dni }}"></div>
-        <div data-solo="factura" {% if not es_factura %}hidden{% endif %}><label for="o-ruc">RUC</label><input class="campo" id="o-ruc" name="ruc" inputmode="numeric" maxlength="11" value="{{ fact.ruc or '' }}"></div>
-        <div data-solo="factura" {% if not es_factura %}hidden{% endif %}><label for="o-razon">Razón social</label><input class="campo" id="o-razon" name="razon_social" maxlength="160" value="{{ fact.razon_social or '' }}"></div>
-        <div class="ancho" data-solo="factura" {% if not es_factura %}hidden{% endif %}><label for="o-dir">Dirección fiscal</label><input class="campo" id="o-dir" name="direccion" maxlength="200" value="{{ fact.direccion or '' }}"></div>
+        <div data-solo="boleta" {% if es_factura %}hidden{% endif %}><label for="o-nombre">Nombre completo</label><input class="campo" id="o-nombre" name="comp_nombre" maxlength="120" value="{{ fact.nombre }}" required></div>
+        <div data-solo="boleta" {% if es_factura %}hidden{% endif %}><label for="o-dni">DNI</label><input class="campo" id="o-dni" name="dni" inputmode="numeric" minlength="8" maxlength="8" pattern="[0-9]{8}" title="8 dígitos" value="{{ fact.dni }}" required></div>
+        <div data-solo="factura" {% if not es_factura %}hidden{% endif %}><label for="o-ruc">RUC</label><input class="campo" id="o-ruc" name="ruc" inputmode="numeric" maxlength="11" value="{{ fact.ruc or '' }}" required></div>
+        <div data-solo="factura" {% if not es_factura %}hidden{% endif %}><label for="o-razon">Razón social</label><input class="campo" id="o-razon" name="razon_social" maxlength="160" value="{{ fact.razon_social or '' }}" required></div>
+        <div class="ancho" data-solo="factura" {% if not es_factura %}hidden{% endif %}><label for="o-dir">Dirección fiscal</label><input class="campo" id="o-dir" name="direccion" maxlength="200" value="{{ fact.direccion or '' }}" required></div>
         <label class="casilla ancho"><input type="checkbox" name="guardar_datos" value="1" checked> <span>Guardar estos datos para mis próximos pagos{% if fact.tipo %} <span class="ayuda">(los tomamos de «Mis datos»)</span>{% endif %}</span></label>
         <p class="suave ancho">{{ i('candado') }} Nunca te pediremos por aquí datos de tu tarjeta ni claves del banco.</p>
         <p class="estado-form ancho" role="status"></p>

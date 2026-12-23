@@ -39,7 +39,6 @@ ESTADOS: dict[str, tuple[str, str]] = {
 SIN_COBRAR = ("por_pagar", "en_revision", "observada")
 MAX_ARCHIVO = 4_000_000
 # Desde este monto la boleta exige identificar al comprador (norma de SUNAT, no dato del negocio).
-BOLETA_CON_DNI_DESDE = 700
 _FIRMAS = ((b"%PDF-", "application/pdf", "pdf"), (b"\x89PNG\r\n\x1a\n", "image/png", "png"),
            (b"\xff\xd8\xff", "image/jpeg", "jpg"))
 _candado = threading.Lock()   # cupos: una sola instancia en Render
@@ -388,10 +387,10 @@ def _facturacion(datos: dict, monto: float) -> dict:
          "nombre": dato_persona(datos.get("comp_nombre"), 120)}
     if not f["nombre"]:
         raise Invalido("Falta el nombre para la boleta.")
-    if f["dni"] and len(f["dni"]) != 8:
-        raise Invalido("El DNI debe tener 8 dígitos.")
-    if not f["dni"] and monto > BOLETA_CON_DNI_DESDE:
-        raise Invalido(f"Para una boleta de más de S/ {BOLETA_CON_DNI_DESDE} se necesita el DNI.")
+    # El DNI es obligatorio en toda boleta pagada en la página web, aunque SUNAT lo exija solo desde S/ 700
+    # (decisión del usuario, 2026-12-23): así el comprobante siempre identifica a quien pagó.
+    if len(f["dni"]) != 8:
+        raise Invalido("Escribe el DNI (8 dígitos) para la boleta.")
     return f
 
 
