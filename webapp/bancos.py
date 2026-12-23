@@ -1242,17 +1242,33 @@ def marcar_en_banco(docs: list, tipo: str) -> None:
             if d.get("orden_id"):
                 claves.append(clave_vinculo("orden", d["orden_id"]))
         por_doc[id(d)] = claves
+    # Un comprobante en varios depósitos (el cliente pagó en partes) está en el banco solo cuando TODOS sus depósitos
+    # están conciliados y ya se depositó todo lo que vale (salvo una factura al crédito, que se deposita por cuota).
+    deps_de: dict = {}
+    depositado: dict = {}
     if tipo == "comprobante" and docs:
         from webapp import ingresos
         ids = {str(d["_id"]): id(d) for d in docs}
         for dep in ingresos.depositos_col.find({"estado": "vigente", "partes.comprobante_id": {"$in": list(ids)}},
-                                               {"partes.comprobante_id": 1}):
+                                               {"partes.comprobante_id": 1, "partes.monto": 1}):
             for p in dep.get("partes") or []:
                 if p["comprobante_id"] in ids:
-                    por_doc[ids[p["comprobante_id"]]].append(clave_vinculo("deposito", str(dep["_id"])))
-    hallados = estado_de_registros([k for ks in por_doc.values() for k in ks])
+                    k, clave = ids[p["comprobante_id"]], clave_vinculo("deposito", str(dep["_id"]))
+                    deps_de.setdefault(k, set()).add(clave)
+                    depositado[k] = depositado.get(k, 0.0) + float(p.get("monto") or 0)
+    hallados = estado_de_registros([k for ks in por_doc.values() for k in ks] + [k for ks in deps_de.values() for k in ks])
     for d in docs:
-        d["en_banco"] = next((hallados[k] for k in por_doc[id(d)] if k in hallados), None)
+        deps = deps_de.get(id(d))
+        if not deps:
+            d["en_banco"] = next((hallados[k] for k in por_doc[id(d)] if k in hallados), None)
+            continue
+        vale = round(float(d.get("monto_total") or 0) - float(d.get("monto_acreditado") or 0), 2)
+        completo = ("monto_total" not in d or bool(forma_pago.cuotas_de(d))
+                    or depositado.get(id(d), 0.0) >= vale - TOLERANCIA)
+        if completo and all(k in hallados for k in deps):
+            d["en_banco"] = max((hallados[k] for k in deps), key=lambda h: h.get("fecha") or "")
+        else:
+            d["en_banco"] = None
 
 
 def _revisar_vinculos(mov: dict, cache: dict) -> list[str]:
