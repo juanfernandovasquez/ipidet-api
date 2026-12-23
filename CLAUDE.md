@@ -111,6 +111,13 @@ python migrate_borradores_lineas.py --probar
 # Vincula cada comprobante con su empresa por RUC y crea «por revisar» las que falten (idempotente)
 python migrate_empresas_ruc.py --probar
 
+# Ecosistema por llaves (2026-12-23; idempotentes, --probar solo cuenta): pagos ↔ empresa por su comprobante,
+# producto de cada línea por su pago, medio de pago de la web según el catálogo, borradores de pagos web
+python migrate_pagos_empresa.py --probar
+python migrate_lineas_producto.py --probar
+python migrate_medios_web.py --probar
+python migrate_borradores_web.py --probar
+
 # Pasa los pagos con estados eliminados (Pendiente, Por cobrar, Revisar, En revisión) a los que quedan (idempotente)
 python migrate_estados_pago.py --probar
 
@@ -362,6 +369,28 @@ Las secciones cambian seguido; los permisos tienen que cambiar con ellas (pedido
 | Bloque del Inicio o de otra pantalla con datos de otra sección | Mostrarlo solo con `ve('seccion')` |
 
 Al terminar, revisa que Usuarios no muestre el aviso (o corre `python -c "import webapp.app as a, webapp.auth as au; print(au.rutas_sin_seccion(a.app, lambda r: r in a._PUBLIC_PATHS or r.startswith(a._PUBLIC_PREFIXES)))"`, que debe dar `[]`) y actualiza la sección 14.
+
+### R16 — Ecosistema: todo se conecta por llaves, nada se adivina
+
+Pedido del usuario (2026-12-23): «todo tiene que ser un ecosistema interconectado… nada se hace adivinando, todo es
+mediante conexiones de campos clave». Un dato que pasa de un módulo a otro viaja con su llave, nunca con su nombre:
+
+| Entidad | Llave | Nunca |
+|---|---|---|
+| Socio | `member_id` | nombre, correo parecido |
+| Empresa | `empresa_id` o RUC (`db.empresa_de`, `empresa_por_ruc`) | nombre comercial, razón social, «contiene» |
+| Pago / cuota / parcial | `payment_id` + `tipo_pago` (+ `cuota_numero`) | período + producto, monto |
+| Producto | `producto_id` (`db.completar_lineas` lo pone por el pago) | `producto_nombre` |
+| Pedido web | `orden_id` (y lo que salda queda reservado en Bancos por sus llaves) | correo + monto |
+| Medio de pago | valor del catálogo `medios_pago` (`sitio.pagos.medio_de_catalogo`) | texto fijo («Niubiz (tarjeta)») |
+
+- **Una pantalla que elige algo de una lista manda su id** (empresa: `empresa_id`; socio: `member_id`), no el texto.
+  Si el texto cambia sin elegir de la lista, el vínculo queda vacío: no se deduce.
+- **Solo una factura dice qué empresa pagó**: el cliente de una boleta es una persona y nunca es «empresa pagadora».
+- **Antes de dar por terminado un cambio**, sigue el dato por todos los módulos que lo leen (Cobranzas, Comprobantes,
+  correos, Bancos, página web, Empresas, Inicio) y revisa en los datos reales que no queden registros sin su llave.
+  Los `migrate_*.py` de 2026-12-23 (`empresas_ruc`, `pagos_empresa`, `lineas_producto`, `medios_web`,
+  `borradores_lineas`, `borradores_web`) son el modelo: completan solo por llave y cuentan lo que dejan.
 
 ---
 
@@ -811,7 +840,7 @@ origen       string    "comprobante" si se creó así
 created_at   datetime
 ```
 
-**El RUC es el DNI de la empresa** (decisión del usuario, 2026-12-23): índice único (`ruc`, si no está vacío). Un comprobante se vincula a su empresa **solo por RUC** (`db.empresa_por_ruc`, `_empresa_del_comprobante`, usados por `create_comprobante` y `update_comprobante`); si el RUC es válido (`db.ruc_valido`, dígito verificador; la web usa la misma regla) y no está en Empresas, se crea con la razón social y la dirección, «Por revisar». Sin RUC válido (boletas con DNI, recibos, antiguos) se vincula solo si el nombre es exactamente el de una empresa. El constructor manda `empresa_ruc` también al editar (no cambia lo que ya está en SUNAT). `migrate_empresas_ruc.py` vinculó lo anterior.
+**El RUC es el DNI de la empresa** (decisión del usuario, 2026-12-23): índice único (`ruc`, si no está vacío). Un comprobante se vincula a su empresa **solo por RUC** (`db.empresa_por_ruc`, `_empresa_del_comprobante`, usados por `create_comprobante` y `update_comprobante`); si el RUC es válido (`db.ruc_valido`, dígito verificador; la web usa la misma regla) y no está en Empresas, se crea con la razón social y la dirección, «Por revisar». Sin RUC válido (boletas con DNI, recibos, antiguos) solo se vincula si se eligió la empresa de la lista (`empresa_id`); nunca por el nombre. El constructor manda `empresa_ruc` también al editar (no cambia lo que ya está en SUNAT). `migrate_empresas_ruc.py` vinculó lo anterior.
 
 ### 7.7 Colección `facturas_credito` (retirada)
 

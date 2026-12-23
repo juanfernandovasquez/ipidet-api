@@ -506,7 +506,8 @@ def confirmar(orden_id: str, usuario: str, monto=None, fecha_pago: str = "", med
                 _aplicar_cuota({**it, "nombre": emp.get("razon_social", "")}, it["monto"], fecha, medio, solo_validar=True)
             cambios["pago_aplicado"] = [
                 {**_aplicar_cuota({**it, "nombre": emp.get("razon_social", "")}, it["monto"], fecha, medio,
-                                  empresa=emp.get("nombre") or None), "payment_id": it["payment_id"], "member_id": it["member_id"]}
+                                  empresa=emp.get("nombre") or None, empresa_id=emp.get("id") or None),
+                 "payment_id": it["payment_id"], "member_id": it["member_id"]}
                 for it in orden["items"]]
             cambios["activa"] = False
         else:
@@ -538,7 +539,7 @@ def borrador_automatico(orden_id: str) -> str:
 
 
 def _aplicar_cuota(orden: dict, recibido: float, fecha: str, medio: str, solo_validar: bool = False,
-                   empresa: str | None = None) -> dict:
+                   empresa: str | None = None, empresa_id: str | None = None) -> dict:
     """Registra en Cobranzas lo pagado de una cuota (R3). `solo_validar`: revisa sin escribir nada."""
     pid, n = orden["payment_id"], orden.get("cuota_numero")
     pago = pdb.payments_col.find_one({"_id": ObjectId(pid), "member_id": orden["member_id"]})
@@ -566,7 +567,7 @@ def _aplicar_cuota(orden: dict, recibido: float, fecha: str, medio: str, solo_va
     previos = pago.get("pagos_parciales") or []
     if not previos and recibido >= saldo - 0.009:
         pdb.update_payment(pid, estado="pagado", fecha_pago=fecha, medio=medio or None, pagado_por=orden.get("nombre"),
-                           empresa=empresa)
+                           empresa=empresa, empresa_id=empresa_id)
         return {"tipo_pago": "principal"}
     # Pago a cuenta, o el que cierra un parcial: el estado lo pone _sync_estado_from_parciales (R3).
     ya = sum(p.get("monto") or 0 for p in previos)

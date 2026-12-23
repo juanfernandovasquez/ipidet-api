@@ -178,6 +178,7 @@
         "periodo": p.periodo,
         "estado": p.estado,
         "empresa_pagadora": p.get("empresa_pagadora") or "",
+        "empresa_id": p.get("empresa_id") or "",
         "fecha_pago": p.get("fecha_pago") or "",
         "medio_pago": p.get("medio_pago") or "",
         "operacion": p.get("operacion") or "",
@@ -467,6 +468,7 @@
             <div x-show="form.tipoPagador === 'empresa'" x-cloak class="relative">
               <label class="block text-xs font-medium text-slate-600 mb-1">Empresa</label>
               <input x-model="form.empresa"
+                     @input="form.empresa_id = ''"
                      @input.debounce.300ms="fetchCompanies()"
                      @focus="if (form.empresa) fetchCompanies()"
                      @keydown.escape="showSuggestions = false"
@@ -475,7 +477,7 @@
                    @click.outside="showSuggestions = false"
                    class="absolute z-50 bg-white border border-slate-200 rounded-lg shadow-lg mt-0.5 w-56 max-h-48 overflow-y-auto">
                 <template x-for="c in companySuggestions" :key="c._id">
-                  <button type="button" @click="form.empresa = c.nombre; showSuggestions = false"
+                  <button type="button" @click="form.empresa = c.nombre; form.empresa_id = c._id; showSuggestions = false"
                           class="block w-full text-left px-3 py-2 text-xs hover:bg-slate-50 border-b border-slate-100 last:border-0">
                     <div class="font-medium" x-text="c.nombre"></div>
                     <div class="text-slate-400 text-[10px]" x-show="c.ruc" x-text="'RUC: ' + c.ruc"></div>
@@ -1011,6 +1013,7 @@ function billingModal() {
         operacion:            d.operacion || '',
         tipoPagador:          d.empresa_pagadora ? 'empresa' : 'socio',
         empresa:              d.empresa_pagadora || '',
+        empresa_id:           d.empresa_id || '',
         comprobante_emitido:  d.comprobante_emitido ? 'true' : 'false',
         comprobante_id:       d.comprobante_id || null,
       };
@@ -1068,6 +1071,7 @@ function billingModal() {
             banco_origen:              this.form.banco_origen || null,
             operacion:                 this.form.operacion || '',
             empresa:                   this.form.tipoPagador === 'empresa' ? (this.form.empresa || null) : null,
+            empresa_id:                this.form.tipoPagador === 'empresa' ? (this.form.empresa_id || null) : null,
             comprobante_emitido:       this.form.comprobante_emitido === 'true',
             estado_socio:              this.estado_socio,
             comprobante_id:            this.form.comprobante_id || null,

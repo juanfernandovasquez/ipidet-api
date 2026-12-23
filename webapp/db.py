@@ -1270,7 +1270,7 @@ def update_payment(payment_id: str, estado: str, empresa: str = None,
                    link_constancia: str = None, banco_origen: str = None,
                    comprobante_emitido: bool = None,
                    fecha_emision_comprobante: str = None,
-                   comprobante_id: str = None, operacion: str = None):
+                   comprobante_id: str = None, operacion: str = None, empresa_id: str = None):
     estado = catalogos.ESTADOS_PAGO_RETIRADOS.get(estado, estado)   # un registro antiguo no rompe nada
     if estado not in catalogos.ESTADOS_PAGO:
         raise ValueError(f"Estado de pago desconocido: «{estado}».")
@@ -1279,14 +1279,17 @@ def update_payment(payment_id: str, estado: str, empresa: str = None,
         if empresa.strip().lower() == "none":
             empresa = ""
         fields["empresa_pagadora"] = empresa or None
-        if empresa:
-            emp_doc = companies_col.find_one(
-                {"nombre": {"$regex": f"^{_re.escape(empresa)}$", "$options": "i"}},
-                {"_id": 1},
-            )
-            fields["empresa_id"] = str(emp_doc["_id"]) if emp_doc else None
-        else:
+        # La empresa llega por su FK (elegida de la lista o la del comprobante). Sin FK: si el texto es el mismo de
+        # antes se conserva el vínculo que ya tenía; si cambió, queda sin vínculo (nunca se deduce por el nombre).
+        emp_doc = empresa_de(empresa_id=empresa_id, campos={"_id": 1}) if (empresa and empresa_id) else None
+        if emp_doc:
+            fields["empresa_id"] = str(emp_doc["_id"])
+        elif not empresa:
             fields["empresa_id"] = None
+        else:
+            antes = payments_col.find_one({"_id": ObjectId(payment_id)}, {"empresa_pagadora": 1}) or {}
+            if (antes.get("empresa_pagadora") or "").strip().lower() != empresa.strip().lower():
+                fields["empresa_id"] = None
     if fecha_pago is not None:
         fields["fecha_pago"] = fecha_pago or None
     if medio is not None:
@@ -2088,32 +2091,13 @@ def delete_company(company_id: str):
     companies_col.delete_one({"_id": ObjectId(company_id)})
 
 
-def get_socios_por_empresa(empresa_nombre: str, periodo: str) -> list:
-    """Socios cuyo payment del período tiene empresa_pagadora == empresa_nombre (bidirectional, case-insensitive)."""
-    emp = empresa_nombre.strip()
-    company = companies_col.find_one(
-        {"nombre": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-        {"nombre": 1, "razon_social": 1},
-    )
-    variants = {emp.lower()}
-    if company:
-        if company.get("nombre"):
-            variants.add(company["nombre"].lower())
-        if company.get("razon_social") and company["razon_social"].strip():
-            variants.add(company["razon_social"].lower().strip())
-
-    # Find matching empresa_pagadora values in payments (bidirectional substring)
-    all_emp_vals = payments_col.distinct("empresa_pagadora", {"periodo": periodo})
-    matching = [v for v in all_emp_vals if v and any(
-        (v.lower() in var or var in v.lower()) for var in variants
-    )]
-    condiciones: list = [{"empresa_pagadora": {"$in": matching}}]
-    if company:
-        condiciones.append({"empresa_id": str(company["_id"])})
-    if not matching and not company:
+def get_socios_por_empresa(empresa_id: str, periodo: str) -> list:
+    """Socios cuyo pago del período pagó esa empresa: solo por la FK `payments.empresa_id` (nada por nombre)."""
+    company = empresa_de(empresa_id=empresa_id, campos={"_id": 1})
+    if not company:
         return []
     pipeline = [
-        {"$match": {"periodo": periodo, "$or": condiciones}},
+        {"$match": {"periodo": periodo, "empresa_id": str(company["_id"])}},
         {"$lookup": {
             "from": "members",
             "localField": "member_id",
@@ -2301,11 +2285,15 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
         return results
     if comprobante_id:
         try:
-            _c = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)}, {"tipo": 1})
+            _c = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)}, {"tipo": 1, "empresa_id": 1})
         except Exception:
             _c = None
         if _c and _c.get("tipo") == "nota_credito":
             return results
+    # La empresa del comprobante llega al pago por su FK, no por el texto (que puede ser la razón social). Solo una
+    # factura dice qué empresa pagó: el cliente de una boleta es una persona y nunca es «empresa pagadora».
+    empresa_pago = empresa if tipo == "factura" else None
+    empresa_id_comp = str((_c or {}).get("empresa_id") or "") if comprobante_id and tipo == "factura" else ""
 
     def _res(item: dict, status: str, msg: str) -> dict:
         label, color = _CRUCE_LABELS.get(status, (status, "slate"))
@@ -2371,7 +2359,7 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
                                    num_comprobante=numero, tipo_comprobante=tipo,
                                    fecha_emision_comprobante=fecha_emision or None,
                                    fecha_pago=fp,
-                                   empresa=empresa,
+                                   empresa=empresa_pago, empresa_id=empresa_id_comp or None,
                                    comprobante_id=comprobante_id)
                     results.append(_res(item, "ok",
                         f"Comprobante vinculado (estado '{current_estado}' preservado)"))
@@ -2390,7 +2378,7 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
                                    fecha_pago=fecha_pago or fecha_emision or None,
                                    num_comprobante=numero, tipo_comprobante=tipo,
                                    fecha_emision_comprobante=fecha_emision or None,
-                                   empresa=empresa,
+                                   empresa=empresa_pago, empresa_id=empresa_id_comp or None,
                                    medio=medio_pago or None,
                                    comprobante_id=comprobante_id)
                     results.append(_res(item, "ok", "Pago marcado como pagado"))
@@ -2462,16 +2450,11 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
 
 def mark_payment_empresa(payment_id: str, empresa: str, num_comprobante: str,
                           tipo_comprobante: str, fecha_emision: str,
-                          comprobante_id: str | None = None):
+                          comprobante_id: str | None = None, empresa_id: str | None = None):
     """Marca el pago principal como pagado por empresa y registra el comprobante."""
     from bson import ObjectId
-    empresa_id = None
-    if empresa:
-        emp_doc = companies_col.find_one(
-            {"nombre": {"$regex": f"^{_re.escape(empresa)}$", "$options": "i"}},
-            {"_id": 1},
-        )
-        empresa_id = str(emp_doc["_id"]) if emp_doc else None
+    emp_doc = empresa_de(empresa_id=empresa_id or "", campos={"_id": 1})
+    empresa_id = str(emp_doc["_id"]) if emp_doc else None
     payments_col.update_one(
         {"_id": ObjectId(payment_id)},
         {"$set": {
@@ -4226,23 +4209,37 @@ def empresa_por_ruc(ruc: str, razon_social: str = "", direccion: str = "", crear
     return companies_col.find_one({"ruc": ruc}, campos)
 
 
-def _empresa_del_comprobante(empresa: str, ruc: str, direccion: str = "") -> tuple[str, str, str | None]:
-    """(empresa, ruc, empresa_id) de un comprobante. Con RUC manda el RUC; sin RUC (registros antiguos o recibos) se
-    conserva el texto y solo se vincula si el nombre es exactamente el de una empresa registrada."""
+def empresa_de(empresa_id: str = "", ruc: str = "", campos: dict | None = None) -> dict | None:
+    """La empresa registrada por su FK (`empresa_id`) o su RUC (su DNI). Nunca por el nombre: nada se adivina
+    (decisión del usuario, 2026-12-23). Única forma de identificar una empresa en toda la plataforma (pagos,
+    comprobantes, correos, facturación por empresa); nunca crea nada (para eso, empresa_por_ruc)."""
+    campos = campos or {"nombre": 1, "razon_social": 1, "ruc": 1, "contacto_email": 1, "contacto_nombre": 1}
+    if ObjectId.is_valid(str(empresa_id or "")):
+        e = companies_col.find_one({"_id": ObjectId(str(empresa_id))}, campos)
+        if e:
+            return e
+    r = _re.sub(r"\D", "", str(ruc or ""))
+    if ruc_valido(r):
+        return companies_col.find_one({"ruc": r}, campos)
+    return None
+
+
+def _empresa_del_comprobante(empresa: str, ruc: str, direccion: str = "",
+                             empresa_id: str = "") -> tuple[str, str, str | None]:
+    """(empresa, ruc, empresa_id) de un comprobante: por la empresa elegida de la lista (FK) o por su RUC, que la crea
+    si falta. Sin ninguno de los dos (boletas con DNI, recibos, registros antiguos) queda sin vínculo: el texto
+    nunca se usa para adivinar la empresa."""
     emp, ruc = (empresa or "").strip(), _re.sub(r"\D", "", str(ruc or ""))
+    elegida = empresa_de(empresa_id=empresa_id) if empresa_id else None
+    if elegida:
+        nombre = emp or elegida.get("razon_social") or elegida.get("nombre") or ""
+        return nombre, ruc or elegida.get("ruc") or "", str(elegida["_id"])
     if ruc_valido(ruc):
         e = empresa_por_ruc(ruc, emp, direccion)
         if e:
             return emp or e.get("razon_social") or e.get("nombre") or "", ruc, str(e["_id"])
         return emp, ruc, None
-    # Sin RUC válido (boletas con DNI, recibos, registros antiguos): el número se conserva tal cual
-    if emp:
-        e = companies_col.find_one({"$or": [
-            {"nombre": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-            {"razon_social": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}}]}, {"ruc": 1})
-        if e:
-            return emp, ruc or e.get("ruc", "") or "", str(e["_id"])
-    return emp, ruc, None
+    return emp, ruc, None   # sin RUC válido: el número (p. ej. un DNI) se conserva tal cual
 
 
 def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: float,
@@ -4258,7 +4255,7 @@ def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: 
                         estado_credito: str = "",
                         fecha_pago: str = "", tributos_xml: dict | None = None,
                         cuotas_credito: list | None = None, origen_emision: str = "",
-                        direccion: str = "") -> str:
+                        direccion: str = "", empresa_id: str = "") -> str:
     # Derive socios from items if provided
     if items:
         completar_lineas(items)
@@ -4266,7 +4263,7 @@ def create_comprobante(numero: str, tipo: str, fecha_emision: str, monto_total: 
         seen = set()
         socios = [it["member_id"] for it in items
                   if it.get("member_id") and it["member_id"] not in seen and not seen.add(it["member_id"])]
-    emp, ruc_emp, empresa_id = _empresa_del_comprobante(empresa, ruc, direccion)
+    emp, ruc_emp, empresa_id = _empresa_del_comprobante(empresa, ruc, direccion, empresa_id)
     doc = {
         "numero":               numero.strip(),
         "tipo":                 tipo,
@@ -4399,7 +4396,8 @@ def update_comprobante(comprobante_id: str, fields: dict) -> None:
             # Mismo cliente: conserva su RUC; otro nombre sin RUC nuevo = sin RUC (se vincula solo por nombre exacto)
             mismo = (actual.get("empresa") or "").strip().lower() == (update["empresa"] or "").strip().lower()
             update["ruc_empresa"] = actual.get("ruc_empresa", "") if mismo else ""
-        emp, ruc, eid = _empresa_del_comprobante(update.get("empresa", ""), update.get("ruc_empresa", ""))
+        emp, ruc, eid = _empresa_del_comprobante(update.get("empresa", ""), update.get("ruc_empresa", ""),
+                                                 empresa_id=update.get("empresa_id") or "")
         if "empresa" in update:
             update["empresa"] = emp
         update["ruc_empresa"], update["empresa_id"] = ruc, eid
@@ -5221,17 +5219,8 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
     empresa = comp.get("empresa") or ""
     empresa_email = ""
     empresa_contacto = ""
-    emp = None
-    if ObjectId.is_valid(str(comp.get("empresa_id") or "")):
-        emp = companies_col.find_one({"_id": ObjectId(str(comp["empresa_id"]))}, {"contacto_email": 1, "contacto_nombre": 1})
-    if not emp and empresa:
-        emp = companies_col.find_one(
-            {"$or": [
-                {"nombre":      {"$regex": f"^{_re2.escape(empresa)}$", "$options": "i"}},
-                {"razon_social": {"$regex": f"^{_re2.escape(empresa)}$", "$options": "i"}},
-            ]},
-            {"contacto_email": 1, "contacto_nombre": 1},
-        )
+    emp = empresa_de(empresa_id=comp.get("empresa_id") or "", ruc=comp.get("ruc_empresa") or "",
+                     campos={"contacto_email": 1, "contacto_nombre": 1})
     if emp:
         empresa_email    = (emp.get("contacto_email") or "").strip()
         empresa_contacto = emp.get("contacto_nombre") or ""
@@ -5366,41 +5355,15 @@ def complete_pre_comprobante(comp_id: str, numero: str, tipo: str,
     return doc or {}
 
 
-def get_comprobantes_por_empresa(empresa: str) -> list:
-    """Comprobantes emitidos a una empresa (búsqueda bidireccional por nombre y RUC)."""
-    emp = empresa.strip()
-    if not emp:
+def get_comprobantes_por_empresa(empresa_id: str) -> list:
+    """Comprobantes emitidos a una empresa: por la FK `empresa_id` o por su RUC (nada por nombre)."""
+    company = empresa_de(empresa_id=empresa_id, campos={"ruc": 1})
+    if not company:
         return []
-    company = companies_col.find_one(
-        {"$or": [
-            {"nombre":      {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-            {"razon_social": {"$regex": f"^{_re.escape(emp)}$", "$options": "i"}},
-        ]},
-        {"nombre": 1, "razon_social": 1, "ruc": 1},
-    )
-    variants = {emp.lower()}
-    ruc = ""
-    if company:
-        for field in ("nombre", "razon_social"):
-            if company.get(field) and company[field].strip():
-                variants.add(company[field].lower().strip())
-        ruc = company.get("ruc", "") or ""
-
-    q: dict = {"estado": {"$ne": "anulado"}}
-    # Build a scoped query to avoid full-collection scan
-    name_patterns = [{"empresa": {"$regex": _re.escape(v), "$options": "i"}} for v in variants]
-    if ruc:
-        name_patterns.append({"ruc_empresa": ruc})
-    q["$or"] = name_patterns
-    docs = list(comprobantes_col.find(q).sort("fecha_emision", -1))
-
-    def _matches(doc_emp: str, doc_ruc: str) -> bool:
-        if ruc and doc_ruc and ruc == doc_ruc:
-            return True
-        de = (doc_emp or "").lower().strip()
-        return bool(de) and any(de in v or v in de for v in variants)
-
-    docs = [d for d in docs if _matches(d.get("empresa", ""), d.get("ruc_empresa", ""))]
+    llaves: list = [{"empresa_id": str(company["_id"])}]
+    if company.get("ruc"):
+        llaves.append({"ruc_empresa": company["ruc"]})
+    docs = list(comprobantes_col.find({"estado": {"$ne": "anulado"}, "$or": llaves}).sort("fecha_emision", -1))
 
     # Enrich socios
     all_ids = {mid for d in docs for mid in (d.get("socios") or [])}

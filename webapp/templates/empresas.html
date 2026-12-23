@@ -41,7 +41,7 @@
     </thead>
 
     {% for e in empresas %}
-    <tbody data-nombre="{{ e.nombre }}" x-data="empresaRow($el.dataset.nombre)" class="border-b border-slate-100 last:border-0">
+    <tbody data-nombre="{{ e.nombre }}" data-id="{{ e._id | string }}" x-data="empresaRow($el.dataset.nombre, $el.dataset.id)" class="border-b border-slate-100 last:border-0">
 
       <!-- Fila principal — click para expandir -->
       <tr class="transition-colors"
@@ -383,7 +383,7 @@
 </div>
 
 <script>
-function empresaRow(nombre) {
+function empresaRow(nombre, id) {
   return {
     editing:       false,
     expanded:      false,
@@ -396,6 +396,7 @@ function empresaRow(nombre) {
     docsLoaded:    false,
     docExpand:     {},
     empresaNombre: nombre,
+    empresaId:     id,
 
     toggle() {
       this.expanded = !this.expanded;
@@ -406,7 +407,7 @@ function empresaRow(nombre) {
       this.loadingDocs = true;
       this.documentos  = [];
       try {
-        const rC = await fetch('/api/empresas/comprobantes?empresa=' + encodeURIComponent(this.empresaNombre));
+        const rC = await fetch('/api/empresas/comprobantes?empresa_id=' + encodeURIComponent(this.empresaId));
         const comprobantes = await rC.json();
         // Las facturas al crédito son comprobantes con cuotas (forma de pago crédito)
         const normC = comprobantes.map(c => ({
@@ -433,7 +434,7 @@ function empresaRow(nombre) {
       this.socios = [];
       try {
         const r = await fetch(
-          '/api/empresas/socios?empresa=' + encodeURIComponent(this.empresaNombre) +
+          '/api/empresas/socios?empresa_id=' + encodeURIComponent(this.empresaId) +
           '&periodo=' + encodeURIComponent(this.sociosPeriodo)
         );
         this.socios = await r.json();

@@ -810,11 +810,17 @@ async def guardar_factura_empresa(request: Request):
     monto             = _safe_float(data.get("monto"), 0)
     fecha_vencimiento = data.get("fecha_vencimiento", "")
     empresa           = data.get("empresa", "").strip()
+    empresa_doc       = pdb.empresa_de(empresa_id=data.get("empresa_id") or "",
+                                       campos={"nombre": 1, "razon_social": 1, "ruc": 1})
     enviar_email      = data.get("enviar_email", False)
     periodo           = data.get("periodo") or catalogos.get_periodo_actual()
 
-    if not socios or not empresa or not num_comprobante or not tipo_comprobante or not fecha_emision:
+    if not socios or not num_comprobante or not tipo_comprobante or not fecha_emision:
         return JSONResponse({"error": "Faltan datos obligatorios"}, status_code=422)
+    if not empresa_doc:
+        return JSONResponse({"error": "Elige la empresa de la lista (si no está, agrégala en Empresas)."}, status_code=422)
+    empresa_id = str(empresa_doc["_id"])
+    empresa = empresa or empresa_doc.get("nombre") or empresa_doc.get("razon_social") or ""
 
     # Resolve payment_ids first so we can build comprobante items with FKs
     resolved = []
@@ -844,15 +850,15 @@ async def guardar_factura_empresa(request: Request):
             numero=num_comprobante, tipo=tipo_comprobante,
             fecha_emision=fecha_emision, monto_total=monto,
             producto_nombre=producto_comp, concepto=f"Membresías {periodo}",
-            empresa=empresa, socios=[mid for mid, _ in resolved],
-            items=items_comp,
+            empresa=empresa_doc.get("razon_social") or empresa, socios=[mid for mid, _ in resolved],
+            items=items_comp, ruc=empresa_doc.get("ruc") or "", empresa_id=empresa_id,
             fecha_vencimiento=fecha_vencimiento,
         )
 
     member_ids = []
     for member_id, payment_id in resolved:
         pdb.mark_payment_empresa(payment_id, empresa, num_comprobante, tipo_comprobante,
-                                 fecha_emision, comprobante_id=comp_id)
+                                 fecha_emision, comprobante_id=comp_id, empresa_id=empresa_id)
         member_ids.append(member_id)
         if enviar_email:
             pay = pdb.get_payment_with_member(payment_id)
@@ -872,7 +878,7 @@ async def guardar_factura_empresa(request: Request):
                         to=pay["email_principal"],
                         subject=f"Comprobante N° {num_comprobante} — Cuota {periodo} de {trato.get('nombre_corto') or pay['nombre_completo']} — IPIDET",
                         html_body=html,
-                        cc=_copias([_correo_de_empresa(empresa)], pay["email_principal"]) or None,
+                        cc=_copias([_correo_de_empresa(empresa, comprobante_id=comp_id)], pay["email_principal"]) or None,
                     )
                 except Exception:
                     pass
@@ -963,7 +969,7 @@ async def emitir_comprobante(
                     to=pay["email_principal"],
                     subject=f"Comprobante N° {num} — Cuota {pay.get('periodo', periodo)} de {trato.get('nombre_corto') or pay['nombre_completo']} — IPIDET",
                     html_body=html,
-                    cc=_copias([_correo_de_empresa(emp_pago)], pay["email_principal"]) or None,
+                    cc=_copias([_correo_de_empresa(emp_pago, pay.get("empresa_id") or "", comp_id)], pay["email_principal"]) or None,
                 )
             except Exception:
                 pass  # no bloquear el flujo si el email falla
@@ -1206,6 +1212,7 @@ async def api_billing_update(payment_id: str, request: Request):
         payment_id,
         estado                    = data.get("estado", "debe"),
         empresa                   = data.get("empresa") or None,
+        empresa_id                = data.get("empresa_id") or None,
         fecha_pago                = data.get("fecha_pago") or None,
         medio                     = data.get("medio") or None,
         pagado_por                = None,
@@ -1853,19 +1860,15 @@ async def api_delete_company(company_id: str):
 
 
 @app.get("/api/empresas/socios")
-def api_empresa_socios(empresa: str = "", periodo: str | None = None):
-    """Socios con payments.empresa_pagadora == empresa para el período dado."""
-    if not empresa.strip():
-        return []
-    return pdb.get_socios_por_empresa(empresa.strip(), _periodo(periodo))
+def api_empresa_socios(empresa_id: str = "", periodo: str | None = None):
+    """Socios cuyo pago del período pagó esa empresa (por FK)."""
+    return pdb.get_socios_por_empresa(empresa_id, _periodo(periodo))
 
 
 @app.get("/api/empresas/comprobantes")
-def api_empresa_comprobantes(empresa: str = ""):
-    """Comprobantes emitidos (boletas/facturas) para una empresa."""
-    if not empresa.strip():
-        return []
-    return pdb.get_comprobantes_por_empresa(empresa.strip())
+def api_empresa_comprobantes(empresa_id: str = ""):
+    """Comprobantes emitidos a una empresa (por FK o su RUC)."""
+    return pdb.get_comprobantes_por_empresa(empresa_id)
 
 
 # ── API (para uso del bot) ────────────────────────────────────────────────────
@@ -2519,6 +2522,7 @@ async def comprobante_add(request: Request):
         socios               = socios,
         items                = items,
         ruc                  = data.get("empresa_ruc", ""),
+        empresa_id           = data.get("empresa_id") or "",
         estado               = estado,
         medio_pago           = data.get("medio_pago", ""),
         fecha_pago           = data.get("fecha_pago", ""),
@@ -2583,15 +2587,14 @@ def _trato_de_socio(member_id: str) -> dict:
     return vcorreo.trato_de(m) if m else {}
 
 
-def _correo_de_empresa(empresa: str) -> str:
-    """El correo registrado de una empresa (Empresas → contacto), por nombre o razón social; "" si no hay."""
-    if not (empresa or "").strip():
-        return ""
-    import re as _re_e
-    emp = pdb.companies_col.find_one({"$or": [
-        {"nombre": {"$regex": f"^{_re_e.escape(empresa.strip())}$", "$options": "i"}},
-        {"razon_social": {"$regex": f"^{_re_e.escape(empresa.strip())}$", "$options": "i"}},
-    ]}, {"contacto_email": 1})
+def _correo_de_empresa(empresa: str = "", empresa_id: str = "", comprobante_id: str = "") -> str:
+    """El correo registrado de una empresa (Empresas → contacto): por la FK del pago o del comprobante o su RUC
+    (pdb.empresa_de; nunca por el nombre). "" si no hay."""
+    ruc = ""
+    if comprobante_id and pdb.ObjectId.is_valid(str(comprobante_id)):
+        c = pdb.comprobantes_col.find_one({"_id": pdb.ObjectId(str(comprobante_id))}, {"empresa_id": 1, "ruc_empresa": 1}) or {}
+        empresa_id, ruc = empresa_id or c.get("empresa_id") or "", c.get("ruc_empresa") or ""
+    emp = pdb.empresa_de(empresa_id=empresa_id or "", ruc=ruc, campos={"contacto_email": 1})
     return ((emp or {}).get("contacto_email") or "").strip()
 
 
@@ -3068,6 +3071,8 @@ async def comprobante_update(comprobante_id: str, request: Request):
         fields["orden_compra"] = str(data.get("orden_compra") or "").strip()[:20]
     if "empresa_ruc" in data and not en_sunat:
         fields["ruc_empresa"] = "".join(ch for ch in str(data.get("empresa_ruc") or "") if ch.isdigit())[:11]
+    if "empresa_id" in data and not en_sunat:
+        fields["empresa_id"] = str(data.get("empresa_id") or "")
     if not cuotas_credito:
         fields["estado_credito"] = ""
     if items:

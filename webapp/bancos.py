@@ -233,6 +233,9 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
                 claves.append(clave_vinculo("pago", pid))
             elif pid and tp in ("cuota", "parcial") and it.get("cuota_numero") is not None:
                 claves.append(clave_vinculo(tp, pid, it.get("cuota_numero")))
+            if it.get("orden_id"):      # el pedido web que cobró esta línea (p. ej. una entrada a un evento)
+                claves.append(clave_vinculo("orden", str(it["orden_id"])))
+        claves = sorted(set(claves))
         quien = c.get("empresa") or c.get("destinatario_nombre") or ""
         base.update(monto=round(float(c.get("monto_total") or 0) - float(c.get("monto_acreditado") or 0), 2),
                     fecha=c.get("fecha_pago") or c.get("fecha_emision") or "",
@@ -285,13 +288,20 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
         o = db.web_ordenes.find_one({"_id": oid})
         if not o:
             return None
+        # Lo que el pedido salda en Cobranzas queda reservado con él: un pedido de empresa lo trae en `items`, uno de
+        # una cuota en `payment_id` + `pago_aplicado` (así el mismo dinero no se concilia dos veces)
         claves = [base["clave"]] + [clave_vinculo("cuota" if i.get("cuota_numero") else "pago", i["payment_id"],
                                                   i.get("cuota_numero")) for i in o.get("items") or [] if i.get("payment_id")]
+        ap = o.get("pago_aplicado") if isinstance(o.get("pago_aplicado"), dict) else {}
+        if o.get("payment_id") and o.get("tipo") == "cuota":
+            tp = ap.get("tipo_pago") or ("cuota" if o.get("cuota_numero") else "principal")
+            claves.append(clave_vinculo({"principal": "pago"}.get(tp, tp), o["payment_id"],
+                                        ap.get("numero") if tp in ("cuota", "parcial") else None))
         base.update(monto=round(float(o.get("monto") or 0), 2), fecha=o.get("fecha_pago") or "",
                     etiqueta=f"Pedido web {o.get('codigo') or rid[-6:]} — {o.get('nombre') or o.get('email') or ''}".strip(" —"),
                     detalle=f"Operación {o.get('operacion')}" if o.get("operacion") else "", operacion=o.get("operacion") or "",
                     url="/sitio/pagos", claves=sorted(set(claves)), member_id=o.get("member_id") or "",
-                    medio=" ".join(str(x) for x in (o.get("metodo"), (o.get("pasarela") or {}).get("nombre") if isinstance(o.get("pasarela"), dict) else "") if x),
+                    medio=o.get("medio_pago") or (o.get("metodo") or {}).get("nombre") or "",
                     grupos=[f"socio:{o['member_id']}"] if o.get("member_id") else [], dueno=o.get("nombre") or "")
         if o.get("estado") != "confirmada":
             base.update(valido=False, motivo="El pedido web no está confirmado.")
