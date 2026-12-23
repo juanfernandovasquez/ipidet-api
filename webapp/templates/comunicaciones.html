@@ -1459,7 +1459,8 @@
       <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 flex-shrink-0">
         <div>
           <h2 class="font-semibold text-slate-800">Vista previa del email</h2>
-          <p class="text-xs text-slate-400 mt-0.5" x-text="previewDe ? ('Así lo recibirá ' + previewDe + ', con sus datos reales') : 'Así lo verá el destinatario (sin destinatarios elegidos, las variables salen como «variable»)'"></p>
+          <p class="text-xs text-slate-400 mt-0.5" x-text="previewDe ? ('Así lo recibirá ' + previewDe + ', con sus datos reales') : 'Así lo verá el destinatario'"></p>
+          <p class="text-xs text-slate-600 mt-1" x-show="previewAsunto"><span class="font-medium">Asunto:</span> <span x-text="previewAsunto"></span></p>
         </div>
         <button @click="showPreviewModal = false" class="text-slate-400 hover:text-slate-600">
           <i class="fa-solid fa-xmark text-lg"></i>
@@ -1702,6 +1703,7 @@ function comunicaciones() {
     excluidosCobranza: null,
     muestraId: null,
     previewDe: '',
+    previewAsunto: '',
 
     exclusiones: {
       estados_pago:   [],
@@ -2208,10 +2210,12 @@ function comunicaciones() {
       const r = await fetch('/api/comunicaciones/preview-html', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cuerpo: this.cuerpo, disclaimer: this.disclaimer, plantilla_corporativa: this.plantillaCorporativa,
-                               ...this._muestraVars() }),
+        body: JSON.stringify({ cuerpo: this.cuerpo, asunto: this.asunto, disclaimer: this.disclaimer, plantilla_corporativa: this.plantillaCorporativa,
+                               modo: this.filtros.modo, ...this._muestraVars() }),
       });
       const data = await r.json();
+      this.previewDe = data.de ? (data.ejemplo ? data.de + ' (ejemplo: aún no eliges destinatarios)' : data.de) : '';
+      this.previewAsunto = data.asunto || '';
       this.showPreviewModal = true;
       await this.$nextTick();
       const frame = this.$refs.previewFrame;

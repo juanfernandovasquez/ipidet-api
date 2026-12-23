@@ -4309,10 +4309,27 @@ def _revisar_envio_socios(asunto: str, cuerpo: str, destinatarios: list, periodo
     return valores, ""
 
 
+def _socio_de_ejemplo() -> str:
+    """Un socio activo con deuda vencida, para que la vista previa muestre datos reales aunque aún no se hayan
+    elegido destinatarios (el que más debe: así se ven la tabla de deuda y todas las variables llenas)."""
+    from webapp import cobranza
+    activos = {m["member_id"] for m in pdb.members_col.find(
+        {"estado": "activo", "emails": {"$elemMatch": {"estado": "habilitado"}}}, {"member_id": 1})}
+    car = cobranza.cartera(list(activos))
+    con_deuda = [(c["exigible"], mid) for mid, c in car.items() if c.get("exigible", 0) > 0 and not c.get("solo_fracc_al_dia")]
+    return max(con_deuda)[1] if con_deuda else ""
+
+
 def _valores_muestra(data: dict) -> tuple[dict, dict]:
-    """Destinatario y valores para la vista previa y la prueba: el primer seleccionado, o etiquetas."""
+    """Destinatario y valores para la vista previa y la prueba: el elegido o el primer seleccionado; si no hay
+    ninguno y es para socios, un socio real con deuda (nunca etiquetas «variable», que confunden)."""
     periodo = _periodo_de_filtros(data)
     d = data.get("muestra") or {}
+    if not d.get("member_id") and data.get("modo") != "publico":
+        mid = _socio_de_ejemplo()
+        if mid:
+            m = pdb.members_col.find_one({"member_id": mid}, {"apellidos": 1, "nombres": 1})
+            d = {"member_id": mid, "nombre": f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip(), "ejemplo": True}
     if d.get("member_id"):
         return d, vcorreo.contexto([d["member_id"]], periodo).get(d["member_id"], {})
     return {"nombre": "«nombre»"}, vcorreo.muestra(periodo)
@@ -4448,7 +4465,8 @@ async def comunicaciones_preview_html(request: Request):
     cuerpo_html = mailer._render_body(cuerpo_p)
     inner = f'<div style="color:#475569;line-height:1.7">{cuerpo_html}</div>'
     html  = mailer._base_html(inner, disclaimer=disclaimer) if plantilla_corporativa else f"""<!DOCTYPE html><html><body style="margin:0;padding:0;font-family:Arial,sans-serif">{inner}</body></html>"""
-    return {"html": html}
+    return {"html": html, "asunto": vcorreo.sustituir(data.get("asunto") or "", d, v),
+            "de": d.get("nombre", "") if d.get("member_id") else "", "ejemplo": bool(d.get("ejemplo"))}
 
 
 @app.post("/api/comunicaciones/enviar-prueba")

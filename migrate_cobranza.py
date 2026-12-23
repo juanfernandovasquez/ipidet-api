@@ -78,6 +78,36 @@ PLANTILLAS = [
                    + _FIRMA),
     },
     {
+        # Despedida (pedido del usuario, 2026-12-22): ya se le está retirando. Urgente, pero solo con consecuencias
+        # reales (Estatuto art. 13 b y lo que comunicó la Carta Circular 001: padrón e IFA).
+        "key": "cobranza_baja", "orden": 4.5,
+        "nombre": "Cobranza 4B · Retiro del padrón (despedida)",
+        "asunto": "AVISO FINAL: su retiro del padrón de IPIDET será efectivo el [COMPLETAR: fecha de retiro]",
+        "cuerpo": (_SALUDO
+                   + "<p>Lamentamos comunicarle que, al no registrarse el pago de su membresía pese a nuestros avisos "
+                     "anteriores, el Consejo Directivo procederá a <strong>retirarlo(a) del padrón de asociados de IPIDET "
+                     "el [COMPLETAR: fecha de retiro]</strong>, conforme al artículo décimo tercero, inciso b) del "
+                     "Estatuto.</p>"
+                   + '<div style="background:#fef2f2;border:2px solid #dc2626;border-radius:8px;padding:14px 18px;'
+                     'color:#7f1d1d;margin:16px 0">'
+                     "<p style=\"margin:0 0 8px\"><strong>A partir de esa fecha:</strong></p>"
+                     "<p style=\"margin:4px 0\">✗ Perderá su condición de asociado(a) de IPIDET.</p>"
+                     "<p style=\"margin:4px 0\">✗ Dejará de tener acceso a la zona de asociados y a las tarifas de "
+                     "asociado en nuestros eventos.</p>"
+                     "<p style=\"margin:4px 0\">✗ No podremos emitirle constancias de membresía.</p>"
+                     "<p style=\"margin:4px 0\">✗ Su retiro se comunicará a las instituciones vinculadas, incluida la "
+                     "International Fiscal Association (IFA).</p></div>"
+                   + "<p>Su deuda vencida es de <strong>{{deuda_vencida}}</strong>:</p>{{detalle_deuda}}"
+                   + '<p style="font-size:16px"><strong>Todavía está a tiempo.</strong> Si paga antes del '
+                     "[COMPLETAR: fecha de retiro], o si nos escribe hoy a {{org_email}} para acordar un "
+                     "fraccionamiento, detendremos su retiro.</p>"
+                   + "{{como_pagar}}"
+                   + "<p>Si ya realizó el pago, envíenos hoy mismo la constancia a {{org_email}} para evitar su retiro.</p>"
+                   + "<p>Si su decisión es no continuar, le agradecemos sinceramente el tiempo compartido con IPIDET.</p>"
+                   + "<p>Atentamente,<br><strong>{{firmante}}</strong><br>{{firmante_cargo}} — IPIDET<br>"
+                     "{{org_email}} · {{org_telefono}}</p>"),
+    },
+    {
         "key": "cobranza_varios_periodos", "orden": 5,
         "nombre": "Cobranza 5 · Estado de cuenta (todo lo que debe)",
         "asunto": "Estado de cuenta de su membresía IPIDET — {{deuda_total}} pendiente",
