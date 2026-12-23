@@ -148,6 +148,21 @@ def activas_con(email: str) -> list[dict]:
     ).limit(3))
 
 
+def en_varias_fichas(correos: list[str]) -> list[str]:
+    """De esos correos, los que están en más de una ficha activa (misma regla que `activas_con`, en una consulta)."""
+    correos = [c for c in correos if c]
+    if not correos:
+        return []
+    veces: dict[str, int] = {}
+    for m in db.members.find({"estado": "activo", "emails": {"$elemMatch": {
+            "email": {"$in": [re.compile(rf"^\s*{re.escape(c)}\s*$", re.I) for c in correos]},
+            "estado": {"$ne": "inhabilitado"}, "origen": {"$ne": "portal"}}}}, {"emails": 1}):
+        for suyo in {(e.get("email") or "").strip().lower() for e in m.get("emails") or []
+                     if e.get("estado") != "inhabilitado" and e.get("origen") != "portal"}:
+            veces[suyo] = veces.get(suyo, 0) + 1
+    return [c for c in correos if veces.get(c.strip().lower(), 0) > 1]
+
+
 def persona(request) -> dict | None:
     """Quien visita, o None. Es lo único que deciden los permisos del sitio."""
     if hasattr(request.state, "persona"):

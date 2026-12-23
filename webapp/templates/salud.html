@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Salud del ecosistema — IPIDET{% endblock %}
+{% block heading %}Salud del ecosistema{% endblock %}
+{% block header_actions %}
+<form method="get" class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+  <label class="text-sm text-slate-500" for="desde">Registros desde</label>
+  <input type="date" id="desde" name="desde" class="input text-sm" value="{{ desde }}" onchange="if (this.value) this.form.submit()">
+  {% if desde != por_defecto %}<a href="/salud" class="btn-ghost text-sm">Desde el mes anterior</a>{% endif %}
+</form>
+{% endblock %}
+{% block content %}
+<p class="text-sm text-slate-500 mb-5 max-w-3xl">Registros a los que les falta el dato que los une con otra parte de la plataforma. Aquí no se
+  cambia nada: cada enlace abre la pantalla donde se completa.</p>
+
+{% if not pendientes %}
+<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center">
+  <i class="fa-solid fa-circle-check text-2xl text-brand-700" aria-hidden="true"></i>
+  <p class="mt-2 font-semibold text-slate-800">Todo está conectado</p>
+  <p class="text-sm text-slate-500">No hay registros por completar desde el {{ desde | format_fecha }}.</p>
+</div>
+{% endif %}
+
+<div class="space-y-4">
+{% for c in pendientes %}
+<details class="bg-white rounded-2xl border border-slate-200" id="c-{{ c.clave }}">
+  <summary class="px-5 py-4 cursor-pointer">
+    <span class="font-semibold text-slate-800">{{ c.titulo }}</span>
+    <span class="badge badge-amber ml-1">{{ c.total }}</span>
+    <span class="text-xs text-slate-400 ml-1">{{ etiquetas.get(c.seccion, '') }}</span>
+    <span class="block text-sm text-slate-500 mt-1">{{ c.porque }}</span>
+  </summary>
+  <div class="border-t border-slate-100">
+    <p class="px-5 py-3 text-sm text-slate-700"><strong>Cómo se corrige:</strong> {{ c.corregir }}</p>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <tbody class="divide-y divide-slate-100">
+        {% for f in c.filas %}
+          <tr>
+            <td class="px-5 py-2"><a class="text-blue-700 hover:underline" href="{{ f.enlace }}">{{ f.texto or 'Abrir' }}</a></td>
+            <td class="px-3 py-2 text-slate-600">{{ f.detalle }}</td>
+            <td class="px-5 py-2 text-right whitespace-nowrap text-slate-500">{% if f.fecha %}{{ f.fecha | format_fecha }}{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if c.total > max_filas %}<p class="px-5 py-3 text-xs text-slate-500">Se muestran los {{ max_filas }} más recientes de {{ c.total }}.</p>{% endif %}
+  </div>
+</details>
+{% endfor %}
+</div>
+
+{% if completos %}
+<h2 class="text-sm font-semibold text-slate-700 mt-8 mb-2">Sin pendientes</h2>
+<ul class="text-sm text-slate-500 space-y-1">
+  {% for c in completos %}<li><i class="fa-solid fa-check text-brand-700 mr-2" aria-hidden="true"></i>{{ c.titulo }}</li>{% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

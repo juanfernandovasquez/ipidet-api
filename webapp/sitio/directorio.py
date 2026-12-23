@@ -55,8 +55,8 @@ def _norm(t: str) -> str:
 
 
 def _correo(m: dict) -> str:
-    habil = [e for e in m.get("emails") or [] if e.get("estado") == "habilitado"]
-    return next((e["email"] for e in habil if e.get("principal")), habil[0]["email"] if habil else "")
+    from webapp import db as pdb
+    return pdb.correo_principal(m)
 
 
 def _tarjeta(m: dict, cv: dict) -> dict:

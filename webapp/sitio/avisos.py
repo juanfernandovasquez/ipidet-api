@@ -68,9 +68,9 @@ def codigo(para: str, numero: str, minutos: int) -> bool:
 
 def _correo_de_socio(member_id: str) -> str:
     from config.mongo_client import db
+    from webapp import db as pdb
     m = db.members.find_one({"member_id": member_id}, {"emails": 1}) or {}
-    correos = [e for e in m.get("emails") or [] if e.get("estado") == "habilitado"]
-    return next((e["email"] for e in correos if e.get("principal")), correos[0]["email"] if correos else "")
+    return pdb.correo_principal(m)
 
 
 def invitacion_firma(member_id: str, postulante: str, inv_id: str) -> None:

@@ -32,6 +32,7 @@ SECCIONES = [
     ("sitio",            "Sitio web y pagos web", "fa-globe",          "Gestión"),
     ("alianzas",         "Alianzas",            "fa-handshake",        "Gestión"),
     ("pendientes",       "Pendientes",          "fa-clipboard-list",   "Gestión"),
+    ("salud",            "Salud del ecosistema", "fa-heart-pulse",     "Gestión"),
     ("configuracion",    "Configuración",       "fa-sliders",          "Gestión"),
 ]
 ALL_SECTIONS = [s[0] for s in SECCIONES]
@@ -103,6 +104,7 @@ _PATH_MAP = [
     ("/api/comprobantes", SECCIONES_COMPROBANTES),
     ("/fraccionamientos", "fraccionamientos"),
     ("/api/fraccionamientos", "fraccionamientos"),
+    ("/salud",            "salud"),     # vínculos que faltan entre módulos (webapp/salud.py); cada uno, con su sección
     ("/configuracion",    "configuracion"),
     ("/faqs",             "faqs"),
     ("/marketing",        "marketing"),

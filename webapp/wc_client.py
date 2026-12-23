@@ -52,10 +52,6 @@ def get_orders(
     return r.json(), total_pages
 
 
-def get_order(order_id: int) -> dict:
-    return _get(f"/orders/{order_id}")
-
-
 def get_customers(page: int = 1, per_page: int = 100) -> tuple[list[dict], int]:
     """Devuelve (customers, total_pages). role=all para incluir subscribers, no solo customers."""
     url = f"{_BASE}/customers"

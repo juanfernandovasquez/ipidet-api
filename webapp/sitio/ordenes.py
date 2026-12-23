@@ -230,11 +230,12 @@ def pagos_por_verificar() -> dict[str, dict]:
     return out
 
 
-def cerrar_cuotas_ya_pagadas(member_id: str) -> int:
+def cerrar_cuotas_ya_pagadas(member_id: str, por_pagar: list[dict] | None = None) -> int:
     """Cierra las solicitudes de cuota abiertas en la web cuya cuota ya figura pagada en Cobranzas (la registró el
     equipo por otro lado). Sin esto, Mi cuenta seguiría mostrándola «Por pagar». Las que tienen un pago informado
-    (en revisión) no se tocan: esas las revisa el equipo."""
-    pendientes = {(f["payment_id"], int(f["cuota_numero"] or 0)) for f in cuotas_por_pagar(member_id)}
+    (en revisión) no se tocan: esas las revisa el equipo. `por_pagar`: lo que debe, si ya se leyó."""
+    por_pagar = cuotas_por_pagar(member_id) if por_pagar is None else por_pagar
+    pendientes = {(f["payment_id"], int(f["cuota_numero"] or 0)) for f in por_pagar}
     n = 0
     for o in ordenes_col.find({"tipo": "cuota", "member_id": member_id, "activa": True, "estado": {"$in": ["por_pagar", "observada"]}},
                               {"payment_id": 1, "cuota_numero": 1, "estado": 1}):

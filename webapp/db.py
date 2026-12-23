@@ -81,34 +81,6 @@ def cuotas_vencidas() -> list[dict]:
     return res
 
 
-def get_resumen_inicio() -> dict:
-    """Datos de la pantalla de inicio: avance de cobranza del período de trabajo."""
-    periodo = catalogos.get_periodo_actual()
-    por_estado = {
-        d["_id"]: d["n"] for d in payments_col.aggregate([
-            {"$match": {"periodo": periodo}},
-            {"$group": {"_id": "$estado", "n": {"$sum": 1}}},
-        ])
-    }
-    # Quien no debe pagar este período no cuenta para el avance.
-    fuera = ("exonerado", "no_aplica", "retirar")
-    cobrables = sum(n for e, n in por_estado.items() if e not in fuera)
-    pagados = por_estado.get("pagado", 0)
-    return {
-        "periodo": periodo,
-        "por_estado": por_estado,
-        "cobrables": cobrables,
-        "pagados": pagados,
-        "avance": round(pagados * 100 / cobrables) if cobrables else 0,
-        "sin_comprobante": payments_col.count_documents({
-            "periodo": periodo, "estado": "pagado", "comprobante_emitido": {"$ne": True},
-        }),
-        "socios_activos": members_col.count_documents({"estado": "activo"}),
-        "socios_total": members_col.count_documents({}),
-        "faqs": faqs_col.count_documents({"active": True}),
-    }
-
-
 def buscar_global(q: str, limite: int = 5) -> list:
     """Socios, público, empresas y comprobantes que coinciden con el texto."""
     q = q.strip()
@@ -354,6 +326,13 @@ def create_member(
     return member_id
 
 
+def correo_principal(socio: dict | None) -> str:
+    """El correo para escribirle a un socio: el principal si está habilitado; si no, otro habilitado; si no, «».
+    Única regla: nunca devuelve uno rebotado o inhabilitado."""
+    habil = [e for e in (socio or {}).get("emails") or [] if e.get("estado") == "habilitado" and e.get("email")]
+    return next((e["email"] for e in habil if e.get("principal")), habil[0]["email"] if habil else "")
+
+
 def get_member(member_id: str) -> dict | None:
     doc = members_col.find_one({"member_id": member_id})
     if not doc:
@@ -375,11 +354,12 @@ def detalle_comprobantes_de_pagos(payments: list[dict]) -> dict[str, list[dict]]
                    + [c.get("comprobante_id") for c in p.get("pagos_parciales") or []] if x)
     pay_ids = [str(p["_id"]) for p in payments]
     oids = [ObjectId(i) for i in ids if ObjectId.is_valid(i)]
-    comps = {str(c["_id"]): c for c in comprobantes_col.find(
-        {"$or": [{"_id": {"$in": oids}}, {"items.payment_id": {"$in": pay_ids}}]},
-        {"xml_raw": 0, "sunat_xml": 0})}
-    con_xml = {str(c["_id"]) for c in comprobantes_col.find(
-        {"_id": {"$in": [ObjectId(i) for i in comps]}, "sunat_xml": {"$nin": [None, ""]}}, {"_id": 1})}
+    # Se trae si tiene XML, no el XML (pesa más que todo lo demás)
+    comps = {str(c["_id"]): c for c in comprobantes_col.aggregate([
+        {"$match": {"$or": [{"_id": {"$in": oids}}, {"items.payment_id": {"$in": pay_ids}}]}},
+        {"$addFields": {"_con_xml": {"$ne": [{"$ifNull": ["$sunat_xml", ""]}, ""]}}},
+        {"$project": {"xml_raw": 0, "sunat_xml": 0}}])}
+    con_xml = {i for i, c in comps.items() if c.pop("_con_xml")}
 
     def entrada(comp_id: str | None, parte: str, pid: str, extra: dict) -> dict:
         c = comps.get(comp_id or "")
@@ -805,97 +785,6 @@ def generar_cobros_periodo(periodo: str) -> dict:
     return {"creados": creados, "ya_existian": ya_existian, "total_activos": len(activos)}
 
 
-def get_payments(periodo: str | None = None, estado: str = "", empresa: str = "",
-                 search: str = "", page: int = 1, per_page: int = 50,
-                 comprobante_emitido: str = ""):
-    periodo = _periodo_o_actual(periodo)
-    query: dict = {}
-    if periodo:
-        query["periodo"] = periodo
-    if estado:
-        query["estado"] = estado
-    if empresa:
-        query.update(_build_empresa_filter(empresa))
-    if comprobante_emitido == "emitido":
-        query["comprobante_emitido"] = True
-    elif comprobante_emitido == "pendiente":
-        _push_or(query, [{"comprobante_emitido": False}, {"comprobante_emitido": {"$exists": False}}])
-
-    if search:
-        rx = {"$regex": _re.escape(search), "$options": "i"}
-        # IDs desde members (nombre, ID, centro de trabajo, email)
-        ids_members = {
-            m["member_id"] for m in members_col.find(
-                {"$or": [
-                    {"apellidos":      rx},
-                    {"nombres":        rx},
-                    {"member_id":      rx},
-                    {"centro_trabajo": rx},
-                    {"emails.email":   rx},
-                ]},
-                {"member_id": 1},
-            )
-        }
-        # IDs desde payments (empresa_pagadora, pagado_por)
-        pay_q: dict = {"$or": [{"empresa_pagadora": rx}, {"pagado_por": rx}]}
-        if periodo:
-            pay_q["periodo"] = periodo
-        ids_payments = {
-            p["member_id"] for p in payments_col.find(pay_q, {"member_id": 1})
-        }
-        all_ids = list(ids_members | ids_payments)
-        if not all_ids:
-            return [], 0
-        query["member_id"] = {"$in": all_ids}
-
-    total = payments_col.count_documents(query)
-    skip = (page - 1) * per_page
-    docs = list(payments_col.find(query).sort("member_id", 1).skip(skip).limit(per_page))
-
-    member_ids = [d["member_id"] for d in docs]
-    member_map = {
-        m["member_id"]: m for m in
-        members_col.find({"member_id": {"$in": member_ids}})
-    }
-    for d in docs:
-        m = member_map.get(d["member_id"], {})
-        d["nombre_completo"] = f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip()
-        d["centro_trabajo"] = m.get("centro_trabajo", "")
-        d["estado_socio"] = m.get("estado", "activo")
-        d["email_principal"] = next(
-            (e["email"] for e in m.get("emails", []) if e.get("principal") and e.get("estado") == "habilitado"),
-            next((e["email"] for e in m.get("emails", []) if e.get("estado") == "habilitado"), "")
-        )
-        cuotas = d.get("cuotas", [])
-        d["cuotas_total"]   = len(cuotas)
-        d["cuotas_pagadas"] = sum(1 for c in cuotas if c.get("estado") == "pagado")
-        d["suma_cuotas"]    = round(sum(c.get("monto", 0) for c in cuotas), 2)
-        monto_obj = d.get("monto_objetivo") or 0
-        d["gap_cuotas"] = round(max(0.0, monto_obj - d["suma_cuotas"]), 2) if monto_obj else None
-        todas_pagadas = d["cuotas_total"] > 0 and d["cuotas_pagadas"] == d["cuotas_total"]
-        monto_ok = (not monto_obj) or (d["gap_cuotas"] is not None and d["gap_cuotas"] <= 0.01)
-        d["cuotas_completo"] = todas_pagadas and monto_ok
-        parciales = d.get("pagos_parciales", [])
-        d["monto_pagado"] = sum(p.get("monto", 0) for p in parciales)
-        monto_total = d.get("monto_total") or 0
-        d["monto_pendiente"] = round(max(0.0, monto_total - d["monto_pagado"]), 2) if monto_total else None
-
-    # Deudas en otros períodos para los mismos socios (una sola query)
-    _ESTADOS_DEUDA = ["debe", "fraccionamiento", "parcial"]
-    deuda_map: dict[str, list[str]] = {}
-    for p in payments_col.find(
-        {"member_id": {"$in": member_ids},
-         "estado": {"$in": _ESTADOS_DEUDA},
-         "periodo": {"$ne": periodo or ""}},
-        {"member_id": 1, "periodo": 1},
-    ):
-        deuda_map.setdefault(p["member_id"], []).append(p["periodo"])
-    for d in docs:
-        d["deudas_otros_periodos"] = sorted(deuda_map.get(d["member_id"], []))
-
-    return [_clean(d) for d in docs], total
-
-
 def _cumple_estado(pago: dict | None, filtro: str, a_cargo: dict | None = None) -> bool:
     """Filtro de estado de un período: un estado, «con_deuda», «a_cargo_empresa» o «sin_registro»."""
     if not filtro:
@@ -1070,10 +959,7 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
         p = _clean(p)
         p["precio_lista"] = precio_lista_de_pago(p, _precios)
         p["nombre_completo"] = f"{mi.get('apellidos','')} {mi.get('nombres','')}".strip()
-        p["email_principal"] = next(
-            (e["email"] for e in mi.get("emails", []) if e.get("principal") and e.get("estado") == "habilitado"),
-            next((e["email"] for e in mi.get("emails", []) if e.get("principal")), "")
-        )
+        p["email_principal"] = correo_principal(mi)
         p["centro_trabajo"] = mi.get("centro_trabajo", "")
         p["estado_socio"]   = mi.get("estado", "activo")
         cuotas   = p.get("cuotas") or []
@@ -1091,10 +977,7 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
         mi = members_map.get(mid)
         if mi is None:
             continue
-        ep = next(
-            (e["email"] for e in mi.get("emails", []) if e.get("principal") and e.get("estado") == "habilitado"),
-            next((e["email"] for e in mi.get("emails", []) if e.get("principal")), "")
-        )
+        ep = correo_principal(mi)
         row = {
             "member_id":      mid,
             "nombre_completo": f"{mi.get('apellidos','')} {mi.get('nombres','')}".strip(),
@@ -1257,10 +1140,7 @@ def get_payment_with_member(payment_id: str) -> dict | None:
         return None
     m = members_col.find_one({"member_id": p["member_id"]}) or {}
     p["nombre_completo"] = f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip()
-    p["email_principal"] = next(
-        (e["email"] for e in m.get("emails", []) if e.get("principal") and e.get("estado") == "habilitado"),
-        next((e["email"] for e in m.get("emails", []) if e.get("estado") == "habilitado"), ""),
-    )
+    p["email_principal"] = correo_principal(m)
     return _clean(p)
 
 
@@ -1707,134 +1587,12 @@ def _parse_fecha_cuota(s) -> "_date | None":
     return None
 
 
-def get_fraccionamientos(periodo: str | None = None, alerta: str = "",
-                          search: str = "", page: int = 1, per_page: int = 50):
-    periodo = _periodo_o_actual(periodo)
-    query: dict = {"estado": "fraccionamiento"}
-    if periodo:
-        query["periodo"] = periodo
-    if search:
-        rx = {"$regex": _re.escape(search), "$options": "i"}
-        ids = {m["member_id"] for m in members_col.find(
-            {"$or": [{"apellidos": rx}, {"nombres": rx}, {"member_id": rx},
-                     {"emails.email": rx}]}, {"member_id": 1}
-        )}
-        if not ids:
-            return [], 0, {"total": 0, "cuotas_vencidas": 0,
-                           "total_cobrado": 0.0, "total_pendiente": 0.0}
-        query["member_id"] = {"$in": list(ids)}
-
-    docs = list(payments_col.find(query))
-    member_ids = [d["member_id"] for d in docs]
-    member_map = {m["member_id"]: m for m in
-                  members_col.find({"member_id": {"$in": member_ids}})}
-
-    today = _date.today()
-
-    for d in docs:
-        m = member_map.get(d["member_id"], {})
-        d["nombre_completo"] = f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip()
-        d["apellidos"]       = m.get("apellidos", "")
-        d["titulo"]          = m.get("titulo", "")
-        d["email_principal"] = next(
-            (e["email"] for e in m.get("emails", [])
-             if e.get("principal") and e.get("estado") == "habilitado"),
-            next((e["email"] for e in m.get("emails", [])
-                  if e.get("estado") == "habilitado"), "")
-        )
-
-        cuotas = d.get("cuotas", [])
-        pagadas  = [c for c in cuotas if c.get("estado") == "pagado"]
-        pendientes = [c for c in cuotas if c.get("estado") != "pagado"]
-
-        d["cuotas_total"]        = len(cuotas)
-        d["cuotas_pagadas_count"] = len(pagadas)
-        d["total_cobrado"]       = round(sum(c.get("monto", 0) for c in pagadas), 2)
-        d["total_pendiente"]     = round(sum(c.get("monto", 0) for c in pendientes), 2)
-        d["suma_cuotas"]         = round(sum(c.get("monto", 0) for c in cuotas), 2)
-        monto_obj = d.get("monto_objetivo") or 0
-        d["monto_objetivo"]      = monto_obj
-        d["gap_cuotas"]          = round(max(0.0, monto_obj - d["suma_cuotas"]), 2) if monto_obj else None
-        todas_pagadas = len(cuotas) > 0 and len(pendientes) == 0
-        monto_ok = (not monto_obj) or (d["gap_cuotas"] is not None and d["gap_cuotas"] <= 0.01)
-        d["cuotas_completo"]     = todas_pagadas and monto_ok
-
-        vencidas, proximas, sin_fecha = [], [], []
-        for c in pendientes:
-            fv = _parse_fecha_cuota(c.get("fecha_venc"))
-            if fv is None:
-                sin_fecha.append(c)
-            elif fv < today:
-                vencidas.append((fv, c))
-            else:
-                proximas.append((fv, c))
-
-        proximas.sort(key=lambda x: x[0])
-        vencidas.sort(key=lambda x: x[0])
-
-        d["cuotas_vencidas_count"] = len(vencidas)
-        d["cuotas_vencidas_lista"] = [c for _, c in vencidas]
-
-        if proximas:
-            d["proxima_cuota"] = proximas[0][1]
-            d["proxima_cuota_fecha_iso"] = proximas[0][0].isoformat()
-            dias = (proximas[0][0] - today).days
-            d["proxima_cuota_dias"] = dias
-        elif sin_fecha and pendientes:
-            d["proxima_cuota"] = sin_fecha[0]
-            d["proxima_cuota_fecha_iso"] = None
-            d["proxima_cuota_dias"] = None
-        else:
-            d["proxima_cuota"] = None
-            d["proxima_cuota_fecha_iso"] = None
-            d["proxima_cuota_dias"] = None
-
-        if vencidas:
-            d["alerta"] = "vencida"
-        elif proximas and proximas[0][0] <= today + _timedelta(days=7):
-            d["alerta"] = "proxima_7d"
-        elif proximas and proximas[0][0] <= today + _timedelta(days=30):
-            d["alerta"] = "proxima_30d"
-        elif pendientes and not proximas and not vencidas:
-            d["alerta"] = "sin_fechas"
-        else:
-            d["alerta"] = "al_dia"
-
-    if alerta:
-        docs = [d for d in docs if d.get("alerta") == alerta]
-
-    stats = {
-        "total":           len(docs),
-        "cuotas_vencidas": sum(d.get("cuotas_vencidas_count", 0) for d in docs),
-        "total_cobrado":   round(sum(d.get("total_cobrado", 0) for d in docs), 2),
-        "total_pendiente": round(sum(d.get("total_pendiente", 0) for d in docs), 2),
-    }
-
-    # Ordenar: vencidas primero, luego por nombre
-    docs_sorted = sorted(docs, key=lambda d: (
-        0 if d["alerta"] == "vencida" else
-        1 if d["alerta"] == "proxima_7d" else
-        2 if d["alerta"] == "proxima_30d" else
-        3 if d["alerta"] == "sin_fechas" else 4,
-        d.get("nombre_completo", "")
-    ))
-
-    total = len(docs_sorted)
-    skip = (page - 1) * per_page
-    return [_clean(d) for d in docs_sorted[skip:skip + per_page]], total, stats
-
-
 def _enrich_fracc_doc(d: dict, m: dict, today) -> dict:
     """Enriquece un doc de payments (fraccionamiento) con campos calculados."""
     d["nombre_completo"] = f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip()
     d["apellidos"]       = m.get("apellidos", "")
     d["titulo"]          = m.get("titulo", "")
-    d["email_principal"] = next(
-        (e["email"] for e in m.get("emails", [])
-         if e.get("principal") and e.get("estado") == "habilitado"),
-        next((e["email"] for e in m.get("emails", [])
-              if e.get("estado") == "habilitado"), "")
-    )
+    d["email_principal"] = correo_principal(m)
     cuotas     = d.get("cuotas", [])
     pagadas    = [c for c in cuotas if c.get("estado") == "pagado"]
     pendientes = [c for c in cuotas if c.get("estado") != "pagado"]
@@ -2087,8 +1845,29 @@ def update_company(company_id: str, nombre: str, ruc: str = "",
         }},
     )
 
+def usos_de_empresa(company_id: str) -> list[str]:
+    """Dónde se usa la empresa, por su FK (o su RUC en un comprobante): «79 pagos», «3 comprobantes»…"""
+    emp = companies_col.find_one({"_id": ObjectId(company_id)}, {"ruc": 1, "accesos_web": 1}) or {}
+    comps: list = [{"empresa_id": company_id}] + ([{"ruc_empresa": emp["ruc"]}] if emp.get("ruc") else [])
+    cuentas = ((payments_col.count_documents({"empresa_id": company_id}), "pago", "pagos"),
+               (comprobantes_col.count_documents({"$or": comps}), "comprobante", "comprobantes"),
+               (members_col.count_documents({"empresa_id": company_id}), "socio vinculado", "socios vinculados"),
+               (_db.web_ordenes.count_documents({"empresa.id": company_id}), "pago web", "pagos web"),
+               (len(emp.get("accesos_web") or []), "acceso a la página web", "accesos a la página web"))
+    return [f"{n} {uno if n == 1 else varios}" for n, uno, varios in cuentas if n]
+
+
 def delete_company(company_id: str):
-    companies_col.delete_one({"_id": ObjectId(company_id)})
+    """Elimina una empresa que nada usa (queda copia en `companies_eliminadas`). Si algo la usa, ValueError: borrarla
+    dejaría pagos y comprobantes sin su empresa (R16)."""
+    emp = companies_col.find_one({"_id": ObjectId(company_id)}) if ObjectId.is_valid(company_id) else None
+    if not emp:
+        raise ValueError("Esa empresa ya no existe.")
+    usos = usos_de_empresa(company_id)
+    if usos:
+        raise ValueError(f"No se puede eliminar {emp.get('nombre', 'la empresa')}: tiene {', '.join(usos)}.")
+    _db.companies_eliminadas.replace_one({"_id": emp["_id"]}, {**emp, "eliminada_at": datetime.now(timezone.utc)}, upsert=True)
+    companies_col.delete_one({"_id": emp["_id"]})
 
 
 def get_socios_por_empresa(empresa_id: str, periodo: str) -> list:
@@ -2141,10 +1920,7 @@ def get_comprobantes_pendientes(periodo: str | None = None, search: str = "") ->
     for p in payments:
         m   = member_map.get(p["member_id"], {})
         nombre = f"{m.get('apellidos','').strip()} {m.get('nombres','').strip()}".strip()
-        email  = next(
-            (e["email"] for e in m.get("emails", []) if e.get("principal") and e.get("estado") == "habilitado"),
-            next((e["email"] for e in m.get("emails", []) if e.get("estado") == "habilitado"), ""),
-        )
+        email  = correo_principal(m)
         if srx and srx not in nombre.lower() and srx not in p["member_id"].lower() and srx not in email.lower():
             continue
 
@@ -2552,10 +2328,7 @@ def get_marketing_emails(titulo: str = "", ubicacion: str = "",
     result = []
     for m in members:
         habilitados = [e["email"] for e in m.get("emails", []) if e.get("estado") == "habilitado"]
-        principal   = next(
-            (e["email"] for e in m.get("emails", []) if e.get("principal") and e.get("estado") == "habilitado"),
-            habilitados[0] if habilitados else None,
-        )
+        principal   = correo_principal(m)
         if not principal:
             continue
         secundarios = [e for e in habilitados if e != principal]
@@ -2884,12 +2657,7 @@ def get_comunicacion_destinatarios(
 
     result = []
     for m in members:
-        email = next(
-            (e["email"] for e in m.get("emails", [])
-             if e.get("principal") and e.get("estado") == "habilitado"),
-            next((e["email"] for e in m.get("emails", [])
-                  if e.get("estado") == "habilitado"), None),
-        )
+        email = correo_principal(m)
         if not email:
             continue
         emails_cc = [
@@ -3005,7 +2773,9 @@ def get_comunicaciones_history(limit: int = 20) -> list:
 
 
 def get_member_titulos() -> list[str]:
-    return sorted(members_col.distinct("titulo", {"estado": "activo", "titulo": {"$nin": [None, ""]}}))
+    """Para las listas de los formularios (se recuerda un momento, como los catálogos)."""
+    return list(catalogos._cached("titulos_socios", lambda: sorted(
+        members_col.distinct("titulo", {"estado": "activo", "titulo": {"$nin": [None, ""]}}))))
 
 
 def get_publico_titulos() -> list[str]:
@@ -3015,7 +2785,8 @@ def get_publico_titulos() -> list[str]:
 
 
 def get_member_ubicaciones() -> list[str]:
-    return sorted(members_col.distinct("ubicacion", {"estado": "activo", "ubicacion": {"$nin": [None, ""]}}))
+    return list(catalogos._cached("ubicaciones_socios", lambda: sorted(
+        members_col.distinct("ubicacion", {"estado": "activo", "ubicacion": {"$nin": [None, ""]}}))))
 
 
 # ── WooCommerce ↔ MongoDB cross-reference ──────────────────────────────────────
@@ -3971,6 +3742,10 @@ def get_comprobante_stats() -> dict:
     }
 
 
+# Los XML pesan más que todo lo demás del comprobante: una lista nunca los trae
+SIN_XML = {"xml_raw": 0, "sunat_xml": 0}
+
+
 def get_comprobantes_unified(
     search: str = "", tipo: str = "", empresa: str = "",
     fecha: str = "", sunat: str = "", origen: str = "",
@@ -4053,7 +3828,7 @@ def get_comprobantes_unified(
                 if ids:
                     or_c.append({"_id": {"$in": ids}})
             q["$or"] = or_c
-        for d in comprobantes_col.find(q):
+        for d in comprobantes_col.find(q, SIN_XML):
             d["_id"] = str(d["_id"])
             d["_tipo_doc"] = "comprobante"
             d["monto_total"] = d.get("monto_total") or 0
@@ -4135,7 +3910,7 @@ def get_comprobantes(search: str = "", tipo: str = "", empresa: str = "",
     _sort_mongo  = -1 if sort_dir == "desc" else 1
     total = comprobantes_col.count_documents(q)
     docs = list(
-        comprobantes_col.find(q)
+        comprobantes_col.find(q, SIN_XML)
         .sort(_sort_field, _sort_mongo)
         .skip((page - 1) * per_page)
         .limit(per_page)
@@ -5190,12 +4965,7 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
         m = fichas.get(mid)
         if not m:
             continue
-        email_principal = next(
-            (e["email"] for e in m.get("emails", [])
-             if e.get("principal") and e.get("estado") == "habilitado"),
-            next((e["email"] for e in m.get("emails", [])
-                  if e.get("estado") == "habilitado"), None),
-        )
+        email_principal = correo_principal(m)
         conceptos = []
         for it in items:
             if it.get("member_id") != mid:

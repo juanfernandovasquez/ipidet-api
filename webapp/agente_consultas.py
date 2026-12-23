@@ -68,9 +68,8 @@ def _nombre(m: dict) -> str:
 
 
 def _email_principal(m: dict) -> str:
-    emails = m.get("emails") or []
-    return next((e["email"] for e in emails if e.get("principal") and e.get("estado") == "habilitado"),
-                next((e["email"] for e in emails if e.get("estado") == "habilitado"), ""))
+    from webapp import db as pdb
+    return pdb.correo_principal(m)
 
 
 # ── Herramientas ──────────────────────────────────────────────────────────────

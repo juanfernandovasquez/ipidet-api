@@ -120,6 +120,8 @@ from webapp import egresos as _egresos  # Finanzas → Egresos
 app.include_router(_egresos.router)
 from webapp import bancos as _bancos  # Finanzas → Bancos y conciliación
 app.include_router(_bancos.router)
+from webapp import salud as _salud  # Gestión → Salud del ecosistema (solo lectura)
+app.include_router(_salud.router)
 from webapp import convocatorias as _convocatorias  # cronograma de admisión (antes de /postulantes/{id})
 app.include_router(_convocatorias.router)
 from webapp import estaticos as _estaticos  # caché larga con versión automática (?v=huella)
@@ -358,7 +360,7 @@ _SECTION_PATHS = [
     ("productos", "/productos"), ("egresos", "/egresos"), ("bancos", "/bancos"), ("finanzas", "/wc-orders"),
     ("comunicaciones", "/comunicaciones"), ("eventos", "/eventos"), ("marketing", "/marketing"), ("faqs", "/faqs"),
     ("redes", "/redes"), ("organizacion", "/organizacion"), ("sitio", "/sitio"), ("alianzas", "/alianzas"),
-    ("pendientes", "/pendientes"), ("configuracion", "/configuracion"),
+    ("pendientes", "/pendientes"), ("salud", "/salud"), ("configuracion", "/configuracion"),
 ]
 
 @app.get("/", response_class=HTMLResponse)
@@ -621,7 +623,7 @@ def _web_de_socio(doc: dict) -> dict:
         motivo = "su estado no es «activo»."
     elif not validos:
         motivo = "no tiene correos habilitados (los del portal de WordPress no sirven para ingresar)."
-    dobles = [e["email"] for e in validos if len(_cuentas.activas_con(e["email"])) > 1] if not motivo else []
+    dobles = _cuentas.en_varias_fichas([e["email"] for e in validos]) if not motivo else []
     aviso = ""
     if dobles and len(dobles) == len(validos):
         motivo = f"el correo {dobles[0]} está también en otra ficha activa; corrígelo o une las fichas para que lo reconozca."
@@ -718,10 +720,7 @@ async def enviar_constancia(
     if not doc:
         raise HTTPException(status_code=404, detail="Socio no encontrado")
 
-    email_dest = next(
-        (e["email"] for e in doc.get("emails", []) if e.get("principal") and e.get("estado") == "habilitado"),
-        next((e["email"] for e in doc.get("emails", []) if e.get("estado") == "habilitado"), None),
-    )
+    email_dest = pdb.correo_principal(doc)
     if not email_dest:
         raise HTTPException(status_code=400, detail="El socio no tiene email habilitado")
 
@@ -1488,10 +1487,6 @@ def marketing_export(
 
 # ── Fraccionamientos ─────────────────────────────────────────────────────────
 
-def _tratamiento_titulo(titulo: str) -> str:
-    return catalogos.get_tratamiento(titulo)  # catálogo «tratamientos» (R10)
-
-
 @app.get("/api/fraccionamientos/recordatorios")
 def api_recordatorios_preview(request: Request):
     """Lo que se podría recordar hoy, con cada correo tal como saldría. No envía nada (ver fraccionamiento.py)."""
@@ -1815,8 +1810,11 @@ async def empresas_update(
 
 @app.post("/empresas/{company_id}/delete")
 async def empresas_delete(company_id: str):
-    pdb.delete_company(company_id)
-    return RedirectResponse("/empresas", status_code=303)
+    try:
+        pdb.delete_company(company_id)
+    except ValueError as e:
+        return RedirectResponse(f"/empresas?error={_quote(str(e))}", status_code=303)
+    return RedirectResponse("/empresas?ok=Empresa+eliminada", status_code=303)
 
 
 # ── API empresas (autocomplete) ───────────────────────────────────────────────
@@ -1855,7 +1853,10 @@ async def api_add_company(request: Request):
 
 @app.delete("/api/companies/{company_id}")
 async def api_delete_company(company_id: str):
-    pdb.delete_company(company_id)
+    try:
+        pdb.delete_company(company_id)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
     return {"ok": True}
 
 
@@ -2409,27 +2410,6 @@ def _resolve_payment_ids(items: list) -> None:
                 item["payment_id"]   = decoded["payment_id"]
                 item["tipo_pago"]    = "cuota"
                 item["cuota_numero"] = decoded["cuota_numero"]
-
-
-def _derive_periodo_from_items(items: list) -> str:
-    """Derive billing period from resolved item payment/product links."""
-    from bson import ObjectId as _ObjId
-    for item in items:
-        if item.get("payment_id"):
-            try:
-                p = pdb.payments_col.find_one({"_id": _ObjId(item["payment_id"])}, {"periodo": 1})
-                if p and p.get("periodo"):
-                    return p["periodo"]
-            except Exception:
-                pass
-        if item.get("producto_id"):
-            try:
-                prod = pdb.productos_col.find_one({"_id": _ObjId(item["producto_id"])}, {"periodo": 1})
-                if prod and prod.get("periodo"):
-                    return prod["periodo"]
-            except Exception:
-                pass
-    return ""
 
 
 @app.get("/api/billing/find-payment")
@@ -3998,10 +3978,7 @@ def comunicaciones(
         )
         for m in docs:
             emails = m.get("emails", [])
-            email = next(
-                (e["email"] for e in emails if e.get("principal") and e.get("estado") == "habilitado"),
-                next((e["email"] for e in emails if e.get("estado") == "habilitado"), None),
-            )
+            email = pdb.correo_principal({"emails": emails})
             if not email:
                 continue
             pago_m = m.get("pago_actual") or {}

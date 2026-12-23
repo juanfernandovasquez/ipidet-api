@@ -267,9 +267,8 @@ def _correo_recordatorio(socio: dict, pago: dict, cuotas: list[dict]) -> tuple[s
 
 
 def _email_de(socio: dict) -> str:
-    emails = socio.get("emails") or []
-    return (next((e["email"] for e in emails if e.get("estado") == "habilitado" and e.get("principal")), "")
-            or next((e["email"] for e in emails if e.get("estado") == "habilitado"), ""))
+    from webapp import db as pdb
+    return pdb.correo_principal(socio)
 
 
 def propuestas_recordatorio() -> list[dict]:

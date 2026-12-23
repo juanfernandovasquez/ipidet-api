@@ -1,0 +1,199 @@
+"""Salud del ecosistema (/salud): registros a los que les falta la llave que los une con otro módulo (R16).
+
+Solo lee. No corrige ni propone a quién corresponde cada registro (nada se adivina): dice qué falta y lleva a la pantalla
+donde una persona lo completa. Cada revisión se muestra solo a quien tiene la sección donde se corrige.
+
+Por defecto mira desde el primer día del mes anterior: lo de períodos pasados no se corrige (decisión del usuario);
+`?desde=` permite mirar más atrás."""
+from datetime import date, timedelta
+from urllib.parse import quote
+
+from bson import ObjectId
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse
+
+from config.mongo_client import db
+
+router = APIRouter()
+VACIO = (None, "")
+MAX_FILAS = 50
+
+
+def desde_por_defecto(hoy: date | None = None) -> str:
+    primero = (hoy or date.today()).replace(day=1)
+    return (primero - timedelta(days=1)).replace(day=1).isoformat()
+
+
+def _fecha(doc: dict, *campos) -> str:
+    """La fecha del registro o, si no tiene, el día en que se creó."""
+    return next((doc[c][:10] for c in campos if isinstance(doc.get(c), str) and doc[c]), doc["_id"].generation_time.date().isoformat())
+
+
+def _nombre(m: dict | None, mid: str) -> str:
+    return f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip() if m else mid
+
+
+def revisar(desde: str, ve=lambda seccion: True) -> list[dict]:
+    """[{clave, seccion, titulo, porque, corregir, total, filas: [{texto, detalle, fecha, enlace}]}]"""
+    socios = {m["member_id"]: m for m in db.members.find({"member_id": {"$nin": list(VACIO)}}, {
+        "member_id": 1, "apellidos": 1, "nombres": 1, "estado": 1, "emails.email": 1, "emails.estado": 1, "emails.origen": 1, "empresa_id": 1})}
+    empresas = {str(e["_id"]): e for e in db.companies.find({}, {"nombre": 1, "ruc": 1, "por_revisar": 1})}
+    res: list[dict] = []
+
+    def agregar(clave, seccion, titulo, porque, corregir, filas):
+        filas = sorted(filas, key=lambda f: f["fecha"], reverse=True)
+        res.append({"clave": clave, "seccion": seccion, "titulo": titulo, "porque": porque, "corregir": corregir,
+                    "total": len(filas), "filas": filas[:MAX_FILAS]})
+
+    if ve("billing") or ve("empresas"):
+        pagos = [{**p, "_f": _fecha(p, "fecha_pago", "fecha_emision_comprobante")} for p in db.payments.find({}, {
+            "member_id": 1, "periodo": 1, "estado": 1, "fecha_pago": 1, "fecha_emision_comprobante": 1, "num_comprobante": 1,
+            "comprobante_id": 1, "empresa_pagadora": 1, "empresa_id": 1})]
+        pagos = [p for p in pagos if p["_f"] >= desde]
+    if ve("billing"):
+        def de_pago(p, detalle):
+            mid = p.get("member_id") or ""
+            return {"texto": f"{_nombre(socios.get(mid), mid)} · {p.get('periodo', '')}", "detalle": detalle, "fecha": p["_f"],
+                    "enlace": f"/billing?search={quote(mid)}"}
+        agregar("pago_empresa", "billing", "Pagos con una empresa que no está vinculada",
+                "La empresa está escrita como texto o ya no existe: no sale en Empresas ni en sus correos.",
+                "Abre el pago en Cobranzas y elige la empresa de la lista.",
+                [de_pago(p, p.get("empresa_pagadora") or "Empresa eliminada") for p in pagos
+                 if (p.get("empresa_pagadora") or p.get("empresa_id")) and str(p.get("empresa_id") or "") not in empresas])
+        agregar("pago_comprobante", "billing", "Pagos con un N.º de comprobante que no está vinculado",
+                "Tiene el número escrito, pero no el comprobante: Bancos y la página web no lo encuentran.",
+                "Abre el pago en Cobranzas y elige el comprobante con el buscador.",
+                [de_pago(p, p["num_comprobante"]) for p in pagos
+                 if p.get("num_comprobante") not in VACIO and p.get("comprobante_id") in VACIO])
+        agregar("pago_fecha", "billing", "Pagos sin fecha de pago",
+                "Sin fecha no aparecen al conciliar con el banco ni en los ingresos del mes.",
+                "Abre el pago en Cobranzas y pon la fecha en que se recibió.",
+                [de_pago(p, "Pagado sin fecha") for p in pagos if p.get("estado") == "pagado" and p.get("fecha_pago") in VACIO])
+
+        comps = [c for c in db.comprobantes.find({"estado": {"$ne": "anulado"}, "tipo": {"$ne": "nota_credito"}}, {
+            "numero": 1, "tipo": 1, "estado": 1, "fecha_emision": 1, "empresa": 1, "empresa_id": 1, "destinatario_nombre": 1,
+            "items.member_id": 1, "items.payment_id": 1, "items.producto_id": 1, "items.tipo_producto": 1, "items.nc_id": 1,
+            "items.orden_id": 1, "items.producto_nombre": 1, "anulado_por_nc": 1}) if _fecha(c, "fecha_emision") >= desde]
+
+        def de_comp(c, detalle):
+            quien = c.get("empresa") or c.get("destinatario_nombre") or ""
+            num = c.get("numero") or ""
+            return {"texto": f"{num or 'Borrador'} · {quien}".strip(" ·"), "detalle": detalle, "fecha": _fecha(c, "fecha_emision"),
+                    "enlace": f"/comprobantes?search={quote(num)}" if num else f"/comprobantes?estado=borradores&ver={c['_id']}"}
+        from webapp import tributos
+        cache: dict = {}
+        agregar("comp_pago", "billing", "Cuotas facturadas sin su pago",
+                "La línea cobra la cuota de un socio, pero no dice qué pago salda: Cobranzas puede seguir mostrándola como deuda.",
+                "Edita el comprobante y elige el socio y el producto de esa línea.",
+                [de_comp(c, i.get("producto_nombre") or "Línea sin pago") for c in comps if not c.get("anulado_por_nc")
+                 for i in c.get("items") or []
+                 if i.get("member_id") and i.get("payment_id") in VACIO and not i.get("nc_id") and not i.get("orden_id")
+                 and tributos.salda_cuota(i, cache)])
+        agregar("comp_empresa", "billing", "Facturas sin su empresa",
+                "Una factura se une a su empresa por el RUC.", "Edita el comprobante y completa el RUC.",
+                [de_comp(c, c.get("empresa") or "Sin empresa") for c in comps
+                 if c.get("tipo") == "factura" and str(c.get("empresa_id") or "") not in empresas])
+        agregar("comp_producto", "billing", "Líneas de comprobantes sin producto",
+                "Sin el producto no se sabe qué se vendió.", "Edita el comprobante y elige el producto de la lista.",
+                [de_comp(c, i.get("producto_nombre") or "Línea sin producto") for c in comps for i in c.get("items") or []
+                 if i.get("producto_id") in VACIO])
+
+    if ve("sitio"):
+        agregar("web_comprobante", "sitio", "Pagos de la página web sin comprobante",
+                "Se confirmó el pago y todavía no tiene comprobante ni borrador.", "Ábrelos en Pagos web y usa «Preparar borrador».",
+                _web_sin_comprobante(desde))
+
+    if ve("empresas"):
+        agregar("empresa_revisar", "empresas", "Empresas por revisar",
+                "Se registraron solas con el RUC de un comprobante.", "Ábrela, revisa sus datos y guárdala.",
+                [{"texto": e.get("nombre") or e.get("ruc") or "", "detalle": e.get("ruc") or "", "fecha": e["_id"].generation_time.date().isoformat(),
+                  "enlace": f"/empresas/{i}"} for i, e in empresas.items() if e.get("por_revisar")])
+        vistos, filas = set(), []
+        for p in pagos:
+            m, eid = socios.get(p.get("member_id")), str(p.get("empresa_id") or "")
+            if m and m.get("estado") == "activo" and not m.get("empresa_id") and eid in empresas and (p["member_id"], eid) not in vistos:
+                vistos.add((p["member_id"], eid))
+                filas.append({"texto": _nombre(m, p["member_id"]), "detalle": f"Pagó {empresas[eid].get('nombre', '')}", "fecha": p["_f"],
+                              "enlace": f"/empresas/{eid}"})
+        agregar("socio_empresa", "empresas", "Socios sin vincular a la empresa que pagó su cuota",
+                "Mientras no estén vinculados, la empresa no los ve en su cuenta de la página web.",
+                "Abre la empresa y confirma si el socio trabaja ahí.", filas)
+
+    if ve("bancos"):
+        agregar("banco", "bancos", "Movimientos del banco sin conciliar",
+                "El dinero entró o salió y no está unido a ningún registro.", "Ábrelo en Bancos y lígalo o clasifícalo.",
+                [{"texto": m.get("descripcion") or "", "detalle": f"S/ {m.get('monto') or 0:,.2f}", "fecha": m.get("fecha") or "",
+                  "enlace": f"/bancos/{m.get('estado_id')}"} for m in db.bancos_movimientos.find(
+                    {"fecha": {"$gte": desde}, "conciliacion.estado": {"$ne": "conciliado"}},
+                    {"descripcion": 1, "monto": 1, "fecha": 1, "estado_id": 1})])
+
+    if ve("egresos"):
+        egresos = [e for e in db.egresos.find({"estado": {"$ne": "anulado"}}, {
+            "numero": 1, "concepto": 1, "estado": 1, "fecha_pago": 1, "fecha_documento": 1, "proveedor_id": 1, "pago_id": 1, "tipo_doc": 1})
+            if _fecha(e, "fecha_pago", "fecha_documento") >= desde]
+
+        def de_egreso(e, detalle):
+            return {"texto": f"EG-{e.get('numero') or 0:03d} · {e.get('concepto') or ''}", "detalle": detalle,
+                    "fecha": _fecha(e, "fecha_pago", "fecha_documento"), "enlace": f"/egresos/{e['_id']}"}
+        agregar("egreso_operacion", "egresos", "Egresos pagados sin N.º de operación",
+                "El N.º de operación es lo que los une con el estado de cuenta.", "Abre el egreso y usa «Guardar operación».",
+                [de_egreso(e, "Pagado sin operación") for e in egresos if e.get("estado") == "pagado" and e.get("pago_id") in VACIO])
+        agregar("egreso_proveedor", "egresos", "Facturas y recibos de egresos sin proveedor",
+                "Falta quién emitió el documento, con su RUC.", "Abre el egreso y elige o crea el proveedor.",
+                [de_egreso(e, e["tipo_doc"]) for e in egresos
+                 if e.get("tipo_doc") in ("Factura", "Recibo por honorarios") and e.get("proveedor_id") in VACIO])
+
+    if ve("members"):
+        correos: dict[str, set] = {}
+        sin_correo = []
+        activos = {k: m for k, m in socios.items() if m.get("estado") == "activo"}
+        for mid, m in activos.items():
+            for e in m.get("emails") or []:
+                if e.get("email") and e.get("estado") != "inhabilitado" and e.get("origen") != "portal":
+                    correos.setdefault(e["email"].strip().lower(), set()).add(mid)
+            if not any(e.get("email") and e.get("estado") == "habilitado" for e in m.get("emails") or []):
+                sin_correo.append({"texto": _nombre(m, mid), "detalle": mid, "fecha": "", "enlace": f"/members/{quote(mid)}"})
+        agregar("socio_correo", "members", "Socios activos sin un correo habilitado",
+                "No reciben comunicaciones ni pueden entrar a la página web como socios.", "Abre la ficha y agrega su correo.", sin_correo)
+        agregar("correo_doble", "members", "Un mismo correo en dos fichas activas",
+                "La página web no puede saber de quién es y no reconoce a ninguno como socio.",
+                "Abre una de las fichas y corrige el correo, o une las fichas si es la misma persona.",
+                [{"texto": " y ".join(_nombre(activos[i], i) for i in sorted(ids)), "detalle": correo, "fecha": "",
+                  "enlace": f"/members/{quote(sorted(ids)[0])}"} for correo, ids in correos.items() if len(ids) > 1])
+    return res
+
+
+def _web_sin_comprobante(desde: str) -> list[dict]:
+    """Pagos web confirmados cuyo pago (por FK) tampoco tiene comprobante."""
+    ordenes = [o for o in db.web_ordenes.find({"estado": "confirmada", "monto": {"$gt": 0}, "comprobante_id": {"$in": list(VACIO)}},
+                                              {"nombre": 1, "descripcion": 1, "fecha_pago": 1, "payment_id": 1, "cuota_numero": 1,
+                                               "items.payment_id": 1, "items.cuota_numero": 1})
+               if _fecha(o, "fecha_pago") >= desde]
+    if not ordenes:
+        return []
+    from webapp import db as pdb
+    filas = []
+    for o in ordenes:
+        lineas = [{"payment_id": x["payment_id"], "tipo_pago": "cuota" if x.get("cuota_numero") else "principal",
+                   "cuota_numero": x.get("cuota_numero")} for x in (o.get("items") or [o])
+                  if ObjectId.is_valid(str(x.get("payment_id") or ""))]
+        if not (lineas and pdb.pagos_ya_facturados(lineas)):
+            filas.append({"texto": o.get("nombre") or "", "detalle": o.get("descripcion") or "", "fecha": _fecha(o, "fecha_pago"),
+                          "enlace": "/sitio/pagos?vista=sin_comprobante"})
+    return filas
+
+
+@router.get("/salud", response_class=HTMLResponse)
+def ver(request: Request, desde: str = ""):
+    from webapp import auth
+    from webapp.app import _ctx, templates
+    try:
+        desde = date.fromisoformat(desde).isoformat()
+    except ValueError:
+        desde = desde_por_defecto()
+    acc = auth.acceso(request.session.get("user_email")) or {"role": "", "permisos": {}}
+    controles = revisar(desde, lambda s: acc["role"] == "admin" or s in acc["permisos"])
+    etiquetas = {s[0]: s[1] for s in auth.SECCIONES}
+    return templates.TemplateResponse(request, "salud.html", _ctx(
+        request, desde=desde, por_defecto=desde_por_defecto(), etiquetas=etiquetas, max_filas=MAX_FILAS,
+        pendientes=[c for c in controles if c["total"]], completos=[c for c in controles if not c["total"]]))

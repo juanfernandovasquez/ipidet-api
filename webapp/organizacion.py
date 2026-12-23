@@ -73,10 +73,10 @@ def consejo(incluir_anteriores: bool = True, con_panel: bool = True) -> dict:
     orden_cargo = {c: i for i, c in enumerate(cargos)}
     hoy = _hoy()
     vigente, anteriores = [], []
+    from webapp import db as pdb
     for f in filas:
         m = socios.get(f.get("member_id")) or {}
-        email = next((e["email"] for e in m.get("emails") or [] if e.get("principal") and e.get("estado") == "habilitado"),
-                     next((e["email"] for e in m.get("emails") or [] if e.get("estado") == "habilitado"), ""))
+        email = pdb.correo_principal(m)
         fila = {**f, "_id": str(f["_id"]),
                 "nombre": f"{(m.get('nombres') or '').strip()} {(m.get('apellidos') or '').strip()}".strip() or f.get("member_id", ""),
                 "titulo": m.get("titulo") or "", "centro_trabajo": m.get("centro_trabajo") or "",

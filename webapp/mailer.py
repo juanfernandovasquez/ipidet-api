@@ -426,22 +426,6 @@ def _base_html(contenido: str, disclaimer: bool = True) -> str:
 </html>"""
 
 
-def tpl_recordatorio_cuota(nombre: str, periodo: str, monto: str = "") -> str:
-    monto_line = f"<p style='color:#475569;line-height:1.6'>Monto: <strong>S/ {monto}</strong></p>" if monto else ""
-    return _base_html(f"""
-      <h2 style="margin:0 0 16px;color:#1e3a5f;font-size:20px">Recordatorio de cuota {periodo}</h2>
-      <p style="color:#475569;line-height:1.6">Estimado/a <strong>{nombre}</strong>,</p>
-      <p style="color:#475569;line-height:1.6">
-        Le recordamos que tiene pendiente el pago de su cuota anual de membresía correspondiente al período <strong>{periodo}</strong>.
-      </p>
-      {monto_line}
-      <p style="color:#475569;line-height:1.6">
-        Para realizar su pago o consultar las opciones de fraccionamiento, comuníquese con nosotros.
-      </p>
-      <p style="color:#475569;line-height:1.6;margin-top:24px">Atentamente,<br><strong>Administración — IPIDET</strong></p>
-    """)
-
-
 def _lista_y(items: list[str]) -> str:
     items = [i for i in items if i]
     return items[0] if len(items) <= 1 else ", ".join(items[:-1]) + " y " + items[-1]

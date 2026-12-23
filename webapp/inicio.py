@@ -27,18 +27,6 @@ def _hoy() -> date:
     return datetime.now(timezone(timedelta(hours=-5))).date()
 
 
-def _meses_atras(hoy: date, n: int) -> list[str]:
-    """Los últimos `n` meses «AAAA-MM», del más antiguo al actual."""
-    y, m = hoy.year, hoy.month
-    out = []
-    for _ in range(n):
-        out.append(f"{y:04d}-{m:02d}")
-        m -= 1
-        if m == 0:
-            y, m = y - 1, 12
-    return out[::-1]
-
-
 def _seguro(fn, defecto):
     """Un bloque que falla no tumba el Inicio: queda vacío y el error va al registro."""
     try:

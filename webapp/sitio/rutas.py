@@ -521,11 +521,13 @@ def completar(request: Request, next: str = ""):
     return _pagina(request, "completar.html", "cuenta", siguiente=_siguiente(next))
 
 
-def _comprobantes_de(p: dict, mis_ordenes: list[dict]) -> list[dict]:
+def _comprobantes_de(p: dict, mis_ordenes: list[dict], detalle: dict | None = None) -> list[dict]:
+    """`detalle`: `detalle_comprobantes_de_pagos` de sus pagos, si la página ya lo leyó."""
     ids = {o["comprobante_id"] for o in mis_ordenes if o.get("comprobante_id")}
     if p.get("member_id"):
-        pagos_socio = list(pdb.payments_col.find({"member_id": p["member_id"]}))
-        for entradas in pdb.detalle_comprobantes_de_pagos(pagos_socio).values():
+        if detalle is None:
+            detalle = pdb.detalle_comprobantes_de_pagos(list(pdb.payments_col.find({"member_id": p["member_id"]})))
+        for entradas in detalle.values():
             ids |= {str(e["comprobante"]["_id"]) for e in entradas if e.get("comprobante")}
     docs = pdb.comprobantes_col.find(
         {"_id": {"$in": [ObjectId(i) for i in ids if ObjectId.is_valid(i)]},
@@ -595,14 +597,16 @@ def cuenta(request: Request):
         return _a_ingresar(request)
     if not p["registrada"]:
         return RedirectResponse(f"{BASE}/completar", status_code=303)
-    if p.get("member_id"):
-        ordenes.cerrar_cuotas_ya_pagadas(p["member_id"])
-    mias = ordenes.de_persona(p)
-    comprobantes = _comprobantes_de(p, mias)
-    periodos, por_pagar = [], []
+    # Los pagos del socio, sus comprobantes y lo que debe se leen una vez y se usan en toda la página
+    periodos, por_pagar, pagos_socio, detalle = [], [], [], {}
     if p.get("member_id"):
         pagos_socio = list(pdb.payments_col.find({"member_id": p["member_id"]}).sort("periodo", -1))
         detalle = pdb.detalle_comprobantes_de_pagos(pagos_socio)
+        por_pagar = ordenes.cuotas_por_pagar(p["member_id"])
+        ordenes.cerrar_cuotas_ya_pagadas(p["member_id"], por_pagar)
+    mias = ordenes.de_persona(p)
+    comprobantes = _comprobantes_de(p, mias, detalle)
+    if p.get("member_id"):
         descargables = {c["_id"] for c in comprobantes if c["descargar"]}
         for x in pagos_socio:
             comps = []
@@ -620,7 +624,7 @@ def cuenta(request: Request):
                              "etiqueta": catalogos.ESTADOS_PAGO.get(x.get("estado"), (x.get("estado", ""),))[0],
                              "fecha_pago": x.get("fecha_pago") or "", "empresa": x.get("empresa_pagadora") or "",
                              "comprobantes": comps})
-        por_pagar = ordenes.cuotas_por_pagar(p["member_id"])
+        pago_por_id = {str(x["_id"]): x for x in pagos_socio}
         from datetime import date as _date
         from webapp import fraccionamiento
         for f in por_pagar:
@@ -628,7 +632,7 @@ def cuenta(request: Request):
             f["orden"] = next((o for o in mias if o.get("activa") and o.get("clave") == clave), None)
             # ¿Puede pagarla en cuotas? Solo la cuota anual de Lima del período actual, sin un pago en curso
             if not f["orden"] and not f["cuota_numero"] and f["monto"]:
-                pago = pdb.payments_col.find_one({"_id": ObjectId(f["payment_id"])})
+                pago = pago_por_id.get(f["payment_id"])
                 if not fraccionamiento.motivo_no_fraccionable(pago, desde_web=True):
                     r = fraccionamiento.reglas()
                     f["fraccionar"] = [{"n": n, "monto": fraccionamiento.calendario(f["monto"], n, _date.today())[0]["monto"]}
@@ -655,7 +659,7 @@ def cuenta(request: Request):
 
 def _para_ti(p: dict, mis_eventos: list[dict]) -> dict:
     """Lo nuevo para la persona: próximo evento, grabaciones que ya puede ver, la revista y su año en IPIDET."""
-    ag = eventos.agenda()
+    ag = copy.deepcopy(_guardado("agenda", eventos.agenda))
     anio = config.hoy()[:4]
     return {"proximo": ag["proximos"][0] if ag["proximos"] else None,
             "grabaciones": [g for g in eventos.biblioteca(p) if g["acceso"]["puede"]][:3],

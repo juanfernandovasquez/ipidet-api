@@ -540,9 +540,7 @@ async def evento_inscribir(request: Request, evento_id: str, tareas: BackgroundT
         if not m:
             return _volver(ruta, error="Ese número de socio no existe.")
         nombre = nombre or f"{m.get('nombres', '')} {m.get('apellidos', '')}".strip().title()
-        habil = [e for e in m.get("emails") or [] if e.get("estado") == "habilitado"]
-        email = email or next((e["email"] for e in habil if e.get("principal")),
-                              habil[0]["email"] if habil else "").strip().lower()
+        email = email or pdb.correo_principal(m).strip().lower()
         # El precio de socio es solo para socios activos, igual que en la web.
         socio = mid if m.get("estado") == "activo" else None
     if not email_valido(email) or not nombre:

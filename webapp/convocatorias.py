@@ -271,7 +271,10 @@ def alertas(c: dict, hoy: str | None = None) -> list[dict]:
     hoy = hoy or _hoy()
     pc = db.postulantes
     base = {"convocatoria_id": c["_id"]}
-    cuenta = lambda etapas, extra=None: pc.count_documents({**base, "etapa": {"$in": list(etapas)}, **(extra or {})})  # noqa: E731
+    por_etapa = {r["_id"]: r for r in pc.aggregate([{"$match": base}, {"$group": {
+        "_id": "$etapa", "n": {"$sum": 1},
+        "sin_hora": {"$sum": {"$cond": [{"$in": [{"$ifNull": ["$entrevista_fecha", ""]}, ["", None]]}, 1, 0]}}}}])}
+    cuenta = lambda etapas, campo="n": sum((por_etapa.get(e) or {}).get(campo, 0) for e in etapas)  # noqa: E731
     enlace = lambda etapa, extra="": f"/postulantes?convocatoria={c['_id']}&etapa={etapa}{extra}"  # noqa: E731
     salida = []
     r, ent, asa, res, cer = (hito(c, t) for t in ("recepcion", "entrevistas", "asamblea", "resultados", "ceremonia"))
@@ -289,7 +292,7 @@ def alertas(c: dict, hoy: str | None = None) -> list[dict]:
                                 "reuniendo requisitos: pásalas a «En evaluación» si están completas, o ciérralas."})
     if ent:
         fin_ent = ent.get("hasta") or ent["desde"]
-        sin_hora = cuenta(("evaluacion",), {"entrevista_fecha": {"$in": [None, ""]}})
+        sin_hora = cuenta(("evaluacion",), "sin_hora")
         dias = (date.fromisoformat(ent["desde"]) - date.fromisoformat(hoy)).days
         if sin_hora and dias <= 10 and hoy <= fin_ent:
             salida.append({"nivel": "amber" if dias > 2 else "red", "enlace": enlace("evaluacion", "&entrevista=sin"),

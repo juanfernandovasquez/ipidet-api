@@ -173,13 +173,6 @@ def _socio(member_id: str, cache: dict | None = None) -> dict:
     return m
 
 
-def _clave_persona(nombre: str) -> str:
-    """«José  Pérez» y «jose perez» son la misma persona a la que se reembolsa (sin tildes, mayúsculas ni espacios de más)."""
-    import unicodedata
-    t = unicodedata.normalize("NFKD", nombre or "").encode("ascii", "ignore").decode()
-    return " ".join(t.lower().split())
-
-
 def _nombre_socio(m: dict) -> str:
     return f"{(m.get('apellidos') or '').strip()} {(m.get('nombres') or '').strip()}".strip()
 
@@ -1136,11 +1129,6 @@ def _par_previo(m: dict, previos: list[dict]) -> dict | None:
 
 # ── Movimientos previos: las descargas del BCP durante el mes, antes del estado de cuenta ──
 
-def _fin_de_mes(periodo: str) -> str:
-    a, m = int(periodo[:4]), int(periodo[5:7])
-    return (date(a + (m == 12), 1 if m == 12 else m + 1, 1) - timedelta(days=1)).isoformat()
-
-
 def _recalcular_previo(eid) -> None:
     """Saldo de cada movimiento previo (desde el saldo final del mes anterior), totales y cuadre con el saldo que
     el banco mostraba al descargar."""
@@ -1854,81 +1842,6 @@ def eliminar_estado(request: Request, estado_id: str):
         movimientos_col.delete_many({"estado_id": e["_id"]})
         estados_col.delete_one({"_id": e["_id"]})
     return _volver("/bancos", ok="Estado de cuenta eliminado con sus movimientos y conciliaciones.")
-
-
-COLUMNAS_CAJA = ["Fecha", "Descripción operación", "Monto", "Saldo", "Operación - Número", "Tipo de movimiento",
-                  "Ingresos: receptor · Egresos: motivo", "Tipo de comprobante", "N.º de comprobante / pago de egresos",
-                  "Fecha de emisión", "Método de pago", "Monto original", "Comisiones"]
-
-
-def libro_caja(estado_id: str) -> list[list]:
-    """Libro Caja y Bancos del mes: una fila por movimiento del estado de cuenta, con lo que está ligado (receptor o
-    motivo, comprobante, pago de egresos, monto original y comisión). Mismas columnas que la hoja CAJA-BANCOS con que
-    el equipo cerraba el mes; sale solo de lo conciliado (lo pendiente va marcado)."""
-    from webapp import db as pdb, egresos
-    e = estados_col.find_one({"_id": _oid(estado_id)})
-    if not e:
-        return []
-    filas = []
-    for m in movimientos_col.find({"estado_id": e["_id"]}).sort([("fecha", -1), ("orden", -1)]):
-        c = m.get("conciliacion") or {}
-        vinc = c.get("vinculos") or []
-        receptor, tipos, numeros, emision, metodo = [], [], [], [], []
-        for v in vinc:
-            oid = _oid(v.get("id"))
-            if v["tipo"] == "comprobante":
-                d = pdb.comprobantes_col.find_one({"_id": oid}) or {}
-                receptor.append(d.get("empresa") or d.get("destinatario_nombre") or "")
-                tipos.append({"boleta": "Boleta de Venta", "factura": "Factura"}.get(d.get("tipo"), (d.get("tipo") or "").capitalize()))
-                numeros.append(d.get("numero") or "")
-                emision.append(d.get("fecha_emision") or "")
-            elif v["tipo"] in ("pago", "cuota", "parcial"):
-                p = pdb.payments_col.find_one({"_id": oid}) or {}
-                receptor.append((v.get("etiqueta") or "").split(" — ")[0])
-                fila = p if v["tipo"] == "pago" else next((x for x in p.get("cuotas" if v["tipo"] == "cuota" else "pagos_parciales") or []
-                                                           if str(x.get("numero")) == str(v.get("numero"))), {})
-                tipos.append((fila.get("tipo_comprobante") or "").capitalize())
-                numeros.append(fila.get("num_comprobante") or "")
-                emision.append(p.get("fecha_emision_comprobante") or "")
-                metodo.append(fila.get("medio_pago") or "")
-            elif v["tipo"] == "orden":
-                o = db.web_ordenes.find_one({"_id": oid}) or {}
-                receptor.append(o.get("nombre") or o.get("email") or "")
-                numeros.append(f"Pedido web {o.get('codigo') or ''}".strip())
-                metodo.append("Página web")
-            elif v["tipo"] in ("egreso", "pago_egreso"):
-                if v["tipo"] == "pago_egreso":
-                    pg = egresos.pagos_col.find_one({"_id": oid}) or {}
-                    docs = list(egresos.egresos_col.find({"_id": {"$in": [_oid(i) for i in pg.get("egreso_ids") or []]}}).sort("numero", 1))
-                    numeros.append(f"Pago N.º {pg.get('numero')}: egresos " + ", ".join(str(x.get("numero")) for x in docs))
-                    metodo.append(pg.get("medio_pago") or "Transferencia")
-                else:
-                    docs = [egresos.egresos_col.find_one({"_id": oid}) or {}]
-                    numeros.append(f"Egreso {docs[0].get('numero', '')}")
-                    metodo.append(docs[0].get("medio_pago") or "")
-                receptor += [x.get("concepto") or "" for x in docs]
-                tipos += [x.get("tipo_doc") or "" for x in docs]
-                emision += [x.get("fecha_documento") or "" for x in docs]
-        original = round(sum(abs(v.get("monto") or 0) for v in vinc), 2) if vinc else None
-        # Comisión como costo (negativa), igual que la hoja del equipo: abono 752.96 de ventas 780 → -27.04
-        comision = (round(abs(m["monto"]) - original, 2) * (1 if m["monto"] > 0 else -1)) if vinc else 0
-        if vinc:
-            tipo = "Ingreso" if m["monto"] > 0 else "Egreso"
-        elif c.get("estado") == "conciliado":
-            tipo = "Comisión" if re.search(r"comisi|impuesto|itf|mantenim", (c.get("categoria") or "").lower()) else (c.get("categoria") or "")
-        else:
-            tipo = "Pendiente de conciliar"
-        if c.get("aviso"):
-            metodo = ["Niubiz"]
-        elif not any(metodo):   # lo dice el propio banco en la descripción
-            desc = (m.get("descripcion") or "").upper()
-            metodo = (["Depósito en efectivo"] if desc.startswith("EFECTIVO") else ["Transferencia"] if desc.startswith(("TRANSF", "A ", "DE "))
-                      else metodo)
-        unir = lambda xs: " ; ".join(dict.fromkeys(x for x in xs if x))  # noqa: E731
-        filas.append([m["fecha"], m.get("descripcion") or "", m["monto"], m.get("saldo"), m.get("operacion") or "", tipo,
-                      unir(receptor) or (c.get("categoria") or ""), unir(tipos), unir(numeros), unir(emision),
-                      unir(metodo), original, comision or 0])
-    return filas
 
 
 @router.get("/bancos/{estado_id}/excel")

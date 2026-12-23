@@ -160,7 +160,7 @@
       {{ nav('/redes/posts', 'fa-solid fa-grip', 'Posts', ruta.startswith('/redes/posts')) }}
       {% endif %}
 
-      {% if is_admin or ['organizacion', 'sitio', 'alianzas', 'pendientes', 'finanzas', 'configuracion'] | select('in', p) | list %}
+      {% if is_admin or ['organizacion', 'sitio', 'alianzas', 'pendientes', 'finanzas', 'salud', 'configuracion'] | select('in', p) | list %}
       <div class="sidebar-section">Gestión</div>
       {% endif %}
       {% if is_admin or 'organizacion' in p %}
@@ -178,6 +178,9 @@
       {% endif %}
       {% if is_admin or 'finanzas' in p %}
       {{ nav('/sync-usuarios', 'fa-solid fa-users-between-lines', 'Sincronizar usuarios', ruta.startswith('/sync-usuarios')) }}
+      {% endif %}
+      {% if is_admin or 'salud' in p %}
+      {{ nav('/salud', 'fa-solid fa-heart-pulse', 'Salud del ecosistema', ruta.startswith('/salud')) }}
       {% endif %}
       {% if is_admin or 'configuracion' in p %}
       {{ nav('/configuracion', 'fa-solid fa-sliders', 'Configuración', ruta.startswith('/configuracion')) }}
