@@ -27,18 +27,23 @@ import hashlib
 import io
 import itertools
 import re
+import threading
 from urllib.parse import quote
 from datetime import date, datetime, timedelta, timezone
 
 from bson import ObjectId
 from fastapi import APIRouter, Request, UploadFile, File, Form
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
 from config import catalogos
 from config.mongo_client import db
-from webapp import bancos_bcp, bancos_niubiz, forma_pago
+from webapp import bancos_bcp, bancos_lote, bancos_niubiz, forma_pago
 
 router = APIRouter()
+# Cargar un archivo revisa todo el mes: corre en un hilo aparte (los demás siguen siendo atendidos) y de a una, para
+# que un doble clic no cargue dos veces el mismo archivo.
+_CANDADO_CARGA = threading.Lock()
 estados_col = db.bancos_estados
 movimientos_col = db.bancos_movimientos
 
@@ -146,11 +151,23 @@ def clave_vinculo(tipo: str, rid: str, numero=None) -> str:
     return f"{tipo}:{rid}" + (f":{int(numero)}" if numero not in (None, "") else "")
 
 
+def _nombre_producto(pago: dict, cache: dict | None = None) -> str:
+    """Nombre del producto del pago (FK producto_id), del lote si la pantalla lo tiene."""
+    from webapp import db as pdb
+    lote = bancos_lote.de(cache)
+    if not lote:
+        return pdb.get_nombre_producto_de_pago(pago)
+    prod = lote.por_id("productos", ObjectId(str(pago["producto_id"]))) if ObjectId.is_valid(str(pago.get("producto_id"))) else None
+    return (prod or {}).get("nombre") or f"Cuota {pago.get('periodo', '')}".strip()
+
+
 def _socio(member_id: str, cache: dict | None = None) -> dict:
     k = ("socio", member_id)
     if cache is not None and k in cache:
         return cache[k]
-    m = db.members.find_one({"member_id": member_id}, {"apellidos": 1, "nombres": 1, "dni": 1}) or {}
+    lote = bancos_lote.de(cache)
+    m = (lote.socio(member_id) if lote else
+         db.members.find_one({"member_id": member_id}, {"apellidos": 1, "nombres": 1, "dni": 1}) or {})
     if cache is not None:
         cache[k] = m
     return m
@@ -189,7 +206,7 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
     base = {"tipo": tipo, "id": rid, "numero": numero, "clave": clave_vinculo(tipo, rid, numero), "valido": True,
             "motivo": "", "member_id": "", "dni": ""}
     if tipo in ("pago", "cuota", "parcial"):
-        p = pdb.payments_col.find_one({"_id": oid})
+        p = bancos_lote.leer(cache, pdb.payments_col, oid)
         if not p:
             return None
         m = _socio(p.get("member_id"), cache)
@@ -200,7 +217,7 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
                     dueno=_nombre_socio(m) or p.get("member_id"))
         nombre = _nombre_socio(m) or p.get("member_id")
         if tipo == "pago":
-            producto = pdb.get_nombre_producto_de_pago(p) or "Cuota"
+            producto = _nombre_producto(p, cache) or "Cuota"
             if str(p.get("periodo") or "") not in producto:
                 producto += f" {p.get('periodo')}"
             base.update(monto=pdb.monto_a_cobrar(p, cache), fecha=p.get("fecha_pago") or "",
@@ -223,7 +240,7 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
         base["claves"] = [base["clave"]]
         return base
     if tipo == "comprobante":
-        c = pdb.comprobantes_col.find_one({"_id": oid})
+        c = bancos_lote.leer(cache, pdb.comprobantes_col, oid)
         if not c:
             return None
         claves = [base["clave"]]
@@ -252,17 +269,21 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
         return base
     if tipo == "deposito":
         from webapp import ingresos
-        dep = ingresos.depositos_col.find_one({"_id": oid})
+        lote = bancos_lote.de(cache)
+        dep = bancos_lote.leer(cache, ingresos.depositos_col, oid)
         if not dep:
             return None
         partes = dep.get("partes") or []
         ids = sorted({p["comprobante_id"] for p in partes})
-        comps = {str(c["_id"]): c for c in pdb.comprobantes_col.find({"_id": {"$in": [_oid(i) for i in ids if _oid(i)]}},
-                                                                    {"numero": 1, "items": 1, "empresa": 1, "destinatario_nombre": 1})}
+        comps = {str(c["_id"]): c for c in (
+            [c for c in (lote.por_id("comprobantes", _oid(i)) for i in ids if _oid(i)) if c] if lote else
+            pdb.comprobantes_col.find({"_id": {"$in": [_oid(i) for i in ids if _oid(i)]}},
+                                      {"numero": 1, "items": 1, "empresa": 1, "destinatario_nombre": 1}))}
         claves = [base["clave"]]
         for cid in ids:   # solo reserva el comprobante (y sus pagos) si va entero en este depósito
-            if ingresos.depositos_col.count_documents({"estado": "vigente", "partes.comprobante_id": cid,
-                                                       "_id": {"$ne": oid}}, limit=1):
+            if (any(d["_id"] != oid for d in lote.depositos_vigentes_de(cid)) if lote else
+                    ingresos.depositos_col.count_documents({"estado": "vigente", "partes.comprobante_id": cid,
+                                                            "_id": {"$ne": oid}}, limit=1)):
                 continue
             claves.append(clave_vinculo("comprobante", cid))
             for it in (comps.get(cid) or {}).get("items") or []:
@@ -285,7 +306,7 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
             base.update(valido=False, motivo="El depósito está anulado.")
         return base
     if tipo == "orden":
-        o = db.web_ordenes.find_one({"_id": oid})
+        o = bancos_lote.leer(cache, db.web_ordenes, oid)
         if not o:
             return None
         # Lo que el pedido salda en Cobranzas queda reservado con él: un pedido de empresa lo trae en `items`, uno de
@@ -308,11 +329,11 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
         return base
     if tipo == "egreso":
         from webapp import egresos
-        e = egresos.egresos_col.find_one({"_id": oid})
+        e = bancos_lote.leer(cache, egresos.egresos_col, oid)
         if not e:
             return None
-        prov = egresos.proveedores_col.find_one({"_id": _oid(e.get("proveedor_id"))}) if e.get("proveedor_id") else None
-        reemb = egresos.proveedores_col.find_one({"_id": _oid(e.get("reembolsar_a_id"))}) if e.get("reembolsar_a_id") else None
+        prov = bancos_lote.leer(cache, egresos.proveedores_col, _oid(e.get("proveedor_id"))) if e.get("proveedor_id") else None
+        reemb = bancos_lote.leer(cache, egresos.proveedores_col, _oid(e.get("reembolsar_a_id"))) if e.get("reembolsar_a_id") else None
         base.update(monto=-egresos.a_pagar(e), fecha=e.get("fecha_pago") or e.get("fecha_documento") or "",
                     fecha_es_pago=bool(e.get("fecha_pago")),
                     etiqueta=f"Egreso N.º {e.get('numero')} — {e.get('concepto') or ''}",
@@ -326,14 +347,14 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
         if e.get("estado") == "anulado":
             base.update(valido=False, motivo="El egreso está anulado.")
         elif e.get("pago_id"):
-            pg = egresos.pagos_col.find_one({"_id": _oid(e["pago_id"])}, {"numero": 1}) or {}
+            pg = bancos_lote.leer(cache, egresos.pagos_col, _oid(e["pago_id"]), {"numero": 1}) or {}
             base.update(valido=False, motivo=f"Está en el pago de egresos N.º {pg.get('numero', '?')}: liga ese pago.")
         elif e.get("estado") != "pagado":
             base["motivo"] = "En Egresos aún no está marcado como pagado."
         return base
     if tipo == "pago_egreso":
         from webapp import egresos
-        pg = egresos.pagos_col.find_one({"_id": oid})
+        pg = bancos_lote.leer(cache, egresos.pagos_col, oid)
         if not pg:
             return None
         ids = pg.get("egreso_ids") or []
@@ -356,12 +377,17 @@ def _en_deposito(base: dict, comprobante_id, cache) -> None:
     if not comprobante_id or not base.get("valido"):
         return
     from webapp import ingresos
-    dep = ingresos.deposito_de(str(comprobante_id), cache)
+    lote = bancos_lote.de(cache)
+    dep = (next(iter(lote.depositos_vigentes_de(comprobante_id)), None) if lote
+           else ingresos.deposito_de(str(comprobante_id), cache))
     if dep:
         base.update(valido=False, motivo=f"Está en el depósito N.º {dep['numero']} (operación {dep['operacion']}): liga ese depósito.")
 
 
-def _ya_conciliadas(claves: list, excepto=None) -> set:
+def _ya_conciliadas(claves: list, excepto=None, cache: dict | None = None) -> set:
+    lote = bancos_lote.de(cache)
+    if lote:
+        return {k for k in claves if lote.movimientos_de_clave(k) - {excepto}}
     q = {"claves": {"$in": list(claves)}}
     if excepto:
         q["_id"] = {"$ne": excepto}
@@ -379,7 +405,10 @@ def _candidatos(mov: dict, regla: dict | None = None, cache: dict | None = None)
     out: list[dict] = []
     neto = bool(regla and regla.get("accion") == "neto")
     desde, hasta = _rango(mov["fecha"], 20 if neto else VENTANA_DIAS, 2 if neto else VENTANA_DIAS)
-    if mov["monto"] > 0:
+    lote = bancos_lote.de(cache)
+    if lote:
+        out = _candidatos_del_lote(mov, neto, desde, hasta, lote, cache)
+    elif mov["monto"] > 0:
         for p in pdb.payments_col.find({"$or": [{"fecha_pago": {"$gte": desde, "$lte": hasta}},
                                                 {"cuotas.fecha_pago": {"$gte": desde, "$lte": hasta}},
                                                 {"pagos_parciales.fecha_pago": {"$gte": desde, "$lte": hasta}}]},
@@ -430,8 +459,46 @@ def _candidatos(mov: dict, regla: dict | None = None, cache: dict | None = None)
         if r["clave"] not in vistos:
             vistos.add(r["clave"])
             unicos.append(r)
-    usadas = _ya_conciliadas([k for r in unicos for k in r["claves"]], excepto=mov.get("_id"))
+    usadas = _ya_conciliadas([k for r in unicos for k in r["claves"]], excepto=mov.get("_id"), cache=cache)
     return [r for r in unicos if not (set(r["claves"]) & usadas)]
+
+
+def _candidatos_del_lote(mov: dict, neto: bool, desde: str, hasta: str, lote, cache: dict) -> list[dict]:
+    """Los mismos candidatos que las consultas de `_candidatos`, filtrados en memoria. Si cambias un filtro allá,
+    cámbialo aquí (tests/test_bancos_lote.py compara los dos caminos)."""
+    en, out = bancos_lote.entre, []
+    if mov["monto"] > 0:
+        for p in lote.todos("payments"):
+            pid = str(p["_id"])
+            if en(p.get("fecha_pago"), desde, hasta) and not p.get("cuotas") and not p.get("pagos_parciales"):
+                out.append(registro("pago", pid, cache=cache))
+            for tipo, lista in (("cuota", p.get("cuotas") or []), ("parcial", p.get("pagos_parciales") or [])):
+                out += [registro(tipo, pid, c.get("numero"), cache) for c in lista if en(c.get("fecha_pago"), desde, hasta)]
+        if not neto:
+            for c in lote.todos("comprobantes"):
+                if (c.get("tipo") != "nota_credito" and c.get("estado") not in ("anulado", "pre_registrado")
+                        and en(c.get("fecha_pago") or c.get("fecha_emision"), desde, hasta)):
+                    out.append(registro("comprobante", str(c["_id"]), cache=cache))
+            for o in lote.todos("web_ordenes"):
+                if o.get("estado") == "confirmada" and en(o.get("fecha_pago"), desde, hasta):
+                    out.append(registro("orden", str(o["_id"]), cache=cache))
+        for dep in lote.todos("ingresos_depositos"):
+            if dep.get("estado") == "vigente" and en(dep.get("fecha"), desde, hasta):
+                out.append(registro("deposito", str(dep["_id"]), cache=cache))
+        return out + _por_operacion_ingresos(mov, cache)
+    doc_desde, doc_hasta = _rango(mov["fecha"], DIAS_DOCUMENTO, 3)
+    # Empatados en puntaje, primero el documento más reciente
+    for e in sorted(lote.todos("egresos"), key=lambda e: e.get("fecha_documento") or "", reverse=True):
+        if e.get("estado") == "anulado" or "pago_id" in e:
+            continue
+        if (en(e.get("fecha_pago"), desde, hasta) or e.get("estado") == "aprobado"
+                or (e.get("fecha_pago") in (None, "") and en(e.get("fecha_documento"), doc_desde, doc_hasta))):
+            out.append(registro("egreso", str(e["_id"]), cache=cache))
+    op = bancos_bcp.normal_operacion(mov.get("operacion"))
+    for pg in lote.todos("egresos_pagos"):
+        if pg.get("estado") == "vigente" and (en(pg.get("fecha"), desde, hasta) or (op and pg.get("operacion_n") == op)):
+            out.append(registro("pago_egreso", str(pg["_id"]), cache=cache))
+    return out
 
 
 def _por_operacion_ingresos(mov: dict, cache: dict | None) -> list[dict]:
@@ -444,17 +511,22 @@ def _por_operacion_ingresos(mov: dict, cache: dict | None) -> list[dict]:
     # «[0-9]*»: el registro puede guardar los 7 dígitos de la descarga del BCP (normal_operacion compara los últimos 6)
     rx = {"$regex": f"^[^0-9A-Za-z]*[0-9]*{re.escape(op)}$", "$options": "i"}
     out = []
-    for p in pdb.payments_col.find({"$or": [{"operacion": rx}, {"cuotas.operacion": rx}, {"pagos_parciales.operacion": rx}]},
-                                   {"operacion": 1, "cuotas": 1, "pagos_parciales": 1}):
+    lote = bancos_lote.de(cache)
+    for p in lote.todos("payments") if lote else pdb.payments_col.find(
+            {"$or": [{"operacion": rx}, {"cuotas.operacion": rx}, {"pagos_parciales.operacion": rx}]},
+            {"operacion": 1, "cuotas": 1, "pagos_parciales": 1}):
         pid = str(p["_id"])
         if bancos_bcp.normal_operacion(p.get("operacion")) == op:
             out.append(registro("pago", pid, cache=cache))
         for tipo, lista in (("cuota", p.get("cuotas") or []), ("parcial", p.get("pagos_parciales") or [])):
             out += [registro(tipo, pid, c.get("numero"), cache) for c in lista if bancos_bcp.normal_operacion(c.get("operacion")) == op]
-    for o in db.web_ordenes.find({"estado": "confirmada", "operacion": rx}, {"_id": 1}):
+    for o in ([o for o in lote.todos("web_ordenes") if o.get("estado") == "confirmada" and isinstance(o.get("operacion"), str)
+               and re.search(rx["$regex"], o["operacion"], re.I)] if lote else
+              db.web_ordenes.find({"estado": "confirmada", "operacion": rx}, {"_id": 1})):
         out.append(registro("orden", str(o["_id"]), cache=cache))
     from webapp import ingresos
-    for dep in ingresos.depositos_col.find({"estado": "vigente", "operacion_n": op}, {"_id": 1}):
+    for dep in ([d for d in lote.todos("ingresos_depositos") if d.get("estado") == "vigente" and d.get("operacion_n") == op]
+                if lote else ingresos.depositos_col.find({"estado": "vigente", "operacion_n": op}, {"_id": 1})):
         out.append(registro("deposito", str(dep["_id"]), cache=cache))
     return [r for r in out if r]
 
@@ -565,8 +637,11 @@ def _registros_de_venta(v: dict, cache: dict | None) -> list[dict]:
     2. WordPress (mientras exista): el pago marcado con su pedido (`pagado_por: WC#…`); el pedido se unió a la venta por
        su Transaction ID. Si ese pago tiene comprobante por el mismo monto, se liga el comprobante (lo que entró)."""
     from webapp import db as pdb
+    lote = bancos_lote.de(cache)
     if v.get("id_operacion"):
-        o = db.web_ordenes.find_one({"pasarela.transaccion": v["id_operacion"]}, {"_id": 1})
+        o = (next((x for x in lote.todos("web_ordenes")
+                   if (x.get("pasarela") or {}).get("transaccion") == v["id_operacion"]), None) if lote else
+             db.web_ordenes.find_one({"pasarela.transaccion": v["id_operacion"]}, {"_id": 1}))
         if o:
             r = registro("orden", str(o["_id"]), cache=cache)
             return [r] if r and r["valido"] else []
@@ -582,8 +657,10 @@ def _registros_de_venta(v: dict, cache: dict | None) -> list[dict]:
     if v.get("wc_pedido"):
         tag = f"WC#{v['wc_pedido']}"
         proy["comprobante_id"] = 1
-        for p in pdb.payments_col.find({"$or": [{"pagado_por": tag}, {"cuotas.pagado_por": tag},
-                                                {"pagos_parciales.pagado_por": tag}]}, proy):
+        for p in ([p for p in lote.todos("payments") if p.get("pagado_por") == tag
+                   or any(c.get("pagado_por") == tag for c in (p.get("cuotas") or []) + (p.get("pagos_parciales") or []))]
+                  if lote else pdb.payments_col.find({"$or": [{"pagado_por": tag}, {"cuotas.pagado_por": tag},
+                                                              {"pagos_parciales.pagado_por": tag}]}, proy)):
             antes = len(out)
             agregar(p, tag)
             # El comprobante de ese pago dice lo que entró (p. ej. 780 aunque el producto del pago valga 350)
@@ -607,7 +684,9 @@ def pista_venta(v: dict, cache: dict | None) -> dict:
     socio = _nombre_socio(_socio(v["member_id"], cache)) or v["member_id"]
     productos = " ".join(v.get("wc_productos") or [])
     anio = (re.search(r"20\d{2}", productos) or [None])[0]
-    pagos = list(pdb.payments_col.find({"member_id": v["member_id"], **({"periodo": anio} if anio else {})}, {"periodo": 1}))
+    lote = bancos_lote.de(cache)
+    pagos = ([p for p in lote.todos("payments") if p.get("member_id") == v["member_id"] and (not anio or p.get("periodo") == anio)]
+             if lote else list(pdb.payments_col.find({"member_id": v["member_id"], **({"periodo": anio} if anio else {})}, {"periodo": 1})))
     url = f"/billing?search={v['member_id']}"
     if not pagos:
         return {"texto": f"Pedido #{v['wc_pedido']} de {socio}: no tiene el pago {anio or ''} en Cobranzas.".replace("  ", " "), "url": url}
@@ -628,7 +707,7 @@ def pares_de_aviso(mov: dict, aviso: dict, cands: list, cache: dict | None) -> l
     """Cada venta del reporte de Niubiz con su registro, solo por llaves (`_registros_de_venta`). La que no tiene llave
     queda sin registro: lo resuelve una persona (nada por fecha ni monto)."""
     conciliadas = _ya_conciliadas([k for v in aviso.get("detalle") or [] for r in _registros_de_venta(v, cache) for k in r["claves"]]
-                                  + [k for r in cands for k in r["claves"]], excepto=mov.get("_id"))
+                                  + [k for r in cands for k in r["claves"]], excepto=mov.get("_id"), cache=cache)
     usados, pares = set(), []
     for v in aviso.get("detalle") or []:
         r = next((x for x in _registros_de_venta(v, cache)
@@ -663,7 +742,7 @@ def _sugerencias_con_aviso(mov: dict, cands: list, regla: dict, aviso: dict, cac
         if pares and all(r for _, r in pares):
             combo = [r for _, r in pares]
             total = round(sum(abs(r["monto"]) for r in combo), 2)
-            unico = bancos_niubiz.depositos_posibles(mov) == 1
+            unico = bancos_niubiz.depositos_posibles(mov, bancos_lote.de(cache)) == 1
             return [{"vinculos": combo, "puntaje": 100 if unico else 80, "por_llave": unico and abs(total - aviso["ventas"]) < TOLERANCIA,
                      "aviso_id": aviso["_id"], "categoria": regla["categoria"],
                      "diferencia": round(total - abs(mov["monto"]), 2),
@@ -937,7 +1016,7 @@ def desconciliar(mov_id: str, usuario: str = "") -> None:
 
 def auto_conciliar(estado_id) -> dict:
     """Clasifica con las reglas y liga solo lo seguro. Nunca toca lo ya conciliado por una persona."""
-    cache: dict = {}
+    cache: dict = {"lote": bancos_lote.Lote()}
     hechos = {"reglas": 0, "ligados": 0}
     pendientes = list(movimientos_col.find({"estado_id": estado_id, "conciliacion.estado": {"$ne": "conciliado"}}))
     montos = {}
@@ -965,6 +1044,8 @@ def auto_conciliar(estado_id) -> dict:
             hechos["ligados"] += 1
         except ValueError:
             pass
+        # Ligar reserva claves y puede crear un depósito: lo que sigue se mira con datos nuevos
+        cache = {"lote": bancos_lote.Lote()}
     return hechos
 
 
@@ -1205,11 +1286,14 @@ def _egresos_del_pago(pago_id: str, cache: dict) -> list[dict]:
     k = ("egresos_del_pago", pago_id)
     if k not in cache:
         from webapp import egresos
-        pg = egresos.pagos_col.find_one({"_id": _oid(pago_id)}, {"egreso_ids": 1}) or {}
+        pg = bancos_lote.leer(cache, egresos.pagos_col, _oid(pago_id), {"egreso_ids": 1}) or {}
+        lote, ids = bancos_lote.de(cache), [_oid(i) for i in pg.get("egreso_ids") or []]
+        docs = (sorted((e for e in (lote.por_id("egresos", i) for i in dict.fromkeys(ids)) if e), key=lambda e: e.get("numero") or 0)
+                if lote else egresos.egresos_col.find({"_id": {"$in": ids}},
+                                                      {"numero": 1, "concepto": 1, "monto": 1, "retencion": 1}).sort("numero", 1))
         cache[k] = [{"numero": x.get("numero"), "concepto": x.get("concepto") or "", "monto": egresos.a_pagar(x),
                      "url": f"/egresos/{x['_id']}"}
-                    for x in egresos.egresos_col.find({"_id": {"$in": [_oid(i) for i in pg.get("egreso_ids") or []]}},
-                                                      {"numero": 1, "concepto": 1, "monto": 1, "retencion": 1}).sort("numero", 1)]
+                    for x in docs]
     return cache[k]
 
 
@@ -1217,7 +1301,7 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
     e = estados_col.find_one({"_id": _oid(estado_id)})
     if not e:
         return None
-    cache: dict = {}
+    cache: dict = {"lote": bancos_lote.Lote()}   # todo el mes con una lectura por colección
     movs = list(movimientos_col.find({"estado_id": e["_id"]}).sort("orden", 1))
     for m in movs:
         m["_id"] = str(m["_id"])
@@ -1421,9 +1505,11 @@ def grafico_meses(estados: list, w: int = 760, h: int = 220) -> dict | None:
 
 
 def lista_estados() -> list[dict]:
-    res = []
+    res, por_estado = [], {}
+    for m in movimientos_col.find({}, {"estado_id": 1, "monto": 1, "conciliacion": 1}):   # una consulta, no una por mes
+        por_estado.setdefault(m.get("estado_id"), []).append(m)
     for e in estados_col.find({}).sort([("cuenta", 1), ("desde", -1)]):
-        movs = list(movimientos_col.find({"estado_id": e["_id"]}, {"monto": 1, "conciliacion": 1}))
+        movs = por_estado.get(e["_id"], [])
         for m in movs:
             m["conciliado"] = (m.get("conciliacion") or {}).get("estado") == "conciliado"
         e["conc"] = _resumen_conciliacion(movs)
@@ -1508,13 +1594,18 @@ def ver_lista(request: Request):
         **_ctx_comun()))
 
 
+def _de_a_una(cargador, *args):
+    with _CANDADO_CARGA:
+        return cargador(*args)
+
+
 @router.post("/bancos/subir")
 async def subir(request: Request, archivo: UploadFile = File(...)):
     raw = await archivo.read()
     if len(raw) > 15_000_000:
         return _volver("/bancos", error="El archivo pesa más de 15 MB.")
     try:
-        eid, h = cargar(raw, archivo.filename or "", _usuario(request))
+        eid, h = await run_in_threadpool(_de_a_una, cargar, raw, archivo.filename or "", _usuario(request))
     except ValueError as e:
         return _volver("/bancos", error=str(e))
     partes = [f"{h['nuevos']} movimientos cargados"]
@@ -1535,7 +1626,7 @@ async def subir_movimientos(request: Request, archivo: UploadFile = File(...)):
     if len(raw) > 10_000_000:
         return _volver("/bancos", error="El archivo pesa más de 10 MB.")
     try:
-        h = cargar_movimientos(raw, archivo.filename or "", _usuario(request))
+        h = await run_in_threadpool(_de_a_una, cargar_movimientos, raw, archivo.filename or "", _usuario(request))
     except ValueError as e:
         return _volver("/bancos", error=str(e))
     partes = [f"{h['nuevos']} movimiento(s) nuevo(s) del {h['desde'][8:10]}/{h['desde'][5:7]} al {h['hasta'][8:10]}/{h['hasta'][5:7]}"]
@@ -1567,19 +1658,24 @@ def ver_avisos_niubiz(request: Request, anio: str = ""):
         request, **datos, anio=anio, revision=bancos_niubiz.ultima_revision()))
 
 
+def _cargar_reporte_niubiz(raw: bytes, nombre: str, usuario: str) -> tuple[dict, int]:
+    h = bancos_niubiz.cargar_reporte(raw, nombre, usuario)
+    # Los meses del banco de esas fechas se revisan otra vez: ahora cada depósito trae sus ventas
+    ligados = 0
+    for e in list(estados_col.find({"desde": {"$lte": h["hasta"]}, "hasta": {"$gte": h["desde"]}}, {"_id": 1})):
+        ligados += auto_conciliar(e["_id"])["ligados"]
+    return h, ligados
+
+
 @router.post("/bancos/niubiz/subir")
 async def subir_reporte_niubiz(request: Request, archivo: UploadFile = File(...)):
     raw = await archivo.read()
     if len(raw) > 10_000_000:
         return _volver("/bancos/niubiz", error="El archivo pesa más de 10 MB.")
     try:
-        h = bancos_niubiz.cargar_reporte(raw, archivo.filename or "", _usuario(request))
+        h, ligados = await run_in_threadpool(_de_a_una, _cargar_reporte_niubiz, raw, archivo.filename or "", _usuario(request))
     except ValueError as e:
         return _volver("/bancos/niubiz", error=str(e))
-    # Los meses del banco de esas fechas se revisan otra vez: ahora cada depósito trae sus ventas
-    ligados = 0
-    for e in estados_col.find({"desde": {"$lte": h["hasta"]}, "hasta": {"$gte": h["desde"]}}, {"_id": 1}):
-        ligados += auto_conciliar(e["_id"])["ligados"]
     msg = (f"Reporte cargado: {h['operaciones']} operaciones ({h['nuevas']} nuevas), {h['ventas']} ventas y "
            f"{h['depositos']} depósitos del {h['desde'][8:]}/{h['desde'][5:7]} al {h['hasta'][8:]}/{h['hasta'][5:7]}.")
     if ligados:

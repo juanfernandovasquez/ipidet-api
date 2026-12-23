@@ -200,6 +200,15 @@ def ultima_revision() -> dict:
 
 # ── Para conciliar ───────────────────────────────────────────────────────────
 
+def _avisos_cerca(monto: float, d: date, lote=None) -> list[dict]:
+    """Avisos vigentes con ese monto abonado, de 3 días antes a 3 después (del lote de la pantalla, si lo hay)."""
+    monto, desde, hasta = round(monto, 2), (d - timedelta(days=3)).isoformat(), (d + timedelta(days=3)).isoformat()
+    if lote:
+        return [a for a in lote.todos("bancos_avisos") if a.get("abonado") == monto and "reemplazado_por" not in a
+                and desde <= (a.get("fecha") or "") <= hasta]
+    return list(avisos_col.find({"abonado": monto, "reemplazado_por": {"$exists": False}, "fecha": {"$gte": desde, "$lte": hasta}}))
+
+
 def aviso_de(mov: dict, cache: dict | None = None) -> dict | None:
     """El aviso que corresponde a un abono del banco: mismo monto abonado, de 3 días antes a 2 después, sin usar
     por otro movimiento; el más cercano en fecha."""
@@ -211,8 +220,7 @@ def aviso_de(mov: dict, cache: dict | None = None) -> dict | None:
     d = date.fromisoformat(mov["fecha"])
     mid = str(mov.get("_id") or "")
     hallado = None
-    for a in avisos_col.find({"abonado": round(mov["monto"], 2), "reemplazado_por": {"$exists": False},
-                              "fecha": {"$gte": (d - timedelta(days=3)).isoformat(), "$lte": (d + timedelta(days=3)).isoformat()}}):
+    for a in _avisos_cerca(mov["monto"], d, (cache or {}).get("lote")):
         if a.get("movimiento_id") and a["movimiento_id"] != mid:
             continue
         # El reporte del portal (con cada venta) gana al correo; luego, el más cercano en fecha
@@ -501,14 +509,11 @@ def enlazar_pedidos_wc(desde: str, hasta: str) -> int:
     return unidos
 
 
-def depositos_posibles(mov: dict) -> int:
+def depositos_posibles(mov: dict, lote=None) -> int:
     """Cuántos depósitos de Niubiz (del reporte o del correo, sin repetir) tienen exactamente el monto de este abono
     cerca de su fecha. Niubiz no comparte con el banco ningún número: el depósito se reconoce por su propio registro
     (monto al céntimo y fecha), y solo si hay uno."""
-    d = date.fromisoformat(mov["fecha"])
-    return avisos_col.count_documents({"abonado": round(abs(mov["monto"]), 2), "reemplazado_por": {"$exists": False},
-                                       "fecha": {"$gte": (d - timedelta(days=3)).isoformat(),
-                                                 "$lte": (d + timedelta(days=3)).isoformat()}})
+    return len(_avisos_cerca(abs(mov["monto"]), date.fromisoformat(mov["fecha"]), lote))
 
 
 def guardar_depositos(codigos) -> list[dict]:

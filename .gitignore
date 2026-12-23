@@ -41,3 +41,6 @@ investigaciones/
 
 # Copia del snippet con el secreto del portal dentro: nunca versionar
 portal/wordpress/snippet_b64.txt
+
+# Perfil del navegador de sync_redes.py: tiene sesiones abiertas, nunca versionar
+chrome_profile_redes/
