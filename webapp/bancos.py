@@ -1119,11 +1119,15 @@ def cargar(raw: bytes, nombre_archivo: str, usuario: str) -> tuple[str, dict]:
 def _par_previo(m: dict, previos: list[dict]) -> dict | None:
     """El movimiento previo que es este del estado de cuenta: misma fecha, monto y descripción; si hay varios iguales,
     el de la misma operación (últimos 6 dígitos) y si no, el primero (p. ej. dos ITF iguales el mismo día)."""
-    iguales = [p for p in previos if p["fecha"] == m["fecha"] and abs(p["monto"] - m["monto"]) < TOLERANCIA
-               and " ".join((p.get("descripcion") or "").split()) == " ".join((m.get("descripcion") or "").split())]
-    if not iguales:
-        return None
+    mismos = [p for p in previos if p["fecha"] == m["fecha"] and abs(p["monto"] - m["monto"]) < TOLERANCIA]
+    iguales = [p for p in mismos
+               if " ".join((p.get("descripcion") or "").split()) == " ".join((m.get("descripcion") or "").split())]
     op = bancos_bcp.normal_operacion(m.get("operacion"))
+    if not iguales:
+        # El PDF puede escribir la descripción distinto que el Excel: entonces la llave es la operación (últimos 6
+        # dígitos, con números) con la misma fecha y monto, y solo si es una sola. Nunca se empareja por monto solo.
+        por_op = [p for p in mismos if re.search(r"\d", op) and bancos_bcp.normal_operacion(p.get("operacion")) == op]
+        return por_op[0] if len(por_op) == 1 else None
     return next((p for p in iguales if op and bancos_bcp.normal_operacion(p.get("operacion")) == op), iguales[0])
 
 
