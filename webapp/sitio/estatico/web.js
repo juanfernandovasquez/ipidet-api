@@ -67,7 +67,10 @@
     // De a PAGINA tarjetas: el archivo de eventos o la biblioteca completos medían decenas de miles de píxeles
     // en el celular y cargaban cientos de imágenes. Las ocultas no se descargan (loading="lazy" + hidden).
     const PAGINA = 12;
-    let filtro = "todos", texto = "", mostrar = PAGINA;
+    let filtro = "todos", palabras = [], mostrar = PAGINA;
+    // «tributacion» encuentra «tributación», y varias palabras en cualquier orden
+    const llano = (t) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const textos = new Map([...lista.children].map((x) => [x, llano(x.dataset.texto || "")]));
     const caja = document.createElement("div");
     caja.className = "acciones acciones--centro";
     caja.innerHTML = '<button class="btn btn--borde" type="button"></button>';
@@ -77,7 +80,7 @@
       let n = 0;
       [...lista.children].forEach((x) => {
         const ok = (filtro === "todos" || (x.dataset.clases || "").split(" ").includes(filtro))
-          && (!texto || (x.dataset.texto || "").includes(texto));
+          && palabras.every((p) => textos.get(x).includes(p));
         if (ok) n++;
         x.hidden = !ok || n > mostrar;
         if (!x.hidden) x.classList.add("visto");
@@ -94,7 +97,7 @@
       $$("[data-filtro]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       aplicar();
     }));
-    $("[data-buscar]")?.addEventListener("input", (e) => { texto = e.target.value.trim().toLowerCase(); mostrar = PAGINA; aplicar(); });
+    $("[data-buscar]")?.addEventListener("input", (e) => { palabras = llano(e.target.value).split(/\s+/).filter(Boolean); mostrar = PAGINA; aplicar(); });
     aplicar();
   }
 

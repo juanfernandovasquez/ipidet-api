@@ -2228,6 +2228,15 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 - **«Para ti»** en Mi cuenta (`rutas._para_ti`): próximo evento, grabaciones que ya puede ver, la revista y su año en IPIDET; invita a exponer o publicar.
 - Plantillas de Comunicaciones para Público (`origen: web_vendedora`): gracias por asistir, invitación a asociarse y próximo conversatorio, con `[COMPLETAR]`.
 
+**Revisión de un asociado (2026-12-23):**
+- **Próximos y realizados, separados** (inicio y Eventos): `proximos_eventos` (una fila por evento, con «Inscribirme» según `eventos.estado_inscripcion`) y las tarjetas de lo realizado, con «Con grabación». Sin próximos, invita al boletín. Nunca «Último evento».
+- **Asistencia:** un evento muestra cuántos asistieron solo desde `asistentes_minimo` (Contenido; 100). Única puerta: `eventos.asistentes_a_mostrar`. El inicio muestra el acumulado de 12 meses redondeado hacia abajo («+400 asistentes»: son asistencias, no personas distintas).
+- **Logos:** solo de las redes propias (`vitrina.REDES_PROPIAS`: ILADT, IFA, IFA Perú). SUNAT, Tribunal Fiscal, OCDE y OMC van como enlace de texto con aviso de que no hay alianza ni respaldo.
+- **Vista previa al compartir** (Open Graph, `sitio/compartir.py`): JPEG 1200 × 630 dibujado con las tipografías de `sitio/fuentes/` (`/web/compartir/…jpg`; WhatsApp no acepta SVG) o la imagen propia del evento o la publicación. Las direcciones completas salen de `url_base` (Contenido): si la página cambia de dominio, actualizarla.
+- **Boletín:** exige marcar la autorización (Ley 29733) y guarda `publico.consentimiento_boletin` {fecha, texto, origen}. El texto está en `web_publica.TEXTO_CONSENTIMIENTO` y en `_macros.html`: deben ser iguales (hay prueba).
+- **Cuota y requisitos en el inicio:** precios de Productos y `requisitos_resumen` (Contenido). El monto de la cuota de ingreso no se publica.
+- Los buscadores de Eventos, Grabaciones y Biblioteca ignoran tildes y buscan también por expositor o descripción. Testimonios: del segundo en adelante salen en su propia fila del inicio.
+
 **Menú:** a un socio activo no se le muestra Admisión (ni «Quiero asociarme» en la portada): ve Mi cuenta. A visitantes y cuentas que no son socias, sí.
 
 **Nombres:** «página web» es el sitio público; «panel de administración» es la plataforma interna (así lo pide el usuario).

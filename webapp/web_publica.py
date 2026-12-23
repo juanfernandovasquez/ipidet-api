@@ -220,6 +220,11 @@ async def contacto(request: Request):
     return {"ok": True}
 
 
+# El mismo texto de la casilla del boletín (_macros.html). Si cambia allá, cambia aquí: es la constancia de lo autorizado.
+TEXTO_CONSENTIMIENTO = ("Autorizo a IPIDET a usar mi correo para enviarme invitaciones a eventos y comunicados, "
+                        "según la Política de privacidad. Puedo retirar esta autorización cuando quiera.")
+
+
 @router.post("/api/web/suscribir")
 async def suscribir(request: Request):
     if _cerrada(request):
@@ -233,7 +238,14 @@ async def suscribir(request: Request):
     email = _texto(data.get("email"), 120).lower()
     if not email_valido(email):
         return _rechazo("Revisa tu correo electrónico.")
+    if data.get("acepta") is not True:   # consentimiento expreso (Ley N.º 29733): sin marcar la casilla no se guarda nada
+        return _rechazo("Marca la casilla para autorizarnos a enviarte avisos.")
     if not _permitido(_ip(request)):
         return _rechazo("Inténtalo de nuevo más tarde.", 429)
-    _ficha_publico(email, {}, "boletin", "Suscripción al boletín desde la web")
+    pid = _ficha_publico(email, {}, "boletin", "Suscripción al boletín desde la web")
+    # Queda constancia de qué autorizó y cuándo; quien antes no quería avisos y ahora se suscribe, vuelve a recibirlos.
+    from bson import ObjectId
+    from webapp import db as pdb
+    pdb.publico_col.update_one({"_id": ObjectId(pid)}, {"$set": {"sin_avisos": False, "consentimiento_boletin": {
+        "fecha": datetime.now(timezone.utc), "texto": TEXTO_CONSENTIMIENTO, "origen": "web"}}})
     return {"ok": True}

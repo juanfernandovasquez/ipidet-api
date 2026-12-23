@@ -47,6 +47,13 @@
     ["OCDE", "/web/estatico/img/enlaces/ocde.png", "https://www.oecd.org/es.html"],
     ["Organización Mundial del Comercio", "/web/estatico/img/enlaces/omc.png", "https://www.wto.org/indexsp.htm"]
   ],
+  "asistentes_minimo": 100,
+  "requisitos_resumen": [
+    "Título universitario y especialización en tributación.",
+    "Solicitud y CV en un solo formulario en línea, sin enviar documentos.",
+    "La firma digital de dos asociados como proponentes. Si no conoces a ninguno, te ayudamos.",
+    "Una entrevista. La Asamblea decide la admisión."
+  ],
   "testimonios": [
     ["El IPIDET es una institución forjada en valores académicos, pero con esencia humana, en donde todas las opiniones son bienvenidas.", "Miguel Bobadilla La Madrid", "Vicepresidente"]
   ],

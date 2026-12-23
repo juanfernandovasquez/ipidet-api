@@ -39,10 +39,12 @@ GRUPOS: list[tuple[str, dict[str, tuple[str, str, int]]]] = [
         "lema":             ("Texto bajo el título de la portada", "parrafo", 0),
         "portada_foto":     ("Foto de la portada (vacío = la foto más reciente de un evento)", "url", 0),
         "beneficios":       ("Beneficios de asociarse (inicio y Admisión): título | texto", "tabla", 2),
+        "requisitos_resumen": ("Requisitos para asociarse, en breve (inicio, junto a la cuota)", "lista", 0),
+        "asistentes_minimo": ("Mostrar cuántos asistieron a un evento solo desde este número de personas", "numero", 0),
         "testimonios":      ("Testimonios de asociados (con su autorización): frase | nombre | cargo o institución", "tabla", 3),
         "ifa_titulo":       ("Sección IFA: título", "texto", 0),
         "ifa_texto":        ("Sección IFA: texto", "parrafo", 0),
-        "enlaces_interes":  ("Enlaces de interés (logos al pie del inicio): nombre | logo | enlace", "tabla", 3),
+        "enlaces_interes":  ("Enlaces de interés (ILADT, IFA e IFA Perú salen con su logo; los demás, solo como texto): nombre | logo | enlace", "tabla", 3),
     }),
     ("Inicio y Nosotros", {
         "descripcion":      ("Descripción corta", "parrafo", 0),
@@ -178,6 +180,8 @@ def desde_texto(clave: str, texto: str):
                 raise ValueError(f"{etiqueta}: la línea {n} debe tener {columnas} partes separadas con «|».")
             filas.append(partes)
         return filas
+    if formato == "numero" and texto and not re.fullmatch(r"\d{1,6}", texto):
+        raise ValueError(f"{etiqueta}: escribe solo un número.")
     if formato == "url" and texto and not url_segura(texto, imagen=True):
         raise ValueError(f"{etiqueta}: usa un enlace que empiece con https://")
     return texto[:2000]

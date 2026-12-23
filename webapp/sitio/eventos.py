@@ -103,7 +103,14 @@ def agenda(todos: bool = False) -> dict:
         e["titulo"] = portadas.titulo_legible(e.get("titulo", ""))
         e["tipo_web"], e["tipo_texto"] = tipo(e)
         e["proximo"] = (e.get("fecha") or "") >= hoy
-        e["asistentes"] = asistentes.get(e["_id"], 0)
+        e["asistentes"] = asistentes_a_mostrar(asistentes.get(e["_id"], 0))
+        e["con_grabacion"] = bool(grabaciones_de(e)) and nivel_vigente(e, hoy) != "oculta" and (e.get("grabacion_desde") or "") <= hoy
+        e["expone"] = ", ".join(x.get("nombre", "") for x in e.get("expositores") or [] if x.get("confirmado"))
+        if e["proximo"]:
+            # `inscritos` no viene en esta lista: con cupo máximo se lee la ficha completa para contarlos
+            e["inscripcion"] = estado_inscripcion((por_id(e["_id"]) or e) if e.get("cupo_max") else e)
+            e["externo"] = config.url_segura(e.get("link_registro", ""))
+            e["precio_texto"] = texto_precio(e)
     return {"proximos": [e for e in filas if e["proximo"]],
             "pasados": [e for e in reversed(filas) if not e["proximo"]]}
 
@@ -122,8 +129,17 @@ def asistentes_de(ids: list) -> dict[str, int]:
     return {str(f["_id"]): f["n"] for f in filas}
 
 
+def asistentes_a_mostrar(n: int) -> int:
+    """La asistencia de un evento solo se publica desde el mínimo de /sitio/contenido; 0 = no se muestra."""
+    try:
+        minimo = int(config.cargar().get("asistentes_minimo") or 0)
+    except (TypeError, ValueError):
+        minimo = 100
+    return n if n >= max(minimo, 1) else 0
+
+
 def asistentes_ultimo_anio() -> int:
-    """Profesionales que se conectaron a nuestros eventos en los últimos 12 meses (cifra del inicio)."""
+    """Asistencias a nuestros eventos en los últimos 12 meses (cifra del inicio): quien fue a tres cuenta tres veces."""
     desde = (date.fromisoformat(config.hoy()) - timedelta(days=365)).isoformat()
     ids = [e["_id"] for e in eventos_col.find({"fecha": {"$gte": desde, "$lt": config.hoy()}, "estado": {"$ne": "cancelado"}}, {"_id": 1})]
     return sum(asistentes_de(ids).values())
@@ -301,5 +317,6 @@ def biblioteca(persona: dict | None) -> list[dict]:
         ev["_id"] = str(ev["_id"])
         filas.append({"_id": ev["_id"], "titulo": portadas.titulo_legible(ev.get("titulo", "")), "fecha": ev.get("fecha", ""),
                       "flyer": flyer(ev), "imagen": portadas.imagen_evento(ev), "partes": len(partes), "acceso": ac,
+                      "expone": ", ".join(x.get("nombre", "") for x in ev.get("expositores") or [] if x.get("confirmado")),
                       "desde": ev.get("grabacion_desde", "")})
     return filas

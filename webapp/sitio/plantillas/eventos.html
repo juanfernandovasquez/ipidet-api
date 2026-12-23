@@ -1,35 +1,28 @@
 {% extends "base.html" %}
-{% from "_macros.html" import i, heroe, meta, boletin, tarjeta_evento %}
+{% from "_macros.html" import i, heroe, boletin, tarjeta_evento, proximos_eventos %}
 {% block titulo %}Eventos — IPIDET{% endblock %}
 {% block contenido %}
 {{ heroe('Eventos', 'Eventos y conversatorios', 'Debatimos la actualidad tributaria con especialistas de la administración, el Tribunal Fiscal y las principales firmas. Los asociados participan sin costo en los conversatorios.', 'portada-eventos.jpg') }}
-<section class="seccion"><div class="contenedor">
-  {% if principal %}
-  <div class="destacado aparece">
-    <a class="destacado__img" href="{{ B }}/eventos/{{ principal._id }}"><img src="{{ principal.imagen }}" alt=""></a>
-    <div class="destacado__cuerpo">
-      <span class="etiqueta">{{ 'Próximo evento' if principal.proximo else 'Último evento' }}</span>
-      <h3>{{ principal.titulo | corto }}</h3>
-      {{ meta(principal) }}
-      {% if not principal.proximo and principal.asistentes >= 20 %}<p class="evento__asistentes">{{ i('personas') }} {{ principal.asistentes }} profesionales lo siguieron en vivo</p>{% endif %}
-      <div class="acciones"><a class="btn btn--primario" href="{{ B }}/eventos/{{ principal._id }}">{{ 'Ver e inscribirme' if principal.proximo else 'Ver detalle' }} {{ i('flecha', 'icono--flecha') }}</a>
-        {% if not principal.proximo %}<a class="btn btn--borde" href="#boletin">{{ i('correo') }} Avísame del próximo</a>{% endif %}</div>
-    </div>
-  </div>
-  {% else %}<div class="vacio">Pronto anunciaremos nuevos eventos.</div>{% endif %}
-  {% if resto %}
-  <div class="filtros aparece" role="group" aria-label="Filtrar eventos">
+<section class="seccion" id="proximos"><div class="contenedor">
+  <div class="cabeza cabeza--corta aparece"><span class="etiqueta">Agenda</span><h2>Próximos eventos</h2></div>
+  {{ proximos_eventos(proximos) }}
+</div></section>
+{% if realizados %}
+<section class="seccion seccion--libro" id="realizados"><div class="contenedor">
+  <div class="cabeza cabeza--corta aparece"><span class="etiqueta">Archivo</span><h2>Eventos realizados</h2>
+    <p class="suave">Los que tienen grabación lo indican. También puedes ir directo a <a class="enlace" href="{{ B }}/grabaciones">Grabaciones</a>.</p></div>
+  <div class="filtros aparece" role="group" aria-label="Filtrar eventos realizados">
     <div class="filtros__pastillas">
-    {% for valor, texto in [('todos', 'Todos'), ('proximos', 'Próximos')] + filtros %}
+    {% for valor, texto in [('todos', 'Todos'), ('con-grabacion', 'Con grabación')] + filtros %}
     <button class="pastilla" type="button" data-filtro="{{ valor }}" aria-pressed="{{ 'true' if valor == 'todos' else 'false' }}">{{ texto }}</button>
     {% endfor %}</div>
-    <label class="buscador"><span class="sr">Buscar evento</span>{{ i('buscar') }}<input type="search" placeholder="Buscar por tema…" data-buscar></label>
+    <label class="buscador"><span class="sr">Buscar evento</span>{{ i('buscar') }}<input type="search" placeholder="Buscar por tema o expositor…" data-buscar></label>
   </div>
   <div class="rejilla rejilla--3" data-filtrable>
-    {% for ev in resto %}{{ tarjeta_evento(ev) }}{% endfor %}
+    {% for ev in realizados %}{{ tarjeta_evento(ev) }}{% endfor %}
   </div>
   <div class="vacio" data-sin-resultados hidden>No hay eventos con ese filtro.</div>
-  {% endif %}
 </div></section>
-<div id="boletin">{{ boletin() }}</div>
+{% endif %}
+{{ boletin() }}
 {% endblock %}

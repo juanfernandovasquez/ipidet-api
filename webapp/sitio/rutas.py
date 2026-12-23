@@ -23,6 +23,7 @@ from config import catalogos
 from webapp import db as pdb
 from webapp import fotos, organizacion, tributos
 from webapp import seguridad
+from webapp.sitio import compartir as compartir_img
 from webapp.sitio import (admision, avisos, biblioteca, config, cuentas, empresas, eventos, imagenes, niubiz, ordenes,
                           pagos, portadas, vitrina)
 from webapp.web_publica import _TEMAS_CONTACTO, _ficha_publico, _ip, dato_persona, email_valido
@@ -169,8 +170,23 @@ def _siguiente(valor: str) -> str:
     return v if re.fullmatch(r"/web(/[A-Za-z0-9_-]+)*", v) else f"{BASE}/cuenta"
 
 
-def _pagina(request: Request, plantilla: str, activa: str = "", codigo: int = 200, **kw) -> HTMLResponse:
+def _og_evento(ev: dict) -> dict:
+    fecha = _partes_fecha(ev.get("fecha"))["larga"]
+    return {"imagen": compartir_img.imagen_evento(ev), "tipo": "article",
+            "texto": compartir_img.resumen(". ".join(x for x in (fecha, ev.get("descripcion") or "") if x))}
+
+
+def _og(request: Request, cfg: dict, og: dict | None) -> dict:
+    """Vista previa al compartir (Open Graph). Las direcciones van completas: WhatsApp no acepta rutas relativas."""
+    og, base = og or {}, (cfg.get("url_base") or "").rstrip("/")
+    absoluta = lambda ruta: base + ruta.removeprefix(BASE) if base.startswith("https://") else ""  # noqa: E731
+    return {"imagen": absoluta(og.get("imagen") or compartir_img.imagen_sitio(cfg)), "url": absoluta(request.scope["path"]),
+            "texto": og.get("texto") or cfg.get("descripcion", ""), "tipo": og.get("tipo", "website")}
+
+
+def _pagina(request: Request, plantilla: str, activa: str = "", codigo: int = 200, og: dict | None = None, **kw) -> HTMLResponse:
     cfg = config.cargar()
+    kw["og"] = _og(request, cfg, og)
     return plantillas.TemplateResponse(request, plantilla, {
         "cfg": cfg, "c": config.contacto(), "persona": cuentas.persona(request), "activa": activa,
         "vista_previa": not cfg.get("publicada"), "hoy": config.hoy(),
@@ -282,15 +298,15 @@ def _datos_inicio() -> dict:
     """Todo lo de la portada que no depende de quién la mira."""
     ag = eventos.agenda()
     cfg = config.cargar()
-    consejo = _consejo()
+    consejo, cuotas = _consejo(), config.cuotas()
     return {
         "proximo": ag["proximos"][0] if ag["proximos"] else None,
-        "agenda": ag["proximos"][:4] if ag["proximos"] else ag["pasados"][:6],
-        "hay_proximos": bool(ag["proximos"]),
+        "proximos": ag["proximos"][:4], "realizados": ag["pasados"][:6],
         "presidencia": next((p for p in consejo if p["cargo"].lower().startswith("president")), None),
         "aliadas": [{"nombre": a.get("siglas") or a.get("nombre", ""), "web": config.url_segura(a.get("web", ""))}
                     for a in pdb.alianzas_col.find({"estado": "aliada"}, {"nombre": 1, "siglas": 1, "web": 1}).limit(20)],
-        "cifras": vitrina.cifras(cfg, _anios()), "beneficios": vitrina.beneficios(), "profesiones": vitrina.profesiones(),
+        "cifras": vitrina.cifras(cfg, _anios()), "beneficios": vitrina.beneficios(),
+        "cuotas": cuotas, "al_mes": vitrina.cuota_mensual(cuotas),
         "foto": vitrina.foto_portada(cfg), "fotos": vitrina.fotos_recientes(), "testimonios": vitrina.testimonios(),
         "enlaces": vitrina.enlaces_interes(), "convocatoria": _convocatoria_resumen(),
     }
@@ -370,11 +386,8 @@ def _legal(request: Request, clave: str, titulo: str):
 def lista_eventos(request: Request):
     # la página de eventos es el archivo completo; el inicio, solo lo reciente
     ag = _al_paso(request, "agenda_todos", lambda: eventos.agenda(todos=True))
-    todos = ag["proximos"] + ag["pasados"]
-    for e in todos:
-        e["precio_texto"] = eventos.texto_precio(e)
-    return _pagina(request, "eventos.html", "eventos", principal=todos[0] if todos else None, resto=todos[1:],
-                   filtros=eventos.filtros_de(todos[1:]))
+    return _pagina(request, "eventos.html", "eventos", proximos=ag["proximos"], realizados=ag["pasados"],
+                   filtros=eventos.filtros_de(ag["pasados"]))
 
 
 @router.get("/eventos/{evento_id}")
@@ -390,13 +403,13 @@ def ver_evento(request: Request, evento_id: str):
         orden = next((o for o in ordenes.de_persona(p)
                       if o.get("evento_id") == evento_id and o.get("activa")), None)
     inscrito = evento_id in mios
-    return _pagina(request, "evento.html", "eventos",
+    return _pagina(request, "evento.html", "eventos", og=_og_evento(ev),
                    ev={"_id": ev["_id"], "titulo": ev.get("titulo", ""), "fecha": ev.get("fecha", ""),
                        "hora": ev.get("hora", ""), "lugar": ev.get("lugar", ""), "modalidad": ev.get("modalidad", ""),
                        "descripcion": ev.get("descripcion", ""), "flyer": eventos.flyer(ev),
                        "imagen": portadas.imagen_evento(ev), "titulo_web": portadas.titulo_legible(ev.get("titulo", "")),
                        "tipo_texto": eventos.tipo(ev)[1],
-                       "asistentes": eventos.asistentes_de([ev["_id"]]).get(ev["_id"], 0)
+                       "asistentes": eventos.asistentes_a_mostrar(eventos.asistentes_de([ev["_id"]]).get(ev["_id"], 0))
                        if (ev.get("fecha") or "") < config.hoy() else 0,
                        "limite": ev.get("fecha_limite_inscripcion", ""),
                        "precio_texto": eventos.texto_precio(ev), "de_pago": ev.get("cobro") == "pago",
@@ -425,25 +438,52 @@ def _svg(contenido: str) -> Response:
                     headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
-@router.get("/portada/evento/{evento_id}.svg")
-def portada_evento(evento_id: str):
-    """Imagen prediseñada del evento. Solo de eventos que la web muestra (o cuya grabación se anuncia)."""
+def _evento_con_portada(evento_id: str) -> dict:
+    """Solo eventos que la web muestra (o cuya grabación se anuncia); si no, 404."""
     ev = eventos.por_id(evento_id)
     if not ev or ev.get("estado") == "cancelado" or not (eventos.publicable(ev) or eventos.grabaciones_de(ev)):
         raise HTTPException(404)
     if eventos.nivel_vigente(ev) == "oculta" and not eventos.publicable(ev):
         raise HTTPException(404)
-    return _svg(portadas.evento_svg(ev))
+    return ev
 
 
-@router.get("/portada/biblioteca/{item_id}.svg")
-def portada_biblioteca(item_id: str):
+@router.get("/portada/evento/{evento_id}.svg")
+def portada_evento(evento_id: str):
+    return _svg(portadas.evento_svg(_evento_con_portada(evento_id)))
+
+
+def _publicacion_con_portada(item_id: str) -> dict:
     if not config.id_valido(item_id):
         raise HTTPException(404)
     item = biblioteca.biblioteca_col.find_one({"_id": ObjectId(item_id), "publicado": True}, {"parrafos": 0})
     if not item:
         raise HTTPException(404)
-    return _svg(portadas.biblioteca_svg(item))
+    return item
+
+
+@router.get("/portada/biblioteca/{item_id}.svg")
+def portada_biblioteca(item_id: str):
+    return _svg(portadas.biblioteca_svg(_publicacion_con_portada(item_id)))
+
+
+def _jpg(contenido: bytes) -> Response:
+    return Response(contenido, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@router.get("/compartir/ipidet.jpg")
+def compartir_sitio():
+    return _jpg(compartir_img.sitio_jpg(config.cargar()))
+
+
+@router.get("/compartir/evento/{evento_id}.jpg")
+def compartir_evento(evento_id: str):
+    return _jpg(compartir_img.evento_jpg(_evento_con_portada(evento_id)))
+
+
+@router.get("/compartir/biblioteca/{item_id}.jpg")
+def compartir_biblioteca(item_id: str):
+    return _jpg(compartir_img.publicacion_jpg(_publicacion_con_portada(item_id)))
 
 
 @router.get("/biblioteca")
@@ -469,6 +509,8 @@ def ver_biblioteca(request: Request, item_id: str):
     base = (config.cargar().get("url_base") or "").rstrip("/")
     enlace = f"{base}/biblioteca/{item_id}" if base.startswith("https://") else ""
     return _pagina(request, "biblioteca_item.html", "biblioteca", item=item,
+                   og={"imagen": compartir_img.imagen_publicacion(item), "texto": compartir_img.resumen(item.get("descripcion")),
+                       "tipo": "article"},
                    relacionados=biblioteca.relacionados(item_id, item["tipo"], persona),
                    proximo=ag["proximos"][0] if ag["proximos"] else None, enlace=enlace,
                    compartir=quote(f"{item['titulo']} — Biblioteca IPIDET {enlace}".strip(), safe=""),
@@ -492,7 +534,7 @@ def ver_grabacion(request: Request, evento_id: str):
     ac = eventos.acceso(ev, p, eventos.eventos_de(p))
     if not eventos.se_anuncia(ev, ac):
         raise HTTPException(404)
-    return _pagina(request, "grabacion.html", "grabaciones",
+    return _pagina(request, "grabacion.html", "grabaciones", og=_og_evento(ev),
                    ev={"_id": ev["_id"], "titulo": portadas.titulo_legible(ev.get("titulo", "")), "fecha": ev.get("fecha", ""),
                        "flyer": eventos.flyer(ev), "imagen": portadas.imagen_evento(ev), "desde": ev.get("grabacion_desde", "")},
                    ac=ac, niveles=eventos.NIVELES,

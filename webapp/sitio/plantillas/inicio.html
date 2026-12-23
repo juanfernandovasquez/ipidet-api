@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import i, boletin, tarjeta_evento, ifa, enlaces_interes, beneficios_rejilla, testimonio %}
+{% from "_macros.html" import i, boletin, tarjeta_evento, proximos_eventos, ifa, enlaces_interes, beneficios_rejilla, testimonio %}
 {% block titulo %}IPIDET — Instituto Peruano de Investigación y Desarrollo Tributario{% endblock %}
 {% block contenido %}
 {% set socio = persona and persona.socio %}
@@ -20,19 +20,16 @@
           {% else %}<a class="btn btn--claro btn--grande" href="{{ B }}/ingresar?nueva=1">{{ i('estrella') }} Crea tu cuenta gratis</a>{% endif %}
         {% endif %}
       </div>
-      {% if profesiones.filas %}
-      <p class="portada__prueba">{{ i('personas') }} {% for f in profesiones.filas if f.nombre != 'Otras profesiones' %}{{ f.nombre | lower }}{{ ', ' if not loop.last }}{% endfor %} y más profesionales especializados en tributación.</p>
-      {% endif %}
     </div>
     <div class="portada__lado entrada">
-      {% set ev = proximo or (agenda[0] if agenda else none) %}
+      {% set ev = proximo or (realizados[0] if realizados else none) %}
       {% if ev %}{% set f = ev.fecha | fecha %}
       <a class="portada__evento" href="{{ B }}/eventos/{{ ev._id }}">
         <div class="portada__evento-img"><img src="{{ ev.imagen | chica }}" alt=""></div>
         <div class="portada__evento-cuerpo">
-          <span class="tipo {{ 'tipo--proximo' if ev.proximo else 'tipo--' ~ ev.tipo_web }}">{{ 'Próximo evento' if ev.proximo else 'Último evento' }}</span>
+          <span class="tipo {{ 'tipo--proximo' if ev.proximo else 'tipo--' ~ ev.tipo_web }}">{{ 'Próximo evento' if ev.proximo else 'Evento realizado' }}</span>
           <strong>{{ ev.titulo | corto }}</strong>
-          <span class="suave">{{ i('calendario') }} {{ f.larga }}{% if not ev.proximo and ev.asistentes %} · {{ ev.asistentes }} profesionales en vivo{% endif %}</span>
+          <span class="suave">{{ i('calendario') }} {{ f.larga }}{% if not ev.proximo and ev.con_grabacion %} · con grabación{% endif %}</span>
         </div>
       </a>
       {% endif %}
@@ -56,15 +53,39 @@
 </div></section>
 {% endif %}
 
+{% if not socio and (cuotas or cfg.requisitos_resumen) %}
+<section class="seccion seccion--blanca" id="cuota"><div class="contenedor">
+  <div class="cabeza cabeza--corta aparece"><span class="etiqueta">Cuota y requisitos</span><h2>Cuánto cuesta y qué necesitas para asociarte</h2></div>
+  <div class="precio aparece">
+    <div class="precio__monto precio__monto--dos">
+      {% for clave, rotulo in (('cuota_anual', 'Lima'), ('cuota_provincia', 'Provincias')) if cuotas[clave] %}
+      <div><span class="chip">{{ rotulo }}</span>
+        <div class="precio__cifra num"><small>S/</small>{{ '{:,.0f}'.format(cuotas[clave]) }}</div>
+        <span class="claro">cuota anual{% if clave == 'cuota_anual' and al_mes %} · equivale a {{ al_mes }} al mes{% endif %}</span></div>
+      {% endfor %}
+      <p class="claro">Al ser admitido se paga además, una sola vez, la cuota de ingreso.</p>
+    </div>
+    <div class="precio__detalle">
+      <ul class="lista-check">{% for r in cfg.requisitos_resumen %}<li>{{ i('check') }} {{ r }}</li>{% endfor %}</ul>
+      <div class="acciones"><a class="btn btn--primario" href="{{ B }}/tramites">Ver el proceso completo {{ i('flecha', 'icono--flecha') }}</a></div>
+    </div>
+  </div>
+</div></section>
+{% endif %}
+
 <section class="seccion seccion--libro" id="agenda"><div class="contenedor">
   <div class="fila-cabeza aparece">
-    <div><span class="etiqueta">Agenda</span><h2>{{ 'Próximos eventos' if hay_proximos else 'Lo último que hicimos' }}</h2>
-      {% if not hay_proximos %}<p class="suave espacio-mini">Conversatorios y foros con especialistas. Suscríbete al boletín y te avisamos del próximo.</p>{% endif %}</div>
+    <div><span class="etiqueta">Agenda</span><h2>Próximos eventos</h2></div>
     <a class="enlace" href="{{ B }}/eventos">Todos los eventos {{ i('flecha') }}</a>
   </div>
-  {% if agenda %}
-  <div class="rejilla rejilla--3 rejilla--deslizable" data-escalonar>{% for ev in agenda %}{{ tarjeta_evento(ev) }}{% endfor %}</div>
-  {% else %}<div class="vacio">Pronto anunciaremos nuevos eventos.</div>{% endif %}
+  {{ proximos_eventos(proximos) }}
+  {% if realizados %}
+  <div class="fila-cabeza aparece espacio">
+    <div><h2>Eventos realizados</h2></div>
+    <a class="enlace" href="{{ B }}/grabaciones">Ver las grabaciones {{ i('flecha') }}</a>
+  </div>
+  <div class="rejilla rejilla--3 rejilla--deslizable" data-escalonar>{% for ev in realizados %}{{ tarjeta_evento(ev) }}{% endfor %}</div>
+  {% endif %}
 </div></section>
 
 <section class="seccion seccion--blanca"><div class="contenedor comunidad">
@@ -75,10 +96,13 @@
     <div class="acciones espacio-chico"><a class="enlace" href="{{ B }}/nosotros">Conoce al Instituto {{ i('flecha') }}</a></div>
   </div>
   <div class="comunidad__lado aparece">
-    {% if fotos %}<div class="mosaico">{% for f in fotos[:4] %}<img src="{{ f | chica }}" alt="" loading="lazy">{% endfor %}</div>{% endif %}
+    {% if fotos %}<div class="mosaico">{% for f in fotos[:4] %}<img src="{{ f.url | chica }}" alt="{{ f.alt }}" loading="lazy">{% endfor %}</div>{% endif %}
     {% if testimonios %}{{ testimonio(testimonios[0]) }}{% endif %}
   </div>
-</div></section>
+</div>
+{% if testimonios | length > 1 %}<div class="contenedor espacio"><h3>Lo que dicen nuestros asociados</h3>
+  <div class="rejilla rejilla--3 espacio-chico" data-escalonar>{% for t in testimonios[1:4] %}{{ testimonio(t) }}{% endfor %}</div></div>{% endif %}
+</section>
 
 {% if presidencia %}
 <section class="seccion"><div class="contenedor bienvenida">

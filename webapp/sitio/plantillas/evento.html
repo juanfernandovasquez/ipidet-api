@@ -13,7 +13,7 @@
     {% endif %}
     {% if ev.fotos %}
     <h2 class="espacio">Así se vivió</h2>
-    <div class="galeria">{% for f in ev.fotos %}<a href="{{ f }}"><img src="{{ f }}" alt="Foto {{ loop.index }} del evento" loading="lazy"></a>{% endfor %}</div>
+    <div class="galeria">{% for f in ev.fotos %}<a href="{{ f }}"><img src="{{ f }}" alt="Foto {{ loop.index }} del evento «{{ ev.titulo_web }}»" loading="lazy"></a>{% endfor %}</div>
     {% endif %}
     {% if ev.flyer %}
     <details class="tarjeta espacio"><summary class="resumen"><span>{{ i('archivo') }} Ver el flyer del evento</span>{{ i('abajo') }}</summary>
@@ -22,9 +22,9 @@
   </div>
 
   <aside class="tarjeta evento-ficha__lado">
-    <span class="tipo {{ 'tipo--proximo' if ev.proximo else 'tipo--evento' }}">{{ 'Próximo evento' if ev.proximo else ev.tipo_texto }}</span>
+    <span class="tipo {{ 'tipo--proximo' if ev.proximo else 'tipo--evento' }}">{{ 'Próximo evento' if ev.proximo else ev.tipo_texto ~ ' · realizado' }}</span>
     {{ meta(ev) }}
-    {% if ev.asistentes >= 20 %}<p class="evento__asistentes">{{ i('personas') }} {{ ev.asistentes }} profesionales lo siguieron en vivo</p>{% endif %}
+    {% if ev.asistentes %}<p class="evento__asistentes">{{ i('personas') }} {{ ev.asistentes }} profesionales lo siguieron en vivo</p>{% endif %}
 
     <div class="accion">
       {% if inscripcion == 'cancelado' %}

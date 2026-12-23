@@ -8,7 +8,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block titulo %}IPIDET{% endblock %}</title>
-  <meta name="description" content="{{ cfg.descripcion }}">
+  <meta name="description" content="{{ og.texto }}">
+  <meta property="og:site_name" content="IPIDET">
+  <meta property="og:locale" content="es_PE">
+  <meta property="og:type" content="{{ og.tipo }}">
+  <meta property="og:title" content="{{ self.titulo() }}">
+  <meta property="og:description" content="{{ og.texto }}">
+  {% if og.url %}<meta property="og:url" content="{{ og.url }}">{% endif %}
+  {% if og.imagen %}<meta property="og:image" content="{{ og.imagen }}">
+  <meta property="og:image:alt" content="{{ self.titulo() }}">
+  <meta name="twitter:card" content="summary_large_image">{% endif %}
   <meta name="theme-color" content="#0a3020">
   {% if vista_previa %}<meta name="robots" content="noindex, nofollow">{% endif %}
   <link rel="icon" type="image/png" href="{{ B }}/estatico/img/isotipo.png">

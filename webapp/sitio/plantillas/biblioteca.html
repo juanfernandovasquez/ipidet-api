@@ -28,11 +28,11 @@
     <div class="filtros__pastillas">
     <button class="pastilla" type="button" data-filtro="todos" aria-pressed="true">Todas</button>
     {% for t in tipos %}<button class="pastilla" type="button" data-filtro="{{ t | lower | replace(' ', '-') }}" aria-pressed="false">{{ t }}</button>{% endfor %}</div>
-    <label class="buscador"><span class="sr">Buscar publicación</span>{{ i('buscar') }}<input type="search" placeholder="Buscar por título o autor…" data-buscar></label>
+    <label class="buscador"><span class="sr">Buscar publicación</span>{{ i('buscar') }}<input type="search" placeholder="Buscar por tema, título o autor…" data-buscar></label>
   </div>
   <div class="rejilla rejilla--3" data-filtrable>
     {% for b in filas %}
-    <a class="cartel" href="{{ B }}/biblioteca/{{ b._id }}" data-clases="{{ b.tipo | lower | replace(' ', '-') }}" data-texto="{{ (b.titulo ~ ' ' ~ b.autores) | lower }}">
+    <a class="cartel" href="{{ B }}/biblioteca/{{ b._id }}" data-clases="{{ b.tipo | lower | replace(' ', '-') }}" data-texto="{{ (b.titulo ~ ' ' ~ b.autores ~ ' ' ~ b.descripcion) | lower }}">
       <div class="cartel__img {{ 'portada-libro' if b.portada else '' }}"><img src="{{ b.imagen | chica }}" alt="" loading="lazy">{% if not b.puede %}<span class="portada-video__marca">{{ i('candado') }}</span>{% endif %}</div>
       <div class="cartel__cuerpo">
         <span class="tipo {{ 'tipo--presentacion' if b.tipo == 'Revistas' else 'tipo--evento' if b.tipo in ('Libros', 'Documentos institucionales') else '' }}">{{ b.tipo or 'Publicación' }}</span>

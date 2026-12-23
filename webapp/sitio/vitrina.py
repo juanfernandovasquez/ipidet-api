@@ -7,7 +7,7 @@ import re
 
 from config import catalogos
 from config.mongo_client import db
-from webapp.sitio import biblioteca, config, eventos, imagenes
+from webapp.sitio import biblioteca, config, eventos, imagenes, portadas
 
 # Íconos de los beneficios: se eligen por palabras del título (el texto lo escribe el equipo).
 _ICONOS = (("convers", "micro"), ("grabac", "play"), ("public", "libro"), ("revista", "libro"), ("comit", "personas"),
@@ -51,8 +51,8 @@ def cifras(cfg: dict, anios: int) -> list[dict]:
         if cfg.get("mostrar_cifra_socios") and cfg.get("cifra_socios"):
             res.append({"valor": cfg["cifra_socios"], "texto": "asociados", "contar": True})
         en_vivo = eventos.asistentes_ultimo_anio()
-        if en_vivo >= 50:
-            res.append({"valor": en_vivo, "texto": "profesionales en nuestros eventos el último año", "contar": True})
+        if en_vivo >= 100:
+            res.append({"valor": f"+{en_vivo // 100 * 100:,}", "texto": "asistentes a nuestros eventos en los últimos 12 meses", "contar": False})
         rev = biblioteca.ultima_revista()
         n = biblioteca.numero_revista(rev)
         if n:
@@ -75,13 +75,14 @@ def foto_portada(cfg: dict) -> str:
     return catalogos._cached("vitrina_foto", _buscar)
 
 
-def fotos_recientes(n: int = 6) -> list[str]:
-    """Fotos de los últimos eventos para la galería del inicio («así se vive IPIDET»)."""
+def fotos_recientes(n: int = 6) -> list[dict]:
+    """[{url, alt}] de los últimos eventos para la galería del inicio; `alt` es el texto para lectores de pantalla."""
     def _buscar():
         res = []
         for ev in db.eventos_ipidet.find({"fotos_ids.0": {"$exists": True}, "estado": {"$ne": "cancelado"},
-                                          "publicar_web": {"$ne": False}}, {"fotos_ids": 1}, sort=[("fecha", -1)]).limit(4):
-            res += [imagenes.url(x) for x in (ev.get("fotos_ids") or [])[:3]]
+                                          "publicar_web": {"$ne": False}}, {"fotos_ids": 1, "titulo": 1, "fecha": 1}, sort=[("fecha", -1)]).limit(4):
+            alt = f"Foto del evento «{portadas.titulo_legible(ev.get('titulo', ''))}», {portadas._fecha_larga(ev.get('fecha', ''))}"
+            res += [{"url": imagenes.url(x), "alt": alt} for x in (ev.get("fotos_ids") or [])[:3]]
         return res[:n]
     return catalogos._cached("vitrina_fotos", _buscar)
 
@@ -90,9 +91,14 @@ def testimonios() -> list[dict]:
     return [{"frase": f.strip().strip("«»\""), "nombre": n, "cargo": c} for f, n, c in config.cargar().get("testimonios") or []]
 
 
+# Las redes de las que IPIDET o sus asociados forman parte. Solo ellas salen con su logo («Nuestra red internacional»);
+# el resto (SUNAT, Tribunal Fiscal…) va como enlace de texto, para que nadie lea un respaldo que no existe.
+REDES_PROPIAS = ("ILADT", "IFA", "IFA Perú")
+
+
 def enlaces_interes() -> list[dict]:
-    return [{"nombre": n, "logo": config.url_segura(l, imagen=True), "web": config.url_segura(w)}
-            for n, l, w in config.cargar().get("enlaces_interes") or [] if config.url_segura(l, imagen=True)]
+    return [{"nombre": n, "logo": config.url_segura(l, imagen=True), "web": config.url_segura(w), "red": n in REDES_PROPIAS}
+            for n, l, w in config.cargar().get("enlaces_interes") or [] if n and config.url_segura(w)]
 
 
 def cuota_mensual(cuotas: dict) -> str:

@@ -22,7 +22,7 @@
 {% endmacro %}
 
 {% macro boletin() %}
-<section class="boletin seccion">
+<section class="boletin seccion" id="boletin">
   <div class="contenedor boletin__caja">
     <div class="aparece">
       <span class="etiqueta" style="color:var(--laton-claro)">Boletín</span>
@@ -30,12 +30,13 @@
       <p>Te escribimos solo cuando hay un evento, un conversatorio o un comunicado importante.</p>
     </div>
     <form class="aparece" data-json="/api/web/suscribir" data-limpiar data-ok="¡Gracias! Te avisaremos de los próximos eventos." novalidate>
+      <label class="boletin__rotulo" for="boletin-email">Tu correo electrónico</label>
       <div class="boletin__form">
-        <label class="sr" for="boletin-email">Tu correo</label>
         <input id="boletin-email" type="email" name="email" placeholder="tucorreo@ejemplo.com" autocomplete="email" required>
         <input class="trampa" type="text" name="web" tabindex="-1" autocomplete="off" aria-hidden="true">
         <button class="btn btn--laton" type="submit">Suscribirme {{ i('enviar') }}</button>
       </div>
+      <label class="casilla boletin__permiso"><input type="checkbox" name="acepta" required> <span>Autorizo a IPIDET a usar mi correo para enviarme invitaciones a eventos y comunicados, según la <a class="enlace enlace--claro" href="{{ B }}/privacidad">Política de privacidad</a>. Puedo retirar esta autorización cuando quiera.</span></label>
       <p class="estado-form" role="status"></p>
     </form>
   </div>
@@ -43,7 +44,7 @@
 {% endmacro %}
 
 {% macro tarjeta_evento(ev) %}{% set f = ev.fecha | fecha %}
-<a class="cartel cartel--evento" href="{{ B }}/eventos/{{ ev._id }}" data-clases="{{ ev.tipo_web }}{% if ev.proximo %} proximos{% endif %}" data-texto="{{ ev.titulo | lower }}">
+<a class="cartel cartel--evento" href="{{ B }}/eventos/{{ ev._id }}" data-clases="{{ ev.tipo_web }}{% if ev.con_grabacion %} con-grabacion{% endif %}" data-texto="{{ (ev.titulo ~ ' ' ~ ev.expone ~ ' ' ~ ev.tipo_texto) | lower }}">
   <div class="cartel__img"><img src="{{ ev.imagen | chica }}" alt="" loading="lazy">
     <span class="cartel__fecha"><b class="num">{{ f.dia }}</b>{{ f.mes }} {{ f.anio[2:] }}</span></div>
   <div class="cartel__cuerpo">
@@ -52,10 +53,35 @@
     <div class="evento__meta">
       <span>{{ i('calendario') }} {{ f.larga }}</span>
       {% if ev.proximo and ev.precio_texto %}<span>{{ i('recibo') }} {{ ev.precio_texto }}</span>{% endif %}
-      {% if not ev.proximo and ev.asistentes and ev.asistentes >= 20 %}<span class="evento__asistentes">{{ i('personas') }} {{ ev.asistentes }} en vivo</span>{% endif %}
+      {% if not ev.proximo and ev.asistentes %}<span class="evento__asistentes">{{ i('personas') }} {{ ev.asistentes }} en vivo</span>{% endif %}
+      {% if not ev.proximo and ev.con_grabacion %}<span class="evento__asistentes">{{ i('play') }} Con grabación</span>{% endif %}
     </div>
   </div>
 </a>
+{% endmacro %}
+
+{# Calendario de próximos eventos: una fila por evento, con su botón de inscripción. #}
+{% macro proximos_eventos(lista) %}
+{% if lista %}
+<ul class="proximos">
+  {% for ev in lista %}{% set f = ev.fecha | fecha %}
+  <li class="proximo aparece">
+    <div class="proximo__fecha"><b class="num">{{ f.dia }}</b><span>{{ f.mes }} {{ f.anio }}</span></div>
+    <a class="proximo__img" href="{{ B }}/eventos/{{ ev._id }}" tabindex="-1" aria-hidden="true"><img src="{{ ev.imagen | chica }}" alt="" loading="lazy"></a>
+    <div class="proximo__cuerpo"><span class="tipo tipo--proximo">{{ ev.tipo_texto }}</span>
+      <h3><a href="{{ B }}/eventos/{{ ev._id }}">{{ ev.titulo | corto }}</a></h3>{{ meta(ev) }}</div>
+    <div class="proximo__accion">
+      {% if ev.inscripcion == 'abierta' %}<a class="btn btn--laton" href="{{ B }}/eventos/{{ ev._id }}">Inscribirme {{ i('flecha', 'icono--flecha') }}</a>
+      {% elif ev.inscripcion == 'externa' %}<a class="btn btn--laton" href="{{ ev.externo }}" target="_blank" rel="noopener noreferrer">Inscribirme {{ i('externo') }}</a>
+      {% else %}<span class="suave">{{ {'llena': 'Cupos completos', 'cerrada': 'Inscripciones cerradas'}.get(ev.inscripcion, 'Inscripciones pronto') }}</span>
+      <a class="enlace" href="{{ B }}/eventos/{{ ev._id }}">Ver detalle {{ i('flecha') }}</a>{% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="vacio vacio--accion"><p>Pronto anunciaremos el próximo evento. Te avisamos por correo apenas abra la inscripción.</p><a class="btn btn--primario" href="#boletin">{{ i('correo') }} Avísame del próximo</a></div>
+{% endif %}
 {% endmacro %}
 
 {% macro beneficios_rejilla(lista) %}
@@ -72,7 +98,7 @@
 </figure>
 {% endmacro %}
 
-{% macro ifa(cfg, enlaces) %}{% set logos = enlaces | selectattr('nombre', 'in', ['ILADT', 'IFA', 'IFA Perú']) | list %}
+{% macro ifa(cfg, enlaces) %}{% set logos = enlaces | selectattr('red') | selectattr('logo') | list %}
 {% if cfg.ifa_titulo %}
 <section class="seccion ifa"><div class="contenedor ifa__caja aparece">
   <div class="ifa__logos">{% for l in logos %}<a href="{{ l.web or '#' }}" target="_blank" rel="noopener noreferrer" aria-label="{{ l.nombre }}"><img src="{{ l.logo }}" alt="{{ l.nombre }}" loading="lazy"></a>{% endfor %}</div>
@@ -90,10 +116,12 @@
 {% endmacro %}
 
 {% macro enlaces_interes(enlaces) %}
-{% if enlaces %}
+{% set otros = enlaces | rejectattr('red') | list %}
+{% if otros %}
 <section class="enlaces-interes"><div class="contenedor">
   <span class="etiqueta">Enlaces de interés</span>
-  <div class="enlaces-interes__fila">{% for l in enlaces %}<a href="{{ l.web or '#' }}" target="_blank" rel="noopener noreferrer" title="{{ l.nombre }}"><img src="{{ l.logo }}" alt="{{ l.nombre }}" loading="lazy"></a>{% endfor %}</div>
+  <p class="suave">Sitios oficiales de consulta para el tributarista. Son solo una referencia: no implican alianza ni respaldo a IPIDET.</p>
+  <ul class="enlaces-interes__fila">{% for l in otros %}<li><a class="enlace" href="{{ l.web }}" target="_blank" rel="noopener noreferrer">{{ l.nombre }} {{ i('externo') }}</a></li>{% endfor %}</ul>
 </div></section>
 {% endif %}
 {% endmacro %}
