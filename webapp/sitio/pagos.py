@@ -28,6 +28,25 @@ PASARELAS = {
     "niubiz": {"nombre": "Niubiz (tarjetas)", "disponible": False, "nota": "Estructura lista. Falta la integración."},
 }
 BILLETERAS = ("yape", "plin", "billetera")   # se pagan a un celular, con QR opcional
+
+# Palabra con que se reconoce cada forma de pago de la página web en el catálogo `medios_pago` (Configuración)
+_PALABRA_MEDIO = {"tarjeta": "niubiz", "deposito": "transferencia", "yape": "yape", "plin": "plin"}
+_MEDIO_POR_DEFECTO = {"tarjeta": "Niubiz", "deposito": "Transferencia bancaria", "yape": "Yape", "plin": "Plin",
+                      "billetera": "Billetera digital"}
+
+
+def medio_de_catalogo(tipo: str) -> str:
+    """El medio de pago con que queda en Cobranzas, Comprobantes y Bancos un pago hecho en la página web: el valor del
+    catálogo `medios_pago` que corresponde a su forma de pago (R10). Así todo el sistema usa el mismo nombre y las
+    listas de medios lo reconocen (decisión del usuario, 2026-12-23: «todo tiene que ser un ecosistema»)."""
+    from config import catalogos
+    palabra = _PALABRA_MEDIO.get(tipo or "")
+    catalogo = catalogos.get_catalogo("medios_pago") or []
+    if palabra:
+        hallado = next((m for m in catalogo if palabra in str(m).lower()), None)
+        if hallado:
+            return hallado
+    return _MEDIO_POR_DEFECTO.get(tipo or "", "")
 MONEDAS = {"PEN": "Soles", "USD": "Dólares"}
 PARA = {"eventos": "Eventos", "cuotas": "Cuotas de socios"}
 _ID = "sitio_metodos_pago"

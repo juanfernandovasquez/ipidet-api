@@ -21,7 +21,7 @@ import httpx
 from bson import ObjectId
 
 from config.mongo_client import db
-from webapp.sitio import config
+from webapp.sitio import config, pagos
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,9 @@ _SEGURIDAD = "/api.security/v1/security"
 _SESION = "/api.ecommerce/v2/ecommerce/token/session/"
 _AUTORIZACION = "/api.authorization/v3/authorization/ecommerce/"
 INICIO_COMPRAS = 9_000_000      # números de compra propios, lejos de los pedidos de WooCommerce
-MEDIO = "Niubiz (tarjeta)"
+def medio_de_pago() -> str:
+    """Medio de pago de un pago con tarjeta: el del catálogo (pagos.medio_de_catalogo)."""
+    return pagos.medio_de_catalogo("tarjeta")
 
 
 class ErrorNiubiz(Exception):
@@ -147,7 +149,7 @@ def autorizar(orden_id: str, compra: str, transaction_token: str) -> tuple[bool,
     if not aprobado:
         return False, f"Niubiz no aprobó el pago: {registro['descripcion'] or 'operación denegada'}. Puedes intentar con otra tarjeta o pagar por transferencia."
     try:
-        ordenes.confirmar(orden_id, "niubiz", monto=monto, fecha_pago=config.hoy(), medio=MEDIO)
+        ordenes.confirmar(orden_id, "niubiz", monto=monto, fecha_pago=config.hoy(), medio=medio_de_pago())
     except ordenes.Invalido as e:
         # Cobrado pero no aplicado (por ejemplo, la cuota cambió en Cobranzas): lo resuelve el equipo.
         logger.error("Niubiz cobró la orden %s pero no se pudo confirmar: %s", orden_id, e)

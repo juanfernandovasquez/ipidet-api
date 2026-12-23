@@ -761,7 +761,7 @@ def api_niubiz_iniciar(request: Request, orden_id: str, datos: dict = Body(...))
     fact = ordenes._facturacion({k: str(datos.get(k) or "") for k in ("comp_tipo", "comp_nombre", "dni", "ruc", "razon_social", "direccion")},
                                 o["monto"])
     ordenes.ordenes_col.update_one({"_id": ObjectId(orden_id), "estado": {"$in": list(ordenes.SIN_COBRAR)}},
-                                   {"$set": {"facturacion": fact, "metodo": {"id": "niubiz", "tipo": "tarjeta", "nombre": niubiz.MEDIO}}})
+                                   {"$set": {"facturacion": fact, "metodo": {"id": "niubiz", "tipo": "tarjeta", "nombre": niubiz.medio_de_pago()}}})
     _recordar_facturacion(p, fact, datos.get("guardar_datos"))
     try:
         sesion = niubiz.iniciar(o, p["email"], seguridad.ip_cliente(request))

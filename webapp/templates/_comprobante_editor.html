@@ -351,10 +351,9 @@
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Medio de pago</label>
             <select x-model="form.medio_pago" class="input w-full text-sm">
-              <option value="">— Sin especificar —</option>
-              {% for m in medios_pago %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
-              <template x-if="form.medio_pago && !mediosPago.includes(form.medio_pago)">
-                <option :value="form.medio_pago" x-text="form.medio_pago"></option>
+              <option value="" :selected="!form.medio_pago">— Sin especificar —</option>
+              <template x-for="m in opcionesMedio" :key="m">
+                <option :value="m" x-text="m" :selected="m === form.medio_pago"></option>
               </template>
             </select>
           </div>
@@ -764,6 +763,11 @@ function editorComprobante() {
     // ── Totales y validación ────────────────────────────────────
     get total() { return this.lineas.reduce((s, l) => s + (parseFloat(l.monto) || 0), 0); },
     get impuestos() { return desgloseIgv(this.lineas, this.tasa); },
+    // Medios del catálogo y, si el comprobante guardó otro (registros antiguos), ese también
+    get opcionesMedio() {
+      const v = this.form.medio_pago;
+      return v && !this.mediosPago.includes(v) ? [...this.mediosPago, v] : this.mediosPago;
+    },
     lineaValida(l) { return !!(l.pid || (l.orig && l.pnombre)); },
     get faltaIgv() { return this.lineas.some(l => this.lineaValida(l) && !l.afect); },
     get es_credito() { return this.form.tipo === 'factura' && this.form.modalidad === 'credito'; },

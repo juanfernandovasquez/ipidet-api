@@ -468,7 +468,9 @@ def confirmar(orden_id: str, usuario: str, monto=None, fecha_pago: str = "", med
     if not 0 < recibido < 1_000_000:
         raise Invalido("El monto recibido no es válido.")
     fecha = _fecha_pago(fecha_pago or orden.get("fecha_pago") or config.hoy())
-    medio = (medio or (orden.get("metodo") or {}).get("nombre") or "").strip()[:80]
+    # El medio sale del catálogo según la forma de pago (tarjeta, transferencia, Yape…), no del nombre de la cuenta
+    metodo = orden.get("metodo") or {}
+    medio = (medio or pagos.medio_de_catalogo(metodo.get("tipo")) or metodo.get("nombre") or "").strip()[:80]
     tomada = ordenes_col.find_one_and_update(
         {"_id": ObjectId(orden_id), "estado": orden["estado"]},
         {"$set": {"estado": "confirmando", "updated_at": config.ahora()}})
