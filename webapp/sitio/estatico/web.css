@@ -15,6 +15,9 @@
 a.evento, a.cartel { color: inherit; text-decoration: none; }
 
 .aviso { display: flex; gap: .6rem; align-items: center; padding: .75rem 1rem; margin: 14px 0; border-radius: 10px; background: #fbf3e2; color: #6f5019; border: 1px solid var(--laton-claro); }
+.aviso--gestion { flex-wrap: wrap; justify-content: space-between; }
+.aviso--gestion > span { flex: 1 1 260px; }
+.aviso--gestion .icono { width: 18px; height: 18px; vertical-align: -3px; }
 .aviso--bien { background: var(--verde-50); color: var(--verde-800); border-color: var(--verde-100); }
 .acciones { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .acciones--columna { display: grid; margin-top: 16px; }
@@ -39,7 +42,18 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .foto-perfil { display: grid; grid-template-columns: 96px 1fr; gap: 20px; align-items: start; margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--linea, #e5e7eb); }
 .foto-perfil__vista { width: 96px; height: 96px; border-radius: 50%; overflow: hidden; background: var(--verde-50); display: flex; align-items: center; justify-content: center; font-family: var(--serif); font-size: 2rem; color: var(--verde-800); }
 .foto-perfil__vista img { width: 100%; height: 100%; object-fit: cover; }
-.foto-perfil .acciones { margin-top: 10px; }
+.foto-perfil .acciones { margin-top: 10px; position: relative; }
+.foto-perfil input:focus-visible + label { outline: 3px solid var(--laton); outline-offset: 2px; }
+.panel-pestana .sr-only { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.saltos { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
+.saltos button { border: 1px solid var(--linea); border-radius: 999px; background: var(--verde-50); color: var(--verde-800); padding: .3rem .8rem; font: inherit; font-size: .86rem; font-weight: 600; cursor: pointer; }
+#p-datos [id] { scroll-margin-top: 96px; }
+.panel-pestana .seccion-cv:first-of-type { margin-top: 10px; }
+/* Mis datos: un solo botón, siempre a mano mientras se recorre el formulario */
+.barra-guardar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 16px; margin-top: 22px; padding: 14px 0; background: #fff; border-top: 1px solid var(--linea); }
+.barra-guardar .estado-form { flex: 1 1 260px; margin: 0; }
+@media (max-width: 640px) { .barra-guardar .btn { width: 100%; } }
+@media (max-width: 1240px) { body:has(#p-datos:not([hidden])) .arriba { display: none; } }   /* taparía «Guardar mis datos» */
 @media (max-width: 560px) { .foto-perfil { grid-template-columns: 1fr; } }
 .portal > * { min-width: 0; }
 /* Todas las pestañas siempre a la vista: en una sola fila, «Mis datos» quedaba cortada sin que se notara */

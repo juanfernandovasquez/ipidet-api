@@ -134,7 +134,11 @@
       if (b.dataset.irA) document.getElementById(b.dataset.irA)?.scrollIntoView({ behavior: quieto ? "auto" : "smooth", block: "start" });
     }));
     const inicial = tabs.find((x) => `#${x.id.slice(2)}` === location.hash);
-    if (inicial) activar(inicial, false);
+    if (inicial) { activar(inicial, false); return; }
+    // Un enlace a una parte de una pestaña (p. ej. /cuenta#directorio-pref): abre su pestaña y baja hasta ahí.
+    const parte = location.hash && document.getElementById(location.hash.slice(1));
+    const suya = parte && tabs.find((x) => x.getAttribute("aria-controls") === parte.closest("[role='tabpanel']")?.id);
+    if (suya) { activar(suya, false); requestAnimationFrame(() => parte.scrollIntoView({ block: "start" })); }
   }
 
   function linea() {
@@ -250,20 +254,29 @@
       }
       limpiarErrores(form);
       decir(zona, "");
-      boton.disabled = true;
+      if (boton) boton.disabled = true;
       try {
         const j = await enviar(form.dataset.multipart || form.dataset.json, cuerpo);
         if (form.dataset.paso === "correo") { pedirCodigo(j.reto, cuerpo.email); return; }
         if (!("sinIr" in form.dataset) && j.ir && irA(j.ir)) return;
         if ("limpiar" in form.dataset) form.reset();
+        if (form.dataset.foto) {   // la foto nueva se ve en el acto, sin recargar (no se pierde lo escrito arriba)
+          const vista = $(".foto-perfil__vista", form), img = document.createElement("img");
+          img.src = `${form.dataset.foto}?v=${Date.now()}`;
+          img.alt = "Tu foto de perfil";
+          vista.replaceChildren(img);
+          form.reset();
+        }
         decir(zona, form.dataset.ok || j.mensaje || "Listo.", "ok");
       } catch (err) {
         decir(zona, err.message, "error");
         if (err.campos) marcarErrores(form, err.campos);
       } finally {
-        boton.disabled = false;
+        if (boton) boton.disabled = false;
       }
     }));
+    // Un archivo que se guarda solo al elegirlo (la foto de perfil).
+    $$("input[data-al-elegir]").forEach((c) => c.addEventListener("change", () => { if (c.files.length) c.form.requestSubmit(); }));
   }
 
   /* Errores por campo: el servidor dice qué falta y cada campo se marca en rojo con su mensaje. */

@@ -5,7 +5,7 @@
 {% block contenido %}
 {{ heroe('Directorio', perfil.nombre, [perfil.titulo, ('asociado desde ' ~ perfil.desde) if perfil.desde else ''] | select | join(' · '), compacto=true) }}
 <section class="seccion"><div class="contenedor angosto">
-  {% if propio %}<div class="aviso">{{ i('usuario') }} <span>Así te ven tus colegas{% if not perfil.visible %}, cuando actives «Aparecer en el directorio»{% endif %}. Cambia qué se muestra en <a class="enlace" href="{{ B }}/cuenta#datos">Mi cuenta → Mis datos</a>.</span></div>{% endif %}
+  {% if propio %}<div class="aviso aviso--gestion">{{ i('usuario') }} <span>Así te ven tus colegas{% if not perfil.visible %}, cuando actives «Aparecer en el directorio»{% endif %}.</span> <a class="btn btn--primario btn--chico" href="{{ B }}/cuenta#directorio-pref">Elegir qué se ve de mí {{ i('flecha') }}</a></div>{% endif %}
   <div class="tarjeta paso-post socio-perfil">
     <div class="socio-tarjeta__cabeza">
       {% if perfil.foto_at %}<img class="socio-tarjeta__foto socio-tarjeta__foto--grande" src="{{ B }}/directorio/{{ perfil.member_id | urlencode }}/foto?v={{ perfil.foto_at }}" alt="Foto de {{ perfil.nombre }}">

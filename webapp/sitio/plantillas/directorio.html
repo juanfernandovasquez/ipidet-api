@@ -12,9 +12,10 @@
     <div class="acciones"><a class="btn btn--primario" href="{{ B }}/tramites">Quiero asociarme {{ i('flecha') }}</a></div>
   </div>
 {% else %}
-  {% if not mis_preferencias.visible %}
-  <div class="aviso">{{ i('usuario') }} <span>Tú no apareces en el directorio. Actívalo y elige qué mostrar en <a class="enlace" href="{{ B }}/cuenta#datos">Mi cuenta → Mis datos</a>.</span></div>
-  {% endif %}
+  <div class="aviso aviso--gestion {% if mis_preferencias.visible %}aviso--bien{% endif %}">
+    <span>{{ i('usuario') }} <strong>{{ 'Apareces en este directorio' if mis_preferencias.visible else 'Aún no apareces en este directorio' }}.</strong> Tú decides si apareces y qué datos ven tus colegas.</span>
+    <a class="btn btn--primario btn--chico" href="{{ B }}/cuenta#directorio-pref">{{ 'Cambiar qué se ve de mí' if mis_preferencias.visible else 'Aparecer y elegir qué mostrar' }} {{ i('flecha') }}</a>
+  </div>
   <form class="buscador directorio__buscar" method="get" role="search">
     <label class="sr" for="dir-q">Buscar</label>
     <input id="dir-q" name="q" value="{{ q }}" maxlength="80" placeholder="Nombre, empresa, ciudad o especialidad">

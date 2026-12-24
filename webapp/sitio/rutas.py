@@ -701,7 +701,8 @@ def cuenta(request: Request):
     mis_eventos = _eventos_cuenta(p, mias)
     ficha = pdb.members_col.find_one({"member_id": p["member_id"]}, {"dni": 1, "sexo": 1, "fecha_nacimiento": 1, "celular": 1,
                                                                      "linkedin": 1, "centro_trabajo": 1, "emails": 1,
-                                                                     "nombres": 1, "apellidos": 1, "directorio": 1}) if p.get("member_id") else None
+                                                                     "nombres": 1, "apellidos": 1, "directorio": 1,
+                                                                     "fecha_ingreso": 1, "titulo": 1, "ubicacion": 1}) if p.get("member_id") else None
     return _pagina(request, "cuenta.html", "cuenta", periodos=periodos, por_pagar=por_pagar,
                    ficha=ficha or {}, sexos=perfil_socio.SEXOS,
                    alterno=perfil_socio.correo_alternativo(ficha or {}), tratamiento=perfil_socio.tratamiento_de(ficha),
@@ -764,7 +765,7 @@ def api_foto(request: Request, archivo: UploadFile | None = File(None)):
         fotos.guardar(p["member_id"], fotos.procesar(crudo), "web", p["email"])
     except ValueError as e:
         return _error(str(e))
-    return _bien(ir=f"{BASE}/cuenta")
+    return _bien(mensaje="Tu foto quedó guardada.")
 
 
 @router.post("/api/foto/quitar")
@@ -1099,7 +1100,7 @@ def _recordar_facturacion(p: dict, fact: dict | None, marcado) -> None:
         previo = p.get("facturacion") or {}
         datos.update(ruc=previo.get("ruc", ""), razon_social=previo.get("razon_social", ""), direccion=previo.get("direccion", ""))
     try:
-        cuentas.guardar_facturacion(p["id"], datos, socio=bool(p.get("socio")))
+        cuentas.guardar_facturacion(p["id"], cuentas.validar_facturacion(p["id"], datos, socio=bool(p.get("socio"))))
     except ordenes.Invalido:
         pass
 
@@ -1115,13 +1116,33 @@ def api_ruc(request: Request, datos: dict = Body(...)):
     return JSONResponse({"ok": True, **consulta_documento.ruc_para_la_web(datos.get("ruc"))})
 
 
-@router.post("/api/facturacion")
-def api_facturacion(request: Request, datos: dict = Body(...)):
-    """Mis datos → Datos para tus comprobantes (SUNAT)."""
+@router.post("/api/mis-datos")
+def api_mis_datos(request: Request, datos: dict = Body(...)):
+    """Mi cuenta → Mis datos: un solo botón guarda los datos personales, el directorio, los datos para comprobantes y
+    el CV.     Todo se valida antes de escribir: si algo está mal, no se guarda una parte sí y otra no."""
+    from webapp.sitio import directorio
     p = _con_cuenta(request)
-    _limite(f"facturacion:{p['id']}", 30)
-    f = cuentas.guardar_facturacion(p["id"], datos, socio=bool(p.get("socio")))
-    return _bien(mensaje="Guardamos tus datos para comprobantes." if f["tipo"] == "boleta" or f["ruc"] else "Listo.")
+    _limite(f"mis-datos:{p['id']}", 60)
+    factura = cuentas.validar_facturacion(p["id"], datos, socio=bool(p.get("socio")))
+    # El LinkedIn de un socio vive en su ficha (el directorio lo lee de ahí): no se copia en el CV
+    del_cv = {**datos, "linkedin": ""} if p.get("member_id") else datos
+    try:
+        cv = admision.validar_cv(del_cv)
+    except admision.Invalido as e:
+        return _invalido(e)
+    r = api_perfil(request, datos)          # valida y guarda la ficha; con un error no se escribe nada
+    if r.status_code != 200:
+        return r
+    cuentas.guardar_facturacion(p["id"], factura)
+    titular = admision.titular_de(p)
+    previo = admision.cv_de(titular)
+    if any(previo[k] != v for k, v in cv.items()):
+        admision.guardar_cv(titular, del_cv, p["email"])
+    mensaje = "Tus datos quedaron guardados."
+    if p.get("member_id"):
+        pref = directorio.guardar(p["member_id"], datos, p["email"])
+        mensaje += " Apareces en el directorio de asociados." if pref["visible"] else " No apareces en el directorio."
+    return _bien(mensaje=mensaje)
 
 
 @router.post("/api/ordenes/{orden_id}/anular")
@@ -1221,18 +1242,6 @@ def api_solicitud(request: Request, tareas: BackgroundTasks, datos: dict = Body(
                                    "Revísala en Postulantes.")
     tareas.add_task(avisos.solicitud_enviada, p["email"], admision.nombre_postulante(pos))
     return JSONResponse({"ok": True, "ir": f"{BASE}/postulacion#proponentes"}, background=tareas)
-
-
-@router.post("/api/cv")
-def api_cv(request: Request, datos: dict = Body(...)):
-    """Socios y no socios: su CV en la web. Un postulante que ya envió su solicitud conserva la copia enviada."""
-    p = _con_cuenta(request)
-    _limite(f"cv:{p['id']}", 60)
-    try:
-        admision.guardar_cv(admision.titular_de(p), datos, p["email"])
-    except admision.Invalido as e:
-        return _invalido(e)
-    return _bien(mensaje="Tu CV quedó guardado.")
 
 
 @router.post("/api/postulacion/buscar")
@@ -1357,17 +1366,6 @@ def foto_directorio(request: Request, member_id: str):
     if member_id != p.get("member_id") and not directorio.es_visible(member_id, "foto"):
         raise HTTPException(404)
     return fotos.respuesta(member_id, "private, max-age=3600")
-
-
-@router.post("/api/directorio")
-def api_directorio(request: Request, datos: dict = Body(...)):
-    from webapp.sitio import directorio
-    p = _con_cuenta(request)
-    if not p.get("member_id"):
-        raise HTTPException(403, "El directorio es para asociados.")
-    pref = directorio.guardar(p["member_id"], datos, p["email"])
-    return _bien(mensaje="Listo: ahora apareces en el directorio de asociados." if pref["visible"]
-                 else "Listo: no apareces en el directorio.")
 
 
 @router.post("/api/constancia")

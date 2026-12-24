@@ -19,11 +19,11 @@
 </div>
 {% endmacro %}
 
-{# Solo los campos (sin <form>): se usan en Mi CV y dentro de la solicitud de admisión. #}
-{% macro campos_cv(cv, secciones, grados, ayuda={}, con_resumen=true) %}
+{# Solo los campos (sin <form>): se usan en Mis datos y dentro de la solicitud de admisión. #}
+{% macro campos_cv(cv, secciones, grados, ayuda={}, con_resumen=true, con_linkedin=true, obligatoria=true) %}
   {% for clave, titulo, campos in secciones %}
   <fieldset class="seccion-cv" data-campo="{{ clave }}">
-    <legend>{{ titulo }}{% if clave == 'experiencia' %} <span class="obligatorio">*</span>{% endif %}</legend>
+    <legend>{{ titulo }}{% if clave == 'experiencia' and obligatoria %} <span class="obligatorio">*</span>{% endif %}</legend>
     {% if ayuda.get(clave) %}<p class="ayuda">{{ ayuda[clave] }}</p>{% endif %}
     <div class="filas" data-filas data-siguiente="{{ [cv[clave] | length, 1] | max }}">
       <template data-plantilla>{{ fila(clave, '__N__', campos, {}, grados) }}</template>
@@ -38,18 +38,10 @@
   <div class="formulario">
     <div class="ancho"><label for="cv-resumen">Resumen profesional</label>
       <textarea class="campo" id="cv-resumen" name="resumen" rows="3" maxlength="1200" placeholder="En dos o tres líneas: a qué te dedicas y en qué temas tributarios tienes experiencia.">{{ cv.resumen }}</textarea></div>
-    <div><label for="cv-esp">Especialidades</label><input class="campo" id="cv-esp" name="especialidades" maxlength="200" placeholder="IGV, precios de transferencia, litigio tributario…" value="{{ cv.especialidades }}"></div>
-    <div><label for="cv-li">LinkedIn</label><input class="campo" id="cv-li" name="linkedin" type="url" maxlength="300" placeholder="https://www.linkedin.com/in/…" value="{{ cv.linkedin }}"></div>
+    <div {% if not con_linkedin %}class="ancho"{% endif %}><label for="cv-esp">Especialidades</label><input class="campo" id="cv-esp" name="especialidades" maxlength="200" placeholder="IGV, precios de transferencia, litigio tributario…" value="{{ cv.especialidades }}"></div>
+    {% if con_linkedin %}<div><label for="cv-li">LinkedIn</label><input class="campo" id="cv-li" name="linkedin" type="url" maxlength="300" placeholder="https://www.linkedin.com/in/…" value="{{ cv.linkedin }}"></div>{% endif %}
   </div></fieldset>
   {% endif %}
-{% endmacro %}
-
-{% macro formulario_cv(cv, secciones, grados, boton='Guardar mi CV') %}
-<form class="cv" data-json="{{ B }}/api/cv" data-sin-ir novalidate>
-  {{ campos_cv(cv, secciones, grados) }}
-  <p class="estado-form" role="status"></p>
-  <button class="btn btn--primario" type="submit">{{ boton }}</button>
-</form>
 {% endmacro %}
 
 {# CV de solo lectura (lo que ve el asociado que firma y el resumen enviado). #}

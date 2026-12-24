@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import i, heroe %}
-{% from "_cv.html" import formulario_cv %}
+{% from "_cv.html" import campos_cv %}
 {% block titulo %}Mi cuenta — IPIDET{% endblock %}
 {% macro renglon(icono, titulo, detalle='') %}
 <div class="renglon"><span class="renglon__icono">{{ i(icono) }}</span><span class="renglon__texto"><strong>{{ titulo }}</strong>{% if detalle %}<small>{{ detalle }}</small>{% endif %}</span>{% if caller %}{{ caller() }}{% endif %}</div>
@@ -33,7 +33,7 @@
   </aside>
 
   <div class="tarjeta">
-    {% set tabs = [('resumen', 'Resumen'), ('datos', 'Mis datos'), ('eventos', 'Mis eventos')] + ([('cuotas', 'Cuotas'), ('constancias', 'Constancias'), ('firmas', 'Firmas' ~ (' (' ~ firmas.pendientes | length ~ ')' if firmas and firmas.pendientes else ''))] if persona.socio else []) + [('cv', 'Mi CV'), ('comprobantes', 'Comprobantes')] %}
+    {% set tabs = [('resumen', 'Resumen'), ('datos', 'Mis datos'), ('eventos', 'Mis eventos')] + ([('cuotas', 'Cuotas'), ('constancias', 'Constancias'), ('firmas', 'Firmas' ~ (' (' ~ firmas.pendientes | length ~ ')' if firmas and firmas.pendientes else ''))] if persona.socio else []) + [('comprobantes', 'Comprobantes')] %}
     <div class="pestanas" role="tablist" aria-label="Mi cuenta">
       {% for k, texto in tabs %}<button role="tab" id="t-{{ k }}" aria-controls="p-{{ k }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ texto }}</button>{% endfor %}
     </div>
@@ -225,11 +225,6 @@
     </div>
     {% endif %}
 
-    <div role="tabpanel" id="p-cv" aria-labelledby="t-cv" class="panel-pestana" hidden>
-      <p class="suave">{% if persona.socio %}Tu perfil profesional. Si eliges aparecer en el directorio de asociados, tus colegas lo verán.{% else %}Tu perfil profesional. Es el CV que usarás si postulas a IPIDET.{% endif %}</p>
-      {{ formulario_cv(cv, cv_secciones, grados) }}
-    </div>
-
     <div role="tabpanel" id="p-comprobantes" aria-labelledby="t-comprobantes" class="panel-pestana" hidden>
       {% for k in comprobantes %}
         {% call renglon('recibo', k.tipo | capitalize ~ ' ' ~ k.numero, [(k.fecha | fecha).larga, k.detalle] | select | join(' · ')) %}
@@ -241,20 +236,28 @@
     </div>
 
     <div role="tabpanel" id="p-datos" aria-labelledby="t-datos" class="panel-pestana" hidden>
-      <h3>Tus datos personales</h3>
-      <form data-json="{{ B }}/api/perfil" data-sin-ir data-ok="Tus datos quedaron guardados." novalidate>
+      {# Un solo formulario y un solo botón para toda la pestaña (pedido del usuario, 2026-12-24) #}
+      <form data-json="{{ B }}/api/mis-datos" data-sin-ir novalidate>
+        <nav class="saltos" aria-label="Partes de Mis datos">
+          {% for ancla, texto in (('datos-personales', 'Datos personales'), ('directorio-pref', 'Directorio'), ('datos-comprobantes', 'Comprobantes'), ('datos-cv', 'Mi CV')) if persona.socio or ancla != 'directorio-pref' %}<button type="button" data-ir-pestana="p-datos" data-ir-a="{{ ancla }}">{{ texto }}</button>{% endfor %}
+        </nav>
+        <h3 id="datos-personales">Tus datos personales</h3>
         <div class="formulario">
           {% if persona.socio %}
           {# Socio: estos datos son los de su ficha de asociado (la misma que usa el equipo) #}
-          <div class="ancho"><label>Nombre</label><p class="campo campo--fijo">{{ ficha.nombres }} {{ ficha.apellidos }}</p><span class="ayuda">Para corregir tu nombre, escríbenos.</span></div>
+          <div class="ancho"><label>Nombre</label><p class="campo campo--fijo">{{ ficha.nombres }} {{ ficha.apellidos }}</p><span class="ayuda">Para corregir un dato en gris, escríbenos.</span></div>
+          <div><label>N.º de asociado</label><p class="campo campo--fijo num">{{ persona.member_id }}</p></div>
+          <div><label>Miembro desde</label><p class="campo campo--fijo">{{ (ficha.fecha_ingreso | fecha).larga or 'Por confirmar' }}</p>{% if not (ficha.fecha_ingreso | fecha).larga %}<span class="ayuda">Aún no tenemos tu fecha de ingreso. Escríbenos si la recuerdas.</span>{% endif %}</div>
+          <div><label>Profesión</label><p class="campo campo--fijo">{{ ficha.titulo or 'Por confirmar' }}</p></div>
+          <div><label>Ubicación</label><p class="campo campo--fijo">{{ ficha.ubicacion or 'Por confirmar' }}</p></div>
           <div><label for="d-dni">DNI o carné de extranjería</label><input class="campo" id="d-dni" name="dni" inputmode="numeric" maxlength="12" value="{{ ficha.dni or '' }}"></div>
           <div><label for="d-sexo">Sexo</label><select class="campo" id="d-sexo" name="sexo"><option value="">Prefiero no decirlo</option>{% for k, v in sexos.items() %}<option value="{{ k }}" {% if ficha.sexo == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
           <div><label for="d-nac">Fecha de nacimiento</label><input class="campo" id="d-nac" name="fecha_nacimiento" type="date" max="{{ hoy }}" value="{{ (ficha.fecha_nacimiento | string)[:10] if ficha.fecha_nacimiento else '' }}"></div>
-          <div><label for="d-cel">Celular</label><input class="campo" id="d-cel" name="celular" inputmode="tel" maxlength="20" value="{{ ficha.celular or '' }}"></div>
+          <div><label for="d-cel">Celular</label><input class="campo" id="d-cel" name="celular" inputmode="tel" maxlength="40" value="{{ ficha.celular or '' }}"></div>
           <div class="ancho"><label for="d-trabajo">Centro de trabajo</label><input class="campo" id="d-trabajo" name="centro_trabajo" maxlength="120" value="{{ ficha.centro_trabajo or '' }}"></div>
-          <div class="ancho"><label for="d-li">LinkedIn</label><input class="campo" id="d-li" name="linkedin" type="url" maxlength="300" placeholder="https://www.linkedin.com/in/…" value="{{ ficha.linkedin or '' }}"></div>
+          <div class="ancho"><label for="d-li">LinkedIn</label><input class="campo" id="d-li" name="linkedin" type="url" maxlength="300" placeholder="https://www.linkedin.com/in/…" value="{{ ficha.linkedin or cv.linkedin or '' }}"></div>
           <div class="ancho"><label for="d-alt">Correo alternativo</label><input class="campo" id="d-alt" name="correo_alternativo" type="email" maxlength="120" value="{{ alterno }}"><span class="ayuda">También podrás ingresar con él y te escribiremos ahí si tu correo principal falla.</span></div>
-          <p class="suave ancho">Correo de ingreso: <strong>{{ persona.email }}</strong>. Lo que guardes aquí actualiza tu ficha de asociado en IPIDET.</p>
+          <p class="suave ancho">Ingresaste con <strong>{{ persona.email }}</strong>. Correos en tu ficha: {% for e in ficha.emails or [] if e.estado != 'inhabilitado' %}{{ e.email }}{% if e.principal %} (principal){% elif e.estado == 'rebotado' %} (no recibe correos){% endif %}{{ ', ' if not loop.last }}{% endfor %}. Esta es tu ficha de asociado, la misma que ve el equipo de IPIDET: lo que guardes aquí se actualiza allá.</p>
           {% else %}
           {% for campo, texto in (('nombre', 'Nombres'), ('apellido', 'Apellidos'), ('celular', 'Celular'), ('ciudad', 'Ciudad'), ('empresa', 'Empresa')) %}
           <div {% if campo == 'empresa' %}class="ancho"{% endif %}><label for="d-{{ campo }}">{{ texto }}</label><input class="campo" id="d-{{ campo }}" name="{{ campo }}" maxlength="80" value="{{ persona[campo] }}" {% if campo in ('nombre', 'apellido') %}required{% endif %}></div>
@@ -262,14 +265,11 @@
           <p class="suave ancho">Correo de ingreso: <strong>{{ persona.email }}</strong></p>
           {% endif %}
           <label class="casilla ancho"><input type="checkbox" name="acepta_avisos" {% if persona.acepta_avisos %}checked{% endif %}> <span>Quiero recibir invitaciones a eventos y novedades.</span></label>
-          <p class="estado-form ancho" role="status"></p>
-          <div class="ancho"><button class="btn btn--primario" type="submit">Guardar</button></div>
         </div>
-      </form>
       {% if persona.socio %}
-      <form class="postulacion directorio-pref espacio" id="directorio-pref" data-json="{{ B }}/api/directorio" data-sin-ir novalidate>
+      <div class="postulacion directorio-pref espacio" id="directorio-pref">
         <div class="postulacion__cabeza"><strong>{{ i('personas') }} Directorio de asociados</strong>
-          <span class="estado {% if not dir_pref.visible %}estado--pendiente{% endif %}">{{ 'Apareces en el directorio' if dir_pref.visible else 'No apareces' }}</span></div>
+          <a class="enlace" href="{{ B }}/directorio/{{ persona.member_id | urlencode }}" target="_blank" rel="noopener">Ver cómo me ven</a></div>
         <p class="suave">Solo lo ven asociados con su cuenta. Tú decides qué se muestra; nunca mostramos tu DNI, tu fecha de nacimiento ni tus pagos.</p>
         <label class="casilla casilla--grande"><input type="checkbox" name="visible" data-activa-grupo="dir-campos" {% if dir_pref.visible %}checked{% endif %}> <span><strong>Aparecer en el directorio</strong> (tu nombre siempre se ve)</span></label>
         <fieldset class="dir-campos" id="dir-campos" {% if not dir_pref.visible %}disabled{% endif %}>
@@ -278,12 +278,7 @@
             {% for k, etq, _ in campos_directorio %}<label class="casilla"><input type="checkbox" name="mostrar_{{ k }}" {% if dir_pref.mostrar[k] %}checked{% endif %}> <span>{{ etq }}</span></label>{% endfor %}
           </div>
         </fieldset>
-        <p class="estado-form" role="status"></p>
-        <div class="acciones">
-          <button class="btn btn--primario btn--chico" type="submit">Guardar mi preferencia</button>
-          <a class="btn btn--borde btn--chico" href="{{ B }}/directorio/{{ persona.member_id | urlencode }}">Ver cómo me ven</a>
-        </div>
-      </form>
+      </div>
       {% else %}
       <div class="postulacion postulacion--cerrada espacio">
         <div class="postulacion__cabeza"><strong>{{ i('personas') }} Directorio de asociados</strong></div>
@@ -295,8 +290,7 @@
       </div>
       {% endif %}
       {% set fc = persona.facturacion %}
-      <form class="espacio" data-json="{{ B }}/api/facturacion" data-sin-ir data-ok="Guardamos tus datos para comprobantes." novalidate>
-        <h3>Datos para tus comprobantes</h3>
+        <h3 class="espacio" id="datos-comprobantes">Datos para tus comprobantes</h3>
         <p class="suave">Los usamos para tu boleta o factura electrónica (SUNAT) cada vez que pagues. Al pagar puedes cambiarlos.</p>
         <div class="formulario">
           <div class="ancho"><label for="f-tipo">Normalmente quiero</label><select class="campo" id="f-tipo" name="tipo" data-comprobante>
@@ -310,21 +304,26 @@
           <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-ruc">RUC</label><input class="campo" id="f-ruc" name="ruc" inputmode="numeric" maxlength="11" value="{{ fc.ruc or '' }}" data-ruc="{{ B }}/api/ruc"><span class="ayuda" data-ruc-aviso role="status"></span></div>
           <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-razon">Razón social</label><input class="campo" id="f-razon" name="razon_social" maxlength="160" value="{{ fc.razon_social or '' }}"></div>
           <div class="ancho" data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-dir">Dirección fiscal</label><input class="campo" id="f-dir" name="direccion" maxlength="200" value="{{ fc.direccion or '' }}"><span class="ayuda">Tal como figura en la ficha RUC de SUNAT.</span></div>
-          <p class="estado-form ancho" role="status"></p>
-          <div class="ancho"><button class="btn btn--primario" type="submit">Guardar datos para comprobantes</button></div>
+        </div>
+        <h3 class="espacio" id="datos-cv">Tu perfil profesional (CV)</h3>
+        <p class="suave">{% if persona.socio %}Si apareces en el directorio y eliges mostrar tu CV, tus colegas lo verán.{% else %}Es el CV que usarás si postulas a IPIDET.{% endif %}</p>
+        {{ campos_cv(cv, cv_secciones, grados, con_linkedin=not persona.socio, obligatoria=false) }}
+        <div class="barra-guardar">
+          <p class="estado-form" role="status"></p>
+          <button class="btn btn--primario" type="submit">Guardar mis datos</button>
         </div>
       </form>
       {% if persona.socio %}
-      <form data-multipart="{{ B }}/api/foto" class="foto-perfil" novalidate>
+      <form data-multipart="{{ B }}/api/foto" data-sin-ir data-foto="{{ B }}/cuenta/foto" class="foto-perfil" novalidate>
         <div class="foto-perfil__vista">{% if persona.socio.foto_at %}<img src="{{ B }}/cuenta/foto?v={{ persona.socio.foto_at }}" alt="Tu foto de perfil">{% else %}<span>{{ persona.nombre[:1] }}</span>{% endif %}</div>
         <div>
-          <label for="d-foto"><strong>Foto de perfil</strong></label>
-          <p class="suave">JPG, PNG o WebP de hasta 8 MB. La recortamos cuadrada. La ve el equipo de IPIDET y, si integras el consejo directivo, aparece en la web.</p>
-          <input class="campo" id="d-foto" type="file" name="archivo" accept="image/jpeg,image/png,image/webp" required>
+          <strong>Foto de perfil</strong>
+          <p class="suave">JPG, PNG o WebP de hasta 8 MB. La recortamos cuadrada y se guarda sola al elegirla. La ve el equipo de IPIDET y, si integras el consejo directivo, aparece en la web.</p>
           <p class="estado-form" role="status"></p>
           <div class="acciones">
-            <button class="btn btn--primario" type="submit">Subir foto</button>
-            {% if persona.socio.foto_at %}<button class="btn btn--borde" type="button" data-post="{{ B }}/api/foto/quitar" data-confirmar="¿Seguro? Toca otra vez">Quitar foto</button>{% endif %}
+            <input class="sr-only" id="d-foto" type="file" name="archivo" accept="image/jpeg,image/png,image/webp" data-al-elegir required>
+            <label class="btn btn--borde btn--chico" for="d-foto">{{ 'Cambiar foto' if persona.socio.foto_at else 'Elegir foto' }}</label>
+            {% if persona.socio.foto_at %}<button class="btn btn--borde btn--chico" type="button" data-post="{{ B }}/api/foto/quitar" data-confirmar="¿Seguro? Toca otra vez">Quitar foto</button>{% endif %}
           </div>
         </div>
       </form>

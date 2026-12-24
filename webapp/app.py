@@ -639,7 +639,12 @@ def _web_de_socio(doc: dict) -> dict:
         aviso = f"El correo {', '.join(dobles)} está también en otra ficha: con ese correo la página web no lo reconoce."
     for f in filas:
         f.pop("_id", None)
-    return {"cuentas_web": filas, "web_socio": not motivo, "web_motivo": motivo, "web_aviso": aviso}
+    from webapp.sitio import admision as _adm, directorio as _dir
+    pref = _dir.preferencias(doc)
+    cv = _adm.cv_de(f"member:{doc.get('member_id')}")
+    return {"dir_visible": pref["visible"], "dir_muestra": [etq.removeprefix("Mi ").removeprefix("Mis ") for k, etq, _ in _dir.CAMPOS if pref["mostrar"][k]],
+            "cv_web": cv if any(cv[k] for k in cv if k != "updated_at") else None, "cv_secciones": _adm.CV_SECCIONES,
+            "cuentas_web": filas, "web_socio": not motivo, "web_motivo": motivo, "web_aviso": aviso}
 
 
 @app.post("/members/{member_id}/emails/toggle")

@@ -72,7 +72,7 @@ def _tarjeta(m: dict, cv: dict) -> dict:
             "especialidades": (cv.get("especialidades") or "") if ver["especialidades"] else "",
             "resumen": (cv.get("resumen") or "") if ver["especialidades"] else "",
             "correo": _correo(m) if ver["correo"] else "",
-            "celular": re.sub(r"[^0-9+ ]", "", m.get("celular") or "")[:20] if ver["celular"] else "",
+            "celular": re.sub(r"[^0-9+ ]", "", (m.get("celular") or "").split("/")[0])[:20].strip() if ver["celular"] else "",
             "linkedin": linkedin if re.fullmatch(r"https://([a-z]{2,3}\.)?linkedin\.com/\S+", linkedin or "") else "",
             "ver_cv": ver["cv"]}
 

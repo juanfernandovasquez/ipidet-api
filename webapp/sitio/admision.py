@@ -287,13 +287,17 @@ def _filas(datos: dict, seccion: str, campos) -> list[dict]:
     return filas
 
 
-def guardar_cv(titular: str, datos: dict, email: str) -> dict:
+def validar_cv(datos: dict) -> dict:
+    """El CV del formulario, revisado y sin guardar. Invalido con un mensaje para la persona."""
     linkedin = str(datos.get("linkedin") or "").strip()[:300]
     if linkedin and not re.fullmatch(r"https://([a-z]{2,3}\.)?linkedin\.com/in/[\w\-%]+/?", linkedin):
         raise Invalido("El LinkedIn debe ser el enlace de tu perfil (https://www.linkedin.com/in/…).")
-    doc = {"resumen": _texto(datos.get("resumen"), 1200), "especialidades": _texto(datos.get("especialidades"), 200),
-           "linkedin": linkedin, **{k: _filas(datos, k, campos) for k, _, campos in CV_SECCIONES},
-           "email": email, "updated_at": _ahora()}
+    return {"resumen": _texto(datos.get("resumen"), 1200), "especialidades": _texto(datos.get("especialidades"), 200),
+            "linkedin": linkedin, **{k: _filas(datos, k, campos) for k, _, campos in CV_SECCIONES}}
+
+
+def guardar_cv(titular: str, datos: dict, email: str) -> dict:
+    doc = {**validar_cv(datos), "email": email, "updated_at": _ahora()}
     tipo, _, ident = titular.partition(":")
     doc["member_id" if tipo == "member" else "prospecto_id"] = ident
     cv_col.update_one({"titular": titular}, {"$set": doc, "$setOnInsert": {"created_at": _ahora()}}, upsert=True)

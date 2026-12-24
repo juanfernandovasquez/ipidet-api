@@ -5,7 +5,8 @@ que cambie el socio lo ve el equipo en el panel al instante y lo que cambie el e
 la cuenta de la web (`web_cuentas` solo guarda lo propio de la cuenta: aceptación de términos y avisos).
 
 Editables por el socio: DNI, sexo, fecha de nacimiento, celular, LinkedIn, centro de trabajo y un correo alternativo.
-El nombre lo cambia el equipo. Cada cambio queda como comentario en la ficha, con qué cambió y desde qué correo.
+El nombre, la profesión, la ubicación y la fecha de ingreso los cambia el equipo (se le muestran sin poder editarlos).
+Lo que el socio no tocó se queda exactamente como está en el panel: ni se valida ni se reescribe. Cada cambio queda como comentario en la ficha, con qué cambió y desde qué correo.
 """
 import re
 from datetime import date
@@ -37,12 +38,18 @@ def actualizar(member_id: str, datos: dict, email_cuenta: str) -> list[str]:
     socio = db.members.find_one({"member_id": member_id})
     if not socio:
         raise ValueError("No encontramos tu ficha de asociado.")
+    actual = {k: (str(socio.get(k) or "")[:10] if k == "fecha_nacimiento" else str(socio.get(k) or ""))
+              for k in ("dni", "sexo", "fecha_nacimiento", "celular", "centro_trabajo", "linkedin")}
+    # Solo lo que el socio cambió: un dato antiguo con otro formato (dos celulares, un DNI incompleto) no se altera
+    # ni le impide guardar lo demás.
+    tocado = {k for k in actual if k in datos and str(datos.get(k) or "").strip() != actual[k].strip()}
+    datos = {**datos, **{k: actual[k] for k in actual if k not in tocado}}
     nuevo: dict = {}
 
     dni = re.sub(r"\D", "", str(datos.get("dni") or ""))
-    if dni and not (len(dni) == 8 or 9 <= len(dni) <= 12):
+    if "dni" in tocado and dni and not (len(dni) == 8 or 9 <= len(dni) <= 12):
         raise ValueError("El DNI tiene 8 dígitos (el carné de extranjería, de 9 a 12).")
-    if dni and db.members.find_one({"dni": dni, "member_id": {"$ne": member_id}}, {"_id": 1}):
+    if "dni" in tocado and dni and db.members.find_one({"dni": dni, "member_id": {"$ne": member_id}}, {"_id": 1}):
         raise ValueError("Ese documento ya figura en la ficha de otro asociado. Escríbenos para revisarlo.")
     nuevo["dni"] = dni
 
@@ -52,7 +59,7 @@ def actualizar(member_id: str, datos: dict, email_cuenta: str) -> list[str]:
     nuevo["sexo"] = sexo
 
     nac = str(datos.get("fecha_nacimiento") or "").strip()
-    if nac:
+    if "fecha_nacimiento" in tocado and nac:
         try:
             f = date.fromisoformat(nac)
         except ValueError:
@@ -63,10 +70,10 @@ def actualizar(member_id: str, datos: dict, email_cuenta: str) -> list[str]:
         nac = f.isoformat()
     nuevo["fecha_nacimiento"] = nac
 
-    nuevo["celular"] = re.sub(r"[^0-9+() -]", "", str(datos.get("celular") or ""))[:20].strip()
+    nuevo["celular"] = re.sub(r"[^0-9+()/ -]", "", str(datos.get("celular") or ""))[:40].strip()
     nuevo["centro_trabajo"] = _texto(datos.get("centro_trabajo"), 120)
     try:
-        nuevo["linkedin"] = pdb.normalizar_linkedin(_texto(datos.get("linkedin"), 300))
+        nuevo["linkedin"] = actual["linkedin"] if "linkedin" not in tocado else pdb.normalizar_linkedin(_texto(datos.get("linkedin"), 300))
     except ValueError:
         raise ValueError("El LinkedIn debe ser el enlace de tu perfil (linkedin.com/in/…).")
 
@@ -78,14 +85,13 @@ def actualizar(member_id: str, datos: dict, email_cuenta: str) -> list[str]:
             {"member_id": {"$ne": member_id}, "emails.email": {"$regex": f"^{re.escape(alterno)}$", "$options": "i"}}, {"_id": 1}):
         raise ValueError("Ese correo ya está en la ficha de otro asociado. Escríbenos para revisarlo.")
 
-    actual = {k: (str(socio.get(k) or "")[:10] if k == "fecha_nacimiento" else str(socio.get(k) or "")) for k in nuevo}
-    cambios = {k: v for k, v in nuevo.items() if v != actual[k]}
+    cambios = {k: nuevo[k] for k in nuevo if k in tocado and nuevo[k] != actual[k]}
     if cambios:
         pdb.update_member(member_id, cambios)
     cambiados = [ETIQUETAS[k] for k in cambios]
 
     previo = correo_alternativo(socio)
-    if alterno != previo:
+    if "correo_alternativo" in datos and alterno != previo:
         # Solo se reemplaza el alternativo que puso el socio; los correos que cargó el equipo no se tocan.
         db.members.update_one({"member_id": member_id}, {"$pull": {"emails": {"origen": "web", "principal": {"$ne": True}}}})
         if alterno and alterno not in propios:
