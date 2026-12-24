@@ -95,12 +95,13 @@
   {% set cat = categorias.get(c.categoria) %}
   {% set est = estados_correo.get(c.estado, (c.estado, 'gray')) %}
   <article id="c-{{ cid }}" class="bg-white rounded-xl border {{ 'border-red-200' if c.prioridad == 'alta' and c.estado in abiertos else 'border-slate-200' }} scroll-mt-4"
-           x-data="correoCard('{{ cid }}')" data-borrador="{{ c.respuesta_borrador or '' }}"
+           x-data="correoCard('{{ cid }}')" data-borrador="{{ c.borrador_vista or '' }}"
+           data-firma="{{ c.firma_vista or '' }}" data-firma-manual="{{ '1' if c.firma else '' }}" data-desde="{{ c.cuenta_envio or '' }}"
            data-faltantes='{{ (c.datos_faltantes or []) | tojson }}' data-chat='{{ (c.chat_vista or []) | tojson }}'
            data-archivos='{{ archivos.get(cid, []) | tojson }}'
            data-cc="{{ (c.respuesta_cc or []) | join(', ') }}" data-cco="{{ (c.respuesta_cco or []) | join(', ') }}"
            data-todos='{{ (c.copias_original or []) | tojson }}'
-           x-init="borrador = $el.dataset.borrador; faltantes = JSON.parse($el.dataset.faltantes).map(d => ({ dato: d, respuesta: '' })); chat = JSON.parse($el.dataset.chat); archivos = JSON.parse($el.dataset.archivos); cc = $el.dataset.cc || ''; cco = $el.dataset.cco || ''; todos = JSON.parse($el.dataset.todos || '[]'); copias = !!(cc || cco); abierto = {{ 'true' if ver or vista == 'faqs' or (c.estado in abiertos and loop.index <= 3) else 'false' }}">
+           x-init="borrador = $el.dataset.borrador; firma = $el.dataset.firma; firmaManual = !!$el.dataset.firmaManual; desde = $el.dataset.desde; faltantes = JSON.parse($el.dataset.faltantes).map(d => ({ dato: d, respuesta: '' })); chat = JSON.parse($el.dataset.chat); archivos = JSON.parse($el.dataset.archivos); cc = $el.dataset.cc || ''; cco = $el.dataset.cco || ''; todos = JSON.parse($el.dataset.todos || '[]'); copias = !!(cc || cco); abierto = {{ 'true' if ver or vista == 'faqs' or (c.estado in abiertos and loop.index <= 3) else 'false' }}">
 
     {# Cabecera #}
     <div class="p-5">
@@ -314,6 +315,23 @@
             <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Falta la imagen <span x-text="imagenesFaltantes.join(', ')"></span>: insértala de nuevo o borra su marca.
           </p>
 
+          {# Firma: va debajo del mensaje, como en Gmail #}
+          <div class="mt-2 rounded-lg border border-slate-200 bg-white">
+            <div class="px-3 py-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <label class="inline-flex flex-wrap items-center gap-1.5">Firma
+                <select name="firma" x-model="firma" @change="elegirFirma()" class="input w-auto text-xs py-1">
+                  {% for f in firmas %}<option value="{{ f.id }}" {% if c.firma_vista == f.id %}selected{% endif %}>{{ f.nombre }}</option>{% endfor %}
+                  <option value="equipo" {% if c.firma_vista == 'equipo' %}selected{% endif %}>{{ firma_general or 'Firma general' }}</option>
+                  <option value="ninguna" {% if c.firma_vista == 'ninguna' %}selected{% endif %}>Sin firma</option>
+                </select>
+              </label>
+              <span class="text-slate-400">Se agrega sola debajo del mensaje: no la escribas.</span>
+              <a href="/inbox/configuracion#firmas" class="text-blue-600 hover:underline">Editar firmas</a>
+            </div>
+            <div x-show="vistaFirma" x-html="vistaFirma" class="px-3 pb-3 overflow-x-auto"></div>
+            <p x-show="firma === 'equipo'" x-cloak class="px-3 pb-3 text-sm text-slate-800 whitespace-pre-line" x-text="FIRMAS.general"></p>
+          </div>
+
           {# Adjuntos e imágenes de la respuesta #}
           <div class="mt-2 flex flex-wrap items-center gap-2">
             <input type="file" x-ref="fileAdjunto" class="hidden" multiple accept="{% for e in ext_adjunto %}.{{ e }}{{ ',' if not loop.last }}{% endfor %}"
@@ -349,7 +367,7 @@
           <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
             {% if cuentas_agente | length > 1 %}
             <label class="inline-flex items-center gap-1.5">Responder desde
-              <select name="desde" class="input w-auto text-xs py-1">
+              <select name="desde" x-model="desde" @change="cambiarCuenta()" class="input w-auto text-xs py-1">
                 {% for ca in cuentas_agente %}<option value="{{ ca }}" {% if c.cuenta_envio == ca %}selected{% endif %}>{{ ca }}</option>{% endfor %}
               </select>
             </label>
@@ -448,6 +466,7 @@
           {% if c.estado == 'reenviado' %}Reenviado a {{ c.reenviado_a }}{% elif c.estado == 'respondido_gmail' %}El equipo respondió directamente desde Gmail{% else %}Enviado por {{ c.enviado_por }}{% endif %}
           {% if c.enviado_at %}· {{ c.enviado_at | fecha_hora_lima }}{% endif %}
           {% if c.canal_envio == 'brevo' %}· vía Brevo (Gmail no disponible){% endif %}
+          {% if c.firma_enviada %}· firma: {{ c.firma_enviada }}{% endif %}
           {% if c.editado_por_equipo %}· el equipo editó el borrador{% endif %}
         </p>
         {% if c.respuesta_enviada %}
@@ -583,6 +602,9 @@
       quitar(t) { this.tags = this.tags.filter(x => x !== t); },
     }));
 
+    // Firmas del equipo: el HTML lo arma el servidor (escapado), igual al que sale en el correo.
+    const FIRMAS = {{ firmas_datos | tojson }};
+
     // Marca de una imagen en el texto: [imagen: nombre.png]
     const MARCA_IMAGEN = /\[\s*imagen\s*:\s*([^\]\n]+?)\s*\]/gi;
     const escaparRegex = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -591,6 +613,22 @@
       id, abierto: false, hilo: false, borrador: '', instruccion: '', faltantes: [], chat: [],
       reenviando: false, cargando: false, enviando: false, archivos: [], subiendo: false,
       cc: '', cco: '', todos: [], copias: false,
+      firma: '', firmaManual: false, desde: '', FIRMAS,
+      get vistaFirma() { return FIRMAS.vistas[this.firma] || ''; },
+      // Cada cuenta firma con la suya; si el equipo eligió otra para este correo, esa se respeta.
+      cambiarCuenta() { if (!this.firmaManual) this.firma = FIRMAS.por_cuenta[this.desde] || 'equipo'; },
+      async elegirFirma() {
+        this.firmaManual = true;
+        try {
+          const r = await fetch(`/inbox/${id}/firma`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ firma: this.firma }),
+          });
+          const res = await r.json();
+          if (!r.ok || !res.ok) throw new Error(res.error || 'No se pudo guardar la firma');
+        } catch (e) {
+          avisar(e.message, 'error');
+        }
+      },
       listaCorreos(t) { return (t || '').split(/[,;\s]+/).map(e => e.trim().toLowerCase()).filter(Boolean); },
       // «Responder a todos»: quienes estaban en el original y todavía no van en CC ni CCO.
       get pendientesTodos() {

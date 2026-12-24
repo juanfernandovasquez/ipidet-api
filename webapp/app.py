@@ -5918,7 +5918,7 @@ async def admin_delete_user(request: Request, user_id: str):
 
 import asyncio
 from functools import partial as _partial
-from webapp import agente_correo, agente_db
+from webapp import agente_correo, agente_db, firmas_correo
 from webapp.agente_contexto import fecha_lima as _fecha_lima
 
 templates.env.filters["fecha_hora_lima"] = lambda v: _fecha_lima(v, "%d/%m/%Y %H:%M") if v else "—"
@@ -5960,9 +5960,12 @@ def inbox_page(request: Request, vista: str = "atender", categoria: str = "",
         c["cuenta_recibida"] = agente_correo.cuenta_de(c)
         c["cuenta_envio"] = c.get("enviado_desde") or agente_correo.cuenta_respuesta(c)
         c["chat_vista"] = _chat_vista(c)
+    firmas = firmas_correo.listar()
     for c in correos:
         if c.get("estado") in ("pendiente", "error"):
             c["copias_original"] = agente_correo.copias_del_original(c)
+            c["borrador_vista"] = firmas_correo.sin_firma(c.get("respuesta_borrador"), firmas)
+            c["firma_vista"] = firmas_correo.de_correo(c, c["cuenta_envio"], firmas)
     archivos = agente_db.archivos_por_correo([str(c["_id"]) for c in correos if c.get("estado") in ("pendiente", "error")])
     ids_socios = {c.get("member_id") or c.get("posible_member_id") for c in correos} - {None, ""}
     socios = {m["member_id"]: f"{m.get('apellidos', '')}, {m.get('nombres', '')}".strip(", ")
@@ -5996,6 +5999,9 @@ def inbox_page(request: Request, vista: str = "atender", categoria: str = "",
         eventos_map=eventos, categorias=catalogos.CATEGORIAS_CORREO, estados_correo=catalogos.ESTADOS_CORREO,
         agente_cfg=catalogos.get_agente_config(), agente_estado=agente_db.get_estado(),
         admin_forward=agente_correo.ADMIN_FORWARD_EMAIL, cuentas_agente=cuentas_agente, cuenta=cuenta,
+        firmas=firmas, firma_general=firmas_correo.general()[1],
+        firmas_datos={"vistas": {f["id"]: firmas_correo.como_html(f, "/org/logo") for f in firmas},
+                      "por_cuenta": firmas_correo.por_cuenta(firmas), "general": firmas_correo.general()[1]},
         prospectos=prospectos, estados_publico=catalogos.ESTADOS_PUBLICO, faqs_actuales=faqs_actuales,
         postulaciones=postulaciones, etapas_postulante=catalogos.ETAPAS_POSTULANTE,
         abiertas_postulante=catalogos.ETAPAS_POSTULANTE_ABIERTAS,
@@ -6025,6 +6031,7 @@ async def inbox_configuracion(request: Request):
         cuenta_2=agente_correo.cuenta_2(), cuenta_principal=agente_correo.cuenta_principal(),
         telegram=estado_tg, url_publica=agente_correo.url_plataforma(),
         bloqueados=agente_db.patrones_bloqueados(),
+        firmas=firmas_correo.listar(), firmas_cuentas=_cuentas_de_firmas(),
     ))
 
 
@@ -6123,7 +6130,7 @@ async def inbox_telegram_conectar(request: Request):
 
 @app.post("/inbox/{correo_id}/enviar")
 async def inbox_enviar(request: Request, correo_id: str, respuesta: str = Form(""), desde: str = Form(""),
-                       cc: str = Form(""), cco: str = Form("")):
+                       cc: str = Form(""), cco: str = Form(""), firma: str = Form("")):
     desde = desde.strip().lower()
     copias, malas = agente_correo.leer_copias(cc)
     ocultas, malas_o = agente_correo.leer_copias(cco)
@@ -6135,6 +6142,8 @@ async def inbox_enviar(request: Request, correo_id: str, respuesta: str = Form("
     if doc and desde in agente_correo.cuentas() and desde != agente_correo.cuenta_respuesta(doc):
         agente_db.actualizar(correo_id, {"cuenta_respuesta": desde, "cuenta_respuesta_manual": True},
                              accion="cuenta de respuesta cambiada", usuario=_usuario(request), detalle=desde)
+    if doc and firma and firmas_correo.valida(firma, firmas_correo.listar()):
+        agente_db.actualizar(correo_id, {"firma": firma})
     ok, detalle = await _en_hilo(agente_correo.enviar_respuesta, correo_id, respuesta, _usuario(request),
                                  cc=copias, cco=ocultas)
     if not ok:
@@ -6155,6 +6164,37 @@ async def inbox_copias(request: Request, correo_id: str):
     return {"ok": True, "cc": copias, "cco": ocultas, "invalidos": malas + malas_o}
 
 
+@app.post("/inbox/{correo_id}/firma")
+async def inbox_firma(request: Request, correo_id: str):
+    """Guarda la firma elegida para la respuesta: así también sale si se aprueba desde Telegram."""
+    firma = str((await request.json()).get("firma") or "")
+    doc = agente_db.get_correo(correo_id)
+    if not doc or doc.get("estado") not in ("pendiente", "error"):
+        return JSONResponse({"ok": False, "error": "Este correo ya no está por atender"}, status_code=400)
+    if not firmas_correo.valida(firma, firmas_correo.listar()):
+        return JSONResponse({"ok": False, "error": "Esa firma ya no existe: recarga la página"}, status_code=400)
+    agente_db.actualizar(correo_id, {"firma": firma})
+    return {"ok": True}
+
+
+def _cuentas_de_firmas() -> list[str]:
+    """Cuentas que pueden tener firma propia: las del servidor y las ya asignadas."""
+    return list(dict.fromkeys([*agente_correo.cuentas(), *firmas_correo.por_cuenta(firmas_correo.listar())]))
+
+
+@app.post("/inbox/configuracion/firmas")
+async def inbox_firmas_guardar(request: Request):
+    """JSON {firmas: [...], probar}: con `probar` solo devuelve cómo se ven; sin él, las guarda."""
+    datos = await request.json()
+    firmas, errores = firmas_correo.validar(datos.get("firmas"), _cuentas_de_firmas())
+    if datos.get("probar"):
+        return {"ok": True, "vistas": [firmas_correo.como_html(f, "/org/logo") for f in firmas], "errores": errores}
+    if errores:
+        return JSONResponse({"ok": False, "error": "Revisa los campos marcados", "errores": errores}, status_code=400)
+    firmas_correo.guardar(firmas)
+    return {"ok": True, "firmas": firmas}
+
+
 @app.post("/inbox/{correo_id}/reescribir")
 async def inbox_reescribir(request: Request, correo_id: str):
     datos = await request.json()
@@ -6169,7 +6209,7 @@ async def inbox_reescribir(request: Request, correo_id: str):
     if not ok:
         return JSONResponse({"ok": False, "error": resultado}, status_code=502)
     doc = agente_db.get_correo(correo_id) or {}
-    return {"ok": True, "respuesta": resultado, "nota": nota, "datos_faltantes": doc.get("datos_faltantes") or [],
+    return {"ok": True, "respuesta": firmas_correo.sin_firma(resultado), "nota": nota, "datos_faltantes": doc.get("datos_faltantes") or [],
             "chat": _chat_vista(doc)}
 
 

@@ -185,8 +185,9 @@
         <label class="block text-xs font-medium text-slate-600">Tono y estilo
           <textarea name="estilo" rows="5" class="input w-full mt-1">{{ cfg.estilo }}</textarea>
         </label>
-        <label class="block text-xs font-medium text-slate-600">Firma de las respuestas
+        <label class="block text-xs font-medium text-slate-600">Despedida y firma general
           <textarea name="firma" rows="5" class="input w-full mt-1">{{ cfg.firma }}</textarea>
+          <span class="block mt-1 font-normal text-slate-500">Con ella escribe el agente y sale lo que envía solo. En lo que tú apruebas, el nombre se cambia por la <a href="#firmas" class="text-blue-600 hover:underline">firma de la persona</a>.</span>
         </label>
       </div>
     </section>
@@ -264,6 +265,42 @@
     </form>
   </section>
 
+  {# ─ Firmas de las personas #}
+  <section id="firmas" class="bg-white rounded-xl border border-slate-200 p-5 space-y-4 scroll-mt-4" x-data="firmasEquipo()"
+           data-firmas='{{ firmas | tojson }}' x-init="iniciar(JSON.parse($el.dataset.firmas))">
+    <div>
+      <h2 class="text-sm font-semibold text-slate-800">Firmas del equipo</h2>
+      <p class="text-sm text-slate-600 mt-1">Van debajo de cada respuesta que apruebas, con el logo de IPIDET. En la cola puedes elegir otra para un correo.</p>
+    </div>
+    <template x-for="(f, i) in firmas" :key="f.clave">
+      <div class="rounded-lg border border-slate-200 p-4 space-y-3">
+        <div class="grid sm:grid-cols-2 gap-3">
+          <template x-for="[campo, titulo, ejemplo] in campos" :key="campo">
+            <label class="block text-xs font-medium text-slate-600"><span x-text="titulo"></span>
+              <input class="input w-full mt-1 font-normal" x-model="f[campo]" @input.debounce.400ms="revisar()" :placeholder="ejemplo">
+              <span class="block mt-1 font-normal text-red-700" x-show="error(i, campo)" x-text="error(i, campo)"></span>
+            </label>
+          </template>
+          <label class="block text-xs font-medium text-slate-600">Sale sola al responder desde
+            <select class="input w-full mt-1 font-normal" x-model="f.cuenta" @change="revisar()">
+              <option value="">Ninguna: solo si la eligen</option>
+              {% for ca in firmas_cuentas %}<option value="{{ ca }}" :selected="f.cuenta === $el.value">{{ ca }}</option>{% endfor %}
+            </select>
+            <span class="block mt-1 font-normal text-red-700" x-show="error(i, 'cuenta')" x-text="error(i, 'cuenta')"></span>
+          </label>
+        </div>
+        <div class="flex flex-wrap items-end justify-between gap-3">
+          <div class="overflow-x-auto max-w-full" x-html="vistas[i] || ''"></div>
+          <button type="button" class="btn-ghost text-xs" data-escribe @click="quitar(i)"><i class="fa-solid fa-xmark" aria-hidden="true"></i> Quitar</button>
+        </div>
+      </div>
+    </template>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="btn-ghost" data-escribe @click="agregar()"><i class="fa-solid fa-plus" aria-hidden="true"></i> Agregar firma</button>
+      <button type="button" class="btn-primary" data-escribe @click="guardar()" :disabled="guardando">Guardar firmas</button>
+    </div>
+  </section>
+
   {# ─ Prueba #}
   <section class="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
     <h2 class="text-sm font-semibold text-slate-800">Probar con correos recientes</h2>
@@ -283,6 +320,46 @@
 
 {% block scripts %}
 <script>
+  document.addEventListener('alpine:init', () => {
+    Alpine.data('firmasEquipo', () => ({
+      firmas: [], vistas: [], errores: {}, guardando: false, n: 0,
+      campos: [['nombre', 'Nombre', 'Nombre y apellido'], ['cargo', 'Cargo', 'Administración'], ['telefono', 'Teléfono', '+51 …'],
+               ['direccion', 'Dirección', ''], ['web', 'Página web', 'www.…']],
+      iniciar(lista) { this.firmas = lista.map(f => ({ ...f, clave: ++this.n })); if (lista.length) this.revisar(); },
+      error(i, campo) { return (this.errores[i] || {})[campo] || ''; },
+      agregar() {
+        const base = this.firmas[0] || {};
+        this.firmas.push({ id: '', nombre: '', cargo: '', telefono: '', direccion: base.direccion || '', web: base.web || '', cuenta: '', clave: ++this.n });
+        this.vistas.push('');
+      },
+      quitar(i) { this.firmas.splice(i, 1); this.vistas.splice(i, 1); this.errores = {}; },
+      async enviar(probar) {
+        const r = await fetch('/inbox/configuracion/firmas', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ firmas: this.firmas, probar }),
+        });
+        return { ok: r.ok, ...(await r.json().catch(() => ({}))) };
+      },
+      async revisar() {
+        const res = await this.enviar(true);
+        if (res.ok) { this.vistas = res.vistas; this.errores = res.errores; }
+      },
+      async guardar() {
+        this.guardando = true;
+        try {
+          const res = await this.enviar(false);
+          this.errores = res.errores || {};
+          if (!res.ok) throw new Error(res.error || 'No se pudieron guardar las firmas');
+          this.firmas = this.firmas.map((f, i) => ({ ...f, ...res.firmas[i] }));
+          await this.revisar();
+          avisar('Firmas guardadas');
+        } catch (e) {
+          avisar(e.message, 'error');
+        } finally {
+          this.guardando = false;
+        }
+      },
+    }));
+  });
   document.addEventListener('alpine:initialized', () => {
     const url = new URL(location.href);
     const ok = url.searchParams.get('ok') || url.searchParams.get('msg');

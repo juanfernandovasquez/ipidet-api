@@ -1324,6 +1324,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `POST` | `/inbox/revisar-ahora` | Ejecuta un ciclo ya; `recientes=N` reanaliza los últimos N del INBOX |
 | `POST` | `/inbox/telegram/conectar` | Registra el webhook de Telegram (requiere URL https) |
 | `POST` | `/inbox/{id}/enviar` | Envía la respuesta desde `desde` (cuenta elegida; bloquea si queda `[COMPLETAR`) |
+| `POST` | `/inbox/{id}/firma` · `/inbox/configuracion/firmas` | Firma elegida para un correo · JSON `{firmas, probar}`: guarda las firmas del equipo o solo devuelve cómo se ven |
 | `POST` | `/inbox/{id}/reescribir` | Turno del chat con el agente: JSON `{instruccion, datos: [{dato, respuesta}], borrador}` → `{respuesta, nota, datos_faltantes, chat}` |
 | `POST` | `/inbox/{id}/reenviar` | Reenvía el original con adjuntos; `destino`, `nota` |
 | `POST` | `/inbox/{id}/descartar` | Descarta; `bloquear=1` también bloquea al remitente |
@@ -1615,6 +1616,8 @@ Corre dentro de la web: `scheduler.run_agente_correo_scheduler()` revisa cada mi
 **Copias:** `enviar_respuesta(..., cc=, cco=)`; sin ellos (Telegram) usa `respuesta_cc` / `respuesta_cco`. Quita al destinatario de las copias y de CCO a quien ya va en CC; máximo `MAX_COPIAS`. Las respuestas automáticas nunca llevan copias. «Responder a todos» = `copias_del_original` (Para y CC del original, sin direcciones de IPIDET ni el remitente).
 
 **Adjuntos e imágenes:** el equipo los carga en el borrador (se guardan en `correos_archivos`, así también salen al aprobar desde Telegram). Los adjuntos van en el correo, por Gmail y por Brevo. Brevo no admite imágenes incrustadas (CID), así que una imagen del texto queda como marca `[imagen: nombre]` en el borrador y al enviar pasa a `<img>` con su dirección pública `/correo-img/…` (token aleatorio; los adjuntos nunca son públicos). Si una marca no tiene imagen cargada, no se puede enviar. El agente conserva las marcas al rehacer el borrador. Límites: 8 MB por archivo y 15 MB por respuesta; tipos en `_EXT_ADJUNTO` / `_EXT_IMAGEN` de `app.py`.
+
+**Firmas del equipo** (`webapp/firmas_correo.py`, `config.correo_firmas`, pedido del usuario 2026-12-24: «como están en Gmail»): cada persona tiene su firma (nombre, cargo, teléfono, dirección, web) con el diseño de Gmail y el logo público `/org/logo`; se editan en `/inbox/configuracion#firmas`. Cada firma puede salir sola desde una cuenta (`cuenta`, una por cuenta); en la cola se elige otra para un correo (`correos.firma`: id, `equipo` o `ninguna`). El agente sigue cerrando el borrador con la firma general de su configuración: `aplicar()` conserva la despedida y cambia el nombre general por la firma, en HTML y en texto, al enviar (también desde Telegram). Lo automático lleva siempre la general. En la cola el borrador se muestra sin el nombre (`sin_firma`) y la firma se ve debajo; `respuesta_enviada` guarda el mensaje y `firma_enviada` el nombre. Nunca escribir una firma en el código. Pruebas: `tests/test_firmas_correo.py`.
 
 **Render gratuito:** el servicio se duerme sin visitas; el usuario tiene una página externa que lo visita cada 10 min, por eso el scheduler sigue corriendo. Si el agente deja de revisar, revisa primero eso.
 

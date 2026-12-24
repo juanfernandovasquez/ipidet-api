@@ -39,7 +39,7 @@ from config.settings import (
     TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID,
 )
 from gmail.client import GmailClient, detectar_automatico, email_de, parsear
-from webapp import agente_consultas, agente_contexto, agente_db, agente_ia
+from webapp import agente_consultas, agente_contexto, agente_db, agente_ia, firmas_correo, mailer
 
 logger = logging.getLogger("agente_correo")
 
@@ -739,23 +739,30 @@ def imagenes_faltantes(texto: str, archivos: list[dict]) -> list[str]:
     return [m.group(1).strip() for m in MARCA_IMAGEN.finditer(texto) if m.group(1).strip().lower() not in nombres]
 
 
-def _html_respuesta(texto: str, doc: dict, imagenes: dict[str, str] | None = None) -> str:
+def _html_respuesta(texto: str, doc: dict, imagenes: dict[str, str] | None = None, firma: str = "") -> str:
     cuerpo = _cuerpo_html(texto, imagenes or {})
     fecha = agente_contexto.fecha_lima(doc.get("fecha"), "%d/%m/%Y %H:%M")
     original = _html.escape((doc.get("cuerpo") or "")[:4000]).replace("\n", "<br>\n")
     return (
         '<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2937">'
-        f"{cuerpo}</div><br>"
+        f"{cuerpo}</div>{'<br>' + firma if firma else ''}<br>"
         f'<div style="font-family:Arial,sans-serif;font-size:13px;color:#6b7280">El {fecha}, {_html.escape(doc.get("de", ""))} escribió:</div>'
         f'<blockquote style="margin:4px 0 0 4px;padding-left:10px;border-left:2px solid #d1d5db;color:#6b7280;'
         f'font-family:Arial,sans-serif;font-size:13px">{original}</blockquote>'
     )
 
 
-def _texto_respuesta(texto: str, doc: dict) -> str:
+def logo_firma() -> str:
+    """Logo de la firma por dirección pública (Brevo no admite imágenes incrustadas); sin https, sin logo."""
+    src = mailer.logo_src()
+    return src if src.startswith("https://") else ""
+
+
+def _texto_respuesta(texto: str, doc: dict, firma: str = "") -> str:
     fecha = agente_contexto.fecha_lima(doc.get("fecha"), "%d/%m/%Y %H:%M")
     cita = "\n".join(f"> {l}" for l in (doc.get("cuerpo") or "")[:4000].splitlines())
-    return f"{texto.rstrip()}\n\nEl {fecha}, {doc.get('de', '')} escribió:\n{cita}\n"
+    cierre = f"\n\n{firma}" if firma else ""
+    return f"{texto.rstrip()}{cierre}\n\nEl {fecha}, {doc.get('de', '')} escribió:\n{cita}\n"
 
 
 def _enviar_por_brevo(msg, html: str, texto: str, adjuntos: list[dict] | None = None) -> str:
@@ -853,9 +860,12 @@ def enviar_respuesta(correo_id: str, texto: str, usuario: str, automatico: bool 
                      gmail: GmailClient | None = None, cc: list[str] | None = None,
                      cco: list[str] | None = None) -> tuple[bool, str]:
     """`cc` / `cco`: copias y copias ocultas. Si no se pasan (Telegram), se usan las que el equipo
-    guardó en el borrador. Las respuestas automáticas nunca llevan copias."""
+    guardó en el borrador. Las respuestas automáticas nunca llevan copias.
+    La firma la pone `firmas_correo`: la elegida en el correo o la de la cuenta desde la que sale; lo automático,
+    siempre la general."""
     texto = (texto or "").strip()
-    if not texto:
+    firmas = firmas_correo.listar()
+    if not firmas_correo.sin_firma(texto, firmas):
         return False, "La respuesta está vacía."
     if _MARCADOR.search(texto):
         return False, "La respuesta todavía tiene marcadores [COMPLETAR …]."
@@ -888,8 +898,11 @@ def enviar_respuesta(correo_id: str, texto: str, usuario: str, automatico: bool 
         recibida = gmail if gmail and gmail.address == cuenta_de(doc) else _gmail(cuenta_de(doc))
         desde = cuenta_respuesta(doc)
         emisor = recibida if desde == recibida.address else _gmail(desde)
-        html = _html_respuesta(texto, doc, imagenes)
-        plano = _texto_respuesta(texto, doc)
+        clave_firma = firmas_correo.EQUIPO if automatico else firmas_correo.de_correo(doc, desde, firmas)
+        firmado = firmas_correo.aplicar(texto, clave_firma, firmas, logo_firma())
+        texto = firmado["cuerpo"]
+        html = _html_respuesta(texto, doc, imagenes, firmado["html"])
+        plano = _texto_respuesta(texto, doc, firmado["texto"])
         msg = emisor.construir_respuesta(doc, plano, html, remitente=formataddr((BREVO_FROM_NAME, desde)))
         # Nadie recibe dos veces: fuera de las copias el destinatario y quien ya va en CC.
         principal_para = email_de(msg["To"])
@@ -912,7 +925,9 @@ def enviar_respuesta(correo_id: str, texto: str, usuario: str, automatico: bool 
     agente_db.actualizar(correo_id, {
         "estado": estado, "respuesta_enviada": texto, "enviado_at": datetime.now(timezone.utc),
         "enviado_por": usuario, "enviado_message_id": msg["Message-ID"], "canal_envio": canal, "enviado_desde": desde,
-        "editado_por_equipo": texto != (doc.get("borrador_original") or "").strip(), "error": None,
+        "firma_enviada": firmas_correo.nombre_de(clave_firma, firmas) if firmado["html"] else "",
+        "editado_por_equipo": (firmas_correo.sin_firma(texto, firmas)
+                               != firmas_correo.sin_firma(doc.get("borrador_original") or "", firmas)), "error": None,
         "adjuntos_enviados": [{"nombre": a["nombre"], "tipo": a["tipo"], "tamano": a["tamano"], "url": a["url"]}
                               for a in archivos if a["tipo"] == "adjunto" or a["nombre"].lower() in imagenes],
         "enviado_cc": cc, "enviado_cco": cco,
@@ -1141,6 +1156,12 @@ def avisar_telegram(doc: dict | None) -> None:
         return
     categoria = catalogos.CATEGORIAS_CORREO.get(doc.get("categoria"), ("Correo",))[0]
     borrador = (doc.get("respuesta_borrador") or "").strip()
+    firma = ""
+    if borrador:
+        firmas = firmas_correo.listar()
+        clave = firmas_correo.de_correo(doc, cuenta_respuesta(doc), firmas)
+        borrador = firmas_correo.aplicar(borrador, clave, firmas)["cuerpo"]
+        firma = f"\n🖋 Firma: {firmas_correo.nombre_de(clave, firmas)}"
     quien = ("Socio" if doc.get("member_id") else "Posible socio (por nombre, sin verificar)"
              if doc.get("posible_member_id") else "No es socio")
     avisos = []
@@ -1162,7 +1183,7 @@ def avisar_telegram(doc: dict | None) -> None:
         f"{buzones}De: {doc.get('de')}\nAsunto: {doc.get('asunto')}\n\n"
         f"{doc.get('resumen') or ''}\n"
         + ("\n" + "\n".join(avisos) + "\n" if avisos else "")
-        + (f"\n💬 Borrador:\n{borrador[:2800]}" if borrador else "")
+        + (f"\n💬 Borrador:\n{borrador[:2800]}{firma}" if borrador else "")
         + ("\n\n✏️ Responde a este mensaje para pedir cambios al borrador." if borrador else "")
     )
     r = _tg("sendMessage", chat_id=TELEGRAM_CHAT_ID, text=texto[:4000], reply_markup=_teclado(doc),
