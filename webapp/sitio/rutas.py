@@ -595,6 +595,25 @@ def _comprobantes_de(p: dict, mis_ordenes: list[dict], detalle: dict | None = No
     return sorted(filas, key=lambda f: f["fecha"] or "", reverse=True)
 
 
+def _asistio(ev: dict, p: dict) -> bool:
+    """¿Hay asistencia registrada de esta persona? Por su N.º de socio (plataforma o Zoom) o por su correo en Zoom,
+    las mismas llaves con las que `eventos.eventos_de` la reconoce como inscrita."""
+    mid, email = p.get("member_id"), (p.get("email") or "").lower()
+    return (any(i.get("asistio") and mid and i.get("member_id") == mid for i in ev.get("inscritos") or [])
+            or any(z.get("asistio") and ((mid and z.get("member_id") == mid)
+                                         or (email and (z.get("email") or "").lower() == email))
+                   for z in ev.get("zoom_registrants") or []))
+
+
+def _grupos_eventos(filas: list[dict]) -> dict[str, list[dict]]:
+    """Mi cuenta → Mis eventos: lo que viene (primero lo más cercano), a lo que asistió y lo demás."""
+    hoy = config.hoy()
+    asistidos = [e for e in filas if e["asistio"]]
+    proximos = [e for e in filas if not e["asistio"] and e["fecha"] >= hoy]
+    return {"asistidos": asistidos, "proximos": proximos[::-1],
+            "otros": [e for e in filas if not e["asistio"] and e["fecha"] < hoy]}
+
+
 def _eventos_cuenta(p: dict, mis_ordenes: list[dict]) -> list[dict]:
     por_evento: dict[str, dict] = {}
     for o in mis_ordenes:
@@ -603,20 +622,19 @@ def _eventos_cuenta(p: dict, mis_ordenes: list[dict]) -> list[dict]:
             if not previo or (o.get("activa") and not previo.get("activa")):
                 por_evento[o["evento_id"]] = o
     inscritos = eventos.eventos_de(p)
-    asistio = {}
-    if p.get("member_id"):
-        asistio = {e["evento_id"]: e["asistio"] for e in pdb.eventos_de_socio(p["member_id"])}
     ids = set(por_evento) | inscritos
     filas = []
     for ev in pdb.eventos_col.find({"_id": {"$in": [ObjectId(i) for i in ids if ObjectId.is_valid(i)]}},
                                    {"titulo": 1, "fecha": 1, "hora": 1, "estado": 1,
-                                    "link_grabacion": 1, "grabaciones_extra": 1}):
+                                    "link_grabacion": 1, "grabaciones_extra": 1,
+                                    "inscritos.member_id": 1, "inscritos.asistio": 1, "zoom_registrants.member_id": 1,
+                                    "zoom_registrants.email": 1, "zoom_registrants.asistio": 1}):
         eid = str(ev["_id"])
         o = por_evento.get(eid)
         filas.append({"_id": eid, "titulo": ev.get("titulo", ""), "fecha": ev.get("fecha", ""),
                       "hora": ev.get("hora", ""), "cancelado": ev.get("estado") == "cancelado",
                       "inscrito": eid in inscritos, "orden": o,
-                      "asistio": o.get("asistio") if o and o.get("asistio") is not None else asistio.get(eid),
+                      "asistio": bool(o and o.get("asistio")) or _asistio(ev, p),
                       "grabacion": bool(eventos.grabaciones_de(ev)) and eid in inscritos})
     return sorted(filas, key=lambda f: f["fecha"], reverse=True)
 
@@ -689,7 +707,7 @@ def cuenta(request: Request):
                    alterno=perfil_socio.correo_alternativo(ficha or {}), tratamiento=perfil_socio.tratamiento_de(ficha),
                    empresa=empresas.acceso(p["email"]),
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
-                   mis_eventos=mis_eventos, comprobantes=comprobantes, para_ti=_para_ti(p, mis_eventos),
+                   mis_eventos=mis_eventos, grupos_eventos=_grupos_eventos(mis_eventos), comprobantes=comprobantes, para_ti=_para_ti(p, mis_eventos),
                    postulacion=None if p.get("socio") else convocatorias_mod.de_la_persona(p["email"]),
                    ingreso=_ingreso_de(p, mias),
                    estados=ordenes.ESTADOS,

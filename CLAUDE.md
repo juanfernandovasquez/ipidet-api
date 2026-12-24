@@ -2227,6 +2227,8 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 
 **Directorio de asociados** (`sitio/directorio.py`, `/web/directorio`, decisión del usuario 2026-12-14): solo lo ven socios activos con su cuenta. Cada socio decide en Mi cuenta → Mis datos si aparece (`members.directorio.visible`, por defecto no) y **qué se muestra, dato por dato** (`members.directorio.mostrar`: foto, profesión, centro de trabajo, ciudad, año de ingreso, especialidades y resumen, CV, correo, celular, LinkedIn; `directorio.CAMPOS`). El nombre siempre se ve; la búsqueda solo mira lo que muestra. «Ver cómo me ven» abre su perfil aunque aún no aparezca. Nunca DNI, fecha de nacimiento ni pagos.
 
+**Pestañas de Mi cuenta** (2026-12-24): «Mis datos» va segunda (ahí están los datos personales y, enseguida, el directorio) y la barra se parte en filas: ninguna pestaña puede quedar cortada (en computadora «Mis datos» no se veía). «Mis eventos» agrupa en Próximos, «Eventos a los que asististe» y «Te inscribiste, sin asistencia registrada» (`rutas._grupos_eventos`); la asistencia sale solo por llave (`rutas._asistio`: `member_id`, o el correo en Zoom). Pruebas: `tests/test_mi_cuenta.py`.
+
 **Registro:** la web empuja a crear la cuenta gratis («Regístrate gratis» en la cabecera, el inicio, Admisión e `/web/ingresar?nueva=1`).
 
 **Página vendedora** (pedido del usuario, 2026-12-20: «tiene que ser vendedora»):

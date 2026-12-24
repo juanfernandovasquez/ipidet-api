@@ -42,6 +42,10 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .foto-perfil .acciones { margin-top: 10px; }
 @media (max-width: 560px) { .foto-perfil { grid-template-columns: 1fr; } }
 .portal > * { min-width: 0; }
+/* Todas las pestañas siempre a la vista: en una sola fila, «Mis datos» quedaba cortada sin que se notara */
+.portal .pestanas { flex-wrap: wrap; overflow: visible; gap: 3px; }
+.portal .pestanas button { padding-inline: .5rem; }
+.panel-pestana p.suave .enlace { display: inline; padding: 0; min-height: 0; }
 .portal .renglon { flex-wrap: wrap; }
 .portal .renglon__texto { min-width: 190px; }
 

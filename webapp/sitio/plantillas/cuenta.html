@@ -33,7 +33,7 @@
   </aside>
 
   <div class="tarjeta">
-    {% set tabs = [('resumen', 'Resumen'), ('eventos', 'Mis eventos')] + ([('cuotas', 'Cuotas'), ('constancias', 'Constancias'), ('firmas', 'Firmas' ~ (' (' ~ firmas.pendientes | length ~ ')' if firmas and firmas.pendientes else ''))] if persona.socio else []) + [('cv', 'Mi CV'), ('comprobantes', 'Comprobantes'), ('datos', 'Mis datos')] %}
+    {% set tabs = [('resumen', 'Resumen'), ('datos', 'Mis datos'), ('eventos', 'Mis eventos')] + ([('cuotas', 'Cuotas'), ('constancias', 'Constancias'), ('firmas', 'Firmas' ~ (' (' ~ firmas.pendientes | length ~ ')' if firmas and firmas.pendientes else ''))] if persona.socio else []) + [('cv', 'Mi CV'), ('comprobantes', 'Comprobantes')] %}
     <div class="pestanas" role="tablist" aria-label="Mi cuenta">
       {% for k, texto in tabs %}<button role="tab" id="t-{{ k }}" aria-controls="p-{{ k }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ texto }}</button>{% endfor %}
     </div>
@@ -92,7 +92,9 @@
       {% elif persona.socio %}
         {{ renglon('check', 'No tienes cuotas pendientes') }}
       {% endif %}
-      {% if persona.socio and not (ficha.directorio or {}).get('visible') %}
+      {% if persona.socio and dir_pref.visible %}
+        {% call renglon('personas', 'Apareces en el directorio de asociados', 'Tú decides qué datos ven tus colegas.') %}<button class="btn btn--borde btn--chico" type="button" data-ir-pestana="p-datos" data-ir-a="directorio-pref">Cambiar</button>{% endcall %}
+      {% elif persona.socio %}
         {% call renglon('personas', 'Aún no apareces en el directorio de asociados', 'Elige si tus colegas pueden encontrarte.') %}<button class="btn btn--borde btn--chico" type="button" data-ir-pestana="p-datos" data-ir-a="directorio-pref">Elegir</button>{% endcall %}
       {% endif %}
       {% if not tramites and not persona.socio and not postulacion %}
@@ -106,6 +108,7 @@
           <div><b class="num">{{ para_ti.inscritos }}</b><span>eventos en {{ para_ti.anio }}</span></div>
           <div><b class="num">{{ para_ti.asistidos }}</b><span>con tu asistencia registrada</span></div>
         </div>
+        <p><button class="btn btn--borde btn--chico" type="button" data-ir-pestana="p-eventos">Ver mis eventos</button></p>
         {% elif persona.socio %}
         <p class="suave">Este año todavía no te vemos en un evento. Los conversatorios son sin costo para ti: {% if para_ti.proximo %}inscríbete al próximo.{% else %}te avisaremos del próximo por correo.{% endif %}</p>
         {% endif %}
@@ -132,18 +135,25 @@
     </div>
 
     <div role="tabpanel" id="p-eventos" aria-labelledby="t-eventos" class="panel-pestana" hidden>
-      {% for e in mis_eventos %}
+      {% macro fila_evento(e) %}
         {% set o = e.orden %}
         {% set pagado = ('Pagaste ' ~ ((o.monto_pagado or o.monto) | soles)) if o and o.estado == 'confirmada' and o.monto else '' %}
         {% call renglon('micro', e.titulo, [(e.fecha | fecha).larga, pagado] | select | join(' · ')) %}
           {% if e.cancelado %}<span class="estado estado--pendiente">Cancelado</span>
-          {% elif e.inscrito %}<span class="estado">{{ 'Asististe' if e.asistio else 'Inscrito' }}</span>
+          {% elif e.asistio %}<span class="estado">Asististe</span>
+          {% elif e.inscrito %}<span class="estado {% if e.fecha < hoy %}estado--pendiente{% endif %}">Inscrito</span>
           {% elif o %}<span class="estado estado--pendiente">{{ estados[o.estado][0] }}</span>{% endif %}
           {% if o and o.activa and o.estado != 'confirmada' %}<a class="btn btn--borde btn--chico" href="{{ B }}/pagar/{{ o._id }}">Pago</a>
           {% elif e.grabacion %}<a class="btn btn--borde btn--chico" href="{{ B }}/grabaciones/{{ e._id }}">Grabación</a>
           {% elif not e.cancelado %}<a class="btn btn--borde btn--chico" href="{{ B }}/eventos/{{ e._id }}">Ver</a>{% endif %}
         {% endcall %}
-      {% else %}<p class="suave">Todavía no tienes eventos. <a class="enlace" href="{{ B }}/eventos">Ver la agenda</a></p>{% endfor %}
+      {% endmacro %}
+      {% for clave, titulo in (('proximos', 'Próximos'), ('asistidos', 'Eventos a los que asististe'), ('otros', 'Te inscribiste, sin asistencia registrada')) if grupos_eventos[clave] %}
+      <h3 {% if not loop.first %}class="espacio-chico"{% endif %}>{{ titulo }} ({{ grupos_eventos[clave] | length }})</h3>
+      {% for e in grupos_eventos[clave] %}{{ fila_evento(e) }}{% endfor %}
+      {% endfor %}
+      {% if not mis_eventos %}<p class="suave">Todavía no tienes eventos registrados. <a class="enlace" href="{{ B }}/eventos">Ver la agenda</a></p>{% endif %}
+      <p class="suave espacio-chico">Aquí salen los eventos en los que tenemos tu inscripción o tu asistencia; los más antiguos pueden no estar. ¿Falta alguno? <a class="enlace" href="{{ B }}/contacto">Escríbenos</a>.</p>
     </div>
 
     {% if persona.socio %}
@@ -256,26 +266,6 @@
           <div class="ancho"><button class="btn btn--primario" type="submit">Guardar</button></div>
         </div>
       </form>
-      {% set fc = persona.facturacion %}
-      <form class="espacio" data-json="{{ B }}/api/facturacion" data-sin-ir data-ok="Guardamos tus datos para comprobantes." novalidate>
-        <h3>Datos para tus comprobantes</h3>
-        <p class="suave">Los usamos para tu boleta o factura electrónica (SUNAT) cada vez que pagues. Al pagar puedes cambiarlos.</p>
-        <div class="formulario">
-          <div class="ancho"><label for="f-tipo">Normalmente quiero</label><select class="campo" id="f-tipo" name="tipo" data-comprobante>
-            <option value="boleta" {% if fc.tipo != 'factura' %}selected{% endif %}>Boleta a mi nombre</option>
-            <option value="factura" {% if fc.tipo == 'factura' %}selected{% endif %}>Factura a una empresa (RUC)</option></select></div>
-          {% if persona.socio %}
-          <p class="suave ancho" data-solo="boleta" {% if fc.tipo == 'factura' %}hidden{% endif %}>La boleta sale a nombre de {{ ficha.nombres }} {{ ficha.apellidos }}{% if ficha.dni %}, DNI {{ ficha.dni }}{% else %}. Agrega tu DNI arriba si tus pagos superan S/ 700{% endif %}.</p>
-          {% else %}
-          <div data-solo="boleta" {% if fc.tipo == 'factura' %}hidden{% endif %}><label for="f-dni">DNI <span class="ayuda">(obligatorio en boletas de más de S/ 700)</span></label><input class="campo" id="f-dni" name="dni" inputmode="numeric" maxlength="8" value="{{ fc.dni or '' }}"></div>
-          {% endif %}
-          <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-ruc">RUC</label><input class="campo" id="f-ruc" name="ruc" inputmode="numeric" maxlength="11" value="{{ fc.ruc or '' }}" data-ruc="{{ B }}/api/ruc"><span class="ayuda" data-ruc-aviso role="status"></span></div>
-          <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-razon">Razón social</label><input class="campo" id="f-razon" name="razon_social" maxlength="160" value="{{ fc.razon_social or '' }}"></div>
-          <div class="ancho" data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-dir">Dirección fiscal</label><input class="campo" id="f-dir" name="direccion" maxlength="200" value="{{ fc.direccion or '' }}"><span class="ayuda">Tal como figura en la ficha RUC de SUNAT.</span></div>
-          <p class="estado-form ancho" role="status"></p>
-          <div class="ancho"><button class="btn btn--primario" type="submit">Guardar datos para comprobantes</button></div>
-        </div>
-      </form>
       {% if persona.socio %}
       <form class="postulacion directorio-pref espacio" id="directorio-pref" data-json="{{ B }}/api/directorio" data-sin-ir novalidate>
         <div class="postulacion__cabeza"><strong>{{ i('personas') }} Directorio de asociados</strong>
@@ -298,12 +288,32 @@
       <div class="postulacion postulacion--cerrada espacio">
         <div class="postulacion__cabeza"><strong>{{ i('personas') }} Directorio de asociados</strong></div>
         {% if persona.socio_detectado %}
-        <p>Tu correo es de un asociado: completa y guarda tus datos aquí abajo para activar tu acceso de asociado y elegir si apareces en el directorio.</p>
+        <p>Tu correo es de un asociado: completa y guarda tus datos aquí arriba para activar tu acceso de asociado y elegir si apareces en el directorio.</p>
         {% else %}
         <p>El directorio es exclusivo para asociados de IPIDET. Si eres asociado, entra con el correo que figura en tu ficha (cierra sesión e ingresa con ese correo) y aquí podrás elegir si apareces.</p>
         {% endif %}
       </div>
       {% endif %}
+      {% set fc = persona.facturacion %}
+      <form class="espacio" data-json="{{ B }}/api/facturacion" data-sin-ir data-ok="Guardamos tus datos para comprobantes." novalidate>
+        <h3>Datos para tus comprobantes</h3>
+        <p class="suave">Los usamos para tu boleta o factura electrónica (SUNAT) cada vez que pagues. Al pagar puedes cambiarlos.</p>
+        <div class="formulario">
+          <div class="ancho"><label for="f-tipo">Normalmente quiero</label><select class="campo" id="f-tipo" name="tipo" data-comprobante>
+            <option value="boleta" {% if fc.tipo != 'factura' %}selected{% endif %}>Boleta a mi nombre</option>
+            <option value="factura" {% if fc.tipo == 'factura' %}selected{% endif %}>Factura a una empresa (RUC)</option></select></div>
+          {% if persona.socio %}
+          <p class="suave ancho" data-solo="boleta" {% if fc.tipo == 'factura' %}hidden{% endif %}>La boleta sale a nombre de {{ ficha.nombres }} {{ ficha.apellidos }}{% if ficha.dni %}, DNI {{ ficha.dni }}{% else %}. Agrega tu DNI arriba si tus pagos superan S/ 700{% endif %}.</p>
+          {% else %}
+          <div data-solo="boleta" {% if fc.tipo == 'factura' %}hidden{% endif %}><label for="f-dni">DNI <span class="ayuda">(obligatorio en boletas de más de S/ 700)</span></label><input class="campo" id="f-dni" name="dni" inputmode="numeric" maxlength="8" value="{{ fc.dni or '' }}"></div>
+          {% endif %}
+          <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-ruc">RUC</label><input class="campo" id="f-ruc" name="ruc" inputmode="numeric" maxlength="11" value="{{ fc.ruc or '' }}" data-ruc="{{ B }}/api/ruc"><span class="ayuda" data-ruc-aviso role="status"></span></div>
+          <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-razon">Razón social</label><input class="campo" id="f-razon" name="razon_social" maxlength="160" value="{{ fc.razon_social or '' }}"></div>
+          <div class="ancho" data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-dir">Dirección fiscal</label><input class="campo" id="f-dir" name="direccion" maxlength="200" value="{{ fc.direccion or '' }}"><span class="ayuda">Tal como figura en la ficha RUC de SUNAT.</span></div>
+          <p class="estado-form ancho" role="status"></p>
+          <div class="ancho"><button class="btn btn--primario" type="submit">Guardar datos para comprobantes</button></div>
+        </div>
+      </form>
       {% if persona.socio %}
       <form data-multipart="{{ B }}/api/foto" class="foto-perfil" novalidate>
         <div class="foto-perfil__vista">{% if persona.socio.foto_at %}<img src="{{ B }}/cuenta/foto?v={{ persona.socio.foto_at }}" alt="Tu foto de perfil">{% else %}<span>{{ persona.nombre[:1] }}</span>{% endif %}</div>
