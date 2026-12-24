@@ -7,6 +7,7 @@
 {% endblock %}
 
 {% block content %}
+{% from "_ubicacion_campo.html" import campo_ubicacion %}
 
 {# Datos iniciales para Alpine — safe JSON, evita problemas de escape en atributos #}
 {% set mdata = {
@@ -15,8 +16,9 @@
   "titulo":           member.titulo or "",
   "centro_trabajo":   member.centro_trabajo or "",
   "celular":          member.celular or "",
-  "ubicacion":        member.ubicacion or "",
-  "tipo_socio":       member.tipo_socio or "ordinario",
+  "lugar":            lugar_form.lugar,
+  "pais":             lugar_form.pais,
+  "tipo_socio":       member.tipo_socio or "",
   "estado":           member.estado or "activo",
   "dni":              member.dni or "",
   "fecha_ingreso":    member.fecha_ingreso[:10] if member.fecha_ingreso else "",
@@ -737,11 +739,7 @@
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Ubicación</label>
-            <input type="text" x-model="form.ubicacion"
-                   class="input w-full text-sm" list="ubicaciones-list" placeholder="Lima, Arequipa…">
-            <datalist id="ubicaciones-list">
-              {% for u in ubicaciones %}<option value="{{ u }}">{% endfor %}
-            </datalist>
+            {{ campo_ubicacion(departamentos, "form.lugar", "form.pais") }}
           </div>
         </div>
       </div>
@@ -779,16 +777,17 @@
             <label class="block text-xs font-medium text-slate-600 mb-1">Estado</label>
             <select x-model="form.estado" class="input w-full text-sm">
               <option value="activo">Activo</option>
-              <option value="inactivo">Inactivo</option>
               <option value="retirar">Retirar</option>
-              <option value="en_revision">En revisión</option>
+              {% if member.estado and member.estado not in ('activo', 'retirar') %}<option value="{{ member.estado }}">{{ member.estado }}</option>{% endif %}
             </select>
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Tipo de socio</label>
             <select x-model="form.tipo_socio" class="input w-full text-sm">
+              <option value="">Según la ubicación (ordinario o filial)</option>
               {% for t in tipos_socio %}<option value="{{ t.valor }}">{{ t.label }}</option>{% endfor %}
             </select>
+            <p class="text-[11px] text-slate-500 mt-1">Ordinario y filial salen de la ubicación; elige otro tipo solo si es honorario, jubilado…</p>
           </div>
         </div>
       </div>
@@ -851,8 +850,9 @@ function memberPage() {
       titulo:           raw.titulo           || '',
       centro_trabajo:   raw.centro_trabajo   || '',
       celular:          raw.celular          || '',
-      ubicacion:        raw.ubicacion        || '',
-      tipo_socio:       raw.tipo_socio       || 'ordinario',
+      lugar:            raw.lugar            || '',
+      pais:             raw.pais             || '',
+      tipo_socio:       raw.tipo_socio       || '',
       estado:           raw.estado           || 'activo',
       dni:              raw.dni              || '',
       fecha_ingreso:    (raw.fecha_ingreso    || '').slice(0, 10),
@@ -871,13 +871,19 @@ function memberPage() {
         this.error = 'Apellidos y nombres son obligatorios.';
         return;
       }
+      const extranjero = this.form.lugar === 'extranjero';
+      if (extranjero && !this.form.pais.trim()) {
+        this.error = 'Escribe el país donde vive.';
+        return;
+      }
       this.guardando = true;
       this.error     = '';
       try {
         const r = await fetch('/members/{{ member.member_id }}/update', {
           method:  'POST',
           headers: { 'Content-Type': 'application/json' },
-          body:    JSON.stringify(this.form),
+          body:    JSON.stringify({ ...this.form, lugar: undefined, pais: undefined,
+                                    ubicacion: extranjero ? this.form.pais.trim() : this.form.lugar, extranjero }),
         });
         if (r.ok) {
           location.reload();

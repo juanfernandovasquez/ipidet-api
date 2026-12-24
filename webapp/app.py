@@ -421,6 +421,7 @@ def members_list(
         sort=sort, sort_dir=sort_dir,
         ubicaciones=pdb.get_member_ubicaciones(),
         titulos=pdb.get_member_titulos(),
+        departamentos=pdb.DEPARTAMENTOS_PERU,
     ))
 
 
@@ -529,10 +530,15 @@ async def member_nuevo(
     celular:         str = Form(""),
     centro_trabajo:  str = Form(""),
     ubicacion:       str = Form(""),
+    extranjero:      str = Form(""),
     fecha_ingreso:   str = Form(""),
     notas:           str = Form(""),
     linkedin:        str = Form(""),
 ):
+    try:
+        ubicacion = pdb.normalizar_ubicacion(ubicacion, bool(extranjero))
+    except ValueError as exc:
+        return RedirectResponse(f"/members?error={_quote(str(exc))}", status_code=303)
     try:
         linkedin = pdb.normalizar_linkedin(linkedin)
     except ValueError:
@@ -542,7 +548,7 @@ async def member_nuevo(
     member_id = pdb.create_member(
         apellidos=apellidos, nombres=nombres, titulo=titulo,
         email=email, celular=celular, centro_trabajo=centro_trabajo,
-        ubicacion=ubicacion, fecha_ingreso=fecha_ingreso, notas=notas, linkedin=linkedin,
+        ubicacion=ubicacion, fecha_ingreso=fecha_ingreso, notas=notas, linkedin=linkedin, extranjero=bool(extranjero),
     )
     return RedirectResponse(f"/members/{member_id}", status_code=303)
 
@@ -568,7 +574,8 @@ def member_detail(request: Request, member_id: str):
                           key=lambda c: ((c.get("grupo") or c.get("nombre") or "").lower(), (c.get("razon_social") or "").lower())),
         nombres_producto=productos,
         titulos=pdb.get_member_titulos(),
-        ubicaciones=pdb.get_member_ubicaciones(),
+        departamentos=pdb.DEPARTAMENTOS_PERU,
+        lugar_form=pdb.partes_ubicacion(doc.get("ubicacion")),
     ))
 
 
@@ -676,7 +683,10 @@ async def delete_comentario(member_id: str, comentario_id: str):
 
 @app.post("/members/{member_id}/estado")
 async def update_member_estado(member_id: str, estado: str = Form(...)):
-    pdb.update_member_estado(member_id, estado)
+    try:
+        pdb.update_member_estado(member_id, estado)
+    except ValueError as exc:
+        return RedirectResponse(f"/members/{member_id}?error={_quote(str(exc))}", status_code=303)
     return RedirectResponse(f"/members/{member_id}", status_code=303)
 
 
@@ -702,7 +712,7 @@ async def update_member_wp_user_id(member_id: str, wp_user_id: str = Form(...)):
 async def member_update(member_id: str, request: Request):
     data = await request.json()
     try:
-        pdb.update_member(member_id, data)
+        pdb.update_member(member_id, data, usuario=request.session.get("user_email", ""))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True}
@@ -1229,7 +1239,10 @@ async def api_billing_update(payment_id: str, request: Request):
         from bson import ObjectId as _ObjId
         p = pdb.payments_col.find_one({"_id": _ObjId(payment_id)}, {"member_id": 1})
         if p and p.get("member_id"):
-            pdb.update_member_estado(p["member_id"], estado_socio)
+            try:
+                pdb.update_member_estado(p["member_id"], estado_socio)
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"ok": True})
 
 

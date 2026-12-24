@@ -410,7 +410,8 @@
         <i class="fa-solid fa-xmark text-lg"></i>
       </button>
     </div>
-    <form method="post" action="/members/nuevo" class="space-y-4">
+    {% from "_ubicacion_campo.html" import campo_ubicacion %}
+    <form method="post" action="/members/nuevo" class="space-y-4" x-data="{ lugar: '', pais: '' }">
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="block text-xs font-medium text-slate-600 mb-1">Apellidos <span class="text-red-500">*</span></label>
@@ -424,22 +425,12 @@
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="block text-xs font-medium text-slate-600 mb-1">Título</label>
-          <select name="titulo" class="input w-full">
-            <option value="">— Sin especificar —</option>
-            <option>Contador</option><option>Contadora</option>
-            <option>Abogado</option><option>Abogada</option>
-            <option>Economista</option>
-            <option>Administrador</option><option>Administradora</option>
-          </select>
+          <input name="titulo" class="input w-full" list="titulos-nuevo" placeholder="Contador, Abogado…">
+          <datalist id="titulos-nuevo">{% for t in titulos %}<option value="{{ t }}">{% endfor %}</datalist>
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-600 mb-1">Ubicación</label>
-          <select name="ubicacion" class="input w-full">
-            <option value="">— Sin especificar —</option>
-            <option>Lima</option><option>La Libertad</option>
-            <option>Lambayeque</option><option>Arequipa</option>
-            <option>Piura</option><option>Puno</option>
-          </select>
+          {{ campo_ubicacion(departamentos, "lugar", "pais", con_nombres=True) }}
         </div>
       </div>
       <div>

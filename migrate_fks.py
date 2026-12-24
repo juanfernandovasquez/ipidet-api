@@ -290,8 +290,10 @@ def migrate_facturas_credito_empresa():
 
 def migrate_payments_producto_id():
     """
-    Asigna producto_id a payments que no lo tienen.
-    Lima → cuota_anual; demás ubicaciones → cuota_provincia.
+    Asigna producto_id a payments que no lo tienen, con la misma regla que el resto de la plataforma
+    (`db._tipo_cuota`): solo un departamento del Perú fuera de Lima paga la cuota de provincia; Lima, el extranjero y
+    sin ubicación, la cuota anual. Antes aquí todo lo que no fuera «lima» quedaba como provincia (así un socio sin
+    ubicación quedó debiendo la cuota de provincia).
     Solo escribe si el producto existe para ese periodo.
     """
     # Pre-carga todos los productos activos de tipo cuota por (tipo, periodo)
@@ -317,8 +319,8 @@ def migrate_payments_producto_id():
         if not periodo or not member_id:
             continue
 
-        ubicacion = ubicaciones.get(member_id, "")
-        tipo      = "cuota_anual" if ubicacion == "lima" else "cuota_provincia"
+        from webapp.db import _tipo_cuota
+        tipo      = _tipo_cuota(ubicaciones.get(member_id, ""))
         prod_id   = prod_map.get((tipo, periodo))
 
         if not prod_id:

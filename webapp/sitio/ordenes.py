@@ -232,19 +232,25 @@ def pagos_por_verificar() -> dict[str, dict]:
 
 def cerrar_cuotas_ya_pagadas(member_id: str, por_pagar: list[dict] | None = None) -> int:
     """Cierra las solicitudes de cuota abiertas en la web cuya cuota ya figura pagada en Cobranzas (la registró el
-    equipo por otro lado). Sin esto, Mi cuenta seguiría mostrándola «Por pagar». Las que tienen un pago informado
-    (en revisión) no se tocan: esas las revisa el equipo. `por_pagar`: lo que debe, si ya se leyó."""
+    equipo por otro lado). Sin esto, Mi cuenta seguiría mostrándola «Por pagar». También cierra las que aún no se
+    pagan si el monto de la cuota cambió (por ejemplo, se corrigió su ubicación y pasó de la cuota de provincia a la
+    de Lima): se vuelve a generar con el monto de hoy. Las que tienen un pago informado (en revisión u observada con
+    pago) no se tocan: esas las revisa el equipo. `por_pagar`: lo que debe, si ya se leyó."""
     por_pagar = cuotas_por_pagar(member_id) if por_pagar is None else por_pagar
-    pendientes = {(f["payment_id"], int(f["cuota_numero"] or 0)) for f in por_pagar}
+    pendientes = {(f["payment_id"], int(f["cuota_numero"] or 0)): f["monto"] for f in por_pagar}
     n = 0
     for o in ordenes_col.find({"tipo": "cuota", "member_id": member_id, "activa": True, "estado": {"$in": ["por_pagar", "observada"]}},
-                              {"payment_id": 1, "cuota_numero": 1, "estado": 1}):
-        if (o.get("payment_id"), int(o.get("cuota_numero") or 0)) in pendientes:
-            continue
+                              {"payment_id": 1, "cuota_numero": 1, "estado": 1, "monto": 1}):
+        clave = (o.get("payment_id"), int(o.get("cuota_numero") or 0))
+        if clave in pendientes:
+            if o["estado"] != "por_pagar" or abs(float(o.get("monto") or 0) - float(pendientes[clave] or 0)) < 0.01:
+                continue
+            motivo, nota = "El monto de la cuota cambió: vuelve a elegirla para pagar el monto actual.", "cerrada: cambió el monto"
+        else:
+            motivo, nota = "Esta cuota ya figura pagada en IPIDET.", "cerrada: la cuota ya figuraba pagada"
         r = ordenes_col.update_one({"_id": o["_id"], "estado": o["estado"]}, {
-            "$set": {"estado": "anulada", "activa": False, "observacion": "Esta cuota ya figura pagada en IPIDET.",
-                     "updated_at": config.ahora()},
-            "$push": {"historial": _hist("cerrada: la cuota ya figuraba pagada", "sistema")}})
+            "$set": {"estado": "anulada", "activa": False, "observacion": motivo, "updated_at": config.ahora()},
+            "$push": {"historial": _hist(nota, "sistema")}})
         n += r.modified_count
     return n
 
@@ -252,7 +258,9 @@ def cerrar_cuotas_ya_pagadas(member_id: str, por_pagar: list[dict] | None = None
 def pagar_cuota(payment_id: str, cuota_numero, persona: dict) -> tuple[dict, bool]:
     if not persona.get("member_id"):
         raise Invalido("Las cuotas solo las pagan desde aquí los socios activos.")
-    fila = next((f for f in cuotas_por_pagar(persona["member_id"])
+    por_pagar = cuotas_por_pagar(persona["member_id"])
+    cerrar_cuotas_ya_pagadas(persona["member_id"], por_pagar)   # una solicitud abierta con otro monto no se reutiliza
+    fila = next((f for f in por_pagar
                  if f["payment_id"] == payment_id and str(f["cuota_numero"] or "") == str(cuota_numero or "")), None)
     if not fila:
         raise Invalido("Esa cuota ya no figura como pendiente.")

@@ -279,9 +279,12 @@ def create_member(
     notas: str = "",
     periodo_actual: str | None = None,
     linkedin: str = "",
+    extranjero: bool = False,
 ) -> str:
-    """Crea un socio nuevo y su registro de pago del período actual. Devuelve el member_id."""
+    """Crea un socio nuevo y su registro de pago del período actual. Devuelve el member_id.
+    La ubicación debe ser un departamento del Perú o, con `extranjero`, el país (ValueError si no)."""
     linkedin = normalizar_linkedin(linkedin)
+    ubicacion = normalizar_ubicacion(ubicacion, extranjero)
     periodo_actual = periodo_actual or catalogos.get_periodo_actual()
     member_id = _next_member_id()
     # Guard against race condition where two requests call _next_member_id() simultaneously
@@ -587,6 +590,8 @@ def delete_comentario(member_id: str, comentario_id: str):
 
 
 def update_member_estado(member_id: str, estado: str):
+    if estado not in ESTADOS_SOCIO:
+        raise ValueError("El estado del socio es «activo» o «retirar».")
     members_col.update_one(
         {"member_id": member_id},
         {"$set": {"estado": estado}},
@@ -622,6 +627,12 @@ def get_excluidos_comunicaciones() -> list:
 def update_member_tipo_socio(member_id: str, tipo_socio: str):
     if tipo_socio not in catalogos.get_valores_validos("tipos_socio"):
         return
+    if tipo_socio in ("ordinario", "filial"):
+        # Ordinario y filial los decide la ubicación: no se guarda una categoría que la contradiga
+        m = members_col.find_one({"member_id": member_id}, {"ubicacion": 1}) or {}
+        esperado = {"Lima": "ordinario", "Extranjero": "ordinario", "Provincia": "filial"}.get(sede_de(m.get("ubicacion")))
+        if esperado and esperado != tipo_socio:
+            return
     members_col.update_one(
         {"member_id": member_id},
         {"$set": {"tipo_socio": tipo_socio}},
@@ -657,9 +668,33 @@ def normalizar_linkedin(valor: str | None) -> str:
     return f"https://{host}{ruta}"
 
 
-def update_member(member_id: str, fields: dict) -> None:
+ESTADOS_SOCIO = ("activo", "retirar")
+
+
+def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
+    """Edita la ficha. La ubicación se guarda como departamento o país (`extranjero`), la categoría guardada no puede
+    contradecirla, y si la ubicación cambia de Lima a provincia (o al revés) las cuotas aún sin pagar se ajustan
+    (`ajustar_cuotas_a_ubicacion`)."""
     if "linkedin" in fields:
         fields = {**fields, "linkedin": normalizar_linkedin(fields["linkedin"])}
+    actual = members_col.find_one({"member_id": member_id}, {"ubicacion": 1, "tipo_socio": 1, "estado": 1}) or {}
+    if "ubicacion" in fields:
+        v = " ".join(str(fields.get("ubicacion") or "").split())
+        # Lo guardado antes de esta regla se respeta mientras no lo cambien
+        fields = {**fields, "ubicacion": v if v == (actual.get("ubicacion") or "") and v
+                  else normalizar_ubicacion(v, bool(fields.get("extranjero")))}
+    if "estado" in fields and fields["estado"] not in ESTADOS_SOCIO and fields["estado"] != actual.get("estado"):
+        raise ValueError("El estado del socio es «activo» o «retirar».")
+    if "tipo_socio" in fields:
+        ts = (fields.get("tipo_socio") or "").strip().lower()
+        if ts and ts not in ("ordinario", "filial") and ts not in catalogos.get_valores_validos("tipos_socio"):
+            raise ValueError("Ese tipo de socio no está en el catálogo.")
+        sede = sede_de(fields.get("ubicacion", actual.get("ubicacion")))
+        esperado = {"Lima": "ordinario", "Extranjero": "ordinario", "Provincia": "filial"}.get(sede)
+        if ts in ("ordinario", "filial") and esperado and ts != esperado:
+            raise ValueError(f"La ubicación ({fields.get('ubicacion', actual.get('ubicacion'))}) corresponde a un socio "
+                             f"{esperado}, no {ts}. Deja «Según la ubicación» o corrige la ubicación.")
+        fields = {**fields, "tipo_socio": ts}
     ALLOWED = {"apellidos", "nombres", "titulo", "centro_trabajo", "celular",
                "ubicacion", "tipo_socio", "estado", "dni",
                "fecha_ingreso", "fecha_nacimiento", "wp_user_id", "linkedin", "sexo"}
@@ -682,6 +717,9 @@ def update_member(member_id: str, fields: dict) -> None:
                 unset[k] = ""
         else:
             update[k] = (v or "").strip() if isinstance(v, str) else v
+    if update.get("tipo_socio") == "":
+        unset["tipo_socio"] = ""
+        update.pop("tipo_socio")
     ops: dict = {}
     if update:
         ops["$set"] = update
@@ -689,6 +727,10 @@ def update_member(member_id: str, fields: dict) -> None:
         ops["$unset"] = unset
     if ops:
         members_col.update_one({"member_id": member_id}, ops)
+    if "ubicacion" in update and update["ubicacion"] != (actual.get("ubicacion") or ""):
+        catalogos.invalidar()
+        if _tipo_cuota(update["ubicacion"]) != _tipo_cuota(actual.get("ubicacion")):
+            ajustar_cuotas_a_ubicacion(member_id, usuario)
 
 
 def auto_set_wp_user_id(member_id: str, wp_user_id: int):
@@ -701,23 +743,65 @@ def auto_set_wp_user_id(member_id: str, wp_user_id: int):
 
 # ── Payments ──────────────────────────────────────────────────────────────────
 
-# Departamentos del Perú fuera de Lima: quien vive en uno es filial (provincia). Lima y el extranjero son ordinarios
-# (decisión del usuario, 2026-12-22). Es geografía, no un dato de negocio editable.
-_DEPARTAMENTOS_PROVINCIA = {
-    "amazonas", "ancash", "áncash", "apurimac", "apurímac", "arequipa", "ayacucho", "cajamarca", "callao", "cusco",
-    "cuzco", "huancavelica", "huanuco", "huánuco", "ica", "junin", "junín", "la libertad", "lambayeque", "loreto",
-    "madre de dios", "moquegua", "pasco", "piura", "puno", "san martin", "san martín", "tacna", "tumbes", "ucayali",
-}
+# La ubicación de un socio es un departamento del Perú (con su nombre oficial) o, si vive fuera, el país. Quien vive
+# en un departamento distinto de Lima es filial (provincia); Lima y el extranjero son ordinarios (decisión del
+# usuario, 2026-12-22). Es geografía, no un dato de negocio editable.
+DEPARTAMENTOS_PERU = (
+    "Lima", "Amazonas", "Áncash", "Apurímac", "Arequipa", "Ayacucho", "Cajamarca", "Callao", "Cusco", "Huancavelica",
+    "Huánuco", "Ica", "Junín", "La Libertad", "Lambayeque", "Loreto", "Madre de Dios", "Moquegua", "Pasco", "Piura",
+    "Puno", "San Martín", "Tacna", "Tumbes", "Ucayali",
+)
+_ALIAS_DEPARTAMENTO = {"cuzco": "Cusco", "lima metropolitana": "Lima", "lima provincias": "Lima", "lima region": "Lima"}
+
+
+def _clave_lugar(texto: str | None) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFD", (texto or "").strip().lower())
+    return " ".join("".join(c for c in t if unicodedata.category(c) != "Mn").split())
+
+
+_DEPARTAMENTO_POR_CLAVE = {**{_clave_lugar(d): d for d in DEPARTAMENTOS_PERU}, **_ALIAS_DEPARTAMENTO}
+
+
+def departamento_de(texto: str | None) -> str:
+    """El departamento del Perú con su nombre oficial si el texto es uno (sin importar tildes ni mayúsculas); si no, ""."""
+    return _DEPARTAMENTO_POR_CLAVE.get(_clave_lugar(texto), "")
+
+
+def normalizar_ubicacion(valor: str | None, extranjero: bool = False) -> str:
+    """Ubicación lista para guardar: el departamento con su nombre oficial o, si vive en el extranjero, el país.
+    ValueError si no es ninguna de las dos: una ciudad escrita a mano («Trujillo») se leería como extranjero y
+    cobraría la cuota de Lima."""
+    texto = " ".join((valor or "").split())
+    if not texto:
+        return ""
+    dep = departamento_de(texto)
+    if dep:
+        return dep
+    if _clave_lugar(texto) in ("peru", "el peru"):
+        raise ValueError("Elige el departamento del Perú donde vive.")
+    if extranjero:
+        return texto[:60]
+    raise ValueError(f"«{texto}» no es un departamento del Perú. Elige el departamento de la lista o, si vive fuera "
+                     "del Perú, marca «Vive en el extranjero» y escribe el país.")
+
+
+def partes_ubicacion(ubicacion: str | None) -> dict:
+    """Para el formulario: {lugar: departamento | "extranjero" | "", pais}."""
+    dep = departamento_de(ubicacion)
+    if dep or not (ubicacion or "").strip():
+        return {"lugar": dep, "pais": ""}
+    return {"lugar": "extranjero", "pais": ubicacion.strip()}
 
 
 def sede_de(ubicacion: str | None) -> str:
     """«Lima», «Provincia», «Extranjero» o "" (sin ubicación) según la ubicación de la ficha."""
-    u = (ubicacion or "").strip().lower()
-    if not u:
+    if not (ubicacion or "").strip():
         return ""
-    if u == "lima":
+    dep = departamento_de(ubicacion)
+    if dep == "Lima":
         return "Lima"
-    return "Provincia" if u in _DEPARTAMENTOS_PROVINCIA else "Extranjero"
+    return "Provincia" if dep else "Extranjero"
 
 
 def _tipo_cuota(ubicacion: str | None) -> str:
@@ -753,6 +837,64 @@ def categoria_socio(member: dict, pagos: list | None = None) -> dict:
 def _producto_cuota_id(periodo: str, tipo: str) -> str | None:
     prod = productos_col.find_one({"tipo": tipo, "periodo": periodo, "activo": True}, {"_id": 1})
     return str(prod["_id"]) if prod else None
+
+
+def motivo_no_ajustar_cuota(pago: dict, a_cargo: dict | None = None) -> str:
+    """Por qué la cuota de un pago no se puede cambiar sola al cambiar la ubicación del socio ("" = se puede).
+    Solo se ajusta lo que aún no tiene dinero ni documento: lo pagado, lo fraccionado, lo cobrado en parte, lo que
+    tiene comprobante o descuento, o lo que se paga en la web en este momento lo corrige una persona en Cobranzas."""
+    if pago.get("estado") not in ("debe", "exonerado", "no_aplica", "retirar"):
+        return "ya tiene pagos"
+    if pago.get("cuotas") or pago.get("pagos_parciales") or pago.get("monto_total"):
+        return "tiene cuotas o pagos a cuenta"
+    if pago.get("comprobante_id") or pago.get("comprobante_emitido") or pago.get("descuento") or pago.get("en_acuerdo"):
+        return "tiene comprobante, descuento o acuerdo"
+    pid = str(pago.get("_id") or "")
+    if (pagos_a_cargo_de_empresa() if a_cargo is None else a_cargo).get(pid):
+        return "está en una factura al crédito de su empresa"
+    if comprobantes_col.find_one({"items.payment_id": pid, "estado": {"$ne": "anulado"}}, {"_id": 1}):
+        return "tiene un comprobante o borrador"
+    if payments_col.database.web_ordenes.find_one(
+            {"activa": True, "estado": {"$in": ["en_revision", "confirmando"]},
+             "$or": [{"payment_id": pid}, {"items.payment_id": pid}]}, {"_id": 1}):
+        return "tiene un pago de la página web por verificar"
+    return ""
+
+
+def ajustar_cuotas_a_ubicacion(member_id: str, usuario: str = "") -> dict:
+    """Pone a cada cuota del socio que aún no tiene dinero ni documento el producto que corresponde a su ubicación
+    (cuota de Lima o de provincia del mismo período). Antes la cuota quedaba con el producto del día en que se creó y
+    un cambio de ubicación no la corregía: así un socio de Lima quedó debiendo la cuota de provincia. No cambia el
+    estado (R3). Deja constancia en la ficha. Devuelve {cambiadas: [texto], no_ajustables: [texto]}."""
+    m = members_col.find_one({"member_id": member_id}, {"ubicacion": 1}) or {}
+    tipo = _tipo_cuota(m.get("ubicacion"))
+    nombres = {str(p["_id"]): p for p in productos_col.find({"tipo": {"$in": list(catalogos.TIPOS_CUOTA)}},
+                                                            {"nombre": 1, "tipo": 1, "periodo": 1})}
+    res: dict = {"cambiadas": [], "no_ajustables": []}
+    a_cargo = pagos_a_cargo_de_empresa()
+    for p in payments_col.find({"member_id": member_id}):
+        actual = nombres.get(str(p.get("producto_id") or ""))
+        if p.get("producto_id") and not actual:
+            continue   # otro tipo de producto (no es una cuota anual): no se toca
+        if actual and actual.get("tipo") == tipo:
+            continue
+        nuevo = _producto_cuota_id(str(p.get("periodo") or ""), tipo)
+        if not nuevo or nuevo == str(p.get("producto_id") or ""):
+            continue
+        antes = actual.get("nombre") if actual else "sin producto"
+        motivo = motivo_no_ajustar_cuota(p, a_cargo)
+        if motivo:
+            if p.get("estado") in catalogos.ESTADOS_CON_DEUDA:   # lo ya pagado es historia: no se avisa
+                res["no_ajustables"].append(f"{p.get('periodo')}: sigue como «{antes}» ({motivo})")
+            continue
+        payments_col.update_one({"_id": p["_id"], "producto_id": p.get("producto_id")}, {"$set": {"producto_id": nuevo}})
+        res["cambiadas"].append(f"{p.get('periodo')}: «{antes}» → «{nombres[nuevo]['nombre']}»")
+    if res["cambiadas"] or res["no_ajustables"]:
+        texto = f"Cuota según la ubicación ({m.get('ubicacion') or 'sin ubicación'}): " + "; ".join(
+            res["cambiadas"] + [f"revisar en Cobranzas — {x}" for x in res["no_ajustables"]])
+        add_comentario(member_id, texto + (f" · {usuario}" if usuario else ""))
+        catalogos.invalidar()
+    return res
 
 
 def generar_cobros_periodo(periodo: str) -> dict:
@@ -2010,15 +2152,16 @@ def get_or_create_payment(member_id: str, periodo: str) -> str:
     if existing:
         return str(existing["_id"])
     new_id = ObjectId()
+    nuevo = {"_id": new_id, "member_id": member_id, "periodo": periodo, "estado": "debe",
+             "created_at": datetime.now(timezone.utc)}
+    # Nace con la cuota que corresponde a la ubicación del socio (como generar_cobros_periodo y create_member)
+    m = members_col.find_one({"member_id": member_id}, {"ubicacion": 1}) or {}
+    producto_id = _producto_cuota_id(periodo, _tipo_cuota(m.get("ubicacion")))
+    if producto_id:
+        nuevo["producto_id"] = producto_id
     result = payments_col.update_one(
         {"member_id": member_id, "periodo": periodo},
-        {"$setOnInsert": {
-            "_id": new_id,
-            "member_id": member_id,
-            "periodo": periodo,
-            "estado": "debe",
-            "created_at": datetime.now(timezone.utc),
-        }},
+        {"$setOnInsert": nuevo},
         upsert=True,
     )
     if result.upserted_id:
@@ -6472,15 +6615,25 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
         raise ValueError("Postulación no encontrada")
     if d.get("etapa") != "aprobado":
         raise ValueError("Primero marca la postulación como «Aprobado»")
-    persona = publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}, {"email": 1})
+    persona = publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}, {"email": 1, "ciudad": 1})
     socio = _socio_con_email((persona or {}).get("email", ""))
     if socio:
         raise ValueError(f"Su correo ya pertenece al socio {socio.get('member_id')}")
+    # La sede que decidió el equipo (lima | provincia) y la ubicación de la ficha deben decir lo mismo: de ellas sale
+    # la cuota de cada año. Nada se deduce: si no cuadran, se corrige antes del alta.
+    ciudad = ((persona or {}).get("ciudad") or "").strip()
+    ubicacion = departamento_de(ciudad)
+    if d.get("sede") == "provincia" and sede_de(ubicacion) != "Provincia":
+        raise ValueError(f"Es socio de provincia, pero su ciudad en Público («{ciudad or 'vacía'}») no es un departamento "
+                         "fuera de Lima. Corrige la ciudad en su ficha de Público (por ejemplo «La Libertad») y vuelve a intentarlo.")
+    if d.get("sede") != "provincia" and sede_de(ubicacion) == "Provincia":
+        raise ValueError(f"Su ciudad en Público es {ubicacion}, pero la sede de la postulación es Lima. "
+                         "Corrige la sede o la ciudad antes del alta.")
     pi = d.get("pago_ingreso") or {}
     anual = next((i for i in pi.get("items") or [] if i.get("concepto") == "anual"), None)
     if anual:
         periodo_actual = anual["periodo"]   # pagó esa cuota anual: su primer pago es de ese período
-    mid = convert_prospecto_to_member(d["prospecto_id"], periodo_actual, cerrar_postulacion=False)
+    mid = convert_prospecto_to_member(d["prospecto_id"], periodo_actual, cerrar_postulacion=False, ubicacion=ubicacion)
     if d.get("tipo_socio"):
         update_member_tipo_socio(mid, d["tipo_socio"])
     if anual:
@@ -6539,7 +6692,7 @@ def tablero_postulantes(docs: list | None = None) -> dict:
 
 
 def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = None,
-                                cerrar_postulacion: bool = True) -> str:
+                                cerrar_postulacion: bool = True, ubicacion: str | None = None) -> str:
     """Crea un socio desde el prospecto y lo marca como convertido. Devuelve el member_id.
     Si tiene una postulación abierta, queda cerrada como «Ya es socio»."""
     p = publico_col.find_one({"_id": ObjectId(prospecto_id)})
@@ -6550,6 +6703,11 @@ def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = 
     socio = _socio_con_email(p.get("email", ""))
     if socio:
         raise ValueError(f"Su correo ya pertenece al socio {socio.get('member_id')}")
+    # La ciudad de Público es texto libre: solo pasa a la ficha si es un departamento (una ciudad como «Trujillo» se
+    # leería como extranjero y cobraría la cuota de Lima). Si no, queda sin ubicación y se anota para completarla.
+    ciudad = (p.get("ciudad") or "").strip()
+    if ubicacion is None:
+        ubicacion = departamento_de(ciudad)
     mid = create_member(
         apellidos      = p.get("apellido") or "",
         nombres        = p.get("nombre") or "",
@@ -6557,10 +6715,13 @@ def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = 
         email          = p.get("email") or "",
         celular        = p.get("celular") or "",
         centro_trabajo = p.get("empresa") or "",
-        ubicacion      = p.get("ciudad") or "",
+        ubicacion      = ubicacion,
         notas          = p.get("notas") or "",
         periodo_actual = periodo_actual,
     )
+    if ciudad and not ubicacion:
+        add_comentario(mid, f"En Público figuraba la ciudad «{ciudad}», que no es un departamento: "
+                            "elige su departamento (o el país) en «Editar».")
     update_prospecto(prospecto_id, {"estado": "convertido", "member_id": mid})
     if cerrar_postulacion:
         abierta = postulacion_abierta(prospecto_id)
