@@ -1,23 +1,27 @@
 """Consulta de RUC (padrón de SUNAT) y DNI en APISPERU, para no escribir a mano los datos de quien factura o cobra.
 La usan el constructor de comprobantes, los proveedores de Egresos y, solo con RUC, la página web.
 
-- Solo lee y propone: no crea ni cambia empresas ni socios; quien factura revisa y guarda.
+- Solo lee y propone: no crea ni cambia empresas ni socios; quien factura revisa y guarda. La única excepción es
+  `completar_ficha`: el DNI de una boleta ya emitida pasa a la ficha del asociado que no lo tenía.
 - Primero mira lo propio (Empresas por RUC, padrón por DNI). Un RUC consultado se recuerda unos días para no gastar
   consultas del plan; el DNI es un dato personal: no se guarda la respuesta (solo se recuerda unos minutos en memoria,
   para que revisar y emitir la misma boleta gaste una consulta).
 - `revisar_nombre`: ninguna boleta de la plataforma sale con un nombre que no sea el de su DNI (2026-12-25).
 - Token propio (APISPERU_DNIRUC_TOKEN), distinto del de facturación. Va en la cabecera, nunca en la dirección.
 """
+import logging
 import re
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
 import httpx
+from bson import ObjectId
 
 from config import settings
 from webapp import db as pdb
 
+log = logging.getLogger(__name__)
 URL = "https://dniruc.apisperu.com/api/v1"
 DIAS_RUC = 15
 cache_col = pdb.companies_col.database["consultas_ruc"]
@@ -140,6 +144,34 @@ def revisar_nombre(comp: dict, member: dict | None = None) -> dict:
     mensaje = {"igual": "", "parecido": f"El DNI {dni} es de {p['nombre']}, pero la boleta dice «{_texto(nombre)}». Corrige el nombre.",
                "otro": f"El DNI {dni} es de {p['nombre']}, no de «{_texto(nombre)}». Revisa el número de DNI."}[estado]
     return {"estado": estado, "oficial": p["nombre"], "mensaje": mensaje}
+
+
+def completar_ficha(comp_id: str) -> bool:
+    """Boleta emitida a nombre de un asociado (por su llave, `destinatario_id`) cuya ficha no tenía DNI: lo guarda en su
+    ficha. Nunca reemplaza un DNI ya escrito, ni pone uno que es de otro socio o de otra persona. Un fallo aquí no puede
+    afectar a la boleta, que ya está emitida."""
+    try:
+        comp = pdb.comprobantes_col.find_one({"_id": ObjectId(comp_id)}, {
+            "tipo": 1, "estado": 1, "numero": 1, "empresa": 1, "destinatario_id": 1, "destinatario_dni": 1, "destinatario_nombre": 1}) or {}
+        mid, dni = comp.get("destinatario_id"), str(comp.get("destinatario_dni") or "").strip()
+        if (comp.get("tipo") != "boleta" or comp.get("estado") != "emitido" or comp.get("empresa") or not mid
+                or dni == "00000000" or not re.fullmatch(r"[0-9]{8}", dni)):
+            return False
+        m = pdb.members_col.find_one({"member_id": mid, "dni": {"$in": [None, ""]}}, {"nombres": 1, "apellidos": 1})
+        if not m or pdb.members_col.find_one({"dni": dni}, {"_id": 1}):
+            return False
+        ficha, oficial = f"{m.get('nombres') or ''} {m.get('apellidos') or ''}", persona_de_dni(dni)
+        # Sin consulta, al menos la boleta tiene que decir el mismo nombre que la ficha
+        if (_palabras(ficha) != _palabras(comp.get("destinatario_nombre")) if oficial.get("error")
+                else comparar(ficha, oficial) == "otro"):
+            return False
+        r = pdb.members_col.update_one({"member_id": mid, "dni": {"$in": [None, ""]}}, {"$set": {"dni": dni}})
+        if r.modified_count:
+            pdb.add_comentario(mid, f"DNI completado con el de su boleta {comp.get('numero') or ''}.")
+        return bool(r.modified_count)
+    except Exception:
+        log.exception("No se pudo completar el DNI de la ficha con el comprobante %s", comp_id)
+        return False
 
 
 def _dni(dni: str) -> dict:

@@ -2671,6 +2671,9 @@ async def comprobante_add(request: Request):
     if es_credito:
         pdb.sync_comp_credito_to_payments(comp_id, "debe")
     _anotar_ingreso(items, numero, data, _usuario(request))
+    if numero:          # emitida en SOL; la de la plataforma, cuando SUNAT la acepta
+        from webapp import consulta_documento
+        await _en_hilo(consulta_documento.completar_ficha, comp_id)
 
     return {"ok": True, "id": comp_id, "estado": estado,
             "pre_registrado": estado == "pre_registrado",
@@ -3001,6 +3004,8 @@ async def comprobantes_import_xml(
             if extra:
                 pdb.comprobantes_col.update_one({"_id": pre_match["_id"]}, {"$set": extra})
             pdb.vincular_notas_pendientes(pre_comp_id, numero)
+            from webapp import consulta_documento
+            await _en_hilo(consulta_documento.completar_ficha, pre_comp_id)
             items = list(pre_match.get("items") or data["items"])
             if not items:
                 items = data["items"]
@@ -3271,6 +3276,8 @@ async def comprobante_update(comprobante_id: str, request: Request):
             medio_pago=fields.get("medio_pago", ""),
             fecha_pago=fields.get("fecha_pago", ""),
         )
+    from webapp import consulta_documento
+    await _en_hilo(consulta_documento.completar_ficha, comprobante_id)
 
     return {"ok": True}
 
@@ -3693,6 +3700,7 @@ async def sunat_emitir(comp_id: str, request: Request):
 
 
 def _al_quedar_emitido(comp_id: str) -> None:
+    from webapp import consulta_documento
     """Un comprobante de la plataforma que SUNAT aceptó: deja de ser borrador y recién entonces marca sus pagos."""
     comp = pdb.comprobantes_col.find_one({"_id": _oid(comp_id)})
     if not comp:
@@ -3710,6 +3718,7 @@ def _al_quedar_emitido(comp_id: str) -> None:
     if era_borrador and forma_pago.cuotas_de(comp):
         pdb.update_comprobante(comp_id, {"estado_credito": comp.get("estado_credito") or "pendiente"})
         pdb.sync_comp_credito_to_payments(comp_id, "debe")
+    consulta_documento.completar_ficha(comp_id)
 
 
 def _verificar_en_sunat(comp: dict, usuario: str) -> dict:

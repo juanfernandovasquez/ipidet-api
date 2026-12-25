@@ -26,7 +26,7 @@ def oficial(dni):
 class Identidad(unittest.TestCase):
     def setUp(self):
         limpiar()
-        for c in ("web_cuentas", "web_sesiones", "web_limites", "members", "publico", "config"):
+        for c in ("web_cuentas", "web_sesiones", "web_limites", "members", "publico", "config", "comprobantes"):
             db[c].delete_many({})
         db.config.insert_one({"_id": "sitio_config", "publicada": True})
         _limpiar_cache()
@@ -134,6 +134,28 @@ class Identidad(unittest.TestCase):
         with self.assertRaises(ValueError):
             pdb.create_member("OTRA", "Persona", ubicacion="Lima", cuota_desde="2027", dni="00000011")
         self.assertEqual(db.members.count_documents({}), 1)
+
+    def test_boleta_emitida_completa_la_ficha(self):
+        def boleta(**k):
+            return str(db.comprobantes.insert_one({"tipo": "boleta", "estado": "emitido", "numero": "B001-1", "destinatario_id": "IPIDET-9001",
+                                                   "destinatario_dni": "00000011", "destinatario_nombre": "PRUEBA, Ana", **k}).inserted_id)
+        dni = lambda: db.members.find_one({"member_id": "IPIDET-9001"}).get("dni")  # noqa: E731
+        self.socio()
+        for mal in ({"estado": "pre_registrado"}, {"tipo": "factura"}, {"destinatario_id": ""}, {"destinatario_dni": ""},
+                    {"destinatario_dni": "00000012"},                                             # el de su hermano
+                    {"destinatario_dni": "00000099", "destinatario_nombre": "Otra Persona"}):     # sin consulta y otro nombre
+            self.assertFalse(cd.completar_ficha(boleta(**mal)), mal)
+        self.assertIsNone(dni())
+        # Plataforma: recién cuando SUNAT la acepta
+        appmod._al_quedar_emitido(boleta(estado="pre_registrado"))
+        self.assertEqual(dni(), "00000011")
+        self.assertEqual(len(db.members.find_one({})["comentarios"]), 1)
+        self.assertFalse(cd.completar_ficha(boleta(destinatario_dni="00000099", destinatario_nombre="Ana Prueba")))   # no reemplaza
+        self.assertEqual(dni(), "00000011")
+        # Un DNI que ya es de otro socio no se repite; sin servicio basta que la boleta diga su mismo nombre
+        db.members.insert_one({"member_id": "IPIDET-9002", "nombres": "Ana", "apellidos": "PRUEBA", "emails": []})
+        self.assertFalse(cd.completar_ficha(boleta(destinatario_id="IPIDET-9002")))
+        self.assertTrue(cd.completar_ficha(boleta(destinatario_id="IPIDET-9002", destinatario_dni="00000099")))
 
     def test_solicitud_usa_lo_de_la_cuenta(self):
         from webapp.sitio import admision
