@@ -125,6 +125,9 @@ python migrate_medio_comprobantes.py --probar
 # Guarda la categoría de cada socio según su cuota anual: S/ 350 (provincia) = filial; otra = ordinario (idempotente)
 python migrate_categoria_por_cuota.py --probar
 
+# Pasa el estado «N/A» (aún no era socio) a la «Primera cuota» del socio y quita esos cobros vacíos (idempotente)
+python migrate_primera_cuota.py --probar
+
 # Pasa los pagos con estados eliminados (Pendiente, Por cobrar, Revisar, En revisión) a los que quedan (idempotente)
 python migrate_estados_pago.py --probar
 
@@ -634,7 +637,7 @@ generar_cobros_periodo() · create_member() · get_or_create_payment()
         │                                               │
         │ update_payment(estado=...)  [manual]          │
         ▼                                               │
-    "debe"    "pagado"    "exonerado"    "no_aplica"    │
+    "debe"    "pagado"    "exonerado"                   │
     "retirar"                                           │
         │                                               │
         │ add_cuota()                                   │
@@ -665,9 +668,9 @@ generar_cobros_periodo() · create_member() · get_or_create_payment()
 | `sync_comp_credito_to_payments` | Factura al crédito cobrada (todas sus cuotas) | `"pagado"` en los pagos de sus líneas |
 | `sync_comp_credito_to_payments` | Factura al crédito sin cobrar | `"debe"` (Cobranzas la muestra «a cargo de la empresa») |
 
-**Las transiciones manuales** (vía `update_payment`) son las únicas que cambian entre: `"debe"`, `"pagado"`, `"exonerado"`, `"no_aplica"`, `"retirar"`.
+**Las transiciones manuales** (vía `update_payment`) son las únicas que cambian entre: `"debe"`, `"pagado"`, `"exonerado"`, `"retirar"`.
 
-**Siete estados, ni uno más** (decisión del usuario, 2026-12-10): pagado, debe, fraccionamiento, parcial, exonerado, N/A y retirar (`catalogos.ESTADOS_PAGO`). «Pendiente», «Por cobrar», «Revisar» y «En revisión» se eliminaron (`ESTADOS_PAGO_RETIRADOS`, `migrate_estados_pago.py`). `update_payment` rechaza un estado desconocido (y pasa un estado retirado a «debe»), así nada los vuelve a escribir. Los selectores de estado salen de `status_labels`: no escribas `<option>` de estados a mano. Lo que esos estados intentaban decir ahora se calcula de su fuente, siempre al día:
+**Seis estados, ni uno más** (decisión del usuario, 2026-12-10; «N/A» se retiró el 2026-12-24): pagado, debe, fraccionamiento, parcial, exonerado y retirar (`catalogos.ESTADOS_PAGO`). «N/A» solo servía para «aún no era socio ese año»: ahora es la **Primera cuota** del socio (`members.cuota_desde`, ver 7.3) y `update_payment` lo rechaza con esa explicación (`ESTADO_NO_APLICA_RETIRADO`). «Pendiente», «Por cobrar», «Revisar» y «En revisión» se eliminaron (`ESTADOS_PAGO_RETIRADOS`, `migrate_estados_pago.py`). `update_payment` rechaza un estado desconocido (y pasa un estado retirado a «debe»), así nada los vuelve a escribir. Los selectores de estado salen de `status_labels`: no escribas `<option>` de estados a mano. Lo que esos estados intentaban decir ahora se calcula de su fuente, siempre al día:
 
 | Antes | Ahora | De dónde sale |
 |---|---|---|
@@ -717,6 +720,16 @@ tipo_socio       string    categoría: "ordinario" (cuota de Lima, S/ 780) | "fi
 dni              string | null
 wp_user_id       int | null   ID del usuario en WordPress/WooCommerce
 fecha_ingreso    datetime | null
+cuota_desde      string    **Primera cuota**: el primer año que paga (2026-12-24, reemplaza al estado «N/A»). Antes de ese
+                           año no existe cobro: `generar_cobros_periodo` lo salta, `get_or_create_payment` lo rechaza
+                           (ValueError) y Cobranzas muestra «Aún no era socio» (no cuenta como «sin registro»). Quien ingresa
+                           en la Asamblea de fin de año paga desde el siguiente: en el alta de un postulante sale del
+                           `periodo_cuota` de su convocatoria; en «Nuevo socio» se elige (por defecto el año de trabajo) y
+                           `create_member` crea un cobro por año desde ella. Se edita en la ficha («Editar»); al ponerla,
+                           `aplicar_primera_cuota` borra los cobros anteriores sin dinero ni documento (copia en
+                           `payments_eliminados`) y avisa los demás. Vacío = desde antes de la plataforma (sin límite).
+                           `migrate_primera_cuota.py` pasó los «N/A» a esto. Salud lista los cobros anteriores a la primera
+                           cuota y los que no cuadran con la fecha de ingreso.
 fecha_nacimiento datetime | null
 estado           string    "activo" | "retirar"
 emails           [{
@@ -2375,7 +2388,7 @@ Datos de un caso real, para no volver a descubrirlos. Los montos de ejemplo son 
 
 ## 32. Salud del ecosistema y pruebas {#salud}
 
-**`/salud`** (`webapp/salud.py`, permiso `salud`, 2026-12-23): registros a los que les falta la llave que los une con otro módulo (R16): pagos con empresa o comprobante escritos sin vínculo, pagos sin fecha, cuotas facturadas sin su pago, facturas sin empresa, líneas sin producto, pagos web sin comprobante, empresas por revisar, socios sin vincular a la empresa que pagó su cuota, banco sin conciliar, egresos sin operación o proveedor, socios sin correo habilitado, correos en dos fichas, socios activos sin categoría guardada y deudas con la cuota que no corresponde a su categoría.
+**`/salud`** (`webapp/salud.py`, permiso `salud`, 2026-12-23): registros a los que les falta la llave que los une con otro módulo (R16): pagos con empresa o comprobante escritos sin vínculo, pagos sin fecha, cuotas facturadas sin su pago, facturas sin empresa, líneas sin producto, pagos web sin comprobante, empresas por revisar, socios sin vincular a la empresa que pagó su cuota, banco sin conciliar, egresos sin operación o proveedor, socios sin correo habilitado, correos en dos fichas, socios activos sin categoría guardada, deudas con la cuota que no corresponde a su categoría, cobros anteriores a su primera cuota y cobros que no cuadran con su fecha de ingreso.
 - **Solo lee.** No corrige ni sugiere a quién corresponde: enlaza a la pantalla donde se completa. No agregar botones de «corregir todo».
 - Mira desde el primer día del mes anterior (lo pasado no se corrige); `?desde=` cambia la fecha.
 - Cada revisión declara la sección donde se corrige y solo la ve quien la tiene. Un vínculo nuevo entre módulos lleva su revisión en `salud.revisar`.

@@ -16,6 +16,7 @@
   "titulo":           member.titulo or "",
   "centro_trabajo":   member.centro_trabajo or "",
   "celular":          member.celular or "",
+  "cuota_desde":      member.cuota_desde or "",
   "lugar":            lugar_form.lugar,
   "pais":             lugar_form.pais,
   "estado":           member.estado or "activo",
@@ -115,6 +116,9 @@
             </button>
             {% if member.tipo_socio and member.tipo_socio not in ('ordinario', 'filial') %}
             <span class="badge badge-gray">{{ member.tipo_socio | title }}</span>
+            {% endif %}
+            {% if member.cuota_desde %}
+            <span class="badge badge-gray" title="El primer año que paga: antes de ese año no existe cobro"><i class="fa-solid fa-calendar-check mr-1"></i>Primera cuota {{ member.cuota_desde }}</span>
             {% endif %}
             <span class="badge badge-gray" title="Dónde vive hoy. No cambia su categoría ni su cuota">
               <i class="fa-solid fa-location-dot mr-1"></i>{{ ('Vive en ' ~ cat.lugar) if cat.lugar else 'Sin ubicación' }}
@@ -777,6 +781,14 @@
             <input type="date" x-model="form.fecha_ingreso" class="input w-full text-sm">
           </div>
           <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Primera cuota</label>
+            <select x-model="form.cuota_desde" class="input w-full text-sm">
+              <option value="">Desde antes de la plataforma</option>
+              {% for per in periodos_categoria | sort %}<option value="{{ per }}">{{ per }}</option>{% endfor %}
+            </select>
+            <p class="text-[11px] text-slate-500 mt-1">El primer año que paga. Antes de ese año no existe cobro.</p>
+          </div>
+          <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Fecha de nacimiento</label>
             <input type="date" x-model="form.fecha_nacimiento" class="input w-full text-sm">
           </div>
@@ -921,6 +933,7 @@ function memberPage() {
       titulo:           raw.titulo           || '',
       centro_trabajo:   raw.centro_trabajo   || '',
       celular:          raw.celular          || '',
+      cuota_desde:      raw.cuota_desde      || '',
       lugar:            raw.lugar            || '',
       pais:             raw.pais             || '',
       estado:           raw.estado           || 'activo',

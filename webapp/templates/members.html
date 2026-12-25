@@ -443,6 +443,13 @@
           </select>
           <p class="text-[11px] text-slate-500 mt-1">Se fija al inscribirse según dónde vive hoy y no cambia si después se muda.</p>
         </div>
+        <div class="col-span-2">
+          <label class="block text-xs font-medium text-slate-600 mb-1">Primera cuota <span class="text-red-500">*</span></label>
+          <select name="cuota_desde" required class="input w-full">
+            {% for per in periodos_alta %}<option value="{{ per }}" {% if per == periodo_actual %}selected{% endif %}>{{ per }}</option>{% endfor %}
+          </select>
+          <p class="text-[11px] text-slate-500 mt-1">El primer año que paga. Quien ingresa en la Asamblea de fin de año paga desde el siguiente. Antes de ese año no se le cobra.</p>
+        </div>
       </div>
       <div>
         <label class="block text-xs font-medium text-slate-600 mb-1">Email</label>

@@ -266,6 +266,8 @@
               onclick="window.dispatchEvent(new CustomEvent('billing-abrir',{detail:JSON.parse(this.dataset.pay)}))">
             {{ p_ant.get('fecha_pago') | format_fecha }}
           </td>
+          {% elif row.no_socio_anterior %}
+          <td colspan="3" class="px-3 py-3 text-center text-xs"><span class="badge badge-gray" title="Su primera cuota es la de {{ row.cuota_desde }}">Aún no era socio</span></td>
           {% else %}
           <td colspan="3" class="px-3 py-3 text-center text-slate-200 text-xs">—</td>
           {% endif %}
@@ -300,6 +302,8 @@
               onclick="window.dispatchEvent(new CustomEvent('billing-abrir',{detail:JSON.parse(this.dataset.pay)}))">
             {{ p_act.get('fecha_pago') | format_fecha }}
           </td>
+          {% elif row.no_socio_actual %}
+          <td colspan="3" class="px-3 py-3 text-center text-xs border-l-2 border-l-slate-200"><span class="badge badge-gray" title="Su primera cuota es la de {{ row.cuota_desde }}">Aún no era socio</span></td>
           {% else %}
           <td colspan="3" class="px-3 py-3 text-center text-slate-200 text-xs border-l-2 border-l-slate-200">—</td>
           {% endif %}

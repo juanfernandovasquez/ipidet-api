@@ -37,7 +37,7 @@ def revisar(desde: str, ve=lambda seccion: True) -> list[dict]:
     """[{clave, seccion, titulo, porque, corregir, total, filas: [{texto, detalle, fecha, enlace}]}]"""
     socios = {m["member_id"]: m for m in db.members.find({"member_id": {"$nin": list(VACIO)}}, {
         "member_id": 1, "apellidos": 1, "nombres": 1, "estado": 1, "emails.email": 1, "emails.estado": 1, "emails.origen": 1, "empresa_id": 1,
-        "ubicacion": 1, "tipo_socio": 1})}
+        "ubicacion": 1, "tipo_socio": 1, "cuota_desde": 1, "fecha_ingreso": 1})}
     empresas = {str(e["_id"]): e for e in db.companies.find({}, {"nombre": 1, "ruc": 1, "por_revisar": 1})}
     res: list[dict] = []
 
@@ -187,6 +187,33 @@ def revisar(desde: str, ve=lambda seccion: True) -> list[dict]:
                 "Si la categoría está mal, cámbiala en la ficha (la cuota se ajusta). Si está bien y el pago ya tiene "
                 "cuotas, pagos a cuenta o comprobante, revísalo en Cobranzas.",
                 filas)
+
+        # Primera cuota: antes de ella no existe cobro (reemplaza al antiguo «N/A»)
+        antes, raros = [], []
+        for p in db.payments.find({}, {"member_id": 1, "periodo": 1, "estado": 1}):
+            m = socios.get(p.get("member_id"))
+            if not m:
+                continue
+            per, ingreso = str(p.get("periodo") or ""), m.get("fecha_ingreso")
+            anio_ing = ingreso.strftime("%Y") if hasattr(ingreso, "strftime") else str(ingreso or "")[:4]
+            mes_ing = ingreso.month if hasattr(ingreso, "month") else 0
+            estado = catalogos.ESTADOS_PAGO.get(p.get("estado"), (p.get("estado") or "",))[0]
+            if pdb.primera_cuota_posterior(m, per):
+                antes.append(de_socio(p["member_id"], f"{per}: {estado} · primera cuota {m['cuota_desde']}"))
+            elif not m.get("cuota_desde") and anio_ing and per < anio_ing:   # con primera cuota puesta ya se confirmó
+                raros.append(de_socio(p["member_id"], f"{per}: {estado} · ingresó en {anio_ing}"))
+            elif not m.get("cuota_desde") and anio_ing == per and mes_ing >= 11:
+                raros.append(de_socio(p["member_id"], f"{per}: {estado} · ingresó en {mes_ing}/{anio_ing}"))
+        agregar("cobro_antes_primera_cuota", "members", "Cobros de años anteriores a su primera cuota",
+                "Antes de su primera cuota no existe cobro. Estos tienen pagos o comprobante, así que no se quitaron solos.",
+                "Revisa el cobro en Cobranzas: si no era socio, anúlalo; si sí lo era, corrige su «Primera cuota» en la ficha.",
+                antes)
+        agregar("cobro_antes_ingreso", "members", "Cobros que no cuadran con su fecha de ingreso",
+                "Un cobro de un año anterior a su ingreso, o del mismo año si ingresó en la Asamblea de noviembre o diciembre "
+                "(esos pagan desde el año siguiente).",
+                "Confirma en la ficha su «Primera cuota» (y su fecha de ingreso): con la primera cuota puesta, el caso sale de esta lista "
+                "o pasa a la de arriba.",
+                raros)
     return res
 
 

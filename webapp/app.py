@@ -422,6 +422,7 @@ def members_list(
         ubicaciones=pdb.get_member_ubicaciones(),
         titulos=pdb.get_member_titulos(),
         departamentos=pdb.DEPARTAMENTOS_PERU,
+        periodos_alta=sorted(set(catalogos.get_periodos_cobro()) | {catalogos.get_periodo_actual()}, reverse=True),
     ))
 
 
@@ -532,6 +533,7 @@ async def member_nuevo(
     ubicacion:       str = Form(""),
     extranjero:      str = Form(""),
     categoria:       str = Form(""),
+    cuota_desde:     str = Form(""),
     fecha_ingreso:   str = Form(""),
     notas:           str = Form(""),
     linkedin:        str = Form(""),
@@ -550,7 +552,7 @@ async def member_nuevo(
         apellidos=apellidos, nombres=nombres, titulo=titulo,
         email=email, celular=celular, centro_trabajo=centro_trabajo,
         ubicacion=ubicacion, fecha_ingreso=fecha_ingreso, notas=notas, linkedin=linkedin, extranjero=bool(extranjero),
-        categoria=categoria,
+        categoria=categoria, cuota_desde=cuota_desde.strip() or None,
     )
     return RedirectResponse(f"/members/{member_id}", status_code=303)
 
@@ -855,7 +857,10 @@ async def guardar_factura_empresa(request: Request):
     resolved = []
     for s in socios:
         member_id  = s.get("member_id")
-        payment_id = s.get("payment_id") or pdb.get_or_create_payment(member_id, periodo)
+        try:
+            payment_id = s.get("payment_id") or pdb.get_or_create_payment(member_id, periodo)
+        except ValueError as exc:   # aún no era socio en ese período
+            return JSONResponse({"error": str(exc)}, status_code=422)
         resolved.append((member_id, payment_id))
 
     # Create one comprobante document covering all members before marking payments
@@ -1235,6 +1240,9 @@ async def api_billing_update(payment_id: str, request: Request):
     comp_emit = data.get("comprobante_emitido")
     if isinstance(comp_emit, str):
         comp_emit = comp_emit == "true"
+    if data.get("estado") == catalogos.ESTADO_NO_APLICA_RETIRADO:
+        return JSONResponse({"ok": False, "error": "«N/A» ya no existe: si aún no era socio ese año, pon su «Primera cuota» "
+                                                   "en la ficha del socio."}, status_code=400)
     if data.get("estado", "debe") not in catalogos.ESTADOS_PAGO and data.get("estado") not in catalogos.ESTADOS_PAGO_RETIRADOS:
         return JSONResponse({"ok": False, "error": f"Estado de pago desconocido: «{data.get('estado')}»."}, status_code=400)
     pdb.update_payment(
@@ -1605,7 +1613,10 @@ async def fraccionamiento_nuevo(
     periodo = periodo.strip()
     if not member_id or not periodo:
         return RedirectResponse(f"/fraccionamientos?periodo={periodo}", status_code=303)
-    payment_id = pdb.get_or_create_payment(member_id, periodo)
+    try:
+        payment_id = pdb.get_or_create_payment(member_id, periodo)
+    except ValueError as exc:   # aún no era socio en ese período
+        return RedirectResponse(f"/fraccionamientos?error={_quote(str(exc))}", status_code=303)
     # Plan con total fijo: lo que vale el pago, en 2 o 3 cuotas iguales; solo Lima (webapp/fraccionamiento.py)
     from webapp import fraccionamiento as _fr
     try:
@@ -2467,8 +2478,11 @@ def _resolve_payment_ids(items: list) -> None:
         if prod and prod.get("periodo"):
             periodo = prod["periodo"]
             if prod.get("tipo") in ("cuota_anual", "cuota_provincia"):
-                # These may not exist yet — create on demand (expected flow)
-                pmt_id = pdb.get_or_create_payment(item["member_id"], periodo)
+                # These may not exist yet — create on demand (expected flow); not before his first cuota
+                try:
+                    pmt_id = pdb.get_or_create_payment(item["member_id"], periodo)
+                except ValueError:
+                    continue
             else:
                 # Other product types: only link if payment already exists
                 pmt = pdb.payments_col.find_one(

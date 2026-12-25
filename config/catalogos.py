@@ -32,9 +32,11 @@ ESTADOS_PAGO: dict[str, tuple[str, str]] = {
     "fraccionamiento": ("Fraccionamiento", "amber"),
     "parcial":         ("Parcial",         "blue"),
     "exonerado":       ("Exonerado",       "gray"),
-    "no_aplica":       ("N/A",             "gray"),
     "retirar":         ("Retirar",         "slate"),
 }
+# «N/A» (no_aplica) se retiró el 2026-12-24: solo servía para «aún no era socio», que ahora es `members.cuota_desde`
+# (Primera cuota): antes de ese año no existe cobro. No se puede volver a escribir (update_payment lo rechaza).
+ESTADO_NO_APLICA_RETIRADO = "no_aplica"
 
 # Estados que ya no existen (decisión del usuario, 2026-12-10) → a cuál pasaron (migrate_estados_pago.py).
 # «Por cobrar» (factura al crédito a una empresa) es ahora «debe» + `db.pagos_a_cargo_de_empresa()`, que se

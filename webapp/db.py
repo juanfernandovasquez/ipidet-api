@@ -281,6 +281,7 @@ def create_member(
     linkedin: str = "",
     extranjero: bool = False,
     categoria: str = "",
+    cuota_desde: str | None = None,
 ) -> str:
     """Crea un socio nuevo y su registro de pago del período actual. Devuelve el member_id.
     La ubicación debe ser un departamento del Perú o, con `extranjero`, el país (ValueError si no). La categoría se
@@ -288,6 +289,10 @@ def create_member(
     linkedin = normalizar_linkedin(linkedin)
     ubicacion = normalizar_ubicacion(ubicacion, extranjero)
     categoria = (categoria or "").strip().lower() or categoria_al_inscribirse(ubicacion)
+    # Primera cuota: el primer año que paga (quien ingresa en la Asamblea de fin de año paga desde el siguiente)
+    cuota_desde = (cuota_desde or periodo_actual or "").strip()
+    if not _re.fullmatch(r"\d{4}", cuota_desde):
+        raise ValueError("Elige el año de su primera cuota.")
     if categoria and categoria not in CATEGORIA_CUOTA and categoria not in catalogos.get_valores_validos("tipos_socio"):
         raise ValueError("Elige la categoría de la lista.")
     periodo_actual = periodo_actual or catalogos.get_periodo_actual()
@@ -323,13 +328,20 @@ def create_member(
         "comentarios":     [],
         "created_at":      datetime.now(timezone.utc),
         **({"tipo_socio": categoria} if categoria else {}),
+        "cuota_desde":     cuota_desde,
     })
 
-    pago = {"member_id": member_id, "periodo": periodo_actual, "estado": "debe"}
-    producto_id = _producto_cuota_id(periodo_actual, CATEGORIA_CUOTA.get(categoria) or _tipo_cuota(ubicacion))
-    if producto_id:
-        pago["producto_id"] = producto_id
-    payments_col.insert_one(pago)
+    # Un cobro por cada año desde su primera cuota hasta el de trabajo (o solo el de su primera cuota, si es posterior)
+    tipo = CATEGORIA_CUOTA.get(categoria) or _tipo_cuota(ubicacion)
+    hasta = max(cuota_desde, periodo_actual)
+    for per in sorted(set(catalogos.get_periodos_cobro()) | {cuota_desde}):
+        if not (cuota_desde <= per <= hasta):
+            continue
+        pago = {"member_id": member_id, "periodo": per, "estado": "debe"}
+        producto_id = _producto_cuota_id(per, tipo)
+        if producto_id:
+            pago["producto_id"] = producto_id
+        payments_col.update_one({"member_id": member_id, "periodo": per}, {"$setOnInsert": pago}, upsert=True)
     catalogos.invalidar()
 
     return member_id
@@ -678,7 +690,7 @@ def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
     cambia la categoría ni la cuota. La categoría no se edita aquí: `cambiar_categoria`."""
     if "linkedin" in fields:
         fields = {**fields, "linkedin": normalizar_linkedin(fields["linkedin"])}
-    actual = members_col.find_one({"member_id": member_id}, {"ubicacion": 1, "estado": 1}) or {}
+    actual = members_col.find_one({"member_id": member_id}, {"ubicacion": 1, "estado": 1, "cuota_desde": 1}) or {}
     if "ubicacion" in fields:
         v = " ".join(str(fields.get("ubicacion") or "").split())
         # Lo guardado antes de esta regla se respeta mientras no lo cambien
@@ -686,8 +698,13 @@ def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
                   else normalizar_ubicacion(v, bool(fields.get("extranjero")))}
     if "estado" in fields and fields["estado"] not in ESTADOS_SOCIO and fields["estado"] != actual.get("estado"):
         raise ValueError("El estado del socio es «activo» o «retirar».")
+    if "cuota_desde" in fields:
+        cd = str(fields.get("cuota_desde") or "").strip()
+        if cd and not _re.fullmatch(r"\d{4}", cd):
+            raise ValueError("La primera cuota es un año (por ejemplo 2026).")
+        fields = {**fields, "cuota_desde": cd}
     ALLOWED = {"apellidos", "nombres", "titulo", "centro_trabajo", "celular",
-               "ubicacion", "estado", "dni",
+               "ubicacion", "estado", "dni", "cuota_desde",
                "fecha_ingreso", "fecha_nacimiento", "wp_user_id", "linkedin", "sexo"}
     update: dict = {}
     unset:  dict = {}
@@ -713,10 +730,16 @@ def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
         ops["$set"] = update
     if unset:
         ops["$unset"] = unset
+    if update.get("cuota_desde") == "":
+        update.pop("cuota_desde")
+        unset["cuota_desde"] = ""
+        ops = {k: v for k, v in (("$set", update), ("$unset", unset)) if v}
     if ops:
         members_col.update_one({"member_id": member_id}, ops)
     if "ubicacion" in update and update["ubicacion"] != (actual.get("ubicacion") or ""):
         catalogos.invalidar()
+    if update.get("cuota_desde") and update["cuota_desde"] != actual.get("cuota_desde"):
+        aplicar_primera_cuota(member_id, usuario)
 
 
 def auto_set_wp_user_id(member_id: str, wp_user_id: int):
@@ -885,6 +908,43 @@ def motivo_no_ajustar_cuota(pago: dict, a_cargo: dict | None = None) -> str:
     return ""
 
 
+def primera_cuota_posterior(socio: dict | None, periodo: str) -> bool:
+    """True si en ese período el socio aún no era socio: su primera cuota (`cuota_desde`) es de un año posterior.
+    Sin primera cuota guardada (socios anteriores a la plataforma) no hay límite."""
+    cd = str((socio or {}).get("cuota_desde") or "")
+    return bool(cd) and str(periodo or "") < cd
+
+
+def aplicar_primera_cuota(member_id: str, usuario: str = "") -> dict:
+    """Antes de la primera cuota no existe cobro: borra los cobros de esos años que no tienen dinero ni documento
+    (copia en `payments_eliminados`) y avisa en la ficha los que sí tienen (se revisan en Cobranzas; Salud los lista).
+    Devuelve {borrados: [periodo], con_datos: [periodo]}."""
+    m = members_col.find_one({"member_id": member_id}, {"cuota_desde": 1}) or {}
+    res: dict = {"borrados": [], "con_datos": []}
+    if not m.get("cuota_desde"):
+        return res
+    a_cargo = pagos_a_cargo_de_empresa()
+    for p in payments_col.find({"member_id": member_id, "periodo": {"$lt": m["cuota_desde"]}}):
+        vacio = p.get("estado") in ("debe", catalogos.ESTADO_NO_APLICA_RETIRADO) and not motivo_no_ajustar_cuota(
+            {**p, "estado": "debe"}, a_cargo) and not (p.get("fecha_pago") and p.get("estado") != catalogos.ESTADO_NO_APLICA_RETIRADO)
+        if vacio:
+            payments_col.database.payments_eliminados.insert_one(
+                {**p, "_eliminado": {"motivo": f"antes de su primera cuota ({m['cuota_desde']})", "usuario": usuario,
+                                     "fecha": datetime.now(timezone.utc)}})
+            payments_col.delete_one({"_id": p["_id"]})
+            res["borrados"].append(p.get("periodo"))
+        else:
+            res["con_datos"].append(p.get("periodo"))
+    if res["borrados"] or res["con_datos"]:
+        add_comentario(member_id, f"Primera cuota: {m['cuota_desde']}."
+                       + (f" Se quitó el cobro de {', '.join(res['borrados'])} (aún no era socio)." if res["borrados"] else "")
+                       + (f" Revisar en Cobranzas el cobro de {', '.join(res['con_datos'])}: es anterior a su primera "
+                          "cuota y tiene datos." if res["con_datos"] else "")
+                       + (f" · {usuario}" if usuario else ""))
+        catalogos.invalidar()
+    return res
+
+
 def cambiar_categoria(member_id: str, categoria: str, motivo: str, desde: str, usuario: str = "") -> dict:
     """Única forma de cambiar (o definir por primera vez) la categoría de un socio: decisión explícita con motivo y
     desde qué período (decisión del usuario, 2026-12-24: se fija al inscribirse y mudarse no la cambia). Las cuotas de
@@ -942,7 +1002,8 @@ def generar_cobros_periodo(periodo: str) -> dict:
     """Crea registros 'debe' para todos los socios activos sin registro en ese período."""
     producto_por_tipo = {t: _producto_cuota_id(periodo, t) for t in catalogos.TIPOS_CUOTA}
 
-    activos = list(members_col.find({"estado": "activo"}, {"member_id": 1, "ubicacion": 1, "tipo_socio": 1}))
+    activos = [m for m in members_col.find({"estado": "activo"}, {"member_id": 1, "ubicacion": 1, "tipo_socio": 1, "cuota_desde": 1})
+               if not primera_cuota_posterior(m, periodo)]   # antes de su primera cuota no existe cobro
     ultimas = _ultimas_cuotas()
     existentes = {
         p["member_id"]
@@ -1083,11 +1144,15 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
         clave = "pago_actual" if p["periodo"] == periodo_actual else "pago_anterior"
         by_mid[mid][clave] = p
 
-    # 3. Filtros por período (se combinan)
+    # 3. Filtros por período (se combinan). Un año antes de su primera cuota no es «sin registro»: aún no era socio.
     a_cargo = pagos_a_cargo_de_empresa()
+    desde = {m["member_id"]: m for m in members_col.find({"cuota_desde": {"$nin": [None, ""]}}, {"member_id": 1, "cuota_desde": 1})}
+
+    def _no_socio(mid, per):
+        return primera_cuota_posterior(desde.get(mid), per)
     by_mid = {mid: v for mid, v in by_mid.items()
-              if _cumple_estado(v["pago_actual"], estado, a_cargo)
-              and _cumple_estado(v["pago_anterior"], estado_ant, a_cargo)
+              if (_cumple_estado(v["pago_actual"], estado, a_cargo) and not (estado == "sin_registro" and _no_socio(mid, periodo_actual)))
+              and (_cumple_estado(v["pago_anterior"], estado_ant, a_cargo) and not (estado_ant == "sin_registro" and _no_socio(mid, periodo_anterior)))
               and _cumple_comprobante(v["pago_actual"], comprobante_emitido)
               and _cumple_comprobante(v["pago_anterior"], comprobante_ant)}
 
@@ -1170,6 +1235,9 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
             "estado_socio":    mi.get("estado", "activo"),
             "pago_anterior": _enrich_pay(pays["pago_anterior"], mi) if pays["pago_anterior"] else None,
             "pago_actual":   _enrich_pay(pays["pago_actual"], mi) if pays["pago_actual"] else None,
+            "no_socio_anterior": _no_socio(mid, periodo_anterior),
+            "no_socio_actual":   _no_socio(mid, periodo_actual),
+            "cuota_desde":       (desde.get(mid) or {}).get("cuota_desde") or "",
         }
         rows.append(row)
 
@@ -1336,6 +1404,8 @@ def update_payment(payment_id: str, estado: str, empresa: str = None,
                    fecha_emision_comprobante: str = None,
                    comprobante_id: str = None, operacion: str = None, empresa_id: str = None):
     estado = catalogos.ESTADOS_PAGO_RETIRADOS.get(estado, estado)   # un registro antiguo no rompe nada
+    if estado == catalogos.ESTADO_NO_APLICA_RETIRADO:
+        raise ValueError("«N/A» ya no existe: si aún no era socio ese año, pon su «Primera cuota» en la ficha del socio.")
     if estado not in catalogos.ESTADOS_PAGO:
         raise ValueError(f"Estado de pago desconocido: «{estado}».")
     fields = {"estado": estado}
@@ -2193,6 +2263,9 @@ def get_or_create_payment(member_id: str, periodo: str) -> str:
     existing = payments_col.find_one({"member_id": member_id, "periodo": periodo}, {"_id": 1})
     if existing:
         return str(existing["_id"])
+    socio = members_col.find_one({"member_id": member_id}, {"cuota_desde": 1}) or {}
+    if primera_cuota_posterior(socio, periodo):
+        raise ValueError(f"{member_id} aún no era socio en {periodo}: su primera cuota es la de {socio['cuota_desde']}.")
     new_id = ObjectId()
     nuevo = {"_id": new_id, "member_id": member_id, "periodo": periodo, "estado": "debe",
              "created_at": datetime.now(timezone.utc)}
@@ -6665,12 +6738,17 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
     # provincia → filial): de ella sale la cuota de cada año, aunque después se mude.
     ubicacion = departamento_de((persona or {}).get("ciudad"))
     categoria = "filial" if d.get("sede") == "provincia" else "ordinario"
+    # Primera cuota = la cuota anual de su convocatoria (la que paga al ingresar), por FK `convocatoria_id`
+    conv = (payments_col.database.convocatorias.find_one({"_id": ObjectId(d["convocatoria_id"])}, {"periodo_cuota": 1})
+            if ObjectId.is_valid(str(d.get("convocatoria_id") or "")) else None) or {}
+    cuota_desde = (conv.get("periodo_cuota") or "").strip() or None
     pi = d.get("pago_ingreso") or {}
     anual = next((i for i in pi.get("items") or [] if i.get("concepto") == "anual"), None)
     if anual:
         periodo_actual = anual["periodo"]   # pagó esa cuota anual: su primer pago es de ese período
+        cuota_desde = cuota_desde or anual["periodo"]
     mid = convert_prospecto_to_member(d["prospecto_id"], periodo_actual, cerrar_postulacion=False, ubicacion=ubicacion,
-                                      categoria=categoria)
+                                      categoria=categoria, cuota_desde=cuota_desde)
     if anual:
         _aplicar_pago_de_ingreso(mid, pi, anual, usuario)
     postulantes_col.update_one({"_id": d["_id"]}, {
@@ -6728,7 +6806,7 @@ def tablero_postulantes(docs: list | None = None) -> dict:
 
 def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = None,
                                 cerrar_postulacion: bool = True, ubicacion: str | None = None,
-                                categoria: str = "") -> str:
+                                categoria: str = "", cuota_desde: str | None = None) -> str:
     """Crea un socio desde el prospecto y lo marca como convertido. Devuelve el member_id.
     Si tiene una postulación abierta, queda cerrada como «Ya es socio»."""
     p = publico_col.find_one({"_id": ObjectId(prospecto_id)})
@@ -6758,6 +6836,7 @@ def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = 
         notas          = p.get("notas") or "",
         periodo_actual = periodo_actual,
         categoria      = categoria,
+        cuota_desde    = cuota_desde,
     )
     if ciudad and not ubicacion:
         add_comentario(mid, f"En Público figuraba la ciudad «{ciudad}», que no es un departamento: elige su departamento "
