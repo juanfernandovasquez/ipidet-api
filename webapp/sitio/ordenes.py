@@ -289,16 +289,19 @@ def postulacion_aprobada(persona: dict) -> dict | None:
 
 
 def detalle_ingreso(postulacion: dict) -> dict:
-    """Lo que paga un admitido: la cuota de ingreso y la cuota anual de su sede en el período de su convocatoria.
-    Todo sale de Productos (R10). {items, total, faltan: [qué falta cargar]}"""
+    """Lo que paga un admitido: la cuota de ingreso de su categoría (ordinario S/ 780, filial S/ 50) y la cuota anual
+    de su categoría en el período de su convocatoria. La categoría sale de la sede de la postulación (lima → ordinario,
+    provincia → filial). Todo sale de Productos (R10). {items, total, faltan: [qué falta cargar], categoria}"""
     from webapp import convocatorias
     faltan, items = [], []
-    ing = pdb.productos_col.find_one({"tipo": "cuota_ingreso", "activo": True}, sort=[("created_at", -1)])
+    categoria = "filial" if postulacion.get("sede") == "provincia" else "ordinario"
+    tipo_ing = pdb.INGRESO_POR_CATEGORIA[categoria]
+    ing = pdb.productos_col.find_one({"tipo": tipo_ing, "activo": True}, sort=[("created_at", -1)])
     if ing and ing.get("precio"):
         items.append({"concepto": "ingreso", "producto_id": str(ing["_id"]), "descripcion": ing["nombre"],
-                      "monto": float(ing["precio"]), "tipo_producto": "cuota_ingreso"})
+                      "monto": float(ing["precio"]), "tipo_producto": tipo_ing})
     else:
-        faltan.append("el producto «Cuota de ingreso» con su precio")
+        faltan.append(f"el producto «Cuota de ingreso{' filial' if categoria == 'filial' else ''}» con su precio")
     conv = convocatorias.por_id(postulacion.get("convocatoria_id") or "")
     periodo = (conv or {}).get("periodo_cuota") or catalogos.get_periodo_actual()
     tipo = "cuota_provincia" if postulacion.get("sede") == "provincia" else "cuota_anual"
@@ -308,7 +311,8 @@ def detalle_ingreso(postulacion: dict) -> dict:
                       "monto": float(anual["precio"]), "periodo": periodo, "tipo_producto": tipo})
     else:
         faltan.append(f"la cuota anual {'de provincias' if tipo == 'cuota_provincia' else 'de Lima'} {periodo}")
-    return {"items": items, "total": round(sum(i["monto"] for i in items), 2), "faltan": faltan, "periodo": periodo}
+    return {"items": items, "total": round(sum(i["monto"] for i in items), 2), "faltan": faltan, "periodo": periodo,
+            "categoria": categoria}
 
 
 def pagar_ingreso(persona: dict) -> tuple[dict, bool]:
@@ -319,11 +323,14 @@ def pagar_ingreso(persona: dict) -> tuple[dict, bool]:
         raise Invalido("El pago de ingreso es solo para postulantes admitidos.")
     if pos.get("pago_ingreso"):
         raise Invalido("Tu pago de ingreso ya está registrado.")
+    d = detalle_ingreso(pos)
     ya = ordenes_col.find_one({"clave": f"ingreso:{pos['_id']}", "activa": True})
+    if ya and ya.get("estado") == "por_pagar" and abs(float(ya.get("monto") or 0) - d["total"]) > 0.009:
+        anular(str(ya["_id"]), "sistema", "Cambió el monto del ingreso (su categoría): se genera de nuevo.")
+        ya = None
     if ya:
         ya["_id"] = str(ya["_id"])
         return ya, False
-    d = detalle_ingreso(pos)
     if d["faltan"] or len(d["items"]) < 2:
         raise Invalido("Todavía no tenemos cargados los montos de ingreso. Escríbenos y te los confirmamos.")
     return _insertar({
@@ -333,6 +340,46 @@ def pagar_ingreso(persona: dict) -> tuple[dict, bool]:
         "cuenta_id": persona["id"], "email": persona["email"], "nombre": persona["nombre_completo"],
         "member_id": None, "monto": d["total"], "estado": "por_pagar",
     }, persona["email"])
+
+
+def registrar_ingreso_panel(postulante_id: str, datos: dict, usuario: str) -> dict:
+    """El admitido pagó su ingreso fuera de la página web (transferencia, depósito…) y el equipo lo registra desde su
+    ficha de Postulantes. Sigue el mismo camino que un pago web: una orden «ingreso» que se confirma en el acto, queda
+    en su postulación (se aplica al darle de alta) y deja su borrador de comprobante. Nunca emite."""
+    if not ObjectId.is_valid(postulante_id or ""):
+        raise Invalido("Postulación no encontrada.")
+    pos = pdb.postulantes_col.find_one({"_id": ObjectId(postulante_id)})
+    if not pos or pos.get("etapa") != "aprobado":
+        raise Invalido("Solo una postulación «Aprobado» paga su ingreso.")
+    if pos.get("pago_ingreso"):
+        raise Invalido("Su pago de ingreso ya está registrado.")
+    clave = f"ingreso:{pos['_id']}"
+    if ordenes_col.find_one({"clave": clave, "activa": True, "estado": {"$in": ["en_revision", "confirmando"]}}):
+        raise Invalido("Informó un pago de ingreso en la página web: confírmalo en Pagos web.")
+    d = detalle_ingreso(pos)
+    if d["faltan"] or len(d["items"]) < 2:
+        raise Invalido("Falta cargar en Productos: " + ", ".join(d["faltan"]) + ".")
+    medio = str(datos.get("medio") or "").strip()[:80]
+    if medio not in pdb.get_medios_pago():
+        raise Invalido("Elige el medio de pago de la lista.")
+    fecha = _fecha_pago(datos.get("fecha_pago") or "")
+    operacion = re.sub(r"\s+", "", str(datos.get("operacion") or ""))[:30]
+    fact = _facturacion(datos, d["total"])
+    ficha = pdb.publico_col.find_one({"_id": ObjectId(pos["prospecto_id"])}, {"email": 1, "nombre": 1, "apellido": 1}) \
+        if ObjectId.is_valid(str(pos.get("prospecto_id") or "")) else None
+    ficha = ficha or {}
+    ya = ordenes_col.find_one({"clave": clave, "activa": True})
+    if ya:   # una solicitud de la página web aún sin pagar: se reemplaza por este pago
+        anular(str(ya["_id"]), usuario, "Se registró el pago de ingreso desde el panel.")
+    o, _ = _insertar({
+        "tipo": "ingreso", "clave": clave, "postulante_id": str(pos["_id"]), "items": d["items"], "periodo": d["periodo"],
+        "descripcion": "Ingreso a IPIDET: " + " + ".join(i["descripcion"] for i in d["items"]),
+        "cuenta_id": None, "email": ficha.get("email") or "", "member_id": None,
+        "nombre": f"{ficha.get('nombre') or ''} {ficha.get('apellido') or ''}".strip(),
+        "monto": d["total"], "estado": "por_pagar", "facturacion": fact, "operacion": operacion, "fecha_pago": fecha,
+        "origen": "panel",
+    }, usuario)
+    return confirmar(str(o["_id"]), usuario, d["total"], fecha, medio)
 
 
 def pagar_empresa(persona: dict, claves: list[str], sociedad_id: str) -> tuple[dict, bool]:

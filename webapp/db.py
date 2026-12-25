@@ -3857,9 +3857,11 @@ def delete_ia_tarea(tarea_id: str) -> None:
 
 # ── Productos facturables ──────────────────────────────────────────────────────
 
-# «cuota_ingreso»: la cuota única de quien es admitido. No es una cuota anual: no entra a Cobranzas, a los
-# períodos de cobro ni a los precios de la web, y nunca salda pagos (tributos.TIPOS_QUE_SALDAN_CUOTA).
-TIPOS_PRODUCTO = ["cuota_anual", "cuota_provincia", "cuota_ingreso", "evento", "fraccionamiento", "otro"]
+# «cuota_ingreso» / «cuota_ingreso_filial»: la cuota única de quien es admitido, según su categoría (ordinario S/ 780,
+# filial S/ 50; decisión del usuario, 2026-12-24). No es una cuota anual: no entra a Cobranzas, a los períodos de cobro
+# ni a los precios de la web, y nunca salda pagos (tributos.TIPOS_QUE_SALDAN_CUOTA).
+TIPOS_PRODUCTO = ["cuota_anual", "cuota_provincia", "cuota_ingreso", "cuota_ingreso_filial", "evento", "fraccionamiento", "otro"]
+INGRESO_POR_CATEGORIA = {"ordinario": "cuota_ingreso", "filial": "cuota_ingreso_filial"}
 
 
 def _codigo_sunat_para_producto(tipo: str, periodo: str) -> str | None:
@@ -6738,15 +6740,12 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
     # provincia → filial): de ella sale la cuota de cada año, aunque después se mude.
     ubicacion = departamento_de((persona or {}).get("ciudad"))
     categoria = "filial" if d.get("sede") == "provincia" else "ordinario"
-    # Primera cuota = la cuota anual de su convocatoria (la que paga al ingresar), por FK `convocatoria_id`
-    conv = (payments_col.database.convocatorias.find_one({"_id": ObjectId(d["convocatoria_id"])}, {"periodo_cuota": 1})
-            if ObjectId.is_valid(str(d.get("convocatoria_id") or "")) else None) or {}
-    cuota_desde = (conv.get("periodo_cuota") or "").strip() or None
+    # Primera cuota: la que eligió el equipo al darle de alta (el formulario propone la de su convocatoria)
+    cuota_desde = periodo_actual
     pi = d.get("pago_ingreso") or {}
     anual = next((i for i in pi.get("items") or [] if i.get("concepto") == "anual"), None)
     if anual:
-        periodo_actual = anual["periodo"]   # pagó esa cuota anual: su primer pago es de ese período
-        cuota_desde = cuota_desde or anual["periodo"]
+        periodo_actual = cuota_desde = anual["periodo"]   # pagó esa cuota anual: su primer pago es de ese período
     mid = convert_prospecto_to_member(d["prospecto_id"], periodo_actual, cerrar_postulacion=False, ubicacion=ubicacion,
                                       categoria=categoria, cuota_desde=cuota_desde)
     if anual:

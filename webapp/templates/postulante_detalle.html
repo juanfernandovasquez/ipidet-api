@@ -203,10 +203,10 @@
             {% for c in convocatorias %}<option value="{{ c._id }}" {% if pos.convocatoria_id == c._id %}selected{% endif %}>{{ c.nombre }}</option>{% endfor %}
           </select>
         </label>
-        <label class="block text-xs font-medium text-slate-600">Sede (decide la cuota anual que paga al ingresar)
+        <label class="block text-xs font-medium text-slate-600">Categoría al ingresar (decide su cuota de ingreso y su cuota anual)
           <select name="sede" class="input w-full mt-1 text-sm font-normal" {% if pos.pago_ingreso %}disabled{% endif %}>
-            <option value="lima" {% if pos.sede != 'provincia' %}selected{% endif %}>Lima</option>
-            <option value="provincia" {% if pos.sede == 'provincia' %}selected{% endif %}>Provincias</option>
+            <option value="lima" {% if pos.sede != 'provincia' %}selected{% endif %}>Ordinario (vive en Lima o en el extranjero)</option>
+            <option value="provincia" {% if pos.sede == 'provincia' %}selected{% endif %}>Filial (vive en otro departamento)</option>
           </select>
         </label>
         <div class="grid grid-cols-2 gap-2">
@@ -257,7 +257,59 @@
         Al darle de alta, su cuota anual {{ pos.pago_ingreso.periodo }} queda pagada{% if pos.pago_ingreso.comprobante_id %} y unida al comprobante{% endif %}.
       </div>
       {% else %}
-      <p class="text-xs text-amber-700 mb-3"><i class="fa-solid fa-hourglass-half mr-1" aria-hidden="true"></i>Aún no paga su ingreso. Lo ve en «Mi cuenta» de la página web; también puede pagar por transferencia y lo registras en Pagos web.</p>
+      {% set ing = ingreso or {} %}
+      <div class="text-xs rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 mb-3">
+        <p class="font-medium mb-1"><i class="fa-solid fa-hourglass-half mr-1" aria-hidden="true"></i>Aún no paga su ingreso ({{ (ing.categoria or '') | title }}):</p>
+        <ul class="space-y-0.5">
+          {% for it in ing['items'] or [] %}<li class="flex justify-between gap-2"><span>{{ it.descripcion }}</span><span class="font-mono">{{ it.monto | soles }}</span></li>{% endfor %}
+          <li class="flex justify-between gap-2 border-t border-amber-200 pt-0.5 font-medium"><span>Total</span><span class="font-mono">{{ (ing.total or 0) | soles }}</span></li>
+        </ul>
+        {% for f in ing.faltan or [] %}<p class="text-red-700 mt-1">Falta cargar en Productos: {{ f }}.</p>{% endfor %}
+        <p class="mt-1">Lo puede pagar en «Mi cuenta» de la página web. Si pagó por otro medio, regístralo aquí:</p>
+      </div>
+      {% if not ing.faltan %}
+      <details class="mb-3 rounded-lg border border-slate-200" data-escribe>
+        <summary class="cursor-pointer px-3 py-2 text-xs font-medium text-slate-700">Registrar su pago de ingreso</summary>
+        <form method="post" action="/postulantes/{{ pos._id }}/ingreso" class="space-y-2 px-3 pb-3" x-data="{ comp: 'boleta' }"
+              data-confirm="¿Registrar el pago de ingreso por {{ (ing.total or 0) | soles }}? Quedará su comprobante en borrador para emitir.">
+          <div class="grid grid-cols-2 gap-2">
+            <label class="block text-xs font-medium text-slate-600">Fecha de pago
+              <input type="date" name="fecha_pago" required value="{{ hoy }}" class="input w-full mt-1 text-sm font-normal"></label>
+            <label class="block text-xs font-medium text-slate-600">Medio
+              <select name="medio" required class="input w-full mt-1 text-sm font-normal">
+                <option value="">— Elige —</option>
+                {% for m in medios_pago %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+              </select></label>
+          </div>
+          <label class="block text-xs font-medium text-slate-600">N.º de operación del banco
+            <input type="text" name="operacion" maxlength="30" class="input w-full mt-1 text-sm font-normal"></label>
+          <label class="block text-xs font-medium text-slate-600">Comprobante
+            <select name="comp_tipo" x-model="comp" class="input w-full mt-1 text-sm font-normal">
+              <option value="boleta">Boleta (a su nombre)</option>
+              <option value="factura">Factura (a una empresa)</option>
+            </select></label>
+          <template x-if="comp === 'boleta'">
+            <div class="grid grid-cols-2 gap-2">
+              <label class="block text-xs font-medium text-slate-600">Nombre
+                <input type="text" name="comp_nombre" required maxlength="120" value="{{ pe.nombre_completo or '' }}" class="input w-full mt-1 text-sm font-normal"></label>
+              <label class="block text-xs font-medium text-slate-600">DNI
+                <input type="text" name="dni" required inputmode="numeric" maxlength="8" pattern="\d{8}" class="input w-full mt-1 text-sm font-normal font-mono"></label>
+            </div>
+          </template>
+          <template x-if="comp === 'factura'">
+            <div class="space-y-2">
+              <label class="block text-xs font-medium text-slate-600">RUC
+                <input type="text" name="ruc" required inputmode="numeric" maxlength="11" pattern="\d{11}" class="input w-full mt-1 text-sm font-normal font-mono"></label>
+              <label class="block text-xs font-medium text-slate-600">Razón social
+                <input type="text" name="razon_social" required maxlength="160" class="input w-full mt-1 text-sm font-normal"></label>
+              <label class="block text-xs font-medium text-slate-600">Dirección fiscal
+                <input type="text" name="direccion" required maxlength="200" class="input w-full mt-1 text-sm font-normal"></label>
+            </div>
+          </template>
+          <button type="submit" class="btn-primary w-full text-sm"><i class="fa-solid fa-check mr-1.5" aria-hidden="true"></i> Registrar pago de ingreso</button>
+        </form>
+      </details>
+      {% endif %}
       {% endif %}
       <p class="text-xs text-slate-500 mb-3">Crea su ficha en el padrón con los datos de Público{% if pos.tipo_socio %} como socio {{ tipos_map.get(pos.tipo_socio, pos.tipo_socio) | lower }}{% endif %}. No se puede deshacer.</p>
       <form method="post" action="/postulantes/{{ pos._id }}/alta" class="space-y-3"
@@ -265,9 +317,9 @@
         {% if pos.pago_ingreso %}
         <input type="hidden" name="periodo_actual" value="{{ pos.pago_ingreso.periodo }}">
         {% else %}
-        <label class="block text-xs font-medium text-slate-600">Período inicial de cuota
+        <label class="block text-xs font-medium text-slate-600">Primera cuota (el primer año que paga)
           <select name="periodo_actual" class="input w-full mt-1 text-sm font-normal">
-            {% for yr in periodos_cobro %}<option value="{{ yr }}" {% if yr == periodo_actual %}selected{% endif %}>{{ yr }}</option>{% endfor %}
+            {% for yr in periodos_cobro %}<option value="{{ yr }}" {% if yr == ((ingreso or {}).primera_cuota or periodo_actual) %}selected{% endif %}>{{ yr }}</option>{% endfor %}
           </select>
         </label>
         {% endif %}

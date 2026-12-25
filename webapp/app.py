@@ -7079,7 +7079,33 @@ def postulante_detalle(request: Request, postulante_id: str):
         convocatorias=_convocatorias.listar(),
         conv_estado=(lambda c: _convocatorias.estado(c) if c else None)(_convocatorias.por_id(d.get("convocatoria_id") or "")),
         web=_expediente_web(postulante_id),
+        ingreso=_ingreso_de_postulante(d),
+        medios_pago=pdb.get_medios_pago(),
     ))
+
+
+def _ingreso_de_postulante(d: dict) -> dict:
+    """Lo que paga al ingresar (cuota de ingreso + cuota anual de su categoría) y su primera cuota propuesta."""
+    from webapp.sitio import ordenes as _ord
+    det = _ord.detalle_ingreso(d)
+    conv = _convocatorias.por_id(d.get("convocatoria_id") or "") or {}
+    return {**det, "primera_cuota": (d.get("pago_ingreso") or {}).get("periodo") or conv.get("periodo_cuota") or ""}
+
+
+@app.post("/postulantes/{postulante_id}/ingreso")
+async def postulante_ingreso(request: Request, postulante_id: str):
+    """Registra un pago de ingreso hecho fuera de la página web; deja su borrador de comprobante (nunca emite)."""
+    volver = f"/postulantes/{postulante_id}"
+    if not auth.puede_req(request, "sitio.pagos"):
+        return _sin_accion("sitio.pagos", volver)
+    from webapp.sitio import ordenes as _ord
+    form = await request.form()
+    try:
+        o = _ord.registrar_ingreso_panel(postulante_id, {k: str(v) for k, v in form.items()}, _usuario(request))
+    except _ord.Invalido as e:
+        return RedirectResponse(volver + "?error=" + _quote(str(e)), status_code=303)
+    msg = "Pago de ingreso registrado" + (". Su comprobante quedó en borrador en Comprobantes" if o.get("comprobante_id") else "")
+    return RedirectResponse(volver + "?ok=" + _quote(msg), status_code=303)
 
 
 def _expediente_web(postulante_id: str) -> dict:
