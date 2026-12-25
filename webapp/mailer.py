@@ -428,6 +428,8 @@ def _base_html(contenido: str, disclaimer: bool = True) -> str:
 
 def _lista_y(items: list[str]) -> str:
     items = [i for i in items if i]
+    if not items:      # comprobante sin ningún asociado (pago de ingreso, entrada a un evento…)
+        return ""
     return items[0] if len(items) <= 1 else ", ".join(items[:-1]) + " y " + items[-1]
 
 

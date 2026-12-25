@@ -175,6 +175,18 @@ class PagoDeIngreso(unittest.TestCase):
     def test_correo_del_comprobante_va_al_postulante(self):
         cid = self.registrar([self.linea("cuota_ingreso_filial")]).json()["id"]
         self.assertEqual(pdb.get_comprobante_email_info(cid)["para_sugeridos"], ["ana@ejemplo.test"])
+        enviados = []
+
+        async def falso(**k):
+            enviados.append(k)
+        with mock.patch.object(appmod.mailer, "send_email", falso):
+            for ruta, cuerpo in ((f"/comprobantes/{cid}/enviar-sunat-docs", {"pdf": True, "xml": False}),
+                                 (f"/comprobantes/{cid}/enviar-email", {"to": ["ana@ejemplo.test"], "pdf": True, "xml": False})):
+                r = self.c.post(ruta, json=cuerpo)
+                self.assertEqual(r.status_code, 200, (ruta, r.text))
+                self.assertTrue(r.json()["ok"], (ruta, r.text))
+        self.assertEqual(len(enviados), 2)
+        self.assertIn("Ana PRUEBA", enviados[0]["html_body"])
 
     def test_pantallas(self):
         t = self.c.get(f"/postulantes/{self.pos}").text
