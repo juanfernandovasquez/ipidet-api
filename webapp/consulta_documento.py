@@ -73,6 +73,7 @@ def _ruc(ruc: str) -> dict:
                  "direccion": _direccion(d), "estado": _texto(d.get("estado")).upper(),
                  "condicion": _texto(d.get("condicion")).upper()}
         cache_col.replace_one({"_id": ruc}, {"_id": ruc, "datos": datos, "fecha": datetime.now(timezone.utc)}, upsert=True)
+    datos["razon_social"] = datos["razon_social"].upper()      # a veces llega «COMPAñIA»
     alerta = [v for v, bien in ((datos["estado"], "ACTIVO"), (datos["condicion"], "HABIDO")) if v and v != bien]
     return {"ok": True, "empresa": propia, **datos, "alerta": " y ".join(alerta)}
 
