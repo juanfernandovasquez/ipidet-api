@@ -122,6 +122,9 @@ python migrate_borradores_web.py --probar
 # Pone a los comprobantes sin método de pago el de los pagos que salda, solo por FK (idempotente)
 python migrate_medio_comprobantes.py --probar
 
+# Guarda la categoría de cada socio según su cuota anual: S/ 350 (provincia) = filial; otra = ordinario (idempotente)
+python migrate_categoria_por_cuota.py --probar
+
 # Pasa los pagos con estados eliminados (Pendiente, Por cobrar, Revisar, En revisión) a los que quedan (idempotente)
 python migrate_estados_pago.py --probar
 
@@ -689,7 +692,9 @@ ubicacion        string    dónde vive HOY: departamento del Perú con su nombre
                            rechaza una ciudad como «Trujillo»). De Público solo pasa la ciudad si es un departamento
                            (`departamento_de`). **Cambiarla no cambia la categoría ni la cuota.**
 tipo_socio       string    categoría: "ordinario" (cuota de Lima, S/ 780) | "filial" (cuota de provincia, S/ 350). Los demás
-                           tipos del catálogo casi no existen (usuario, 2026-12-22).
+                           tipos del catálogo casi no existen (usuario, 2026-12-22). **Regla del usuario (2026-12-24): si
+                           su cuota anual es la de S/ 350 es filial; si no, ordinario** (`CATEGORIA_CUOTA` / `CUOTA_CATEGORIA`;
+                           `migrate_categoria_por_cuota.py` la guardó por el producto de sus pagos).
                            **Se fija al inscribirse y no cambia si se muda** (decisión del usuario, 2026-12-24; antes se tomó
                            por error la ubicación como regla y se deshizo): al inscribirse sale de dónde vive entonces
                            (`categoria_al_inscribirse`: Lima o extranjero = ordinario, otro departamento = filial), del alta
