@@ -311,8 +311,14 @@ def detalle_ingreso(postulacion: dict) -> dict:
                       "monto": float(anual["precio"]), "periodo": periodo, "tipo_producto": tipo})
     else:
         faltan.append(f"la cuota anual {'de provincias' if tipo == 'cuota_provincia' else 'de Lima'} {periodo}")
+    # Lo que ya pagó (en Comprobantes o en la web) sale de una sola fuente: nunca se cobra dos veces
+    ya = pdb.pagos_de_ingreso([postulacion])[str(postulacion["_id"])] if postulacion.get("_id") else {}
+    for i in items:
+        i["pago"] = ya.get(i["concepto"])
+    por_pagar = [i for i in items if not i["pago"]]
     return {"items": items, "total": round(sum(i["monto"] for i in items), 2), "faltan": faltan, "periodo": periodo,
-            "categoria": categoria}
+            "categoria": categoria, "por_pagar": por_pagar, "total_por_pagar": round(sum(i["monto"] for i in por_pagar), 2),
+            "web_por_verificar": ya.get("web_por_verificar") or ""}
 
 
 def pagar_ingreso(persona: dict) -> tuple[dict, bool]:
@@ -324,9 +330,12 @@ def pagar_ingreso(persona: dict) -> tuple[dict, bool]:
     if pos.get("pago_ingreso"):
         raise Invalido("Tu pago de ingreso ya está registrado.")
     d = detalle_ingreso(pos)
+    if not d["faltan"] and not d["por_pagar"]:
+        raise Invalido("Tu pago de ingreso ya está registrado.")
+    pagar = [{k: v for k, v in i.items() if k != "pago"} for i in d["por_pagar"]]
     ya = ordenes_col.find_one({"clave": f"ingreso:{pos['_id']}", "activa": True})
-    if ya and ya.get("estado") == "por_pagar" and abs(float(ya.get("monto") or 0) - d["total"]) > 0.009:
-        anular(str(ya["_id"]), "sistema", "Cambió el monto del ingreso (su categoría): se genera de nuevo.")
+    if ya and ya.get("estado") == "por_pagar" and abs(float(ya.get("monto") or 0) - d["total_por_pagar"]) > 0.009:
+        anular(str(ya["_id"]), "sistema", "Cambió lo que falta pagar de su ingreso: se genera de nuevo.")
         ya = None
     if ya:
         ya["_id"] = str(ya["_id"])
@@ -335,51 +344,21 @@ def pagar_ingreso(persona: dict) -> tuple[dict, bool]:
         raise Invalido("Todavía no tenemos cargados los montos de ingreso. Escríbenos y te los confirmamos.")
     return _insertar({
         "tipo": "ingreso", "clave": f"ingreso:{pos['_id']}", "postulante_id": str(pos["_id"]),
-        "items": d["items"], "periodo": d["periodo"],
-        "descripcion": "Ingreso a IPIDET: " + " + ".join(i["descripcion"] for i in d["items"]),
+        "items": pagar, "periodo": d["periodo"],
+        "descripcion": "Ingreso a IPIDET: " + " + ".join(i["descripcion"] for i in pagar),
         "cuenta_id": persona["id"], "email": persona["email"], "nombre": persona["nombre_completo"],
-        "member_id": None, "monto": d["total"], "estado": "por_pagar",
+        "member_id": None, "monto": d["total_por_pagar"], "estado": "por_pagar",
     }, persona["email"])
 
 
-def registrar_ingreso_panel(postulante_id: str, datos: dict, usuario: str) -> dict:
-    """El admitido pagó su ingreso fuera de la página web (transferencia, depósito…) y el equipo lo registra desde su
-    ficha de Postulantes. Sigue el mismo camino que un pago web: una orden «ingreso» que se confirma en el acto, queda
-    en su postulación (se aplica al darle de alta) y deja su borrador de comprobante. Nunca emite."""
-    if not ObjectId.is_valid(postulante_id or ""):
-        raise Invalido("Postulación no encontrada.")
-    pos = pdb.postulantes_col.find_one({"_id": ObjectId(postulante_id)})
-    if not pos or pos.get("etapa") != "aprobado":
-        raise Invalido("Solo una postulación «Aprobado» paga su ingreso.")
-    if pos.get("pago_ingreso"):
-        raise Invalido("Su pago de ingreso ya está registrado.")
-    clave = f"ingreso:{pos['_id']}"
-    if ordenes_col.find_one({"clave": clave, "activa": True, "estado": {"$in": ["en_revision", "confirmando"]}}):
-        raise Invalido("Informó un pago de ingreso en la página web: confírmalo en Pagos web.")
-    d = detalle_ingreso(pos)
-    if d["faltan"] or len(d["items"]) < 2:
-        raise Invalido("Falta cargar en Productos: " + ", ".join(d["faltan"]) + ".")
-    medio = str(datos.get("medio") or "").strip()[:80]
-    if medio not in pdb.get_medios_pago():
-        raise Invalido("Elige el medio de pago de la lista.")
-    fecha = _fecha_pago(datos.get("fecha_pago") or "")
-    operacion = re.sub(r"\s+", "", str(datos.get("operacion") or ""))[:30]
-    fact = _facturacion(datos, d["total"])
-    ficha = pdb.publico_col.find_one({"_id": ObjectId(pos["prospecto_id"])}, {"email": 1, "nombre": 1, "apellido": 1}) \
-        if ObjectId.is_valid(str(pos.get("prospecto_id") or "")) else None
-    ficha = ficha or {}
-    ya = ordenes_col.find_one({"clave": clave, "activa": True})
-    if ya:   # una solicitud de la página web aún sin pagar: se reemplaza por este pago
-        anular(str(ya["_id"]), usuario, "Se registró el pago de ingreso desde el panel.")
-    o, _ = _insertar({
-        "tipo": "ingreso", "clave": clave, "postulante_id": str(pos["_id"]), "items": d["items"], "periodo": d["periodo"],
-        "descripcion": "Ingreso a IPIDET: " + " + ".join(i["descripcion"] for i in d["items"]),
-        "cuenta_id": None, "email": ficha.get("email") or "", "member_id": None,
-        "nombre": f"{ficha.get('nombre') or ''} {ficha.get('apellido') or ''}".strip(),
-        "monto": d["total"], "estado": "por_pagar", "facturacion": fact, "operacion": operacion, "fecha_pago": fecha,
-        "origen": "panel",
-    }, usuario)
-    return confirmar(str(o["_id"]), usuario, d["total"], fecha, medio)
+def cerrar_ingreso_pagado(postulante_ids, usuario: str) -> None:
+    """Su pago de ingreso se registró en Comprobantes: la solicitud de la página web que aún no pagaba se anula, para que
+    no lo pague otra vez. Si falta algo por pagar, la web le genera otra solo por eso."""
+    for o in ordenes_col.find({"clave": {"$in": [f"ingreso:{x}" for x in postulante_ids]}, "activa": True, "estado": "por_pagar"}):
+        try:
+            anular(str(o["_id"]), usuario, "Su pago de ingreso se registró en Comprobantes.")
+        except Invalido:
+            logger.warning("No se anuló la solicitud de ingreso %s", o["_id"])
 
 
 def pagar_empresa(persona: dict, claves: list[str], sociedad_id: str) -> tuple[dict, bool]:
@@ -783,17 +762,21 @@ def preparar_comprobante(orden_id: str, usuario: str) -> str:
 
 
 def _comprobante_ingreso(o: dict, usuario: str) -> str:
-    """Borrador con dos líneas: la cuota de ingreso (nunca salda pagos) y la cuota anual. Esta última recibe su
-    payment_id al darle de alta como socio (antes no existe el pago); recién entonces cruza con Cobranzas (R8)."""
+    """Borrador con una línea por concepto (cuota de ingreso, que nunca salda pagos, y cuota anual), con su
+    `postulante_id`. La anual recibe su payment_id al darle de alta (antes no existe el pago) y ahí cruza con Cobranzas."""
     f = o.get("facturacion") or {}
     factura = f.get("tipo") == "factura"
     items = []
+    pos = pdb.postulantes_col.find_one({"_id": ObjectId(o["postulante_id"])}) or {}
+    ya = pdb.pagos_de_ingreso([pos])[str(pos["_id"])] if pos else {}
     for it in o["items"]:
+        if (ya.get(it["concepto"]) or {}).get("comprobante_id"):
+            raise Invalido("Ese pago de ingreso ya tiene comprobante: revisa si pagó dos veces.")
         prod = pdb.productos_col.find_one({"_id": ObjectId(it["producto_id"])}, {"tipo_afectacion": 1}) \
             if ObjectId.is_valid(it.get("producto_id") or "") else None
         linea = {"member_id": "", "producto_nombre": it["descripcion"], "monto": it["monto"], "orden_id": o["_id"],
                  "producto_id": it.get("producto_id", ""), "tipo_producto": it["tipo_producto"],
-                 "ingreso_concepto": it["concepto"]}
+                 "postulante_id": o["postulante_id"]}
         if (prod or {}).get("tipo_afectacion"):
             linea["tipo_afectacion"] = prod["tipo_afectacion"]
         items.append(linea)
@@ -811,7 +794,6 @@ def _comprobante_ingreso(o: dict, usuario: str) -> str:
     ordenes_col.update_one({"_id": ObjectId(o["_id"])}, {
         "$set": {"comprobante_id": cid, "updated_at": config.ahora()},
         "$push": {"historial": _hist("borrador de comprobante", usuario)}})
-    pdb.postulantes_col.update_one({"_id": ObjectId(o["postulante_id"])}, {"$set": {"pago_ingreso.comprobante_id": cid}})
     return cid
 
 

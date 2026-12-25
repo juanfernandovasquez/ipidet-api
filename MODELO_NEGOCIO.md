@@ -73,9 +73,12 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
 | Filial | S/ 50 | Cuota de provincia del año que fija la convocatoria |
 
   - La cuota anual que paga es la del **año siguiente** a la convocatoria (la Convocatoria 2026 paga la cuota 2027).
-  - Puede pagar en la página web o por fuera (transferencia…), y el equipo lo registra.
+  - Puede pagar **juntas o por separado** la cuota de ingreso y la cuota anual; también puede pagarlas su empresa, por
+    varios admitidos en una sola factura.
+  - Paga en la página web o por fuera (transferencia…); lo de fuera el equipo lo registra **en Comprobantes** (2026-12-25).
   - La cuota de ingreso **no es una cuota anual**: nunca entra a cobranzas ni salda deudas.
-- Recién con el **alta** aparece en el padrón; su primera cuota anual queda pagada con lo que pagó al ingresar.
+- El **alta** pide la cuota de ingreso pagada. Recién ahí aparece en el padrón; su primera cuota anual queda pagada si ya
+  la pagó y, si no, queda por cobrar como la de cualquier socio.
 
 ## 4. Cuota anual y cobranza
 

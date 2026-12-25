@@ -67,8 +67,8 @@
         {% elif ingreso.faltan %}
           <p>En breve te confirmaremos los montos de ingreso. Si tienes dudas, escríbenos.</p>
         {% else %}
-          <ul class="lista-chica">{% for it in ingreso['items'] %}<li>{{ it.descripcion }} · <strong>{{ it.monto | soles }}</strong></li>{% endfor %}</ul>
-          <p>Total: <strong>{{ ingreso.total | soles }}</strong></p>
+          <ul class="lista-chica">{% for it in ingreso['items'] %}<li>{{ it.descripcion }} · <strong>{{ it.monto | soles }}</strong>{% if it.pago %} · ya registrado{% endif %}</li>{% endfor %}</ul>
+          <p>Por pagar: <strong>{{ ingreso.total_por_pagar | soles }}</strong></p>
           {% if ingreso.pedido %}
             <a class="btn btn--primario btn--chico" href="{{ B }}/pagar/{{ ingreso.pedido._id }}">{{ 'Ver mi pago' if ingreso.pedido.estado == 'en_revision' else 'Continuar con el pago' }}</a>
             <span class="estado estado--pendiente">{{ estados[ingreso.pedido.estado][0] }}</span>

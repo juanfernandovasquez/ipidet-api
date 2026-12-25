@@ -33,6 +33,13 @@
             class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 text-xl leading-none">&times;</button>
   </div>
 
+  <template x-if="ingreso">
+    <div class="mx-3 sm:mx-5 mt-3 sm:mt-5 rounded-xl border border-green-200 bg-green-50 text-green-900 px-4 py-3 text-sm">
+      <p class="font-semibold" x-text="ingreso.length === 1 ? 'Pago de ingreso de ' + ingreso[0].nombre : 'Pago de ingreso de ' + ingreso.length + ' nuevos asociados'"></p>
+      <p class="mt-0.5">Están las cuotas que aún no paga: quita con ✕ la que no corresponda a este pago. Completa la fecha y el medio de pago; al guardar, el pago queda en su postulación.<span x-show="ingreso.length === 1"> Si lo paga su empresa, cambia a «Factura».</span></p>
+    </div>
+  </template>
+
   <div class="grid grid-cols-1 xl:grid-cols-5 gap-4 sm:gap-5 p-3 sm:p-5">
 
     <!-- ──────────── Izquierda: datos ──────────── -->
@@ -239,6 +246,8 @@
               <div class="flex items-center justify-between">
                 <span class="text-[11px] font-bold text-slate-400" x-text="'Línea ' + (i + 1)"></span>
                 <div class="flex items-center gap-2">
+                  <span x-show="ln.postulante" x-cloak class="text-[10px] text-emerald-700" title="El pago queda registrado en su postulación">
+                    <i class="fa-solid fa-user-clock mr-0.5"></i><span x-text="ln.pquien ? 'Ingreso de ' + ln.pquien : 'Pago de ingreso'"></span></span>
                   <span x-show="ln.payment_id" x-cloak class="text-[10px] text-emerald-700" title="Este comprobante marcará el pago del socio en Cobranzas">
                     <i class="fa-solid fa-link mr-0.5"></i>Vinculado a su pago</span>
                   <span x-show="!ln.payment_id && ln.sid && ln.pid && ln.cuota" x-cloak class="text-[10px] text-amber-600" title="Se crea o vincula al guardar">
@@ -249,7 +258,7 @@
               </div>
 
               <!-- Socio -->
-              <div class="relative">
+              <div class="relative" x-show="!ln.postulante">
                 <label class="block text-[10px] font-medium text-slate-500 mb-0.5">Socio <span class="text-slate-400 font-normal">(si la línea es de un socio)</span></label>
                 <input type="text" x-model="ln.sSearch"
                        @input.debounce.300ms="buscarSocio(ln)"
@@ -643,6 +652,7 @@
 
 <script id="editor-productos" type="application/json">{{ productos_json | tojson }}</script>
 <script id="editor-medios" type="application/json">{{ medios_pago | tojson }}</script>
+<script id="editor-ingreso" type="application/json">{{ ingreso_precarga | tojson }}</script>
 <script>
 function editorComprobante() {
   const nuevoForm = () => ({
@@ -670,6 +680,7 @@ function editorComprobante() {
     llenado: [],
     dniInput: '', dniGuardando: false,
     siguienteInfo: null,
+    ingreso: null,          // admitidos cuyo pago de ingreso se está registrando (/comprobantes?nuevo=1&postulante=…)
 
     init() {
       this.productos = JSON.parse(document.getElementById('editor-productos').textContent);
@@ -692,7 +703,32 @@ function editorComprobante() {
         u.searchParams.delete('nuevo');
         history.replaceState(null, '', u);
         this.resetForm();
+        const pre = JSON.parse(document.getElementById('editor-ingreso').textContent);
+        if (pre) {
+          u.searchParams.delete('postulante');
+          history.replaceState(null, '', u);
+          this.$nextTick(() => pre.avisos.forEach(a => avisar(a, 'error')));
+          if (!pre.personas.length) return;
+          this.cargarIngreso(pre.personas);
+        }
         this.abrir();
+      }
+    },
+    // Una línea por cada cuota que le falta a cada admitido. Uno solo = boleta a su nombre; varios = factura de su empresa.
+    cargarIngreso(personas) {
+      this.ingreso = personas;
+      const varios = personas.length > 1, uno = personas[0];
+      this.form.tipo = varios ? 'factura' : 'boleta';
+      this.lineas = personas.flatMap(p => p.lineas.map(l => {
+        const pr = this.productos.find(x => x.id === l.producto_id) || {};
+        const nombre = (pr.nombre || '') + (varios ? ' · ' + p.nombre : '');
+        return { ...this.lineaVacia(), postulante: p.id, pquien: p.nombre, sid: p.member_id, snombre: p.member_id ? p.nombre : '',
+                 sSearch: p.member_id ? p.nombre : '', pid: pr.id || '', pnombre: nombre, pSearchQ: nombre,
+                 pcode: pr.codigo_sunat || '', afect: pr.tipo_afectacion || '', monto: l.monto };
+      }));
+      if (!varios) {
+        if (uno.member_id) this.destinatario = { member_id: uno.member_id, nombre: uno.nombre, dni: uno.dni };
+        else { this.externo = true; this.destinatario = { member_id: '', nombre: uno.nombre, dni: uno.dni }; }
       }
     },
 
@@ -702,7 +738,7 @@ function editorComprobante() {
     cerrar() { document.getElementById('modal-nuevo').classList.add('hidden'); },
 
     resetForm() {
-      this.editId = null; this.edit = null;
+      this.editId = null; this.edit = null; this.ingreso = null;
       this.form = nuevoForm();
       this.destinatario = { member_id: '', nombre: '', dni: '' };
       this.externo = false;
@@ -746,7 +782,7 @@ function editorComprobante() {
             ...this.lineaVacia(), orig: it, afect, sid, snombre, sSearch: snombre,
             pid: p ? p.id : '', pnombre: it.producto_nombre || '', pSearchQ: it.producto_nombre || '',
             pcode: it.codigo_sunat || (p && p.codigo_sunat) || '', monto: it.monto || '', precio: 0,
-            payment_id: it.payment_id || null, tipo_pago: it.tipo_pago || 'principal',
+            payment_id: it.payment_id || null, tipo_pago: it.tipo_pago || 'principal', postulante: it.postulante_id || '',
             cuota: !!(p && ['cuota_anual', 'cuota_provincia'].includes(p.tipo)),
           };
         });
@@ -837,7 +873,7 @@ function editorComprobante() {
       return { sid: '', snombre: '', sSearch: '', sResults: [],
                pid: '', pnombre: '', pcode: '', pSearchQ: '', pSearchRes: [],
                monto: '', afect: '', precio: 0, dmotivo: '',
-               payment_id: null, tipo_pago: 'principal', cuota: false, orig: null };
+               payment_id: null, tipo_pago: 'principal', cuota: false, orig: null, postulante: '', pquien: '' };
     },
     agregarLinea() { this.lineas.push(this.lineaVacia()); },
     async buscarSocio(ln) {
@@ -1069,6 +1105,7 @@ function editorComprobante() {
           monto, tipo_afectacion: l.afect,
           payment_id: l.payment_id || null, tipo_pago: l.tipo_pago || 'principal',
           ...(this.editId && !motivo ? {} : { descuento_motivo: motivo }),
+          ...(l.postulante ? { postulante_id: l.postulante } : {}),
           ...(l.orig && l.orig.cuota_numero ? { cuota_numero: l.orig.cuota_numero } : {}),
           ...(l.orig && l.orig.evento_id ? { evento_id: l.orig.evento_id, orden_id: l.orig.orden_id } : {}),
         };

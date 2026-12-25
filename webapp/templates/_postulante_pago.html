@@ -1,0 +1,16 @@
+{# Pago de ingreso de un admitido: sale de Comprobantes (db.pagos_de_ingreso). `x` = un concepto o None. #}
+{% macro estado(x) %}
+{%- if not x %}<span class="badge badge-amber">Falta</span>
+{%- elif x.estado == 'emitido' %}<span class="badge badge-green">Pagada</span>
+{%- elif x.estado == 'borrador' %}<span class="badge badge-blue">En borrador</span>
+{%- elif x.estado == 'credito' %}<span class="badge badge-blue">Al crédito</span>
+{%- else %}<span class="badge badge-green">Pagada en la web</span>{% endif -%}
+{% endmacro %}
+
+{% macro detalle(x) %}
+{%- if x %}
+{%- if x.comprobante_id %}<a class="text-blue-700 hover:underline" href="{{ '/comprobantes?search=' ~ (x.numero | urlencode) if x.numero else '/comprobantes?estado=borradores&ver=' ~ x.comprobante_id }}">{{ x.numero or 'Ver borrador' }}</a>
+{%- else %}<a class="text-blue-700 hover:underline" href="/sitio/pagos?vista=sin_comprobante">Falta su comprobante</a>{% endif %}
+{%- if x.fecha_pago %} · {{ x.fecha_pago | format_fecha }}{% endif %}{% if x.empresa %} · {{ x.empresa }}{% endif %}
+{%- endif -%}
+{% endmacro %}

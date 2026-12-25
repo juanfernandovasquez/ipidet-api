@@ -1,82 +1,203 @@
-"""Cuota de ingreso por categoría (2026-12-24): ordinario S/ 780, filial S/ 50, más la cuota anual de su categoría.
-Se paga en la página web o se registra desde la ficha del postulante; en los dos casos queda en la postulación,
-deja su borrador de comprobante (nunca emite) y al darle de alta su primera cuota anual queda pagada."""
+"""Pago de ingreso de un admitido: cuota de ingreso (ordinario S/ 780, filial S/ 50) + su primera cuota anual, juntas o
+por separado. Se registra solo en Comprobantes (línea con `postulante_id`) o lo paga en la página web; la postulación lo
+lee de ahí y, al darle de alta, su primera cuota queda como diga ese comprobante. Nunca se emite nada solo."""
+import base64
+import json
 import unittest
+from unittest import mock
 
+import itsdangerous
 from bson import ObjectId
+from fastapi.testclient import TestClient
 
 from tests import db, limpiar
 
+from webapp import app as appmod, auth  # noqa: E402
 from webapp import db as pdb  # noqa: E402
 from webapp.sitio import ordenes  # noqa: E402
 
+ADMIN = {"email": "admin@ejemplo.test", "role": "admin", "permisos": {s[0]: "editar" for s in auth.SECCIONES},
+         "acciones": [], "propios": {}, "por_cargo": []}
 
-class CuotaIngreso(unittest.TestCase):
+
+class PagoDeIngreso(unittest.TestCase):
     def setUp(self):
         limpiar()
         db.config.insert_one({"_id": "medios_pago", "valores": ["Transferencia bancaria"]})
+        db.config.insert_one({"_id": "requisitos_admision", "valores": [{"id": "cv", "label": "Currículum", "corto": "CV"}]})
+        self.prod = {}
         for nombre, tipo, precio, periodo in (("Ingreso ordinario", "cuota_ingreso", 780.0, ""),
                                               ("Ingreso filial", "cuota_ingreso_filial", 50.0, ""),
                                               ("Cuota Lima 2027", "cuota_anual", 780.0, "2027"),
                                               ("Cuota provincia 2027", "cuota_provincia", 350.0, "2027")):
-            db.productos.insert_one({"nombre": nombre, "tipo": tipo, "precio": precio, "periodo": periodo, "activo": True,
-                                     "tipo_afectacion": "20"})
-        conv = db.convocatorias.insert_one({"nombre": "Convocatoria", "anio": "2026", "periodo_cuota": "2027"}).inserted_id
-        pub = db.publico.insert_one({"nombre": "Ana", "apellido": "PRUEBA", "email": "ana@ejemplo.test",
+            self.prod[tipo] = str(db.productos.insert_one(
+                {"nombre": nombre, "tipo": tipo, "precio": precio, "periodo": periodo, "activo": True,
+                 "tipo_afectacion": "20"}).inserted_id)
+        self.conv = str(db.convocatorias.insert_one({"nombre": "Convocatoria", "anio": "2026", "periodo_cuota": "2027"}).inserted_id)
+        self.pos = self.postulante("Ana", "PRUEBA", "provincia")
+        p = mock.patch.object(auth, "acceso", lambda email: ADMIN if email else None)
+        p.start()
+        self.addCleanup(p.stop)
+        self.c = TestClient(appmod.app, base_url="https://testserver", headers={"origin": "https://testserver"})
+        datos = base64.b64encode(json.dumps({"user_email": ADMIN["email"], "user_role": "admin"}).encode())
+        self.c.cookies.set("session", itsdangerous.TimestampSigner(str(appmod.SECRET_KEY)).sign(datos).decode())
+
+    def postulante(self, nombre, apellido, sede, etapa="aprobado"):
+        pub = db.publico.insert_one({"nombre": nombre, "apellido": apellido, "email": f"{nombre.lower()}@ejemplo.test",
                                      "ciudad": "Piura"}).inserted_id
-        self.pos = db.postulantes.insert_one({"prospecto_id": str(pub), "etapa": "aprobado", "sede": "provincia",
-                                              "convocatoria_id": str(conv), "historial": []}).inserted_id
+        return str(db.postulantes.insert_one({"prospecto_id": str(pub), "etapa": etapa, "sede": sede,
+                                              "convocatoria_id": self.conv, "historial": []}).inserted_id)
+
+    def linea(self, tipo, pos=None):
+        p = db.productos.find_one({"_id": ObjectId(self.prod[tipo])})
+        return {"member_id": "", "producto_id": self.prod[tipo], "producto_nombre": p["nombre"], "monto": p["precio"],
+                "postulante_id": pos or self.pos}
+
+    def registrar(self, lineas, numero="E001-10", **extra):
+        return self.c.post("/comprobantes/add", json={
+            "tipo": "boleta", "numero": numero, "origen_emision": "sol" if numero else "plataforma",
+            "fecha_emision": "2026-12-20", "fecha_pago": "2026-12-20", "medio_pago": "Transferencia bancaria",
+            "monto_total": sum(x["monto"] for x in lineas), "items": lineas,
+            "destinatario_nombre": "Ana PRUEBA", "destinatario_dni": "12345678", **extra})
+
+    def pagos(self):
+        return pdb.pagos_de_ingreso([db.postulantes.find_one({"_id": ObjectId(self.pos)})])[self.pos]
+
+    def alta(self, **k):
+        return pdb.alta_postulante_como_socio(self.pos, None, "prueba", **k)
+
+    def pago_anual(self, mid):
+        return [(p["periodo"], p["estado"], p.get("comprobante_id")) for p in db.payments.find({"member_id": mid})]
 
     def test_detalle_por_categoria(self):
-        d = ordenes.detalle_ingreso(db.postulantes.find_one({"_id": self.pos}))
+        d = ordenes.detalle_ingreso(db.postulantes.find_one({"_id": ObjectId(self.pos)}))
         self.assertEqual((d["categoria"], d["total"], d["periodo"]), ("filial", 400.0, "2027"))
-        db.postulantes.update_one({"_id": self.pos}, {"$set": {"sede": "lima"}})
-        self.assertEqual(ordenes.detalle_ingreso(db.postulantes.find_one({"_id": self.pos}))["total"], 1560.0)
+        db.postulantes.update_one({}, {"$set": {"sede": "lima"}})
+        self.assertEqual(ordenes.detalle_ingreso(db.postulantes.find_one({}))["total"], 1560.0)
 
-    def test_registrar_desde_el_panel_y_dar_de_alta(self):
-        with self.assertRaises(ordenes.Invalido):   # boleta sin DNI
-            ordenes.registrar_ingreso_panel(str(self.pos), {"medio": "Transferencia bancaria", "fecha_pago": "2026-12-20",
-                                                            "comp_tipo": "boleta", "comp_nombre": "Ana Prueba"}, "prueba")
-        o = ordenes.registrar_ingreso_panel(str(self.pos), {
-            "medio": "Transferencia bancaria", "fecha_pago": "2026-12-20", "operacion": "123456",
-            "comp_tipo": "boleta", "comp_nombre": "Ana Prueba", "dni": "12345678"}, "prueba")
-        self.assertEqual(o["estado"], "confirmada")
-        pi = db.postulantes.find_one({"_id": self.pos})["pago_ingreso"]
-        self.assertEqual((pi["monto"], pi["periodo"]), (400.0, "2027"))
-        comp = db.comprobantes.find_one({"_id": ObjectId(o["comprobante_id"])})
-        self.assertEqual((comp["estado"], comp["monto_total"]), ("pre_registrado", 400.0))   # borrador, no emitido
-        self.assertEqual(sorted(i["tipo_producto"] for i in comp["items"]), ["cuota_ingreso_filial", "cuota_provincia"])
-        with self.assertRaises(ordenes.Invalido):   # no se registra dos veces
-            ordenes.registrar_ingreso_panel(str(self.pos), {"medio": "Transferencia bancaria", "fecha_pago": "2026-12-20",
-                                                            "comp_tipo": "boleta", "comp_nombre": "Ana", "dni": "12345678"}, "prueba")
-
-        mid = pdb.alta_postulante_como_socio(str(self.pos), "2026", "prueba")
+    def test_comprobante_con_los_dos_pagos_y_alta(self):
+        r = self.registrar([self.linea("cuota_ingreso_filial"), self.linea("cuota_provincia")])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual({k: self.pagos()[k]["estado"] for k in ("ingreso", "anual")}, {"ingreso": "emitido", "anual": "emitido"})
+        self.assertEqual(db.payments.count_documents({}), 0)          # aún no es socio: Cobranzas no se toca
+        self.assertEqual(db.publico.find_one({})["dni"], "12345678")
+        otra = self.registrar([self.linea("cuota_provincia")], numero="E001-11")
+        self.assertEqual(otra.status_code, 409)                       # no se cobra dos veces
+        mid = self.alta()
         socio = db.members.find_one({"member_id": mid})
-        self.assertEqual((socio["tipo_socio"], socio["cuota_desde"], socio["ubicacion"]), ("filial", "2027", "Piura"))
-        pagos = list(db.payments.find({"member_id": mid}))
-        self.assertEqual([(p["periodo"], p["estado"]) for p in pagos], [("2027", "pagado")])   # nada de 2026
+        self.assertEqual((socio["tipo_socio"], socio["cuota_desde"], socio["dni"]), ("filial", "2027", "12345678"))
+        comp = db.comprobantes.find_one({})
+        self.assertEqual(self.pago_anual(mid), [("2027", "pagado", str(comp["_id"]))])
+        self.assertEqual([bool(i.get("payment_id")) for i in comp["items"]], [False, True])   # el ingreso no salda cuotas
+        self.assertEqual({i["member_id"] for i in comp["items"]}, {mid})
+        with self.assertRaises(ValueError):
+            self.alta()
 
+    def test_solo_la_cuota_de_ingreso(self):
+        with self.assertRaises(ValueError):                           # sin pago no hay alta
+            self.alta()
+        self.registrar([self.linea("cuota_ingreso_filial")])
+        d = ordenes.detalle_ingreso(db.postulantes.find_one({}))
+        self.assertEqual(([i["concepto"] for i in d["por_pagar"]], d["total_por_pagar"]), (["anual"], 350.0))
+        mid = self.alta()
+        self.assertEqual(self.pago_anual(mid), [("2027", "debe", None)])
+        # La cuota llega después: se registra igual y marca su pago
+        r = self.registrar([self.linea("cuota_provincia")], numero="E001-11")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.pago_anual(mid)[0][1], "pagado")
 
-    def test_ficha_del_postulante_muestra_el_ingreso(self):
-        import base64
-        import json
-        from unittest import mock
+    def test_alta_sin_pago_decidida_por_el_equipo(self):
+        mid = self.alta(sin_pago=True)
+        self.assertEqual(self.pago_anual(mid)[0][1], "debe")
+        self.assertIn("sin su cuota", db.postulantes.find_one({})["historial"][-1]["detalle"])
 
-        import itsdangerous
-        from fastapi.testclient import TestClient
+    def test_borrador_no_marca_pagada_la_cuota(self):
+        self.registrar([self.linea("cuota_ingreso_filial"), self.linea("cuota_provincia")], numero="")
+        self.assertEqual(self.pagos()["anual"]["estado"], "borrador")
+        mid = self.alta()
+        self.assertEqual(self.pago_anual(mid)[0][1], "debe")
+        self.assertTrue(db.comprobantes.find_one({})["items"][1]["payment_id"])   # al emitirse marcará su pago
 
-        from webapp import app as appmod, auth
-        admin = {"email": "admin@ejemplo.test", "role": "admin", "permisos": {s[0]: "editar" for s in auth.SECCIONES},
-                 "propios": {}, "por_cargo": []}
-        with mock.patch.object(auth, "acceso", lambda email: admin if email else None):
-            c = TestClient(appmod.app, base_url="https://testserver")
-            datos = base64.b64encode(json.dumps({"user_email": admin["email"], "user_role": "admin"}).encode())
-            c.cookies.set("session", itsdangerous.TimestampSigner(str(appmod.SECRET_KEY)).sign(datos).decode())
-            r = c.get(f"/postulantes/{self.pos}")
-        self.assertEqual(r.status_code, 200)
-        self.assertIn("Registrar su pago de ingreso", r.text)
-        self.assertIn("Ingreso filial", r.text)
-        self.assertIn("400.00", r.text)
+    def test_anulado_deja_de_contar(self):
+        self.registrar([self.linea("cuota_ingreso_filial")])
+        db.comprobantes.update_one({}, {"$set": {"estado": "anulado"}})
+        self.assertIsNone(self.pagos()["ingreso"])
+
+    def test_empresa_paga_al_credito_por_dos(self):
+        beto = self.postulante("Beto", "EJEMPLO", "provincia")
+        emp = str(db.companies.insert_one({"nombre": "Empresa", "ruc": "20100070970", "activo": True}).inserted_id)
+        r = self.registrar([self.linea("cuota_ingreso_filial"), self.linea("cuota_provincia"),
+                            self.linea("cuota_ingreso_filial", beto), self.linea("cuota_provincia", beto)],
+                           tipo="factura", empresa="Empresa", empresa_id=emp, empresa_ruc="20100070970",
+                           destinatario_nombre="", destinatario_dni="", fecha_pago="", medio_pago="",
+                           es_credito=True, cuotas_credito=[{"numero": 1, "monto": 800.0, "fecha_venc": "2027-01-20"}])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.pagos()["anual"]["estado"], "credito")
+        mid = self.alta()
+        self.assertEqual(self.pago_anual(mid)[0][1], "debe")
+        self.assertTrue(pdb.pagos_a_cargo_de_empresa())
+        self.assertEqual(db.comprobantes.find_one({})["items"][2]["member_id"], "")   # a la otra persona no la toca
+
+    def test_validaciones(self):
+        self.assertEqual(self.registrar([self.linea("cuota_ingreso")]).status_code, 409)    # producto de otra categoría
+        db.postulantes.update_one({}, {"$set": {"etapa": "evaluacion"}})
+        self.assertEqual(self.registrar([self.linea("cuota_ingreso_filial")]).status_code, 409)
+        self.assertEqual(db.comprobantes.count_documents({}), 0)
+
+    def test_editar_un_borrador_conserva_de_quien_es(self):
+        cid = self.registrar([self.linea("cuota_ingreso_filial")], numero="").json()["id"]
+        linea = {k: v for k, v in self.linea("cuota_ingreso_filial").items() if k != "postulante_id"}
+        r = self.c.post(f"/comprobantes/{cid}/update", json={"tipo": "boleta", "numero": "", "fecha_emision": "2026-12-21",
+                                                             "monto_total": 50.0, "items": [linea]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.pagos()["ingreso"]["comprobante_id"], cid)
+
+    def test_vincular_uno_ya_registrado(self):
+        linea = self.linea("cuota_ingreso_filial")
+        linea.pop("postulante_id")
+        cid = self.registrar([linea]).json()["id"]
+        self.assertIsNone(self.pagos()["ingreso"])
+        self.assertIn("Es el suyo", self.c.get(f"/postulantes/{self.pos}").text)
+        self.c.post(f"/postulantes/{self.pos}/vincular-comprobante", data={"comprobante_id": cid})
+        self.assertEqual(self.pagos()["ingreso"]["comprobante_id"], cid)
+
+    def test_web_cobra_solo_lo_que_falta(self):
+        persona = {"id": "1", "email": "ana@ejemplo.test", "nombre_completo": "Ana PRUEBA"}
+        self.registrar([self.linea("cuota_ingreso_filial")])
+        with mock.patch.object(ordenes, "postulacion_aprobada", lambda p: db.postulantes.find_one({"_id": ObjectId(self.pos)})):
+            o, _ = ordenes.pagar_ingreso(persona)
+            self.assertEqual((o["monto"], [i["concepto"] for i in o["items"]]), (350.0, ["anual"]))
+            self.registrar([self.linea("cuota_provincia")], numero="E001-11")
+            self.assertEqual(db.web_ordenes.find_one({"_id": ObjectId(str(o["_id"]))})["estado"], "anulada")
+            with self.assertRaises(ordenes.Invalido):
+                ordenes.pagar_ingreso(persona)
+
+    def test_correo_del_comprobante_va_al_postulante(self):
+        cid = self.registrar([self.linea("cuota_ingreso_filial")]).json()["id"]
+        self.assertEqual(pdb.get_comprobante_email_info(cid)["para_sugeridos"], ["ana@ejemplo.test"])
+
+    def test_pantallas(self):
+        t = self.c.get(f"/postulantes/{self.pos}").text
+        self.assertIn("Registra su pago de ingreso", t)
+        self.assertIn(f"/comprobantes?nuevo=1&postulante={self.pos}", t.replace("&amp;", "&"))
+        t = self.c.get(f"/comprobantes?nuevo=1&postulante={self.pos}").text
+        self.assertIn('"categoria": "filial"', t)
+        self.registrar([self.linea("cuota_ingreso_filial")])
+        self.assertIn("Dar de alta como socio", self.c.get(f"/postulantes/{self.pos}").text)
+        self.assertIn("Listos para dar de alta", self.c.get("/postulantes").text)
+        for et in ("consulta", "documentos", "evaluacion", "socio", "desistio"):
+            db.postulantes.update_one({}, {"$set": {"etapa": et}})
+            self.assertEqual(self.c.get(f"/postulantes/{self.pos}").status_code, 200, et)
+            for u in ("/postulantes", "/postulantes?etapa=todas", "/postulantes?accion=entrevista", "/postulantes/export"):
+                self.assertEqual(self.c.get(u).status_code, 200, (et, u))
+
+    def test_varios_a_la_vez(self):
+        db.postulantes.update_one({}, {"$set": {"etapa": "evaluacion"}})
+        otro = self.postulante("Beto", "EJEMPLO", "lima", "evaluacion")
+        r = self.c.post("/postulantes/etapa", json={"ids": [self.pos, otro], "etapa": "aprobado"})
+        self.assertEqual(r.json()["hechos"], 2)
+        self.assertEqual(self.c.post("/postulantes/etapa", json={"ids": [otro], "etapa": "socio"}).status_code, 400)
+        self.assertEqual(self.c.post("/postulantes/etapa", json={"ids": [otro], "etapa": "rechazado"}).status_code, 400)
 
 
 if __name__ == "__main__":

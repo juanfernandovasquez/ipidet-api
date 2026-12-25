@@ -289,7 +289,8 @@ def build_comprobante_pdf(
         _row_receptor(pdf, LM, CW, "Razón social", empresa)
         if comp.get("ruc_empresa"):
             _row_receptor(pdf, LM, CW, "RUC", comp["ruc_empresa"])
-    elif socios_info:
+    elif socios_info and not (comp.get("destinatario_nombre") and any(i.get("postulante_id") for i in comp.get("items") or [])):
+        # Un pago de ingreso se emitió antes de ser socio: conserva los datos con que salió (los del destinatario)
         s = socios_info[0]
         _row_receptor(pdf, LM, CW, "Nombre", s.get("nombre") or "—")
         if s.get("dni"):

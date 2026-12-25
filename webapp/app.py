@@ -2250,6 +2250,7 @@ def comprobantes_list(
     sort_by:  str = "fecha_emision",
     sort_dir: str = "desc",
     page:     int = 1,
+    postulante: str = "",
 ):
     estado = estado if estado in ("vigentes", "anulados", "borradores") else ""
     medio = medio.strip()[:80]
@@ -2287,6 +2288,7 @@ def comprobantes_list(
     return templates.TemplateResponse(request, "comprobantes.html", _ctx(
         request,
         borradores_duplicados = pdb.borradores_ya_emitidos(),
+        ingreso_precarga = _precarga_ingreso(postulante) if postulante else None,
         comprobantes   = docs,
         total          = total,
         stats          = stats,
@@ -2544,6 +2546,9 @@ def _error_serie(origen: str, numero: str) -> str | None:
 async def comprobante_add(request: Request):
     data    = await request.json()
     items   = data.get("items", [])
+    error_ingreso = pdb.validar_lineas_de_ingreso(items)
+    if error_ingreso:
+        return JSONResponse({"ok": False, "error": error_ingreso}, status_code=409)
     empresa = data.get("empresa", "").strip()
     numero  = data.get("numero", "").strip().upper()
     monto_total = _safe_float(data.get("monto_total"), 0)
@@ -2630,10 +2635,60 @@ async def comprobante_add(request: Request):
 
     if es_credito:
         pdb.sync_comp_credito_to_payments(comp_id, "debe")
+    _anotar_ingreso(items, numero, data, _usuario(request))
 
     return {"ok": True, "id": comp_id, "estado": estado,
             "pre_registrado": estado == "pre_registrado",
             "cruce_ok": cruce_ok, "cruce_alerts": cruce_alerts, "cruce_items": cruce}
+
+
+def _precarga_ingreso(ids: str) -> dict:
+    """/comprobantes?nuevo=1&postulante=<id>,<id>: lo que el constructor llena para registrar el pago de ingreso de uno o
+    varios admitidos: sus datos y una línea por cada concepto que aún no pagan."""
+    from webapp.sitio import ordenes as _ord
+    oids = [ObjectId(x) for x in dict.fromkeys(ids.split(",")) if ObjectId.is_valid(x)][:40]
+    docs = list(pdb.postulantes_col.find({"_id": {"$in": oids}}))
+    nombres = pdb.nombres_de_postulantes(docs)
+    personas, avisos = [], []
+    for d in sorted(docs, key=lambda d: nombres[str(d["_id"])]):
+        pid, quien = str(d["_id"]), nombres[str(d["_id"])]
+        if d.get("etapa") not in ("aprobado", "socio"):
+            avisos.append(f"{quien} todavía no está aprobado.")
+            continue
+        det = _ord.detalle_ingreso(d)
+        if det["faltan"]:
+            avisos.append("Falta cargar en Productos: " + ", ".join(det["faltan"]) + ".")
+        if det["web_por_verificar"]:
+            avisos.append(f"{quien} informó su pago en la página web: confírmalo en Pagos web.")
+            continue
+        if not det["por_pagar"]:
+            avisos.append(f"{quien} ya tiene registrados todos sus pagos de ingreso.")
+            continue
+        persona = pdb.publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}, {"dni": 1}) or {}
+        personas.append({"id": pid, "nombre": quien, "dni": pdb._dni_de_postulante(d, persona), "member_id": d.get("member_id") or "",
+                         "categoria": det["categoria"],
+                         "lineas": [{"producto_id": i["producto_id"], "monto": i["monto"]} for i in det["por_pagar"]]})
+    return {"personas": personas, "avisos": list(dict.fromkeys(avisos)), "volver": personas[0]["id"] if len(personas) == 1 else ""}
+
+
+def _anotar_ingreso(items: list, numero: str, data: dict, usuario: str) -> None:
+    """Se guardó un comprobante con pagos de ingreso: queda en el historial de cada postulación, se cierra su solicitud
+    web sin pagar y, si la boleta es a su nombre, su DNI pasa a su ficha si no lo tenía."""
+    ids = list(dict.fromkeys(str(i["postulante_id"]) for i in items or [] if i.get("postulante_id")))
+    if not ids:
+        return
+    from webapp.sitio import ordenes as _ord
+    _ord.cerrar_ingreso_pagado(ids, usuario)
+    docs = list(pdb.postulantes_col.find({"_id": {"$in": [ObjectId(x) for x in ids]}}, {"prospecto_id": 1}))
+    for d in docs:
+        monto = sum(_safe_float(i.get("monto"), 0) for i in items if str(i.get("postulante_id") or "") == str(d["_id"]))
+        pdb.postulantes_col.update_one({"_id": d["_id"]}, {"$push": {"historial": pdb._hist(
+            "pago de ingreso", usuario, f"S/ {monto:,.2f} · comprobante {numero or 'en borrador'}")}})
+    dni = (data.get("destinatario_dni") or "").strip()
+    if len(docs) == 1 and re.fullmatch(r"\d{8}", dni):
+        nombre = pdb.nombres_de_postulantes(docs)[str(docs[0]["_id"])]
+        if pdb._nombre_clave(nombre) == pdb._nombre_clave(data.get("destinatario_nombre") or ""):
+            pdb.publico_col.update_one({"_id": ObjectId(docs[0]["prospecto_id"]), "dni": {"$in": [None, ""]}}, {"$set": {"dni": dni}})
 
 
 def _texto_ya_facturado(ya: list[dict]) -> str:
@@ -3097,8 +3152,8 @@ async def comprobante_update(comprobante_id: str, request: Request):
             if nuevo.get("producto_nombre") != viejo.get("producto_nombre") and not emitido:
                 continue
             # El formulario no manda todo: estas FK y la foto tributaria no se pierden al editar.
-            for clave in ("evento_id", "orden_id", "tipo_producto", "cuota_numero", "codigo_sunat",
-                          "tipo_afectacion", "tasa_igv"):
+            for clave in ("evento_id", "orden_id", "postulante_id", "tipo_producto", "cuota_numero", "codigo_sunat",
+                          "tipo_afectacion", "tasa_igv") + (("nc_id",) if viejo.get("postulante_id") else ()):
                 if clave in viejo and not nuevo.get(clave):
                     nuevo[clave] = viejo[clave]
             if emitido:     # lo que vio SUNAT, tal cual
@@ -3108,6 +3163,10 @@ async def comprobante_update(comprobante_id: str, request: Request):
                         nuevo[clave] = viejo[clave]
                     else:
                         nuevo.pop(clave, None)
+    if not emitido:
+        error_ingreso = pdb.validar_lineas_de_ingreso([i for i in items if not i.get("nc_id")], comprobante_id)
+        if error_ingreso:
+            return JSONResponse({"ok": False, "error": error_ingreso}, status_code=409)
     marcas = {(it.get("payment_id"), it.get("tipo_pago"), it.get("cuota_numero")): it["nc_id"]
               for it in previos if it.get("nc_id") and it.get("payment_id")}
     empresa = data.get("empresa", "").strip()
@@ -6910,59 +6969,85 @@ def _usuarios_equipo() -> list[str]:
     return sorted(emails | set(pdb.get_responsables_postulantes()))
 
 
-def _filtros_postulantes(search, etapa, tipo_socio, responsable, seguimiento, origen) -> dict:
-    return {"search": search, "etapa": etapa, "tipo_socio": tipo_socio, "responsable": responsable,
-            "seguimiento": seguimiento, "origen": origen}
-
-
-# Orden de los grupos en la lista: primero lo más avanzado (lo que hay que cerrar), al final los cerrados.
-_ORDEN_GRUPOS_POSTULANTES = ("aprobado", "evaluacion", "documentos", "consulta", "socio", "desistio", "rechazado")
+# Pestañas de la lista: una por paso del proceso, en su orden. Cada una muestra solo lo que sirve en ese paso.
+_PESTANAS_POSTULANTES = ("consulta", "documentos", "evaluacion", "aprobado", "socio", "cerradas")
 _TOPE_LISTA_POSTULANTES = 1000
 
 
 def _ordenar_postulantes(filas: list) -> list:
-    """Dentro de un grupo: primero a quien hay que responder, luego a quien le falta menos, luego el contacto más reciente."""
+    """Primero a quien hay que responder, luego a quien le falta menos, luego el contacto más reciente."""
     filas = sorted(filas, key=lambda d: (d.get("ultima_comunicacion") or {}).get("fecha") or "", reverse=True)
     return sorted(filas, key=lambda d: ("responder" not in d["acciones"], -d["req_hechos"]))
 
 
+def _grupos_postulantes(docs: list) -> list[dict]:
+    """[{etapa, titulo, filas}] en el orden del proceso, con lo más avanzado primero. Los aprobados se parten en dos:
+    quienes ya pagaron su cuota de ingreso (dar de alta) y quienes no (falta su pago)."""
+    grupos = []
+    for et in ("aprobado", "evaluacion", "documentos", "consulta", "socio", *catalogos.ETAPAS_POSTULANTE_CIERRE):
+        filas = _ordenar_postulantes([d for d in docs if d.get("etapa") == et])
+        if et == "aprobado":
+            listos = [d for d in filas if "alta" in d["acciones"]]
+            grupos += [{"etapa": et, "titulo": "Listos para dar de alta", "filas": listos},
+                       {"etapa": et, "titulo": "Aprobados: falta registrar su pago", "filas": [d for d in filas if d not in listos]}]
+        else:
+            grupos.append({"etapa": et, "titulo": catalogos.ETAPAS_POSTULANTE[et][0], "filas": filas})
+    return [g for g in grupos if g["filas"]]
+
+
 @app.get("/postulantes", response_class=HTMLResponse)
-def postulantes_list(request: Request, search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
+def postulantes_list(request: Request, search: str = "", etapa: str = "", tipo_socio: str = "",
                            responsable: str = "", seguimiento: str = "", origen: str = "",
                            convocatoria: str = "", entrevista: str = "", falta: str = "", accion: str = ""):
-    docs, total, conteo = pdb.get_postulantes(search=search, etapa=etapa, tipo_socio=tipo_socio,
-                                              responsable=responsable, seguimiento=seguimiento,
-                                              origen=origen, page=1, per_page=_TOPE_LISTA_POSTULANTES,
-                                              convocatoria=convocatoria, entrevista=entrevista, falta=falta)
-    # Sin filtros, la lista ya son las abiertas: el tablero se arma con ellas en vez de leerlas otra vez.
-    sin_filtros = etapa in ("abiertas", "") and not any((search, tipo_socio, responsable, seguimiento, origen,
-                                                         convocatoria, entrevista, falta))
-    tablero = pdb.tablero_postulantes(docs if sin_filtros else None)
-    if accion in pdb.ACCIONES_POSTULANTE:
+    accion = accion if accion in pdb.ACCIONES_POSTULANTE else ""
+    abiertas, _, conteo = pdb.get_postulantes(etapa="abiertas", per_page=_TOPE_LISTA_POSTULANTES)
+    tablero = pdb.tablero_postulantes(abiertas)
+    if search:
+        etapa = "todas"            # buscar a una persona no depende de la pestaña en la que esté
+    elif accion:
+        etapa = "abiertas"         # «Qué toca hoy» junta a todos los que están en proceso
+    elif not etapa:                # al entrar: el paso más avanzado que tenga a alguien
+        etapa = next((e for e in ("aprobado", "evaluacion", "documentos", "consulta") if conteo.get(e)), "consulta")
+    filtros = {"search": search, "tipo_socio": tipo_socio, "responsable": responsable, "seguimiento": seguimiento,
+               "origen": origen, "convocatoria": convocatoria, "entrevista": entrevista, "falta": falta}
+    if not any(filtros.values()) and etapa in ("abiertas", *catalogos.ETAPAS_POSTULANTE_ABIERTAS):
+        docs = [d for d in abiertas if etapa == "abiertas" or d.get("etapa") == etapa]   # ya leídas
+        total = len(docs)
+    else:
+        docs, total, conteo = pdb.get_postulantes(etapa=etapa, per_page=_TOPE_LISTA_POSTULANTES, **filtros)
+    if accion:
         docs = [d for d in docs if accion in d["acciones"]]
-    grupos = []
-    for et in _ORDEN_GRUPOS_POSTULANTES:
-        filas = _ordenar_postulantes([d for d in docs if d.get("etapa") == et])
-        if filas:
-            grupos.append({"etapa": et, "filas": filas,
-                           # Los que solo consultaron y los cerrados empiezan plegados si son muchos
-                           "plegado": et not in catalogos.ETAPAS_POSTULANTE_ABIERTAS[1:] and len(filas) > 8
-                                      and not (search or falta or accion),
-                           "responder": sum(1 for d in filas if "responder" in d["acciones"]),
-                           "sin_contacto": sum(1 for d in filas if "sin_contacto" in d["acciones"])})
-    convs = _convocatorias.listar()
     requisitos = catalogos.get_catalogo("requisitos_admision")
     return templates.TemplateResponse(request, "postulantes.html", _ctx(request,
-        grupos=grupos, mostrados=len(docs), total=total, conteo=conteo, tope=_TOPE_LISTA_POSTULANTES,
-        tablero=tablero, acciones_def=pdb.ACCIONES_POSTULANTE,
-        etapas=catalogos.ETAPAS_POSTULANTE,
+        grupos=_grupos_postulantes(docs), mostrados=len(docs), total=total, conteo=conteo, tope=_TOPE_LISTA_POSTULANTES,
+        tablero=tablero, acciones_def=pdb.ACCIONES_POSTULANTE, pestanas=_PESTANAS_POSTULANTES,
+        etapas=catalogos.ETAPAS_POSTULANTE, cierre=catalogos.ETAPAS_POSTULANTE_CIERRE,
         abiertas=catalogos.ETAPAS_POSTULANTE_ABIERTAS, origenes=catalogos.ORIGENES_POSTULANTE,
-        usuarios=_usuarios_equipo(), requisitos=requisitos, tiene_requisitos=bool(requisitos),
-        f={**_filtros_postulantes(search, etapa, tipo_socio, responsable, seguimiento, origen),
-           "convocatoria": convocatoria, "entrevista": entrevista, "falta": falta, "accion": accion},
-        cronograma=_convocatorias.resumen(), convocatorias=convs, nombre_conv={c["_id"]: c["nombre"] for c in convs},
+        usuarios=_usuarios_equipo(), requisitos=requisitos,
+        f={**filtros, "etapa": etapa, "accion": accion},
+        cronograma=_convocatorias.resumen(), convocatorias=_convocatorias.listar(),
         sin_conv=_convocatorias.sin_convocatoria(),
     ))
+
+
+@app.post("/postulantes/etapa")
+async def postulantes_etapa(request: Request):
+    """Cambia de etapa a los elegidos en la lista: JSON {ids, etapa, motivo}. Nunca da de alta («socio» no se elige)."""
+    data = await request.json()
+    ids = [str(x) for x in data.get("ids") or [] if ObjectId.is_valid(str(x))][:500]
+    if not ids:
+        return JSONResponse({"ok": False, "error": "Elige al menos a una persona."}, status_code=400)
+    hechos, errores = 0, []
+    for pid in ids:
+        try:
+            pdb.actualizar_postulante(pid, {"etapa": str(data.get("etapa") or ""), "motivo_cierre": str(data.get("motivo") or "")},
+                                      _usuario(request))
+            hechos += 1
+        except ValueError as e:
+            errores.append(str(e))
+    if not hechos:
+        return JSONResponse({"ok": False, "error": errores[0]}, status_code=400)
+    return {"ok": True, "hechos": hechos, "errores": errores[:3]}
 
 
 @app.get("/postulantes/export")
@@ -6975,7 +7060,6 @@ def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: st
                                      convocatoria=convocatoria, entrevista=entrevista, falta=falta)
     if accion in pdb.ACCIONES_POSTULANTE:
         docs = [d for d in docs if accion in d["acciones"]]
-    tipos = {t["valor"]: t["label"] for t in catalogos.get_catalogo("tipos_socio") if t.get("valor")}
     requisitos = catalogos.get_catalogo("requisitos_admision")
     nombre_conv = {c["_id"]: c["nombre"] for c in _convocatorias.listar()}
     wb = openpyxl.Workbook()
@@ -6989,8 +7073,14 @@ def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: st
         cab += [etiqueta, "Sustento: " + (r.get("corto") or (etiqueta if len(etiqueta) <= 30 else etiqueta[:29] + "…"))]
         anchos += [12, 34]
     cab += ["Le falta", "Última comunicación", "Quién escribió último", "Entrevista", "Categoría", "Responsable", "Próxima acción", "Seguimiento",
-            "Última nota", "Carpeta de documentos", "Origen", "Desde"]
-    anchos += [40, 14, 16, 16, 14, 24, 30, 12, 50, 40, 16, 12]
+            "Última nota", "Carpeta de documentos", "Origen", "Desde", "Cuota de ingreso", "Primera cuota anual"]
+    anchos += [40, 14, 16, 16, 14, 24, 30, 12, 50, 40, 16, 12, 24, 24]
+
+    def _pago_txt(x):
+        if not x:
+            return ""
+        estado = {"borrador": "borrador por emitir", "credito": "al crédito, por cobrar", "sin_comprobante": "pagado, sin comprobante"}
+        return f"{x['monto']:.2f} · {estado.get(x['estado']) or x['numero']}"
     _encabezado_excel(ws, cab, anchos)
     verde = PatternFill("solid", fgColor="DCFCE7")
     ambar = PatternFill("solid", fgColor="FEF3C7")
@@ -7010,7 +7100,8 @@ def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: st
                  "Filial" if d.get("sede") == "provincia" else "Ordinario", d.get("responsable") or "",
                  d.get("proxima_accion") or "", d.get("fecha_seguimiento") or "", nota.get("texto") or "",
                  d.get("documentos_url") or "", catalogos.ORIGENES_POSTULANTE.get(d.get("origen"), d.get("origen") or ""),
-                 _celda_texto(d.get("created_at"))]
+                 _celda_texto(d.get("created_at")), _pago_txt((d.get("ingreso") or {}).get("ingreso")),
+                 _pago_txt((d.get("ingreso") or {}).get("anual"))]
         ws.append(fila)
         for i, r in enumerate(d["req_detalle"]):
             ws.cell(row=ws.max_row, column=12 + 2 * i).fill = verde if r["hecho"] else ambar
@@ -7080,32 +7171,37 @@ def postulante_detalle(request: Request, postulante_id: str):
         conv_estado=(lambda c: _convocatorias.estado(c) if c else None)(_convocatorias.por_id(d.get("convocatoria_id") or "")),
         web=_expediente_web(postulante_id),
         ingreso=_ingreso_de_postulante(d),
-        medios_pago=pdb.get_medios_pago(),
     ))
 
 
 def _ingreso_de_postulante(d: dict) -> dict:
-    """Lo que paga al ingresar (cuota de ingreso + cuota anual de su categoría) y su primera cuota propuesta."""
+    """Lo que paga al ingresar (cuota de ingreso + primera cuota anual de su categoría), lo ya registrado en
+    Comprobantes o en la página web y, si algo falta, los comprobantes sin dueño que podrían ser el suyo."""
     from webapp.sitio import ordenes as _ord
-    det = _ord.detalle_ingreso(d)
-    conv = _convocatorias.por_id(d.get("convocatoria_id") or "") or {}
-    return {**det, "primera_cuota": (d.get("pago_ingreso") or {}).get("periodo") or conv.get("periodo_cuota") or ""}
+    if d.get("etapa") not in ("evaluacion", "aprobado", "socio"):
+        return {}
+    det = _ord.detalle_ingreso({**d, "_id": ObjectId(d["_id"])})
+    por_vincular = (pdb.comprobantes_por_vincular_ingreso(d, det["periodo"])
+                    if d["etapa"] in ("aprobado", "socio") and det["por_pagar"] else [])
+    return {**det, "por_vincular": por_vincular}
 
 
-@app.post("/postulantes/{postulante_id}/ingreso")
-async def postulante_ingreso(request: Request, postulante_id: str):
-    """Registra un pago de ingreso hecho fuera de la página web; deja su borrador de comprobante (nunca emite)."""
+@app.post("/postulantes/{postulante_id}/vincular-comprobante")
+def postulante_vincular_comprobante(request: Request, postulante_id: str, comprobante_id: str = Form("")):
+    """El pago de ingreso ya estaba en Comprobantes sin decir de quién era: una persona lo elige aquí."""
     volver = f"/postulantes/{postulante_id}"
-    if not auth.puede_req(request, "sitio.pagos"):
-        return _sin_accion("sitio.pagos", volver)
-    from webapp.sitio import ordenes as _ord
-    form = await request.form()
+    if auth.nivel(request.session.get("user_email", ""), "billing") != "editar":
+        return RedirectResponse(volver + "?error=" + _quote("Para vincular un comprobante necesitas permiso de edición en Cobranzas"),
+                                status_code=303)
+    if not (ObjectId.is_valid(postulante_id) and ObjectId.is_valid(comprobante_id)):
+        return RedirectResponse(volver + "?error=" + _quote("Elige un comprobante"), status_code=303)
     try:
-        o = _ord.registrar_ingreso_panel(postulante_id, {k: str(v) for k, v in form.items()}, _usuario(request))
-    except _ord.Invalido as e:
+        n = pdb.vincular_ingreso(postulante_id, comprobante_id, _usuario(request))
+    except ValueError as e:
         return RedirectResponse(volver + "?error=" + _quote(str(e)), status_code=303)
-    msg = "Pago de ingreso registrado" + (". Su comprobante quedó en borrador en Comprobantes" if o.get("comprobante_id") else "")
-    return RedirectResponse(volver + "?ok=" + _quote(msg), status_code=303)
+    from webapp.sitio import ordenes as _ord
+    _ord.cerrar_ingreso_pagado([postulante_id], _usuario(request))
+    return RedirectResponse(volver + "?ok=" + _quote("Comprobante vinculado: " + ("sus dos pagos" if n == 2 else "un pago")), status_code=303)
 
 
 def _expediente_web(postulante_id: str) -> dict:
@@ -7215,11 +7311,14 @@ async def postulante_nota(request: Request, postulante_id: str, texto: str = For
 
 
 @app.post("/postulantes/{postulante_id}/alta")
-async def postulante_alta(request: Request, postulante_id: str, periodo_actual: str = Form("")):
+async def postulante_alta(request: Request, postulante_id: str, periodo_actual: str = Form(""), sin_pago: str = Form(""),
+                          volver: str = Form("")):
     try:
-        mid = pdb.alta_postulante_como_socio(postulante_id, periodo_actual or None, _usuario(request))
+        mid = pdb.alta_postulante_como_socio(postulante_id, periodo_actual or None, _usuario(request), sin_pago=sin_pago == "1")
     except ValueError as e:
         return RedirectResponse(f"/postulantes/{postulante_id}?error=" + _quote(str(e)), status_code=303)
+    if volver == "lista":
+        return RedirectResponse("/postulantes?etapa=aprobado&ok=" + _quote(f"Ya es socio: {mid}"), status_code=303)
     return RedirectResponse(f"/members/{mid}?ok=" + _quote("Postulante dado de alta como socio"), status_code=303)
 
 

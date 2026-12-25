@@ -313,8 +313,7 @@ def alertas(c: dict, hoy: str | None = None) -> list[dict]:
     aprobados = cuenta(("aprobado",))
     if aprobados and ((cer and cer["desde"] <= hoy) or (fin_res and fin_res < hoy)):
         salida.append({"nivel": "amber", "enlace": enlace("aprobado"),
-                       "texto": f"{aprobados} admitido(s) aún sin alta como socio. Confirma su pago en Cobranzas y "
-                                "dales de alta desde su ficha."})
+                       "texto": f"{aprobados} admitido(s) aún sin alta como socio: registra su pago en Comprobantes y dales de alta."})
     return salida
 
 
