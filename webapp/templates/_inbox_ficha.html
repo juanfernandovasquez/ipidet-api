@@ -1,0 +1,240 @@
+{# Un correo de la cola con su borrador. Lo carga inbox.html al abrirlo (GET /inbox/{id}/ficha). #}
+{% set cat = categorias.get(c.categoria) %}
+{% set est = estados_correo.get(c.estado, (c.estado, 'gray')) %}
+{% set atender = c.estado in ('pendiente', 'error') %}
+{% set respondido = c.estado in ('enviado', 'enviado_auto', 'reenviado', 'respondido_gmail') %}
+<article x-data="correoCard('{{ cid }}')" data-borrador="{{ c.borrador_vista or '' }}"
+         data-firma="{{ c.firma_vista or '' }}" data-firma-manual="{{ '1' if c.firma else '' }}" data-desde="{{ c.cuenta_envio or '' }}"
+         data-faltantes='{{ (c.datos_faltantes or []) | tojson }}' data-chat='{{ (c.chat_vista or []) | tojson }}'
+         data-archivos='{{ archivos | tojson }}'
+         data-cc="{{ (c.respuesta_cc or []) | join(', ') }}" data-cco="{{ (c.respuesta_cco or []) | join(', ') }}"
+         data-todos='{{ (c.copias_original or []) | tojson }}' x-init="iniciar($el.dataset)">
+
+  {# ─ Quién y qué #}
+  <header class="px-4 sm:px-6 pt-4 pb-3 border-b border-slate-100">
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0">
+        <h2 class="text-lg font-semibold text-slate-900 break-words leading-snug">{{ c.asunto }}</h2>
+        <p class="text-sm text-slate-600 mt-0.5 break-words">{{ c.de_nombre or c.de_email }}{% if c.de_nombre and c.de_nombre != c.de_email %}
+          <span class="text-slate-400">{{ c.de_email }}</span>{% endif %} <span class="text-slate-400">· {{ c.fecha | fecha_hora_lima }}</span></p>
+      </div>
+      <div class="relative shrink-0" x-data="{ menu: false }" @click.outside="menu = false" @keydown.escape="menu = false">
+        <button type="button" class="btn-ghost px-3" @click="menu = !menu" :aria-expanded="menu" aria-label="Más acciones"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></button>
+        <div x-show="menu" x-cloak @click="menu = false" class="absolute right-0 z-20 mt-1 w-60 rounded-xl border border-slate-200 bg-white py-1 shadow-lg text-sm">
+          {% set item = 'block w-full px-4 py-2 text-left text-slate-700 hover:bg-slate-50' %}
+          {% if atender %}<button type="button" class="{{ item }}" @click="reenviando = true">Reenviar a otra persona…</button>{% endif %}
+          {% if atender or c.filtrado_sin_ia %}<form method="post" action="/inbox/{{ cid }}/reprocesar"><button type="submit" class="{{ item }}">Analizar de nuevo</button></form>{% endif %}
+          {% if not atender %}<form method="post" action="/inbox/{{ cid }}/reabrir"><button type="submit" class="{{ item }}">Volver a «Por atender»</button></form>{% endif %}
+          {% if atender %}<form method="post" action="/inbox/{{ cid }}/descartar" data-confirm="¿Descartar y bloquear a {{ c.de_email }}? Sus próximos correos se ignorarán.">
+            <input type="hidden" name="bloquear" value="1"><button type="submit" class="{{ item }} text-red-700">Descartar y bloquear remitente</button></form>{% endif %}
+        </div>
+      </div>
+    </div>
+    <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+      <span class="inline-flex flex-wrap gap-1.5">{% if cat %}<span class="badge badge-{{ cat[1] }}">{{ cat[0] }}</span>{% endif %}
+        {% if c.estado != 'pendiente' %}<span class="badge badge-{{ est[1] }}">{{ est[0] }}</span>{% endif %}
+        {% if c.prioridad == 'alta' and atender %}<span class="badge badge-red">Prioridad alta</span>{% endif %}</span>
+      {% if c.member_id %}<a href="/members/{{ c.member_id }}" class="text-blue-600 hover:underline">Socio: {{ (socio.nombres ~ ' ' ~ socio.apellidos) if socio else c.member_id }}</a>{% endif %}
+      {% if pr %}<a href="/publico/{{ c.prospecto_id }}" class="text-blue-600 hover:underline">En Público</a>
+        {% set ep = estados_publico.get(pr.estado or 'nuevo', (pr.estado, 'gray')) %}<span class="badge badge-{{ ep[1] }}">{{ ep[0] }}</span>{% endif %}
+      {% if po and po.etapa in abiertas_postulante %}<a href="/postulantes/{{ po.id }}" class="text-blue-600 hover:underline">Postulación: {{ etapas_postulante.get(po.etapa, (po.etapa,))[0] }}</a>{% endif %}
+      {% if evento %}<a href="/eventos/{{ c.evento_id }}" class="text-blue-600 hover:underline truncate max-w-[16rem]">{{ evento.titulo }}</a>{% endif %}
+      {% if c.niubiz_aviso %}<a href="/bancos/niubiz" class="text-blue-600 hover:underline">Abono de Niubiz en Bancos ({{ c.niubiz_aviso.abonado | soles }})</a>{% endif %}
+      {% if pr or puede_publico %}<button type="button" class="text-xs text-slate-500 hover:text-slate-800 underline underline-offset-2" @click="verPersona()"
+        x-text="persona ? 'Cerrar' : '{{ 'Estado y etiquetas' if pr else 'Agregar a Público' }}'"></button>{% endif %}
+      {% if (pr or puede_publico) and not (po and po.etapa in abiertas_postulante) and not (pr and pr.estado == 'convertido') and c.categoria in ('admision', 'consulta_general') %}
+      <form method="post" action="/inbox/{{ cid }}/postulante"><button type="submit" class="text-xs text-slate-500 hover:text-slate-800 underline underline-offset-2">Pasar a Postulantes</button></form>{% endif %}
+    </div>
+    <div x-ref="persona" x-show="persona" x-cloak></div>
+    {% if not c.member_id and c.posible_member_id %}
+    <form method="post" action="/inbox/{{ cid }}/vincular-socio" class="mt-2 text-sm text-amber-800">
+      <input type="hidden" name="member_id" value="{{ c.posible_member_id }}">
+      ¿Es <a href="/members/{{ c.posible_member_id }}" class="underline">{{ (socio.nombres ~ ' ' ~ socio.apellidos) if socio else c.posible_member_id }}</a>? Escribe desde un correo no registrado.
+      <button type="submit" class="text-blue-600 hover:underline ml-1">Vincular</button>
+    </form>
+    {% endif %}
+  </header>
+
+  {# ─ Correo recibido #}
+  <section class="px-4 sm:px-6 py-4">
+    {% if c.resumen %}<p class="mb-3 text-sm text-slate-600"><i class="fa-solid fa-robot text-slate-400 mr-1" aria-hidden="true"></i>{{ c.resumen }}</p>{% endif %}
+    {% if c.hilo_previo %}
+    <button type="button" class="mb-2 text-xs text-blue-600 hover:underline" @click="hilo = !hilo"
+            x-text="hilo ? 'Ocultar la conversación anterior' : 'Ver la conversación anterior ({{ c.hilo_previo | length }})'"></button>
+    <div x-show="hilo" x-cloak class="mb-3 space-y-2">
+      {% for m in c.hilo_previo %}
+      <div class="rounded-lg border border-slate-200 p-3">
+        <p class="text-xs text-slate-500 mb-1">{{ m.de }} · {{ m.fecha | fecha_hora_lima }}</p>
+        <div class="text-sm text-slate-700 whitespace-pre-wrap break-words max-h-48 overflow-y-auto">{{ m.texto }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-800 whitespace-pre-wrap break-words max-h-72 overflow-y-auto leading-relaxed">{{ c.cuerpo or ('(El texto se borró para ahorrar espacio: era un correo automático. Ábrelo en Gmail si lo necesitas.)' if c.texto_borrado else '(sin texto)') }}</div>
+    {% if c.adjuntos %}
+    <ul class="mt-2 flex flex-wrap gap-2">
+      {% for a in c.adjuntos %}
+      <li><a href="/inbox/{{ cid }}/adjunto/{{ a.n }}" target="_blank" rel="noopener" class="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-slate-300">
+        <i class="fa-solid {{ 'fa-file-pdf' if a.tipo == 'application/pdf' else ('fa-file-image' if a.tipo.startswith('image/') else 'fa-file') }} text-slate-400" aria-hidden="true"></i>
+        <span class="truncate">{{ a.nombre }}</span></a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+
+  {% if atender %}
+  {# ─ Respuesta #}
+  <section class="px-4 sm:px-6 pb-4 space-y-3">
+    {% if c.error %}<p class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{{ c.error }}</p>{% endif %}
+
+    <form x-show="reenviando" x-cloak method="post" action="/inbox/{{ cid }}/reenviar" class="rounded-lg border border-slate-200 p-3 space-y-2">
+      <p class="text-sm font-medium text-slate-700">Reenviar el correo original (con adjuntos)</p>
+      <div class="grid sm:grid-cols-2 gap-2">
+        <input type="email" name="destino" value="{{ admin_forward }}" class="input" aria-label="Reenviar a" required>
+        <input name="nota" class="input" placeholder="Nota opcional para quien lo recibe" aria-label="Nota">
+      </div>
+      <button type="submit" class="btn-primary">Reenviar</button>
+      <button type="button" class="btn-ghost" @click="reenviando = false">Cancelar</button>
+    </form>
+
+    <div x-show="faltantes.length > 0" x-cloak class="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2">
+      <p class="text-sm font-medium text-amber-900">Completa lo que sepas y el agente rehace la respuesta</p>
+      <template x-for="(f, i) in faltantes" :key="i">
+        <label class="block text-xs font-medium text-amber-900"><span x-text="f.dato"></span>
+          <input x-model="f.respuesta" @keydown.enter.prevent="completar()" class="input w-full mt-1 bg-white font-normal" placeholder="Escribe el dato…"></label>
+      </template>
+      <button type="button" class="btn-primary" x-show="faltantes.some(f => f.respuesta.trim())" @click="completar()" :disabled="cargando">
+        <span x-text="cargando ? 'Rehaciendo…' : 'Rehacer respuesta'"></span></button>
+    </div>
+    {% if c.uso_cuenta_del_remitente %}
+    <p class="text-xs text-amber-800">Usa montos de la cuenta del socio: compáralos con <a href="/billing?search={{ c.member_id }}" class="underline font-medium" target="_blank">Cobranzas</a> antes de enviar.</p>
+    {% endif %}
+
+    <form method="post" action="/inbox/{{ cid }}/enviar" @submit="enviando = true">
+      <div class="rounded-xl border border-slate-300 bg-white focus-within:border-brand-600">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-2 text-xs text-slate-500">
+          <span class="min-w-0 break-all">Para <strong class="font-medium text-slate-700">{{ c.reply_to or c.de_email }}</strong></span>
+          <button type="button" x-show="!copias" class="text-blue-600 hover:underline" @click="copias = true; $nextTick(() => $refs.cc.focus())">CC / CCO</button>
+          <button type="button" x-show="pendientesTodos.length > 0" x-cloak class="text-blue-600 hover:underline" @click="responderATodos()" :title="pendientesTodos.join(', ')">Responder a todos</button>
+        </div>
+        <div x-show="copias" x-cloak class="grid sm:grid-cols-2 gap-2 px-3 pt-2">
+          <input name="cc" x-model="cc" x-ref="cc" @change="guardarCopias()" class="input w-full text-sm" placeholder="CC: correos separados por comas" aria-label="CC" autocomplete="email">
+          <input name="cco" x-model="cco" @change="guardarCopias()" class="input w-full text-sm" placeholder="CCO (copia oculta)" aria-label="CCO" autocomplete="email">
+        </div>
+        <textarea id="r-{{ cid }}" name="respuesta" rows="12" x-model="borrador" x-ref="respuesta" @paste="pegar($event)" @click="$el.dataset.tocado = '1'" @keyup="$el.dataset.tocado = '1'"
+                  class="w-full resize-y border-0 bg-transparent px-3 py-2 text-sm leading-relaxed focus:outline-none focus:ring-0" placeholder="Escribe la respuesta…" aria-label="Respuesta"></textarea>
+        <div x-show="verFirma" x-cloak class="px-3 pb-2">
+          <div x-show="vistaFirma" x-html="vistaFirma" class="overflow-x-auto"></div>
+          <p x-show="firma === 'equipo'" class="text-sm text-slate-800 whitespace-pre-line" x-text="FIRMAS.general"></p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 border-t border-slate-100 px-2 py-1.5 text-xs text-slate-500">
+          <input type="file" x-ref="fileAdjunto" class="hidden" multiple accept="{% for e in ext_adjunto %}.{{ e }}{{ ',' if not loop.last }}{% endfor %}" @change="subirVarios($event, 'adjunto')">
+          <input type="file" x-ref="fileImagen" class="hidden" accept="{% for e in ext_imagen %}.{{ e }}{{ ',' if not loop.last }}{% endfor %}" @change="subirVarios($event, 'imagen')">
+          <button type="button" class="h-8 w-8 rounded hover:bg-slate-100" @click="$refs.fileAdjunto.click()" :disabled="subiendo" title="Adjuntar archivo" aria-label="Adjuntar archivo"><i class="fa-solid fa-paperclip" aria-hidden="true"></i></button>
+          <button type="button" class="h-8 w-8 rounded hover:bg-slate-100" @click="$refs.fileImagen.click()" :disabled="subiendo" title="Insertar imagen donde está el cursor (o pégala con Ctrl+V)" aria-label="Insertar imagen"><i class="fa-solid fa-image" aria-hidden="true"></i></button>
+          <span x-show="subiendo" x-cloak><i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i></span>
+          {% if cuentas_agente | length > 1 %}
+          <label class="inline-flex min-w-0 items-center gap-1">Desde
+            <select name="desde" x-model="desde" @change="cambiarCuenta()" class="input w-auto text-xs py-1">
+              {% for ca in cuentas_agente %}<option value="{{ ca }}" {% if c.cuenta_envio == ca %}selected{% endif %}>{{ ca.split('@')[0] }}@</option>{% endfor %}
+            </select></label>
+          {% endif %}
+          <label class="inline-flex min-w-0 items-center gap-1">Firma
+            <select name="firma" x-model="firma" @change="elegirFirma()" class="input w-auto text-xs py-1">
+              {% for f in firmas %}<option value="{{ f.id }}" {% if c.firma_vista == f.id %}selected{% endif %}>{{ f.nombre }}</option>{% endfor %}
+              <option value="equipo" {% if c.firma_vista == 'equipo' %}selected{% endif %}>{{ firma_general or 'Firma general' }}</option>
+              <option value="ninguna" {% if c.firma_vista == 'ninguna' %}selected{% endif %}>Sin firma</option>
+            </select></label>
+          <button type="button" class="text-blue-600 hover:underline" @click="verFirma = !verFirma" x-text="verFirma ? 'Ocultar' : 'Ver'"></button>
+        </div>
+      </div>
+      <p x-show="imagenesFaltantes.length > 0" x-cloak class="mt-1 text-xs text-amber-800">Falta la imagen <span x-text="imagenesFaltantes.join(', ')"></span>: insértala de nuevo o borra su marca.</p>
+          <ul x-show="archivos.length" x-cloak class="mt-2 flex flex-wrap gap-2">
+            <template x-for="a in archivos" :key="a.id">
+              <li class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white pl-2 pr-1 py-1 text-xs text-slate-700">
+                <template x-if="a.tipo === 'imagen'">
+                  <img :src="`/inbox/${id}/archivos/${a.id}`" alt="" class="h-8 w-8 rounded object-cover">
+                </template>
+                <i x-show="a.tipo !== 'imagen'" class="fa-solid fa-paperclip text-slate-400" aria-hidden="true"></i>
+                <a :href="`/inbox/${id}/archivos/${a.id}`" target="_blank" rel="noopener" class="hover:underline max-w-[14rem] truncate" x-text="a.nombre"></a>
+                <span class="text-slate-400" x-text="tamano(a.tamano)"></span>
+                <span x-show="a.tipo === 'imagen'" class="badge" :class="enTexto(a) ? 'badge-green' : 'badge-gray'" x-text="enTexto(a) ? 'en el texto' : 'no está en el texto'"></span>
+                <button type="button" x-show="a.tipo === 'imagen' && !enTexto(a)" class="text-blue-600 hover:underline" @click="insertar(`[imagen: ${a.nombre}]`)">Insertar</button>
+                <button type="button" class="w-6 h-6 rounded text-slate-400 hover:text-red-700 hover:bg-red-50" @click="quitar(a)" :aria-label="'Quitar ' + a.nombre">
+                  <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+              </li>
+            </template>
+          </ul>
+
+      {# Pedirle un cambio al agente #}
+      <div class="mt-3">
+        <div x-show="chat.length > 0" x-cloak x-ref="chatLista" class="mb-2 space-y-2 max-h-56 overflow-y-auto">
+          <template x-for="(t, i) in chat" :key="i">
+            <div :class="t.rol === 'equipo' ? 'text-right' : ''">
+              <div class="inline-block max-w-[85%] rounded-lg px-3 py-1.5 text-sm whitespace-pre-wrap break-words text-left"
+                   :class="t.rol === 'equipo' ? 'bg-brand-50 text-slate-800' : 'bg-slate-100 text-slate-700'" x-text="t.texto" :title="(t.rol === 'equipo' ? (t.usuario || 'Equipo') : 'Agente') + (t.fecha ? ' · ' + t.fecha : '')"></div>
+            </div>
+          </template>
+        </div>
+        <div class="flex gap-2">
+          <input x-model="instruccion" @keydown.enter.prevent="enviarMensaje()" class="input flex-1 min-w-0" placeholder="Pídele un cambio al agente: más breve, agrega que…" aria-label="Mensaje para el agente">
+          <button type="button" class="btn-ghost shrink-0" @click="enviarMensaje()" :disabled="cargando || !instruccion.trim()">
+            <i class="fa-solid" :class="cargando ? 'fa-circle-notch fa-spin' : 'fa-wand-magic-sparkles'" aria-hidden="true"></i>
+            <span class="hidden sm:inline" x-text="cargando ? 'Rehaciendo…' : 'Rehacer'"></span></button>
+        </div>
+      </div>
+
+      <div class="sticky bottom-0 -mx-4 sm:-mx-6 mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-4 sm:px-6 py-3">
+        <span x-show="tieneMarcadores" x-cloak class="mr-auto text-xs text-amber-800">Reemplaza los [COMPLETAR …] para poder enviar.</span>
+        <button type="submit" form="descartar-{{ cid }}" class="btn-ghost">Descartar</button>
+        <button type="submit" class="btn-primary" :disabled="enviando || subiendo || !borrador.trim() || tieneMarcadores || imagenesFaltantes.length > 0">
+          <i class="fa-solid" :class="enviando ? 'fa-circle-notch fa-spin' : 'fa-paper-plane'" aria-hidden="true"></i>
+          <span x-text="enviando ? 'Enviando…' : 'Enviar respuesta'">Enviar respuesta</span></button>
+      </div>
+    </form>
+    <form id="descartar-{{ cid }}" method="post" action="/inbox/{{ cid }}/descartar" data-confirm="¿Descartar este correo sin responder?"></form>
+  </section>
+
+  {% elif respondido %}
+  <section class="px-4 sm:px-6 pb-4 space-y-3">
+    <p class="text-xs text-slate-500">
+      {% if c.estado == 'reenviado' %}Reenviado a {{ c.reenviado_a }}{% elif c.estado == 'respondido_gmail' %}Respondido desde Gmail{% if c.enviado_por %} por {{ c.enviado_por }}{% endif %}{% else %}Enviado por {{ c.enviado_por }}{% endif %}
+      {% if c.enviado_at %}· {{ c.enviado_at | fecha_hora_lima }}{% endif %}
+      {% if c.canal_envio == 'brevo' %}· vía Brevo{% endif %}{% if c.firma_enviada %} · firma: {{ c.firma_enviada }}{% endif %}
+      {% if c.enviado_cc %}· CC {{ c.enviado_cc | join(', ') }}{% endif %}{% if c.enviado_cco %} · CCO {{ c.enviado_cco | join(', ') }}{% endif %}
+      {% if c.adjuntos_enviados %}· con {% for a in c.adjuntos_enviados %}{{ a.nombre }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}
+    </p>
+    {% if c.respuesta_enviada %}
+    <div class="rounded-lg border border-green-200 bg-green-50/50 px-4 py-3 text-sm text-slate-800 whitespace-pre-wrap break-words">{{ c.respuesta_enviada }}</div>
+    {% set fs = c.faq_sugerida or {} %}
+    {% if fs.estado == 'propuesta' %}<p class="text-sm"><a href="/faqs" class="text-blue-600 hover:underline">El agente propuso una FAQ con esta respuesta</a></p>
+    {% elif fs.faq_id %}<p class="text-sm"><a href="/faqs#faq-{{ fs.faq_id }}" class="text-blue-600 hover:underline">Quedó en la FAQ «{{ fs.pregunta }}»</a></p>
+    {% elif not c.faq_creada %}
+    <div x-data="{ faq: false }">
+      <button type="button" class="text-sm text-blue-600 hover:underline" @click="faq = !faq">Guardar como pregunta frecuente</button>
+      <form x-show="faq" x-cloak method="post" action="/inbox/{{ cid }}/faq" class="mt-2 space-y-2">
+        <input name="pregunta" value="{{ c.asunto }}" class="input w-full" aria-label="Pregunta" required>
+        <textarea name="respuesta" rows="6" class="input w-full" aria-label="Respuesta" required>{{ c.respuesta_enviada }}</textarea>
+        <p class="text-xs text-slate-500">Quita saludos y datos de la persona: servirá para responder a cualquiera.</p>
+        <button type="submit" class="btn-primary">Guardar en FAQs</button>
+      </form>
+    </div>
+    {% endif %}
+    {% elif c.estado == 'respondido_gmail' %}<p class="text-sm text-slate-500">El texto de la respuesta está en Gmail; el agente lo traerá en una próxima revisión.</p>{% endif %}
+  </section>
+  {% elif c.motivo %}<p class="px-4 sm:px-6 pb-4 text-sm text-slate-600">{{ c.motivo }}</p>{% endif %}
+
+  {% if c.uso %}
+  <details class="border-t border-slate-100 px-4 sm:px-6 py-3 text-xs text-slate-500">
+    <summary class="cursor-pointer">Cómo lo analizó el agente</summary>
+    <div class="mt-2 space-y-1">
+      {% if c.motivo %}<p>{{ c.motivo }}</p>{% endif %}
+      {% if c.fuentes_titulos %}<p><strong class="font-medium">Se apoyó en:</strong> {{ c.fuentes_titulos.values() | join(' · ') }}</p>{% endif %}
+      {% if c.consultas_usadas %}<p><strong class="font-medium">Consultó:</strong> {% for q in c.consultas_usadas %}{{ q.herramienta | replace('_', ' ') }}{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
+      {% if c.envio_auto_bloqueado_por and agente_cfg.modo == 'automatico' %}<p><strong class="font-medium">No salió solo porque:</strong> {{ c.envio_auto_bloqueado_por | join(' · ') }}</p>{% endif %}
+      <p>Llegó a {{ c.cuenta_recibida }} · confianza {{ ((c.confianza or 0) * 100) | round | int }} % · US$ {{ '%.3f' | format(c.uso.costo_usd or 0) }}</p>
+    </div>
+  </details>
+  {% endif %}
+</article>

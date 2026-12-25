@@ -6,6 +6,8 @@ El conocimiento se arma en dos niveles:
   con «usar en el agente» y los datos de contacto de la organización. Cada una lleva un id
   (faq:<id>, evento:<id>, org). Una respuesta solo puede salir sin revisión si se apoya
   únicamente en estas fuentes (lo verifica agente_correo, no el modelo).
+- VIGENTE HOY (`agente_saber.vigente`): trámites y precios según la plataforma. Es apoyo, pero manda sobre una
+  FAQ antigua que diga otra cosa.
 - CONTEXTO DE APOYO: FAQs sin autorizar, cuotas, comunicaciones, campañas, cronograma e
   información adicional. Sirve para que el borrador sea útil, pero nunca para enviar solo.
 
@@ -20,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from config import catalogos
 from config.mongo_client import db
 from gmail.client import html_a_texto, sin_citas
-from webapp import agente_db
+from webapp import agente_db, agente_saber
 
 logger = logging.getLogger(__name__)
 
@@ -108,16 +110,18 @@ def _evento_como_fuente(e: dict, hoy: str) -> dict:
     })
 
 
-def fuentes_autorizadas() -> dict[str, dict]:
+def fuentes_autorizadas(valores: dict | None = None) -> dict[str, dict]:
     """{id: {"titulo", "datos"}} — lo único en que puede basarse una respuesta que sale sola."""
+    valores = agente_saber.marcadores() if valores is None else valores
     fuentes: dict[str, dict] = {}
     org = catalogos.get_organizacion()
     fuentes["org"] = {"titulo": "Datos de contacto de IPIDET",
                       "datos": _sin_vacios({k: org.get(k) for k in ("email", "web", "telefono", "ciudad")})}
     for f in db.faqs.find({"active": True, "autorizada": True}):
+        respuesta, _ = agente_saber.rellenar(f.get("answer"), valores)   # un dato sin valor queda [COMPLETAR]: no sale solo
         fuentes[f"faq:{f['_id']}"] = {"titulo": f.get("question", ""),
                                      "datos": {"categoria": f.get("category"), "pregunta": f.get("question"),
-                                               "respuesta": _texto(f.get("answer"), 3000)}}
+                                               "respuesta": _texto(respuesta, 3000)}}
     hoy = hoy_lima().strftime("%Y-%m-%d")
     hace_90 = (hoy_lima() - timedelta(days=90)).strftime("%Y-%m-%d")
     for e in db.eventos_ipidet.find({"usar_en_agente": True, "estado": {"$ne": "cancelado"},
@@ -165,12 +169,13 @@ def _cronograma() -> list:
     ]
 
 
-def _apoyo() -> dict:
+def _apoyo(valores: dict) -> dict:
     cfg = catalogos.get_agente_config()
     return {
         "descripcion_de_ipidet": catalogos.get_alianzas_config().get("perfil", ""),
         "informacion_del_equipo": cfg.get("informacion_adicional") or "",
-        "faqs_sin_autorizar": [{"pregunta": f.get("question"), "respuesta": _texto(f.get("answer"), 1200)}
+        "faqs_sin_autorizar": [{"pregunta": f.get("question"), "respuesta": _texto(agente_saber.rellenar(f.get("answer"), valores)[0], 2000),
+                                "actualizada": fecha_lima(f.get("updated_at"))}
                                for f in db.faqs.find({"active": True, "autorizada": {"$ne": True}}).limit(60)],
         "comunicaciones": _comunicaciones(),
         "cronograma_de_redes": _cronograma(),
@@ -186,13 +191,17 @@ def _cuentas() -> list[str]:
 
 def conocimiento() -> tuple[str, dict[str, dict]]:
     """(texto para el prompt de sistema, fuentes autorizadas). Igual para todos los correos del día."""
-    fuentes = fuentes_autorizadas()
+    valores = agente_saber.marcadores()
+    fuentes = fuentes_autorizadas(valores)
     texto = (
         f"Fecha de hoy: {hoy_lima():%Y-%m-%d} ({_DIAS[hoy_lima().weekday()]}).\n\n"
         "FUENTES AUTORIZADAS (cada una con su id; cítalas en fuentes_usadas):\n"
         + json.dumps({k: v["datos"] for k, v in fuentes.items()}, ensure_ascii=False, indent=1, default=str)
+        + "\n\nVIGENTE HOY SEGÚN LA PLATAFORMA (trámites, precios y enlaces al día; no autorizado, pero si una FAQ o "
+          "un correo anterior dice algo distinto, vale esto):\n"
+        + json.dumps(agente_saber.vigente(valores), ensure_ascii=False, indent=1, default=str)
         + "\n\nCONTEXTO DE APOYO (no autorizado: si lo usas, la respuesta irá a revisión del equipo):\n"
-        + json.dumps(_apoyo(), ensure_ascii=False, indent=1, default=str)
+        + json.dumps(_apoyo(valores), ensure_ascii=False, indent=1, default=str)
     )
     return texto, fuentes
 
@@ -233,6 +242,27 @@ def cuenta_del_socio(member_id: str) -> dict:
             "cuentas_de_ipidet": _cuentas()}
 
 
+def _tramites_del_remitente(email: str, prospecto_id: str) -> dict:
+    """Postulación e inscripciones de quien escribe, lo mismo que ve en Mi cuenta. Solo lectura."""
+    from webapp import convocatorias
+    datos: dict = {}
+    mia = convocatorias.de_la_persona(email)
+    if mia:
+        p = db.postulantes.find_one({"prospecto_id": prospecto_id}, {"requisitos": 1}, sort=[("created_at", -1)]) or {}
+        hechos = p.get("requisitos") or {}
+        datos["postulacion"] = _sin_vacios({
+            "situacion": mia["texto"], "sigue_abierta": mia["abierta"], "entrevista": _sin_vacios(mia["entrevista"]),
+            "requisitos_que_faltan": [r.get("corto") or r.get("label") for r in catalogos.get_catalogo("requisitos_admision")
+                                      if not (hechos.get(r["id"]) or {}).get("hecho")] if mia["abierta"] else []})
+    ordenes = list(db.web_ordenes.find({"email": email}, {"descripcion": 1, "estado": 1, "evento_fecha": 1, "created_at": 1})
+                   .sort("created_at", -1).limit(5))
+    if ordenes:
+        datos["inscripciones_y_pagos_en_la_pagina_web"] = [
+            _sin_vacios({"que": o.get("descripcion"), "estado": o.get("estado"), "fecha_del_evento": o.get("evento_fecha"),
+                         "registrado": fecha_lima(o.get("created_at"))}) for o in ordenes]
+    return datos
+
+
 def remitente(correo: dict, hilo: list[dict]) -> tuple[dict, dict]:
     """(contexto para Claude, vínculos para la plataforma: member_id / prospecto_id).
 
@@ -267,6 +297,16 @@ def remitente(correo: dict, hilo: list[dict]) -> tuple[dict, dict]:
     prospecto = agente_db.buscar_prospecto(email)
     if prospecto:
         vinculos["prospecto_id"] = prospecto["prospecto_id"]
+    # Sus propios trámites, con la misma condición que la cuenta del socio: remitente verificado por Gmail.
+    if correo.get("remitente_verificado") and catalogos.get_agente_config().get("datos_socio_en_borradores", True):
+        try:
+            propios = _tramites_del_remitente(email.strip().lower(), (prospecto or {}).get("prospecto_id", ""))
+        except Exception:
+            logger.exception("No se pudieron leer los trámites de quien escribe")
+            propios = {}
+        if propios:
+            contexto["tramites_del_remitente"] = propios
+            vinculos["tramites_propios"] = True
 
     previos = agente_db.historial_remitente(email, excluir_id=correo.get("_id"))
     if previos:

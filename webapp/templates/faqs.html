@@ -3,46 +3,146 @@
 {% block heading %}Preguntas frecuentes{% endblock %}
 
 {% block header_actions %}
-<span class="text-sm text-slate-500">{{ total }} FAQ{{ 's' if total != 1 }} · {{ n_autorizadas }} responde{{ 'n' if n_autorizadas != 1 }} sola{{ 's' if n_autorizadas != 1 }}</span>
+<button type="button" class="btn-ghost" onclick="window.dispatchEvent(new CustomEvent('faq-probar'))"><i class="fa-solid fa-flask" aria-hidden="true"></i> Probar</button>
+<button type="button" class="btn-primary" data-escribe onclick="window.dispatchEvent(new CustomEvent('faq-nueva'))"><i class="fa-solid fa-plus" aria-hidden="true"></i> Nueva FAQ</button>
 {% endblock %}
 
 {% block content %}
-<div class="grid grid-cols-1 xl:grid-cols-3 gap-5">
-
-  <div class="xl:col-span-2 space-y-4">
-
-    {# ─ Cómo las usa el agente #}
-    <div class="bg-white rounded-xl border border-slate-200 p-5 text-sm text-slate-700 space-y-2">
-      <p>El agente de correos responde con estas FAQs. Cada una tiene dos niveles:</p>
-      <ul class="list-disc pl-5 space-y-1">
-        <li><span class="badge badge-green">Responde sola</span> el agente puede enviar sin revisión una respuesta que se apoye <strong>solo</strong> en FAQs así y en eventos habilitados.</li>
-        <li><span class="badge badge-gray">Solo borradores</span> el agente la usa para preparar el borrador, pero alguien del equipo lo revisa y lo envía.</li>
-      </ul>
-      <p class="text-slate-500">Una FAQ nueva empieza en «Solo borradores». Autorízala cuando el texto esté listo para enviarse tal cual a cualquier persona.
-        {% if agente_cfg.modo != 'automatico' or not agente_cfg.activo %}Hoy el agente {{ 'está apagado' if not agente_cfg.activo else 'está en modo solo borradores' }}: nada se envía solo hasta cambiarlo en <a href="/inbox/configuracion" class="text-blue-600 hover:underline">la configuración</a>.{% endif %}</p>
-      <p class="text-slate-500">Eventos habilitados para el agente:
-        {% for e in eventos_agente %}<a href="/eventos/{{ e._id }}" class="text-blue-600 hover:underline">{{ e.titulo }}</a>{% if not loop.last %}, {% endif %}{% else %}ninguno todavía (se activan en la ficha de cada evento){% endfor %}.</p>
+<div class="max-w-4xl space-y-5" x-data="{ q: '', cat: '', solo: '' }">
+  {# ─ Propuestas del agente #}
+  <section>
+    <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-sm font-semibold text-slate-800">Por revisar{% if propuestas %} <span class="badge badge-blue">{{ propuestas | length }}</span>{% endif %}</h2>
+      <form method="post" action="/faqs/propuestas/buscar" x-data="{ enviando: false }" @submit="enviando = true">
+        <button type="submit" class="text-xs text-blue-600 hover:underline" :disabled="enviando" x-text="enviando ? 'Leyendo respuestas…' : 'Buscar mejoras ahora'"
+                title="Lee las respuestas nuevas del equipo. Cuesta menos de un centavo de dólar.">Buscar mejoras ahora</button>
+      </form>
     </div>
-
-    {# ─ Sugerencias del agente a partir de respuestas del equipo #}
-    {% if sugerencias %}
-    <div class="bg-white rounded-xl border border-blue-200 p-5">
-      <h2 class="text-sm font-semibold text-slate-800 mb-1"><i class="fa-solid fa-lightbulb text-slate-400 mr-1" aria-hidden="true"></i> FAQs sugeridas desde la cola de correos</h2>
-      <p class="text-xs text-slate-500 mb-2">Con los datos que el equipo aportó al responder. Revísalas todas juntas en
-        <a href="/inbox?vista=faqs" class="text-blue-600 hover:underline">FAQs por aprobar</a> de la cola de correos.</p>
-      <ul class="space-y-1 text-sm">
-        {% for s in sugerencias %}
-        <li><a href="/inbox?ver={{ s._id }}" class="text-blue-600 hover:underline">{{ s.faq_sugerida.pregunta }}</a>
-          <span class="text-xs text-slate-500">· {{ 'mejora de una FAQ existente' if s.faq_sugerida.faq_id else 'nueva' }} · de «{{ s.asunto }}»</span></li>
-        {% endfor %}
-      </ul>
+    {% if propuestas %}
+    <div class="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+      {% for x in propuestas %}
+      <div x-data="{ abierta: false }">
+        <button type="button" class="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-slate-50" @click="abierta = !abierta" :aria-expanded="abierta">
+          <span class="min-w-0 flex-1">
+            <span class="block text-sm font-medium text-slate-900">{{ x.pregunta }}</span>
+            <span class="mt-0.5 block text-xs text-slate-500">{{ x.motivo }}</span>
+          </span>
+          <span class="shrink-0 badge badge-{{ {'nueva': 'green', 'mejora': 'blue', 'vacio': 'amber'}[x.tipo] }}">{{ tipos_propuesta[x.tipo] }}</span>
+        </button>
+        <div x-show="abierta" x-cloak class="px-4 pb-4 space-y-3">
+          {% if x.actual %}
+          <details class="text-sm text-slate-600"><summary class="cursor-pointer text-xs text-blue-600">Ver el texto actual</summary>
+            <p class="mt-1 rounded-lg bg-slate-50 p-3 whitespace-pre-wrap break-words">{{ x.actual.answer }}</p></details>
+          {% endif %}
+          {% if x.correo_ids %}<p class="text-xs text-slate-500">Sale de: {% for cid in x.correo_ids[:5] %}<a href="/inbox?ver={{ cid }}" class="text-blue-600 hover:underline">correo {{ loop.index }}</a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+          <form method="post" action="/faqs/propuestas/{{ x._id }}" class="space-y-3">
+        <label class="block text-xs font-medium text-slate-600">Pregunta
+          <input name="question" value="{{ x.pregunta }}" required class="input w-full mt-1 font-normal text-sm"></label>
+        <label class="block text-xs font-medium text-slate-600">Respuesta
+          <textarea name="answer" rows="8" required class="input w-full mt-1 font-normal text-sm leading-relaxed" placeholder="Completa y sin datos de una persona en particular.">{{ x.respuesta }}</textarea></label>
+        <div class="flex flex-wrap items-end gap-x-4 gap-y-2">
+          <label class="block text-xs font-medium text-slate-600">Categoría
+            <input name="category" value="{{ x.categoria }}" required list="cat-list" class="input w-44 mt-1 font-normal text-sm"></label>
+          <label class="inline-flex items-center gap-2 text-sm text-slate-700 pb-2"><input type="checkbox" name="autorizada" value="1" {% if x.actual and x.actual.autorizada %}checked{% endif %}> Puede responderse sola</label>
+        </div>
+        <div class="flex gap-2">
+          <button type="submit" class="btn-primary">{{ 'Actualizar FAQ' if x.actual else 'Guardar FAQ' }}</button>
+          <button type="submit" name="accion" value="descartar" class="btn-ghost" formnovalidate>Descartar</button>
+        </div>
+          </form>
+        </div>
+      </div>
+      {% endfor %}
     </div>
+    {% else %}
+    <p class="text-sm text-slate-500">Nada por revisar. El agente lee cada día lo que responde el equipo y propone aquí FAQs nuevas o mejoras.</p>
     {% endif %}
+  </section>
 
-    {# ─ Probador #}
-    <div class="bg-white rounded-xl border border-slate-200 p-5" x-data="probador()">
-      <h2 class="text-sm font-semibold text-slate-800 mb-1"><i class="fa-solid fa-flask text-slate-400 mr-1" aria-hidden="true"></i> Probar una consulta</h2>
-      <p class="text-xs text-slate-500 mb-3">Escribe un correo como lo mandaría alguien. Verás qué respondería el agente y si saldría solo. No se envía ni se guarda nada; cuesta lo mismo que un correo real (menos de un centavo de dólar con Haiku).</p>
+  {# ─ Lista #}
+  <section>
+    <div class="mb-2 flex flex-wrap items-center gap-2">
+      <input x-model="q" placeholder="Buscar en preguntas y respuestas…" class="input flex-1 min-w-[12rem]" aria-label="Buscar">
+      <select x-model="cat" class="input w-auto" aria-label="Categoría"><option value="">Todas las categorías</option>
+        {% for cat in categories %}<option value="{{ cat }}">{{ cat }}</option>{% endfor %}</select>
+      <select x-model="solo" class="input w-auto" aria-label="Autorización"><option value="">Todas</option><option value="si">Responden solas</option><option value="no">Solo borradores</option></select>
+    </div>
+    <div class="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+      {% for faq in faqs %}
+      <article id="faq-{{ faq._id }}" class="scroll-mt-20" x-data="{ abierta: location.hash === '#' + $el.id, editando: false }"
+               data-texto="{{ (faq.question ~ ' ' ~ faq.vista) | lower }}" data-cat="{{ faq.category or '' }}" data-solo="{{ 'si' if faq.autorizada else 'no' }}"
+               x-show="(!q || $root.dataset.texto.includes(q.trim().toLowerCase())) && (!cat || $root.dataset.cat === cat) && (!solo || $root.dataset.solo === solo)">
+        <button type="button" @click="abierta = !abierta" class="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50" :aria-expanded="abierta">
+          <span class="min-w-0 flex-1"><span class="block text-sm font-medium text-slate-900">{{ faq.question }}</span>
+            <span class="text-xs text-slate-500">{{ faq.category }}{% if faq.times_used %} · usada {{ faq.times_used }} {{ 'vez' if faq.times_used == 1 else 'veces' }}{% endif %}</span></span>
+          <span class="flex shrink-0 flex-col items-end gap-1 sm:flex-row">{% if faq.sin_dato %}<span class="badge badge-amber">Falta un dato</span>{% endif %}
+            <span class="badge badge-{{ 'green' if faq.autorizada else 'gray' }}">{{ 'Responde sola' if faq.autorizada else 'Solo borradores' }}</span></span>
+        </button>
+        <div x-show="abierta && !editando" x-cloak class="px-4 pb-4">
+          <p class="text-sm text-slate-700 whitespace-pre-wrap break-words">{{ faq.vista }}</p>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button type="button" class="btn-ghost text-xs" data-escribe @click="editando = true">Editar</button>
+            <form method="post" action="/faqs/{{ faq._id }}/autorizar"><input type="hidden" name="autorizada" value="{{ '' if faq.autorizada else '1' }}">
+              <button type="submit" class="btn-ghost text-xs">{{ 'Pasar a solo borradores' if faq.autorizada else 'Autorizar para responder sola' }}</button></form>
+            <form method="post" action="/faqs/{{ faq._id }}/delete" data-confirm="¿Eliminar esta FAQ? El agente dejará de usarla."><button type="submit" class="btn-ghost text-xs text-red-700">Eliminar</button></form>
+            <span class="text-xs text-slate-400">{% if faq.updated_at %}Actualizada el {{ faq.updated_at | format_fecha }}{% endif %}{% if faq.origen == 'agente' or faq.editada_por_agente %} · escrita por el agente{% endif %}</span>
+          </div>
+        </div>
+        <form x-show="editando" x-cloak method="post" action="/faqs/{{ faq._id }}/update" class="px-4 pb-4 space-y-3">
+        <label class="block text-xs font-medium text-slate-600">Pregunta
+          <input name="question" value="{{ faq.question }}" required class="input w-full mt-1 font-normal text-sm"></label>
+        <label class="block text-xs font-medium text-slate-600">Respuesta
+          <textarea name="answer" rows="8" required class="input w-full mt-1 font-normal text-sm leading-relaxed" placeholder="Completa y sin datos de una persona en particular.">{{ faq.answer }}</textarea></label>
+        <div class="flex flex-wrap items-end gap-x-4 gap-y-2">
+          <label class="block text-xs font-medium text-slate-600">Categoría
+            <input name="category" value="{{ faq.category or "" }}" required list="cat-list" class="input w-44 mt-1 font-normal text-sm"></label>
+          <label class="inline-flex items-center gap-2 text-sm text-slate-700 pb-2"><input type="checkbox" name="autorizada" value="1" {% if faq.autorizada %}checked{% endif %}> Puede responderse sola</label>
+        </div>
+        <div class="flex gap-2"><button type="submit" class="btn-primary">Guardar</button>
+          <button type="button" class="btn-ghost" @click="editando = false">Cancelar</button></div>
+        </form>
+      </article>
+      {% else %}<p class="py-12 text-center text-sm text-slate-500">Aún no hay FAQs.</p>{% endfor %}
+    </div>
+  </section>
+
+  <datalist id="cat-list">{% for cat in categories %}<option value="{{ cat }}"></option>{% endfor %}</datalist>
+  <details class="text-sm text-slate-600">
+    <summary class="cursor-pointer text-slate-500">Cómo las usa el agente y datos que se completan solos</summary>
+    <div class="mt-3 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+      <p><strong class="font-medium">Solo borradores:</strong> el agente la usa para preparar la respuesta y alguien la revisa. <strong class="font-medium">Responde sola:</strong> puede enviarse sin revisión en consultas de evento y admisión, cuando el agente está en modo automático{% if agente_cfg.modo != 'automatico' %} (hoy está en solo borradores: nada sale sin revisión){% endif %}.</p>
+      <p>Lo de un evento va en su ficha, sección «Respuestas del agente». Hoy conoce: {% for e in eventos_agente %}<a href="/eventos/{{ e._id }}" class="text-blue-600 hover:underline">{{ e.titulo }}</a>{{ ', ' if not loop.last }}{% else %}ninguno{% endfor %}.</p>
+      <p>Escribe estos textos en una respuesta y la plataforma pone el dato del día; si cambia el precio o el enlace, la FAQ no queda vieja:</p>
+      <dl class="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+        {% for m in marcadores %}<div class="min-w-0"><dt class="inline font-mono text-slate-800">{{ '{' ~ m.clave ~ '}' }}</dt> <dd class="inline break-all text-slate-500">{{ m.valor or 'sin dato' }}</dd></div>{% endfor %}
+      </dl>
+    </div>
+  </details>
+</div>
+{% endblock %}
+
+{% block fuera_del_contenido %}
+{% set fondo = 'fixed inset-0 z-50 bg-black/40 flex items-start justify-center overflow-y-auto p-4 sm:pt-[8vh]' %}
+<div x-data="{ abierto: false }" @faq-nueva.window="abierto = true" x-show="abierto" x-cloak @keydown.escape.window="abierto = false" @click.self="abierto = false" class="{{ fondo }}" role="dialog" aria-modal="true" aria-label="Nueva FAQ">
+  <form method="post" action="/faqs/add" class="w-full max-w-xl space-y-3 rounded-2xl bg-white p-6 shadow-2xl">
+    <h2 class="font-semibold text-slate-900">Nueva FAQ</h2>
+        <label class="block text-xs font-medium text-slate-600">Pregunta
+          <input name="question" value="" required class="input w-full mt-1 font-normal text-sm"></label>
+        <label class="block text-xs font-medium text-slate-600">Respuesta
+          <textarea name="answer" rows="8" required class="input w-full mt-1 font-normal text-sm leading-relaxed" placeholder="Completa y sin datos de una persona en particular."></textarea></label>
+        <div class="flex flex-wrap items-end gap-x-4 gap-y-2">
+          <label class="block text-xs font-medium text-slate-600">Categoría
+            <input name="category" value="" required list="cat-list" class="input w-44 mt-1 font-normal text-sm"></label>
+          <label class="inline-flex items-center gap-2 text-sm text-slate-700 pb-2"><input type="checkbox" name="autorizada" value="1" > Puede responderse sola</label>
+        </div>
+    <div class="flex justify-end gap-2"><button type="button" class="btn-ghost" @click="abierto = false">Cancelar</button><button type="submit" class="btn-primary">Guardar FAQ</button></div>
+  </form>
+</div>
+<div x-data="{ abierto: false }" @faq-probar.window="abierto = true" x-show="abierto" x-cloak @keydown.escape.window="abierto = false" @click.self="abierto = false" class="{{ fondo }}" role="dialog" aria-modal="true" aria-label="Probar una consulta">
+  <div class="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl" x-data="probador()">
+    <div class="mb-3 flex items-start justify-between gap-3"><div><h2 class="font-semibold text-slate-900">Probar una consulta</h2>
+      <p class="text-xs text-slate-500">Escribe un correo como lo mandaría alguien. No se envía ni se guarda; cuesta menos de un centavo de dólar.</p></div>
+      <button type="button" class="p-1 text-slate-400 hover:text-slate-700" @click="abierto = false" aria-label="Cerrar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>
       <div class="grid sm:grid-cols-2 gap-2 mb-2">
         <input x-model="asunto" class="input" placeholder="Asunto (opcional)" aria-label="Asunto">
         <input x-model="email" type="email" class="input" placeholder="Correo del remitente (opcional, para simular un socio)" aria-label="Correo del remitente">
@@ -70,122 +170,22 @@
           <div class="rounded-lg border border-slate-200 bg-slate-50 p-3 whitespace-pre-wrap text-slate-800" x-text="r.respuesta || '(no respondería)'"></div>
         </div>
       </template>
-    </div>
-
-    {# ─ Filtros #}
-    <form method="get" action="/faqs" x-ref="filtros" class="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap gap-2 items-center">
-      <input name="search" value="{{ search }}" placeholder="Buscar en preguntas y respuestas…" class="input flex-1 min-w-[12rem]"
-             x-data="{ t: null }" @input="clearTimeout(t); t = setTimeout(() => $refs.filtros.submit(), 450)"
-             x-init="if ($el.value) { $el.focus(); $el.setSelectionRange($el.value.length, $el.value.length) }">
-      <select name="category" class="input w-auto" @change="$refs.filtros.submit()" aria-label="Categoría">
-        <option value="">Todas las categorías</option>
-        {% for cat in categories %}<option value="{{ cat }}" {% if category == cat %}selected{% endif %}>{{ cat }}</option>{% endfor %}
-      </select>
-      <select name="autorizada" class="input w-auto" @change="$refs.filtros.submit()" aria-label="Autorización">
-        <option value="">Todas</option>
-        <option value="si" {% if autorizada == 'si' %}selected{% endif %}>Responden solas</option>
-        <option value="no" {% if autorizada == 'no' %}selected{% endif %}>Solo borradores</option>
-      </select>
-      {% if search or category or autorizada %}<a href="/faqs" class="text-sm text-slate-500 hover:text-slate-700 px-2">Limpiar</a>{% endif %}
-    </form>
-
-    {# ─ Lista #}
-    {% for faq in faqs %}
-    <article id="faq-{{ faq._id }}" class="bg-white rounded-xl border border-slate-200 p-5 scroll-mt-4" x-data="{ abierta: false, editando: false }">
-      <div x-show="!editando">
-        <div class="flex items-start justify-between gap-3">
-          <button type="button" @click="abierta = !abierta" class="text-left flex-1 min-w-0" :aria-expanded="abierta">
-            <div class="flex flex-wrap items-center gap-1.5 mb-1">
-              {% if faq.autorizada %}<span class="badge badge-green">Responde sola</span>{% else %}<span class="badge badge-gray">Solo borradores</span>{% endif %}
-              {% if faq.category %}<span class="badge badge-purple">{{ faq.category }}</span>{% endif %}
-              {% if faq.origen == 'agente' or faq.editada_por_agente %}<span class="badge badge-blue" title="Revísala antes de autorizarla">{{ 'La escribió el agente' if faq.origen == 'agente' else 'La editó el agente' }}</span>{% endif %}
-              {% if faq.times_used %}<span class="text-xs text-slate-400">usada {{ faq.times_used }} {{ 'vez' if faq.times_used == 1 else 'veces' }}{% if faq.last_used %} · última {{ faq.last_used | format_fecha }}{% endif %}</span>{% endif %}
-            </div>
-            <div class="font-semibold text-slate-800 text-sm">{{ faq.question }}</div>
-          </button>
-          <div class="flex items-center gap-1 shrink-0">
-            <form method="post" action="/faqs/{{ faq._id }}/autorizar">
-              <input type="hidden" name="autorizada" value="{{ '' if faq.autorizada else '1' }}">
-              <button type="submit" class="btn-ghost text-xs">{{ 'Pasar a solo borradores' if faq.autorizada else 'Autorizar' }}</button>
-            </form>
-            <button type="button" class="text-slate-400 hover:text-slate-700 p-2" title="Editar" @click="editando = true"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
-            <form method="post" action="/faqs/{{ faq._id }}/delete" data-confirm="¿Eliminar esta FAQ? El agente dejará de usarla.">
-              <button type="submit" class="text-slate-400 hover:text-red-600 p-2" title="Eliminar"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
-            </form>
-          </div>
-        </div>
-        <div x-show="abierta" x-cloak class="mt-3 pt-3 border-t border-slate-100">
-          <p class="text-sm text-slate-700 whitespace-pre-wrap">{{ faq.answer }}</p>
-          {% if faq.updated_at %}<p class="text-xs text-slate-400 mt-2">Actualizada el {{ faq.updated_at | format_fecha }}</p>{% endif %}
-        </div>
-      </div>
-
-      <form x-show="editando" x-cloak method="post" action="/faqs/{{ faq._id }}/update" class="space-y-3">
-        <label class="block text-xs font-medium text-slate-600">Pregunta
-          <input name="question" value="{{ faq.question }}" required class="input w-full mt-1">
-        </label>
-        <label class="block text-xs font-medium text-slate-600">Respuesta
-          <textarea name="answer" rows="6" required class="input w-full mt-1">{{ faq.answer }}</textarea>
-        </label>
-        <div class="grid sm:grid-cols-2 gap-3 items-end">
-          <label class="block text-xs font-medium text-slate-600">Categoría
-            <input name="category" value="{{ faq.category or '' }}" required list="cat-list" class="input w-full mt-1">
-          </label>
-          <label class="inline-flex items-center gap-2 text-sm text-slate-700 pb-2">
-            <input type="checkbox" name="autorizada" value="1" {% if faq.autorizada %}checked{% endif %}> Puede responderse sola
-          </label>
-        </div>
-        <div class="flex gap-2">
-          <button type="submit" class="btn-primary">Guardar</button>
-          <button type="button" class="btn-ghost" @click="editando = false">Cancelar</button>
-        </div>
-      </form>
-    </article>
-    {% else %}
-    <div class="bg-white rounded-xl border border-slate-200 py-14 text-center">
-      <i class="fa-solid fa-circle-question text-3xl text-slate-300 mb-3 block" aria-hidden="true"></i>
-      <p class="text-slate-500 text-sm">{% if search or category or autorizada %}No hay FAQs con estos filtros.{% else %}Aún no hay FAQs. Agrega la primera a la derecha.{% endif %}</p>
-    </div>
-    {% endfor %}
-  </div>
-
-  {# ─ Nueva FAQ #}
-  <div>
-    <div class="bg-white rounded-xl border border-slate-200 p-5 sticky top-20">
-      <h2 class="font-semibold text-slate-800 mb-4 text-sm"><i class="fa-solid fa-plus text-slate-400 mr-1" aria-hidden="true"></i> Nueva FAQ</h2>
-      <form method="post" action="/faqs/add" class="space-y-4">
-        <label class="block text-xs font-medium text-slate-600">Pregunta <span class="text-red-500">*</span>
-          <input name="question" type="text" required placeholder="¿Cuáles son los requisitos para asociarme?" class="input w-full mt-1">
-        </label>
-        <label class="block text-xs font-medium text-slate-600">Respuesta <span class="text-red-500">*</span>
-          <textarea name="answer" rows="6" required class="input w-full mt-1"
-                    placeholder="Escríbela completa y sin datos de una persona en particular: el agente la usa tal cual."></textarea>
-        </label>
-        <label class="block text-xs font-medium text-slate-600">Categoría <span class="text-red-500">*</span>
-          <input name="category" type="text" required placeholder="Admisión, Eventos, Socios…" class="input w-full mt-1" list="cat-list">
-        </label>
-        <datalist id="cat-list">{% for cat in categories %}<option value="{{ cat }}">{% endfor %}</datalist>
-        <label class="flex items-start gap-2 text-sm text-slate-700">
-          <input type="checkbox" name="autorizada" value="1" class="mt-0.5">
-          <span>Puede responderse sola<br><span class="text-xs text-slate-500">Márcala solo si el texto está listo para enviarse a cualquiera sin revisión.</span></span>
-        </label>
-        <button type="submit" class="btn-primary w-full"><i class="fa-solid fa-plus" aria-hidden="true"></i> Agregar FAQ</button>
-      </form>
-      <div class="mt-5 pt-4 border-t border-slate-100 text-xs text-slate-500 space-y-1">
-        <p><strong class="text-slate-600">Qué no va en una FAQ:</strong> datos de un socio, estados de pagos o postulaciones, números de cuenta que cambien, ni nada que dependa de quién pregunta. Eso lo responde el equipo.</p>
-        <p>Lo de un evento concreto (precio, certificados, grabación) va en la ficha del evento, sección «Respuestas del agente».</p>
-      </div>
-    </div>
   </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
+  // Avisos de ?ok= / ?msg= / ?error= y dirección limpia para no repetirlos al recargar.
   document.addEventListener('alpine:initialized', () => {
     const url = new URL(location.href);
-    const ok = url.searchParams.get('ok');
-    if (ok) { avisar(ok); url.searchParams.delete('ok'); history.replaceState(null, '', url.pathname + url.search + url.hash); }
+    const ok = url.searchParams.get('ok') || url.searchParams.get('msg'), error = url.searchParams.get('error');
+    if (ok) avisar(ok);
+    if (error) avisar(error, 'error');
+    if (ok || error) {
+      ['ok', 'msg', 'error'].forEach(k => url.searchParams.delete(k));
+      history.replaceState(null, '', url);
+    }
   });
   document.addEventListener('alpine:init', () => {
     Alpine.data('probador', () => ({

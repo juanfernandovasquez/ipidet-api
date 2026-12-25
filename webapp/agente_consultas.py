@@ -329,9 +329,14 @@ class Consultas:
                                              "respuesta_enviada": 1}).sort("fecha", -1).limit(8)] or "Sin resultados."
 
     def _t_buscar_faqs(self, texto: str):
+        from webapp import agente_saber
         q = {"active": True, **_filtro_texto(texto, ["question", "answer", "category"])}
+        valores = agente_saber.marcadores()
         return [{"faq_id": str(f["_id"]), "categoria": f.get("category"), "pregunta": f.get("question"),
-                 "respuesta": _texto(f.get("answer"), 1200), "autorizada": bool(f.get("autorizada"))}
+                 "respuesta": _texto(agente_saber.rellenar(f.get("answer"), valores)[0], 1200),
+                 # Con el equipo puede mejorarla: ahí necesita los {marcadores}, que se completan solos.
+                 **({"texto_para_editar": f.get("answer")} if self.equipo and "{" in (f.get("answer") or "") else {}),
+                 "autorizada": bool(f.get("autorizada"))}
                 for f in db.faqs.find(q).limit(MAX_FILAS)] or "Sin resultados."
 
     def _t_buscar_biblioteca(self, texto: str):

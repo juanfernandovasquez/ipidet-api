@@ -131,6 +131,9 @@ python migrate_estados_pago.py --probar
 # Marca dónde se emitió cada comprobante (plataforma | portal SOL) y lista los que hay que revisar (idempotente)
 python migrate_origen_emision.py --probar
 
+# Propuestas de FAQs al día con la página web, para que el equipo las apruebe (idempotente; no autoriza ni publica nada)
+python migrate_faqs_propuestas.py --probar
+
 # Pruebas: MongoDB local temporal, nunca la base real ni internet (ver sección 32)
 python -m unittest discover -s tests -t .
 
@@ -323,9 +326,11 @@ Todo envío desde la cola (web, Telegram o automático) pasa por `agente_correo.
 - **Nunca inventa:** si falta un dato deja `[COMPLETAR: …]`; la web y el servidor no dejan enviar mientras quede uno.
 - **Solo sale sin revisión lo autorizado por el equipo.** Fuentes autorizadas = FAQs con `autorizada: true`, eventos con `usar_en_agente: true` (con sus `agente_faqs` y `agente_info`) y los datos de contacto de la organización. Lo decide el código, no el modelo: `evaluar_envio_auto()` exige modo automático, categoría en `catalogos.CATEGORIAS_CORREO_AUTO` (solo evento y admisión), que todas las `fuentes_usadas` estén autorizadas, `solo_fuentes_autorizadas` y sin `datos_sensibles`, confianza ≥ umbral, sin datos faltantes, adjuntos ni hilo con el equipo, topes diarios (total y por remitente) y, al final, que `agente_ia.verificar` (segunda llamada que solo ve la respuesta y el texto de las fuentes citadas) no encuentre afirmaciones sin respaldo.
 - **Lo no autorizado solo sirve para borradores:** FAQs sin autorizar, comunicaciones, cronograma e `informacion_adicional`. Un evento sin `usar_en_agente` no está en su conocimiento fijo (eventos a medio cargar), aunque puede leerlo por consulta.
+- **VIGENTE HOY** (`webapp/agente_saber.py`, 2026-12-24): trámites, precios, fraccionamiento y enlaces calculados de la página web (si está publicada), Productos y `fraccionamiento.reglas()`. Es apoyo (no autoriza a enviar solo), pero manda sobre una FAQ antigua. Un trámite nuevo de la página web se agrega ahí, no en una FAQ.
+- **Trámites de quien escribe:** su postulación, inscripciones y pagos web, solo con remitente verificado y `datos_socio_en_borradores`; `correos.tramites_propios` impide que salga solo.
 - **Lectura de toda la plataforma** (decisión del usuario, 2026-11-28): `webapp/agente_consultas.py` le da herramientas de **solo lectura** (tool use, máx. `agente_ia.MAX_RONDAS_CONSULTA` rondas) sobre socios, pagos, comprobantes, eventos y grabaciones, Público y postulantes, inscripciones web, empresas, productos, consejo, cuentas, correos y FAQs. Nunca DNI ni fecha de nacimiento. Todo lo consultado es apoyo: un borrador con `consultas_usadas` nunca sale solo, y la cola muestra qué consultó. Si la API rechazara las herramientas, la llamada sigue sin ellas. Herramienta nueva = método `_t_<nombre>` + entrada en `HERRAMIENTAS_LECTURA` (esquema `strict`).
 - **Grabaciones por correo:** el enlace solo llega al borrador si quien escribe puede verla según la web (`sitio.eventos.acceso`; remitente verificado por Gmail = registrado, y socio si su correo es de un socio activo). Si es pública, va en la fuente autorizada con todas sus partes. En el chat con el equipo, siempre.
-- **FAQs: lo único que escribe.** Crea o mejora FAQs **sin autorizar** (`agente_consultas.guardar_faq`): al enviar una respuesta con aportes del equipo (`sugerir_faq`) y cuando el equipo se lo pide en el chat del borrador. Nunca al leer un correo (el texto es de un tercero). Una FAQ autorizada no la cambia: deja la mejora en «FAQs por aprobar». Las suyas llevan `origen: "agente"` o `editada_por_agente`.
+- **FAQs: lo único que escribe.** Crea o mejora FAQs **sin autorizar** (`agente_consultas.guardar_faq`): al enviar una respuesta con aportes del equipo (`sugerir_faq`) y cuando el equipo se lo pide en el chat del borrador. Nunca al leer un correo (el texto es de un tercero). Una FAQ autorizada no la cambia: deja la mejora en la bandeja de propuestas (`faqs_propuestas`, en `/faqs`). Las suyas llevan `origen: "agente"` o `editada_por_agente`.
 - **Cuenta del socio: solo lectura y solo de quien escribe** (decisión del usuario, 2026-11-21). `agente_contexto.cuenta_del_socio` le pasa a Claude el estado de cada período de cobro, saldo (`variables_correo.saldo_de_pago`), cuotas pendientes y si tiene comprobante, más los medios de pago. Condiciones, todas en código: el email del remitente es exactamente uno del socio, Gmail verificó el remitente (`gmail.client.remitente_autenticado`: DMARC/DKIM/SPF de la cabecera de `mx.google.com` de más arriba → `correos.remitente_verificado`) y `config.agente_correo_config.datos_socio_en_borradores` está activo. Nunca DNI, teléfonos, otros correos ni datos de otra persona; nunca por coincidencia de nombre. Si lo usa (`uso_cuenta_del_remitente`) queda sensible y `_motivos_para_no_enviar_solo` impide que salga solo; la cola y Telegram lo avisan. El agente **nunca escribe** en `members` ni `payments`, y la cola no marca pagos.
 - **Telegram:** lo que queda en cola se avisa, con ⚠️ si toca información sensible, salvo las consultas del público (evento, admisión o consulta general de quien no es socio y sin datos sensibles): esas se atienden desde la cola (`agente_correo.va_a_telegram`, `config.agente_correo_config.telegram_consultas_publico`, apagado por decisión del usuario, 2026-11-29).
 - **Dos cuentas:** cada correo guarda a qué buzón llegó (`cuenta`) y desde cuál se responde (`cuenta_respuesta`). Lo delicado (`config.agente_correo_config.categorias_cuenta_2`) sale desde administración y nunca solo; eventos, admisión y lo demás, desde la principal. La plataforma y Telegram muestran ambas. Lee y responde siempre con `agente_correo._gmail(cuenta)`, nunca con un `GmailClient` fijo.
@@ -609,6 +614,7 @@ Base: `ipidet_agent` — URI en `.env` como `MONGODB_URI`. En Atlas, el cliente 
 | `fotos_col` | `members_fotos` | `webapp/fotos.py` | Foto de perfil de cada socio (bytes JPEG 512 px; `member_id` único) |
 | `correos_col` | `correos` | `webapp/agente_db.py` | Cola del agente de correos: un documento por correo recibido (ver 7.13) |
 | `_blocked` | `blocked_senders` | `webapp/agente_db.py` | Remitentes bloqueados desde la cola o con /bloquear en Telegram |
+| `propuestas_col` | `faqs_propuestas` | `webapp/agente_aprendizaje.py` | FAQs nuevas, mejoras y «falta la respuesta» que propone el agente; el equipo aprueba o descarta en `/faqs` |
 | `archivos_col` | `correos_archivos` | `webapp/agente_db.py` | Adjuntos e imágenes que el equipo agrega a una respuesta (bytes; `correo_id`, `tipo` adjunto\|imagen, `token`) |
 | `cuentas_col` | `web_cuentas` | `webapp/sitio/cuentas.py` | Cuentas de la web, sin contraseña (sección 29) |
 | `sesiones_col` · `codigos_col` · `limites_col` | `web_sesiones` · `web_codigos` · `web_limites` | `webapp/sitio/cuentas.py` | Sesión, código de ingreso y límites (se borran solos por TTL) |
@@ -945,7 +951,7 @@ created_at      datetime
 
 ```
 question    string
-answer      string
+answer      string    admite datos vivos: {cuota_lima}, {url_cuenta}… (agente_saber.MARCADORES); sin valor → [COMPLETAR], no se envía
 category    string
 active      bool      false = soft delete (preserva historial de aprendizaje)
 autorizada  bool      True = el agente puede enviar sin revisión respuestas basadas en ella (ver R12)
@@ -975,6 +981,8 @@ puede_enviarse_sin_revision, confianza, resumen, motivo, datos_faltantes[]
 respuesta_borrador string    borrador vigente (editable)
 borrador_original  string    lo que propuso el agente (para medir cuánto edita el equipo)
 respuesta_enviada  string    lo que salió; editado_por_equipo bool
+respuesta_origen   string    «gmail» si el equipo contestó en Gmail: texto recuperado sin cita ni firma (respuesta_buscada bool)
+aprendido_at       datetime  ya se leyó para proponer FAQs;  tramites_propios bool  usó trámites de quien escribe
 respuesta_cc, respuesta_cco [string]  copias del borrador (se guardan al escribir; las usa también Telegram)
 enviado_cc, enviado_cco     [string]  copias con que salió; adjuntos_enviados [{nombre, tipo, tamano, url}]
 envio_auto_bloqueado_por [string]  motivos por los que no salió solo
@@ -987,7 +995,7 @@ canal_envio        "gmail" | "brevo";  enviado_desde, enviado_por, enviado_at, r
 filtrado_sin_ia    bool      descartado por reglas, sin llamar a la API
 chat               [{rol: equipo|agente, texto, usuario, fecha}]   conversación con el agente sobre el borrador
 datos_completados  [{dato, respuesta}]   lo que el equipo completó en los [COMPLETAR]
-faq_sugerida       {estado: pendiente|guardada|descartada|no_aplica, pregunta, respuesta, categoria,
+faq_sugerida       {estado: propuesta|guardada|no_aplica (antiguos: pendiente|descartada), propuesta_id, pregunta, respuesta, categoria,
                     faq_id, faq_pregunta_actual, faq_autorizada, motivo}
 intentos, error, telegram_msg_id, historial [{fecha, accion, usuario, detalle}]
 ```
@@ -1253,7 +1261,8 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/faqs` | Lista de FAQs activas; filtros: search, category, autorizada (si/no) |
+| `GET` | `/faqs` | Propuestas por revisar y FAQs activas (se filtran en la página) |
+| `POST` | `/faqs/propuestas/{id}` · `/faqs/propuestas/buscar` | Aprueba (con cambios) o descarta una propuesta · lee ahora las respuestas nuevas del equipo |
 | `POST` | `/faqs/add` | Nueva FAQ (`autorizada=1` opcional; por defecto solo borradores) |
 | `POST` | `/faqs/{id}/update` · `/autorizar` | Edita la FAQ · cambia si puede responderse sola |
 | `POST` | `/faqs/probar` | JSON `{texto, asunto, email}` → qué respondería el agente y si saldría solo (no guarda ni envía) |
@@ -1318,7 +1327,8 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/inbox` | Cola; `vista` = atender, faqs (FAQs sugeridas por aprobar), respondidos, sin_respuesta o todos; `categoria`, `cuenta`, `search`, `ver=<id>` |
+| `GET` | `/inbox` | Cola; solo la lista; `vista` = atender, respondidos, sin_respuesta o todos (`faqs` redirige a `/faqs`); `categoria`, `cuenta`, `search`, `ver=<id>` |
+| `GET` | `/inbox/{id}/ficha` · `/persona` | HTML del correo con su borrador (se pide al abrirlo) · formulario de Público |
 | `GET` | `/inbox/configuracion` | Configuración del agente, estado, costo y conexión con Telegram |
 | `POST` | `/inbox/configuracion` | Guarda la configuración (`config.agente_correo_config`) |
 | `POST` | `/inbox/revisar-ahora` | Ejecuta un ciclo ya; `recientes=N` reanaliza los últimos N del INBOX |
@@ -1331,7 +1341,6 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `POST` | `/inbox/{id}/reabrir` · `/reprocesar` | Vuelve a la cola · analiza de nuevo |
 | `POST` | `/inbox/{id}/vincular-socio` · `/faq` | Vincula socio · guarda la respuesta como FAQ (la cola no toca cobranzas) |
 | `POST` | `/inbox/{id}/publico` | Agrega a Público a quien escribió (no socio) o cambia su estado y etiquetas; une todos sus correos a la ficha |
-| `POST` | `/inbox/{id}/sugerir-faq` · `/faq-sugerida` | Pide al agente una FAQ con la respuesta enviada · la guarda (nueva o actualiza `faq_id`) o la descarta (`accion=descartar`) |
 | `GET` | `/inbox/{id}/adjunto/{n}` | Descarga un adjunto (se relee de Gmail) |
 | `POST` | `/inbox/{id}/copias` | JSON `{cc, cco}`: guarda las copias del borrador → `{cc, cco, invalidos}` |
 | `POST` | `/inbox/{id}/archivos` · `/archivos/{aid}/borrar` | Carga (`archivo`, `tipo` = adjunto o imagen) o quita un archivo de la respuesta; JSON |
@@ -1607,7 +1616,7 @@ Corre dentro de la web: `scheduler.run_agente_correo_scheduler()` revisa cada mi
 6. Los avisos de abono de Niubiz no se analizan: van a Bancos y quedan atendidos (sección 31).
 7. Reintenta los análisis en `error` (máx. 3; la falta de saldo o de red no gasta intentos) y marca `respondido_gmail` los pendientes que el equipo contestó desde Gmail.
 
-**Sin doble respuesta:** además de esa revisión por ciclo, `enviar_respuesta` mira Gmail justo antes de enviar (`respondido_fuera`: el hilo en el buzón que lo recibió y, en cada buzón, respuestas a su Message-ID por `In-Reply-To`). Si alguien ya contestó, no envía y lo deja «Respondido en Gmail» (`respondido_desde`). Si Gmail no contesta, no bloquea. Las fechas de MongoDB vienen sin zona: `GmailClient._escrito_por_nosotros` las trata como UTC (antes la comparación fallaba en silencio y nunca se detectaban).
+**Sin doble respuesta:** además de esa revisión por ciclo, `enviar_respuesta` mira Gmail justo antes de enviar (`respondido_fuera`: el hilo en el buzón que lo recibió y, en cada buzón, respuestas a su Message-ID por `In-Reply-To`). Si alguien ya contestó, no envía y lo deja «Respondido en Gmail» (`respondido_desde`). Si Gmail no contesta, no bloquea. Las fechas de MongoDB vienen sin zona: `GmailClient._nuestro_despues` las trata como UTC (antes la comparación fallaba en silencio y nunca se detectaban).
 
 **Prompt:** sistema = reglas (tono y firma de la config) + conocimiento (`agente_contexto.conocimiento()` → texto y mapa de fuentes): FUENTES AUTORIZADAS con id (`faq:<id>`, `evento:<id>`, `org`) y CONTEXTO DE APOYO (FAQs sin autorizar, comunicaciones/campañas/programadas de 45 días, cronograma de 30 días, `informacion_adicional`), con `cache_control`. El correo va en el mensaje de usuario dentro de `<correo>`. Modelo por defecto `claude-haiku-5-5` (≈ US$ 0,001 por correo); `fallbacks="default"` solo se envía a los modelos que lo admiten (Haiku no). `/faqs` tiene un probador que simula un correo sin guardar ni enviar.
 
@@ -1621,7 +1630,15 @@ Corre dentro de la web: `scheduler.run_agente_correo_scheduler()` revisa cada mi
 
 **Render gratuito:** el servicio se duerme sin visitas; el usuario tiene una página externa que lo visita cada 10 min, por eso el scheduler sigue corriendo. Si el agente deja de revisar, revisa primero eso.
 
-**Chat y FAQs:** en cada borrador, los `[COMPLETAR]` aparecen como campos y hay una conversación con el agente (`agente_correo.reescribir`, que guarda `chat` y `datos_completados`; responder al aviso de Telegram entra en la misma conversación). Lo que el equipo aporta es de confianza para el borrador. Al enviar a mano, `sugerir_faq` (en segundo plano) propone una FAQ nueva o la mejora de una existente solo con información general; queda en `faq_sugerida` y el equipo la aprueba en la pestaña «FAQs por aprobar» de la cola (`/inbox?vista=faqs`, que explica el proceso y muestra el texto actual de la FAQ a mejorar; también se listan en `/faqs`). Solo se propone si hubo aportes del equipo (`agente_correo.aportes_del_equipo`); al enviar, el aviso lo dice. Nunca se guarda ni se autoriza sola.
+**Chat y FAQs:** en cada borrador, los `[COMPLETAR]` aparecen como campos y hay una conversación con el agente (`agente_correo.reescribir`, que guarda `chat` y `datos_completados`; responder al aviso de Telegram entra en la misma conversación). Lo que el equipo aporta es de confianza para el borrador. Al enviar a mano, `sugerir_faq` (en segundo plano) propone una FAQ nueva o la mejora de una existente solo con información general; una nueva se guarda sin autorizar y la mejora de una autorizada queda en las propuestas de `/faqs`. Solo se propone si hubo aportes del equipo (`agente_correo.aportes_del_equipo`); al enviar, el aviso lo dice. Nunca se guarda ni se autoriza sola.
+
+**Aprende de lo que responde el equipo** (`webapp/agente_aprendizaje.py`, pedido del usuario 2026-12-24):
+- **Respuestas de Gmail:** cada ciclo recupera por tandas el texto de lo respondido fuera de la cola (`recuperar_respuestas`, 60 días, una conexión por buzón, sin costo de API).
+- **Ejemplos:** al analizar un correo, `agente_saber.Ejemplos` le pasa hasta 3 respuestas del equipo a consultas parecidas, sin nombres, correos, teléfonos, números largos, enlaces de reuniones ni (en pagos) montos. Solo guían tono y criterio; nunca son fuente.
+- **Propuestas:** una vez al día y con al menos `MIN_RESPUESTAS` nuevas, UNA llamada (`agente_ia.proponer_faqs`) propone FAQs nuevas (2 o más personas), mejoras o vacíos («falta la respuesta»). Van a `faqs_propuestas`; nada cambia sin aprobación, lo descartado no vuelve y lo que trae datos de una persona se rechaza. Se apaga con `aprender_de_respuestas`.
+- **Lo que falta de quien escribe** (RUC, constancia) se le pide en la respuesta; `datos_faltantes` es solo lo que debe aportar el equipo.
+
+**Pantalla de la cola** (2026-12-24, «es lenta y se sobrecarga de info»): lista liviana (`agente_db.listar`, 4 consultas en total) y el correo se pide al abrirlo (`_inbox_ficha.html`; de 716 KB a 70 KB). A la vista solo resumen, correo, borrador y Enviar; lo demás en «⋯», CC/CCO, Firma y «Cómo lo analizó el agente». No volver a dibujar todas las tarjetas en la página. Pruebas: `tests/test_agente_correos.py`.
 
 **Telegram:** en producción por webhook (`/webhook/telegram`, se conecta desde la configuración). Botones Enviar/Descartar, y responder al mensaje del bot pide cambios al borrador. `/bloquear`, `/desbloquear`, `/lista_bloqueados` y los comandos de eventos (`workflows/event_manager.py`) siguen funcionando. `telegram_main.py` hace polling solo si no hay webhook.
 

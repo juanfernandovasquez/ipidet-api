@@ -1727,21 +1727,50 @@ async def frac_emitir_comprobante(
 # ── FAQs ──────────────────────────────────────────────────────────────────────
 
 @app.get("/faqs", response_class=HTMLResponse)
-def faqs_list(request: Request, search: str = "", category: str = "", autorizada: str = ""):
-    docs = pdb.get_faqs(search, category)
-    total = len(docs)
-    autorizadas = sum(1 for d in docs if d.get("autorizada"))
-    if autorizada in ("si", "no"):
-        docs = [d for d in docs if bool(d.get("autorizada")) == (autorizada == "si")]
+def faqs_list(request: Request):
+    """Las FAQs (se filtran en la página) y las propuestas del agente por revisar."""
+    from webapp import agente_aprendizaje, agente_saber
+    faqs = pdb.get_faqs()
+    propuestas = agente_aprendizaje.pendientes()
+    valores = agente_saber.marcadores()
+    for f in faqs:
+        f["vista"], f["sin_dato"] = agente_saber.rellenar(f.get("answer"), valores)
     eventos_agente = list(pdb.eventos_col.find({"usar_en_agente": True, "estado": {"$ne": "cancelado"}},
-                                              {"titulo": 1, "fecha": 1}).sort("fecha", 1))
-    sugerencias = list(agente_db.correos_col.find({"faq_sugerida.estado": "pendiente"},
-                                                  {"faq_sugerida": 1, "asunto": 1}).sort("enviado_at", -1).limit(20))
-    return templates.TemplateResponse(request, "faqs.html", _ctx(request, sugerencias=sugerencias,
-        faqs=docs, categories=pdb.get_faq_categories(), total=total, n_autorizadas=autorizadas,
-        search=search, category=category, autorizada=autorizada, eventos_agente=eventos_agente,
+                                               {"titulo": 1, "fecha": 1}).sort("fecha", 1))
+    return templates.TemplateResponse(request, "faqs.html", _ctx(request,
+        faqs=faqs, propuestas=propuestas, categories=sorted({f["category"] for f in faqs if f.get("category")}),
+        tipos_propuesta=agente_aprendizaje.TIPOS, eventos_agente=eventos_agente, estado=agente_db.get_estado(),
+        marcadores=[{"clave": k, "que": q, "valor": valores.get(k) or ""} for k, q in agente_saber.MARCADORES.items()],
         agente_cfg=catalogos.get_agente_config(),
     ))
+
+
+@app.post("/faqs/propuestas/buscar")
+async def faqs_buscar_propuestas(request: Request):
+    """Lee ahora las respuestas nuevas del equipo (una llamada a Claude, menos de un centavo)."""
+    from webapp import agente_aprendizaje, agente_ia
+    try:
+        r = await _en_hilo(agente_aprendizaje.aprender)
+    except agente_ia.AgenteIAError as e:
+        return RedirectResponse("/faqs?" + urlencode({"error": str(e)}), status_code=303)
+    texto = ("No hay respuestas nuevas del equipo por leer" if not r["leidas"] else
+             f"Se leyeron {r['leidas']} respuestas: {r['propuestas'] or 'ninguna'} propuesta{'s' if r['propuestas'] != 1 else ''}")
+    return RedirectResponse("/faqs?" + urlencode({"ok": texto}), status_code=303)
+
+
+@app.post("/faqs/propuestas/{propuesta_id}")
+async def faqs_resolver_propuesta(request: Request, propuesta_id: str, accion: str = Form("aprobar"),
+                                  question: str = Form(""), answer: str = Form(""), category: str = Form(""),
+                                  autorizada: str = Form("")):
+    from webapp import agente_aprendizaje
+    if accion == "descartar":
+        agente_aprendizaje.descartar(propuesta_id, _usuario(request))
+        return RedirectResponse("/faqs?" + urlencode({"ok": "Propuesta descartada"}), status_code=303)
+    try:
+        faq_id = agente_aprendizaje.aprobar(propuesta_id, question, answer, category, autorizada == "1", _usuario(request))
+    except ValueError as e:
+        return RedirectResponse("/faqs?" + urlencode({"error": str(e)}), status_code=303)
+    return RedirectResponse("/faqs?" + urlencode({"ok": "FAQ guardada"}) + f"#faq-{faq_id}", status_code=303)
 
 
 @app.post("/faqs/add")
@@ -5933,90 +5962,99 @@ def _usuario(request: Request) -> str:
 
 
 def _volver(request: Request, correo_id: str = "", **params) -> RedirectResponse:
+    """A la cola con los mismos filtros; `correo_id` = el correo que queda abierto (vacío: el siguiente)."""
     from urllib.parse import urlencode, urlparse, parse_qsl
-    previo = request.headers.get("referer") or "/inbox"
-    url = urlparse(previo)
-    query = {k: v for k, v in parse_qsl(url.query) if k not in ("ok", "msg", "error")}
+    url = urlparse(request.headers.get("referer") or "/inbox")
+    query = {k: v for k, v in parse_qsl(url.query) if k not in ("ok", "msg", "error", "ver")}
+    if correo_id:
+        query["ver"] = correo_id
     query.update({k: v for k, v in params.items() if v})
-    destino = (url.path if url.path.startswith("/inbox") else "/inbox") + ("?" + urlencode(query) if query else "")
-    return RedirectResponse(destino + (f"#c-{correo_id}" if correo_id else ""), status_code=303)
+    destino = url.path if url.path.startswith("/inbox") else "/inbox"
+    return RedirectResponse(destino + ("?" + urlencode(query) if query else ""), status_code=303)
 
 
 @app.get("/inbox", response_class=HTMLResponse)
 def inbox_page(request: Request, vista: str = "atender", categoria: str = "",
-                     search: str = "", page: int = 1, ver: str = "", cuenta: str = ""):
-    if vista not in ("atender", "respondidos", "sin_respuesta", "faqs", "todos"):
+               search: str = "", page: int = 1, ver: str = "", cuenta: str = ""):
+    """Solo la lista: cada correo se lee al abrirlo (`/inbox/{id}/ficha`)."""
+    if vista == "faqs":   # enlaces antiguos: las propuestas viven en FAQs
+        return RedirectResponse("/faqs", status_code=302)
+    if vista not in (*agente_db.VISTAS, "todos"):
         vista = "atender"
     cuentas_agente = list(agente_correo.cuentas())
-    principal = agente_correo.cuenta_principal()
     cuenta = cuenta.strip().lower() if cuenta.strip().lower() in cuentas_agente else ""
-    doc = agente_db.get_correo(ver) if ver else None
-    if doc:
-        correos, total = [doc], 1
-    else:
-        correos, total = agente_db.listar(vista, categoria, search, page, cuenta=cuenta, principal=cuenta == principal)
-    for c in correos:
-        # A qué buzón llegó y desde cuál se responde (los anteriores a la multicuenta, la principal).
-        c["cuenta_recibida"] = agente_correo.cuenta_de(c)
-        c["cuenta_envio"] = c.get("enviado_desde") or agente_correo.cuenta_respuesta(c)
-        c["chat_vista"] = _chat_vista(c)
-    firmas = firmas_correo.listar()
-    for c in correos:
-        if c.get("estado") in ("pendiente", "error"):
-            c["copias_original"] = agente_correo.copias_del_original(c)
-            c["borrador_vista"] = firmas_correo.sin_firma(c.get("respuesta_borrador"), firmas)
-            c["firma_vista"] = firmas_correo.de_correo(c, c["cuenta_envio"], firmas)
-    archivos = agente_db.archivos_por_correo([str(c["_id"]) for c in correos if c.get("estado") in ("pendiente", "error")])
-    ids_socios = {c.get("member_id") or c.get("posible_member_id") for c in correos} - {None, ""}
-    socios = {m["member_id"]: f"{m.get('apellidos', '')}, {m.get('nombres', '')}".strip(", ")
-              for m in pdb.members_col.find({"member_id": {"$in": list(ids_socios)}},
-                                            {"member_id": 1, "apellidos": 1, "nombres": 1})} if ids_socios else {}
-    ids_eventos = [pdb.ObjectId(c["evento_id"]) for c in correos if c.get("evento_id")]
-    eventos = {str(e["_id"]): e.get("titulo", "") for e in pdb.eventos_col.find(
-        {"_id": {"$in": ids_eventos}}, {"titulo": 1})} if ids_eventos else {}
-    # Fichas en Público de quienes escribieron (estado y etiquetas se editan desde la cola).
-    ids_prospectos = [pdb.ObjectId(c["prospecto_id"]) for c in correos
-                      if c.get("prospecto_id") and pdb.ObjectId.is_valid(c["prospecto_id"])]
-    prospectos = {str(p["_id"]): {"nombre": f"{p.get('nombre', '')} {p.get('apellido', '')}".strip(),
-                                  "estado": p.get("estado") or "nuevo", "tags": p.get("tags") or []}
-                  for p in pdb.publico_col.find({"_id": {"$in": ids_prospectos}},
-                                                {"nombre": 1, "apellido": 1, "estado": 1, "tags": 1})} if ids_prospectos else {}
-    # Postulación de cada persona (la más reciente), para verla y abrirla desde la cola.
-    postulaciones = pdb.postulaciones_por_prospecto(list(prospectos))
-    for c in correos:
-        # Solo personas: nada de avisos automáticos, proveedores ni el propio equipo.
-        if (not c.get("member_id") and not c.get("prospecto_id") and not c.get("filtrado_sin_ia")
-                and c.get("categoria") and c["categoria"] not in _CATEGORIAS_SIN_PUBLICO):
-            c["publico_sugerido"] = _publico_sugerido(c, eventos)
-    # Para una mejora de FAQ, el texto que tiene hoy: el equipo compara antes de aprobar.
-    ids_faqs = [pdb.ObjectId(fid) for c in correos
-                if (fid := (c.get("faq_sugerida") or {}).get("faq_id")) and pdb.ObjectId.is_valid(fid)]
-    faqs_actuales = {str(f["_id"]): f.get("answer", "") for f in pdb.faqs_col.find(
-        {"_id": {"$in": ids_faqs}}, {"answer": 1})} if ids_faqs else {}
+    correos, hay_mas = agente_db.listar(vista, categoria, search, page, cuenta=cuenta,
+                                        principal=cuenta == agente_correo.cuenta_principal())
+    conteos, por_categoria = agente_db.contar(vista)
     return templates.TemplateResponse(request, "inbox.html", _ctx(request,
-        correos=correos, total=total, page=page, per_page=25, vista=vista, categoria=categoria,
-        search=search, ver=ver if doc else "", conteos=agente_db.contar_por_vista(), socios=socios,
-        eventos_map=eventos, categorias=catalogos.CATEGORIAS_CORREO, estados_correo=catalogos.ESTADOS_CORREO,
+        correos=correos, hay_mas=hay_mas, page=max(page, 1), vista=vista, categoria=categoria, search=search,
+        ver=ver if re.fullmatch(r"[0-9a-f]{24}", ver) else "", conteos=conteos, por_categoria=por_categoria,
+        categorias=catalogos.CATEGORIAS_CORREO, estados_correo=catalogos.ESTADOS_CORREO,
         agente_cfg=catalogos.get_agente_config(), agente_estado=agente_db.get_estado(),
-        admin_forward=agente_correo.ADMIN_FORWARD_EMAIL, cuentas_agente=cuentas_agente, cuenta=cuenta,
-        firmas=firmas, firma_general=firmas_correo.general()[1],
-        firmas_datos={"vistas": {f["id"]: firmas_correo.como_html(f, "/org/logo") for f in firmas},
-                      "por_cuenta": firmas_correo.por_cuenta(firmas), "general": firmas_correo.general()[1]},
-        prospectos=prospectos, estados_publico=catalogos.ESTADOS_PUBLICO, faqs_actuales=faqs_actuales,
-        postulaciones=postulaciones, etapas_postulante=catalogos.ETAPAS_POSTULANTE,
-        abiertas_postulante=catalogos.ETAPAS_POSTULANTE_ABIERTAS,
-        archivos=archivos, ext_adjunto=sorted(_EXT_ADJUNTO), ext_imagen=sorted(_EXT_IMAGEN),
-        etiquetas_publico=[t["tag"] for t in pdb.get_all_tags()] if correos else [],
-        titulos_publico=sorted(set(pdb.get_member_titulos()) | set(pdb.get_publico_titulos())) if correos else [],
+        cuentas_agente=cuentas_agente, cuenta=cuenta, firmas_datos=_firmas_datos(firmas_correo.listar()),
     ))
 
 
+def _firmas_datos(firmas: list[dict]) -> dict:
+    return {"vistas": {f["id"]: firmas_correo.como_html(f, "/org/logo") for f in firmas},
+            "por_cuenta": firmas_correo.por_cuenta(firmas), "general": firmas_correo.general()[1]}
+
+
+@app.get("/inbox/{correo_id}/ficha", response_class=HTMLResponse)
+def inbox_ficha(request: Request, correo_id: str):
+    """Un correo con su borrador y acciones (HTML para el panel de la cola)."""
+    c = agente_db.get_correo(correo_id)
+    if not c:
+        raise HTTPException(404)
+    # A qué buzón llegó y desde cuál se responde (los anteriores a la multicuenta, la principal).
+    c["cuenta_recibida"] = agente_correo.cuenta_de(c)
+    c["cuenta_envio"] = c.get("enviado_desde") or agente_correo.cuenta_respuesta(c)
+    c["chat_vista"] = _chat_vista(c)
+    firmas = firmas_correo.listar()
+    archivos = []
+    if c.get("estado") in ("pendiente", "error"):
+        c["copias_original"] = agente_correo.copias_del_original(c)
+        c["borrador_vista"] = firmas_correo.sin_firma(c.get("respuesta_borrador"), firmas)
+        c["firma_vista"] = firmas_correo.de_correo(c, c["cuenta_envio"], firmas)
+        archivos = agente_db.archivos_de(correo_id)
+    id_socio = c.get("member_id") or c.get("posible_member_id")
+    socio = pdb.members_col.find_one({"member_id": id_socio}, {"apellidos": 1, "nombres": 1}) if id_socio else None
+    evento = pdb.eventos_col.find_one({"_id": pdb.ObjectId(c["evento_id"])}, {"titulo": 1}) if c.get("evento_id") else None
+    prospecto, postulacion = None, None
+    if not c.get("member_id") and pdb.ObjectId.is_valid(c.get("prospecto_id") or ""):
+        prospecto = pdb.publico_col.find_one({"_id": pdb.ObjectId(c["prospecto_id"])},
+                                             {"nombre": 1, "apellido": 1, "estado": 1})
+        postulacion = pdb.postulaciones_por_prospecto([c["prospecto_id"]]).get(c["prospecto_id"])
+    return templates.TemplateResponse(request, "_inbox_ficha.html", {
+        "c": c, "cid": correo_id, "archivos": archivos, "socio": socio, "evento": evento, "pr": prospecto, "po": postulacion,
+        "categorias": catalogos.CATEGORIAS_CORREO, "estados_correo": catalogos.ESTADOS_CORREO,
+        "agente_cfg": catalogos.get_agente_config(), "admin_forward": agente_correo.ADMIN_FORWARD_EMAIL,
+        "cuentas_agente": list(agente_correo.cuentas()), "firmas": firmas, "firma_general": firmas_correo.general()[1],
+        "estados_publico": catalogos.ESTADOS_PUBLICO, "etapas_postulante": catalogos.ETAPAS_POSTULANTE,
+        "abiertas_postulante": catalogos.ETAPAS_POSTULANTE_ABIERTAS,
+        # Solo personas: nada de avisos automáticos, proveedores ni el propio equipo.
+        "puede_publico": bool(not c.get("member_id") and not c.get("filtrado_sin_ia") and c.get("categoria")
+                              and c["categoria"] not in _CATEGORIAS_SIN_PUBLICO),
+        "ext_adjunto": sorted(_EXT_ADJUNTO), "ext_imagen": sorted(_EXT_IMAGEN)})
+
+
+@app.get("/inbox/{correo_id}/persona", response_class=HTMLResponse)
+def inbox_persona(request: Request, correo_id: str):
+    """Formulario para agregar a Público a quien escribió, o cambiar su estado y etiquetas (se pide al abrirlo)."""
+    c = agente_db.get_correo(correo_id)
+    if not c:
+        raise HTTPException(404)
+    pr = None
+    if pdb.ObjectId.is_valid(c.get("prospecto_id") or ""):
+        pr = pdb.publico_col.find_one({"_id": pdb.ObjectId(c["prospecto_id"])}, {"estado": 1, "tags": 1})
+    return templates.TemplateResponse(request, "_inbox_persona.html", {
+        "c": c, "cid": correo_id, "pr": pr, "estados_publico": catalogos.ESTADOS_PUBLICO,
+        "sug": {} if pr else agente_correo.datos_para_publico(c, agente_correo._titulo_evento(c)),
+        "etiquetas_publico": [t["tag"] for t in pdb.get_all_tags()],
+        "titulos_publico": [] if pr else sorted(set(pdb.get_member_titulos()) | set(pdb.get_publico_titulos()))})
+
+
 _CATEGORIAS_SIN_PUBLICO = ("automatico", "interno", "proveedor")
-
-
-def _publico_sugerido(c: dict, eventos: dict) -> dict:
-    """Datos para agregar a Público a quien escribió (lo que el agente leyó en el correo o su firma)."""
-    return agente_correo.datos_para_publico(c, eventos.get(c.get("evento_id") or "", ""))
 
 
 @app.get("/inbox/configuracion", response_class=HTMLResponse)
@@ -6097,6 +6135,7 @@ async def inbox_configuracion_guardar(request: Request):
         campos["matricular_publico"] = form.get("matricular_publico") == "1"
         campos["telegram_consultas_publico"] = form.get("telegram_consultas_publico") == "1"
         campos["datos_socio_en_borradores"] = form.get("datos_socio_en_borradores") == "1"
+        campos["aprender_de_respuestas"] = form.get("aprender_de_respuestas") == "1"
     if form.get("categorias_cuenta_2_presente"):
         campos["categorias_cuenta_2"] = [k for k in form.getlist("categorias_cuenta_2")
                                          if k in catalogos.CATEGORIAS_CORREO]
@@ -6348,40 +6387,6 @@ def correo_imagen_publica(nombre: str):
         raise HTTPException(404)
     return Response(doc["datos"], media_type=doc.get("mime") or "image/png",
                     headers={"Cache-Control": "public, max-age=31536000, immutable"})
-
-
-@app.post("/inbox/{correo_id}/faq-sugerida")
-async def inbox_faq_sugerida(request: Request, correo_id: str, accion: str = Form("guardar"),
-                             pregunta: str = Form(""), respuesta: str = Form(""), categoria: str = Form(""),
-                             faq_id: str = Form(""), autorizada: str = Form("")):
-    doc = agente_db.get_correo(correo_id)
-    if not doc or not doc.get("faq_sugerida"):
-        return _volver(request, correo_id, error="No hay una FAQ sugerida para este correo")
-    if accion == "descartar":
-        agente_db.actualizar(correo_id, {"faq_sugerida.estado": "descartada"}, accion="FAQ sugerida descartada",
-                             usuario=_usuario(request))
-        return _volver(request, correo_id, msg="Sugerencia descartada")
-    if not pregunta.strip() or not respuesta.strip():
-        return _volver(request, correo_id, error="La pregunta y la respuesta son obligatorias")
-    categoria = categoria.strip() or "Correos"
-    existente = pdb.faqs_col.find_one({"_id": pdb.ObjectId(faq_id), "active": True}) if re.fullmatch(r"[0-9a-f]{24}", faq_id or "") else None
-    if existente:
-        pdb.update_faq(faq_id, pregunta.strip(), respuesta.strip(), categoria, autorizada == "1")
-        detalle, mensaje = faq_id, "FAQ actualizada"
-    else:
-        detalle = pdb.save_faq(pregunta.strip(), respuesta.strip(), categoria, autorizada == "1")
-        mensaje = "FAQ creada"
-    agente_db.actualizar(correo_id, {"faq_sugerida.estado": "guardada", "faq_creada": True},
-                         accion="FAQ sugerida guardada", usuario=_usuario(request), detalle=detalle)
-    return _volver(request, correo_id, ok=mensaje + (" y autorizada para responder sola" if autorizada == "1" else
-                                                      " (solo borradores hasta que la autorices)"))
-
-
-@app.post("/inbox/{correo_id}/sugerir-faq")
-async def inbox_sugerir_faq(request: Request, correo_id: str):
-    hay = await _en_hilo(agente_correo.sugerir_faq, correo_id)
-    return _volver(request, correo_id, **({"ok": "El agente propuso una FAQ"} if hay else
-                                          {"msg": "El agente no encontró información general para una FAQ"}))
 
 
 @app.post("/inbox/{correo_id}/faq")

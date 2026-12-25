@@ -312,6 +312,8 @@ _AGENTE_DEFECTO = {
         "Evita clichés como «a la brevedad posible» y no prometas nada que no esté confirmado."
     ),
     "informacion_adicional": "",
+    # Una vez al día lee lo que el equipo respondió (cola y Gmail) y propone FAQs; nada cambia sin aprobación.
+    "aprender_de_respuestas": True,
     "remitentes_internos": [],
     "remitentes_ignorar": [],
     "remitentes_permitidos": [],

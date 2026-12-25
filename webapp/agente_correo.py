@@ -39,7 +39,8 @@ from config.settings import (
     TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID,
 )
 from gmail.client import GmailClient, detectar_automatico, email_de, parsear
-from webapp import agente_consultas, agente_contexto, agente_db, agente_ia, firmas_correo, mailer
+from webapp import (agente_aprendizaje, agente_consultas, agente_contexto, agente_db, agente_ia, agente_saber,
+                    firmas_correo, mailer)
 
 logger = logging.getLogger("agente_correo")
 
@@ -166,6 +167,13 @@ def ciclo(forzar: bool = False) -> dict:
 
         for cuenta, gmail in clientes.items():
             _verificar_respondidos_en_gmail(gmail, cuenta == cuenta_principal())
+        try:  # lo que el equipo contestó en Gmail: ejemplos y materia prima de las FAQs
+            agente_aprendizaje.recuperar_respuestas(clientes, direcciones_propias(), cuenta_de)
+            aprendido = agente_aprendizaje.aprender_si_toca(cfg)
+            if aprendido and aprendido["propuestas"]:
+                resumen["faqs_propuestas"] = aprendido["propuestas"]
+        except Exception:
+            logger.exception("Agente de correos: no se pudo aprender de las respuestas del equipo")
         error = "; ".join(filter(None, [cache.get("api_no_disponible"), *errores]))[:500] or None
         agente_db.liberar_ciclo(ultima_revision=ahora, ultimo_error=error, ultimo_resumen=resumen,
                                 pendientes_en_inbox=pendientes)
@@ -353,6 +361,19 @@ def _conocimiento(cache: dict) -> tuple[str, dict]:
     return cache["conocimiento"]
 
 
+def _agregar_ejemplos(contexto: dict, doc: dict, cache: dict) -> None:
+    """Cómo respondió el equipo consultas parecidas. Si falla, el correo se analiza igual."""
+    try:
+        if "ejemplos" not in cache:
+            cache["ejemplos"] = agente_saber.Ejemplos()
+        parecidos = cache["ejemplos"].parecidos(doc)
+    except Exception:
+        logger.exception("Agente de correos: no se pudieron leer los ejemplos")
+        return
+    if parecidos:
+        contexto["ejemplos_de_respuestas_del_equipo"] = parecidos
+
+
 def _hilo(gmail: GmailClient, doc: dict) -> list[dict]:
     try:
         return gmail.hilo(doc.get("gm_thrid", ""), excluir_msgid=doc.get("gm_msgid", ""))
@@ -365,6 +386,7 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
     correo_id = str(doc["_id"])
     hilo = _hilo(gmail, doc)
     contexto, vinculos = agente_contexto.remitente(doc, hilo)
+    _agregar_ejemplos(contexto, doc, cache)
     texto_conocimiento, fuentes = _conocimiento(cache)
     consultas = agente_consultas.Consultas(doc)
     try:
@@ -388,6 +410,7 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
                                          "datos_faltantes")},
         # Usó la cuenta del socio (solo lectura): siempre sensible y nunca sale sola.
         "uso_cuenta_del_remitente": bool(vinculos.get("uso_cuenta_socio") and analisis.get("uso_cuenta_del_remitente")),
+        "tramites_propios": bool(vinculos.get("tramites_propios")),
         "fuentes_titulos": {f: fuentes[f]["titulo"] for f in analisis.get("fuentes_usadas") or [] if f in fuentes},
         # Consultas de solo lectura a la plataforma: lo que salga de ahí siempre lo revisa el equipo.
         "consultas_usadas": consultas.usadas,
@@ -577,6 +600,8 @@ def _motivos_para_no_enviar_solo(cfg: dict, doc: dict, fuentes: dict) -> list[st
         motivos.append("Toca datos personales, dinero o temas internos")
     if doc.get("uso_cuenta_del_remitente"):
         motivos.append("Usa datos de la cuenta del socio: siempre lo revisa el equipo")
+    if doc.get("tramites_propios"):
+        motivos.append("Tiene una postulación o una inscripción: lo revisa el equipo")
     if doc.get("consultas_usadas"):
         motivos.append("Consultó la plataforma para responder: lo revisa el equipo")
     if not doc.get("puede_enviarse_sin_revision"):
@@ -628,6 +653,7 @@ def probar(texto: str, asunto: str = "", de_email: str = "") -> dict:
         "para": [GMAIL_ADDRESS], "adjuntos": [],
     }
     contexto, _ = agente_contexto.remitente(doc, [])
+    _agregar_ejemplos(contexto, doc, {})
     texto_conocimiento, fuentes = agente_contexto.conocimiento()
     consultas = agente_consultas.Consultas(doc)
     analisis, uso = agente_ia.analizar(doc, contexto, [], texto_conocimiento, GMAIL_ADDRESS, consultas=consultas)
@@ -698,6 +724,7 @@ def respondido_fuera(doc: dict) -> str:
 
 
 def marcar_respondido_fuera(correo_id: str, cuenta: str, usuario: str = "agente") -> None:
+    """El texto de esa respuesta lo guarda el ciclo (`agente_aprendizaje.recuperar_respuestas`)."""
     agente_db.actualizar(correo_id, {"estado": "respondido_gmail", "respondido_desde": cuenta},
                          accion="respondido desde Gmail", usuario=usuario,
                          detalle=f"Alguien respondió desde {cuenta} fuera de la plataforma")
@@ -940,7 +967,7 @@ def enviar_respuesta(correo_id: str, texto: str, usuario: str, automatico: bool 
     _cerrar_telegram(agente_db.get_correo(correo_id),
                      "🤖 Respondido por el agente" if automatico else f"✅ Enviado por {usuario}")
     if sugerira:
-        return True, "Respuesta enviada. Con lo que aportaste, el agente prepara una FAQ: revísala en «FAQs por aprobar»."
+        return True, "Respuesta enviada. Con lo que aportaste, el agente prepara una FAQ: revísala en FAQs."
     return True, "Respuesta enviada."
 
 
@@ -1051,7 +1078,7 @@ def sugerir_faq(correo_id: str) -> bool:
     """Tras enviar una respuesta en la que el equipo aportó datos, propone mejorar las FAQs.
 
     Una FAQ nueva o la mejora de una sin autorizar la guarda el agente (sin autorizar: solo sirve para borradores).
-    La mejora de una FAQ autorizada queda en `faq_sugerida` (estado «pendiente») para que el equipo la apruebe.
+    La mejora de una FAQ autorizada va a la bandeja de propuestas (`agente_aprendizaje`) para que el equipo la apruebe.
     """
     doc = agente_db.get_correo(correo_id)
     if not doc or not doc.get("respuesta_enviada"):
@@ -1086,14 +1113,14 @@ def sugerir_faq(correo_id: str) -> bool:
                 "categoria": datos.get("categoria", ""), "faq_autorizada": False, "motivo": datos.get("motivo", ""),
             }, "faq_creada": True}, accion=f"FAQ {res['estado']} por el agente (sin autorizar)", detalle=datos.get("pregunta", ""))
             return True
-    agente_db.actualizar(correo_id, {"faq_sugerida": {
-        "estado": "pendiente", "pregunta": datos.get("pregunta", ""), "respuesta": datos.get("respuesta", ""),
-        "categoria": datos.get("categoria", "") or (existente or {}).get("categoria", ""),
-        "faq_id": existente["id"] if existente else None,
-        "faq_pregunta_actual": existente["pregunta"] if existente else "",
-        "faq_autorizada": bool(existente and existente["autorizada"]),
-        "motivo": datos.get("motivo", ""),
-    }}, accion="FAQ sugerida", detalle=datos.get("pregunta", ""))
+    propuesta = agente_aprendizaje.proponer(
+        "mejora" if existente else "nueva", datos.get("pregunta", ""), datos.get("respuesta", ""), datos.get("categoria", ""),
+        datos.get("motivo", ""), existente["id"] if existente else "", correo_ids=[correo_id], origen="correo")
+    if not propuesta:
+        return False
+    agente_db.actualizar(correo_id, {"faq_sugerida": {"estado": "propuesta", "propuesta_id": propuesta,
+                                                      "pregunta": datos.get("pregunta", "")}},
+                         accion="FAQ propuesta", detalle=datos.get("pregunta", ""))
     return True
 
 

@@ -105,6 +105,11 @@
           <span><strong>Usar la cuenta del socio en los borradores</strong><br>
             <span class="text-slate-500">Si un socio pregunta por sus pagos, el agente lee (sin modificar nada) sus períodos, saldos, cuotas y si tiene comprobante, para proponer la respuesta. Solo de quien escribe, solo si Gmail confirma que el correo viene de su dirección, y esas respuestas nunca salen solas: siempre las revisa el equipo.</span></span>
         </label>
+        <label class="flex items-start gap-2 text-sm text-slate-700 mt-3">
+          <input type="checkbox" name="aprender_de_respuestas" value="1" {% if cfg.aprender_de_respuestas %}checked{% endif %} class="mt-0.5">
+          <span><strong>Proponer mejoras a las FAQs</strong><br>
+            <span class="text-slate-500">Una vez al día lee lo que respondió el equipo y propone preguntas nuevas o mejoras en <a href="/faqs" class="text-blue-600 hover:underline">FAQs</a>. Nada cambia sin aprobación. Cuesta menos de un centavo de dólar al día.</span></span>
+        </label>
       </div>
       <div x-data="{ activo: {{ 'true' if cfg.activo else 'false' }} }" class="space-y-3">
       <label class="flex items-start gap-2 text-sm text-slate-700">

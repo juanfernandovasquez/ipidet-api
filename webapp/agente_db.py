@@ -257,40 +257,51 @@ def contar_uso_faqs(fuentes: list[str]) -> None:
         db.faqs.update_many({"_id": {"$in": ids}}, {"$inc": {"times_used": 1}, "$set": {"last_used": _ahora()}})
 
 
-def listar(vista: str = "atender", categoria: str = "", search: str = "",
-           page: int = 1, per_page: int = 25, cuenta: str = "", principal: bool = False) -> tuple[list, int]:
+VISTAS = {"atender": tuple(catalogos.ESTADOS_CORREO_ABIERTOS),
+          "respondidos": ("enviado", "enviado_auto", "respondido_gmail", "reenviado"),
+          "sin_respuesta": ("ignorado", "descartado")}
+# Lo que muestra una fila de la lista. El texto, el hilo, el chat y el borrador se leen al abrir el correo.
+_CAMPOS_LISTA = {"asunto": 1, "de_nombre": 1, "de_email": 1, "fecha": 1, "estado": 1, "categoria": 1, "prioridad": 1,
+                 "resumen": 1, "member_id": 1, "cuenta": 1, "datos_faltantes": 1, "adjuntos.n": 1, "enviado_at": 1}
+
+
+def _filtro_lista(vista: str, categoria: str, search: str, cuenta: str, principal: bool) -> dict:
     q: dict = {}
     if cuenta:
         q.update(_de_cuenta(cuenta, principal))
-    if vista == "atender":
-        q["estado"] = {"$in": list(catalogos.ESTADOS_CORREO_ABIERTOS)}
-    elif vista == "respondidos":
-        q["estado"] = {"$in": ["enviado", "enviado_auto", "respondido_gmail", "reenviado"]}
-    elif vista == "sin_respuesta":
-        q["estado"] = {"$in": ["ignorado", "descartado"]}
-    elif vista == "faqs":
-        q["faq_sugerida.estado"] = "pendiente"
+    if vista in VISTAS:
+        q["estado"] = {"$in": list(VISTAS[vista])}
     if categoria:
         q["categoria"] = categoria
-    if search:
+    if search.strip():
         patron = {"$regex": re.escape(search.strip()), "$options": "i"}
         q.setdefault("$and", []).append(
             {"$or": [{"asunto": patron}, {"de": patron}, {"cuerpo": patron}, {"resumen": patron}]})
-    total = correos_col.count_documents(q)
+    return q
+
+
+def listar(vista: str = "atender", categoria: str = "", search: str = "", page: int = 1, per_page: int = 30,
+           cuenta: str = "", principal: bool = False) -> tuple[list, bool]:
+    """(filas livianas, si hay más). Una sola consulta: los totales salen de `contar`."""
     orden = [("prioridad_orden", ASCENDING), ("fecha", DESCENDING)] if vista == "atender" else [("fecha", DESCENDING)]
-    docs = list(correos_col.find(q, {"cuerpo_original": 0}).sort(orden)
-                .skip((max(page, 1) - 1) * per_page).limit(per_page))
-    return docs, total
+    docs = list(correos_col.find(_filtro_lista(vista, categoria, search, cuenta, principal), _CAMPOS_LISTA).sort(orden)
+                .skip((max(page, 1) - 1) * per_page).limit(per_page + 1))
+    return docs[:per_page], len(docs) > per_page
 
 
-def contar_por_vista() -> dict:
-    conteo = {d["_id"]: d["n"] for d in correos_col.aggregate([{"$group": {"_id": "$estado", "n": {"$sum": 1}}}])}
-    abiertos = sum(conteo.get(e, 0) for e in catalogos.ESTADOS_CORREO_ABIERTOS)
-    respondidos = sum(conteo.get(e, 0) for e in ("enviado", "enviado_auto", "respondido_gmail", "reenviado"))
-    return {"atender": abiertos, "respondidos": respondidos,
-            "sin_respuesta": conteo.get("ignorado", 0) + conteo.get("descartado", 0),
-            "faqs": correos_col.count_documents({"faq_sugerida.estado": "pendiente"}),
-            "todos": sum(conteo.values())}
+def contar(vista: str = "atender") -> tuple[dict, dict]:
+    """(correos por vista, correos por categoría de la vista elegida), en una sola consulta."""
+    por_vista = {v: 0 for v in (*VISTAS, "todos")}
+    por_categoria: dict[str, int] = {}
+    de_estado = {e: v for v, estados in VISTAS.items() for e in estados}
+    for d in correos_col.aggregate([{"$group": {"_id": {"e": "$estado", "c": "$categoria"}, "n": {"$sum": 1}}}]):
+        suya = de_estado.get(d["_id"].get("e"))
+        por_vista["todos"] += d["n"]
+        if suya:
+            por_vista[suya] += d["n"]
+        if d["_id"].get("c") and vista in (suya, "todos"):
+            por_categoria[d["_id"]["c"]] = por_categoria.get(d["_id"]["c"], 0) + d["n"]
+    return por_vista, por_categoria
 
 
 def resumen_uso(dias: int = 30) -> dict:

@@ -1,0 +1,46 @@
+{# Formulario de Público para quien escribió. Lo pide la ficha del correo al abrirlo (GET /inbox/{id}/persona). #}
+<div x-data="publicoForm()" data-tags='{{ ((pr.tags if pr else sug.tags) or []) | tojson }}' x-init="tags = JSON.parse($el.dataset.tags)">
+  <form method="post" action="/inbox/{{ cid }}/publico" class="mt-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-3">
+          {% if not pr %}
+          <p class="text-xs text-slate-500">Datos que el agente leyó en el correo y la firma. Corrígelos si hace falta; el correo de contacto será <strong class="font-medium text-slate-700">{{ c.de_email }}</strong>.</p>
+          <div class="grid sm:grid-cols-3 gap-2">
+            <label class="text-xs font-medium text-slate-600">Nombre<input name="nombre" value="{{ sug.nombre }}" class="input w-full mt-1 font-normal"></label>
+            <label class="text-xs font-medium text-slate-600">Apellido<input name="apellido" value="{{ sug.apellido }}" class="input w-full mt-1 font-normal"></label>
+            <label class="text-xs font-medium text-slate-600">Celular<input name="celular" value="{{ sug.celular }}" class="input w-full mt-1 font-normal"></label>
+            <label class="text-xs font-medium text-slate-600">Profesión<input name="titulo" value="{{ sug.titulo }}" list="titulos-publico" class="input w-full mt-1 font-normal"></label>
+            <label class="text-xs font-medium text-slate-600">Empresa<input name="empresa" value="{{ sug.empresa }}" class="input w-full mt-1 font-normal"></label>
+            <label class="text-xs font-medium text-slate-600">Ciudad<input name="ciudad" value="{{ sug.ciudad }}" class="input w-full mt-1 font-normal"></label>
+          </div>
+          <label class="block text-xs font-medium text-slate-600">Notas<input name="notas" value="{{ sug.notas }}" class="input w-full mt-1 font-normal" placeholder="Opcional"></label>
+          {% endif %}
+          <div class="grid sm:grid-cols-[12rem_1fr] gap-2">
+            <label class="text-xs font-medium text-slate-600">Estado
+              <select name="estado" class="input w-full mt-1 font-normal">
+                {% set actual = pr.estado if pr else sug.estado %}
+                {% for k, v in estados_publico.items() if k != 'convertido' or actual == 'convertido' %}
+                <option value="{{ k }}" {% if actual == k %}selected{% endif %}>{{ v[0] }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <div class="text-xs font-medium text-slate-600">Etiquetas
+              <div class="mt-1 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5">
+                <template x-for="t in tags" :key="t">
+                  <span class="badge badge-gray gap-1"><span x-text="t"></span>
+                    <button type="button" @click="quitar(t)" class="text-slate-500 hover:text-red-700" :aria-label="'Quitar ' + t"><i class="fa-solid fa-xmark text-[10px]" aria-hidden="true"></i></button>
+                    <input type="hidden" name="tags" :value="t">
+                  </span>
+                </template>
+                <input x-model="nueva" list="etiquetas-publico" @keydown.enter.prevent="agregar()" @change="agregar()"
+                       class="flex-1 min-w-[8rem] border-0 p-0 text-sm font-normal focus:ring-0" placeholder="Escribe o elige una etiqueta…" aria-label="Nueva etiqueta">
+              </div>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="submit" class="btn-primary text-xs"><i class="fa-solid fa-check" aria-hidden="true"></i> {{ 'Guardar cambios' if pr else 'Agregar a Público' }}</button>
+            <span class="text-xs text-slate-500">Con estado «Postulante» también queda en Postulantes.</span>
+            {% if not pr %}<span class="text-xs text-slate-500">Sus otros correos quedarán unidos a la misma ficha.</span>{% endif %}
+          </div>
+  </form>
+  <datalist id="etiquetas-publico">{% for t in etiquetas_publico %}<option value="{{ t }}"></option>{% endfor %}</datalist>
+  <datalist id="titulos-publico">{% for t in titulos_publico %}<option value="{{ t }}"></option>{% endfor %}</datalist>
+</div>

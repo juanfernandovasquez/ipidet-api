@@ -98,7 +98,9 @@ def html_a_texto(contenido: str) -> str:
 
 
 _CORTE_CITA = re.compile(
-    r"^(El .{5,120} escribi[oó]:|On .{5,120} wrote:|-{2,} ?(Mensaje original|Original Message|"
+    r"^(El .{5,120} escribi[oó]:|On .{5,120} wrote:|"
+    # Gmail parte la línea cuando el nombre y el correo son largos: «El mar, 1 dic 2026 a la(s) …, Ana (⏎ana@…) escribió:»
+    r"(?:El|On) [^\n]{0,40}\d{4}[^\n]*\n(?:[^\n]*\n)?[^\n]*(?:escribi[oó]|wrote):|-{2,} ?(Mensaje original|Original Message|"
     r"Forwarded message|Mensaje reenviado) ?-{2,}|De: .+|From: .+)\s*$",
     re.I | re.M,
 )
@@ -271,8 +273,8 @@ class GmailClient:
         return res
 
     @staticmethod
-    def _escrito_por_nosotros(conn, uids: list[bytes], desde: datetime, propias: set[str]) -> bool:
-        """¿Alguno de estos mensajes lo escribió una dirección nuestra después de `desde`?"""
+    def _nuestro_despues(conn, uids: list[bytes], desde: datetime, propias: set[str]) -> bytes | None:
+        """UID del primer mensaje escrito por una dirección nuestra después de `desde` (None si no hay)."""
         if desde.tzinfo is None:          # MongoDB devuelve las fechas en UTC sin zona
             desde = desde.replace(tzinfo=timezone.utc)
         for uid in uids[-8:]:
@@ -287,15 +289,30 @@ class GmailClient:
                 except Exception:
                     continue
                 if email_de(cab.get("From", "")) in propias and fecha > desde:
-                    return True
-        return False
+                    return uid
+        return None
+
+    def respuestas_nuestras(self, pedidos: list[dict], propias: set[str]):
+        """Lo que contestamos a cada correo, con una sola conexión. `pedidos`: [{hilo, message_id, fecha}].
+        Va entregando (pedido, mensaje o None): si la conexión se corta, lo leído hasta ahí ya sirvió."""
+        with self._imap(self.carpeta("\\All")) as conn:
+            for p in pedidos:
+                uid = None
+                if p.get("hilo"):
+                    uid = self._nuestro_despues(conn, self._buscar_en_todos(conn, f"X-GM-THRID {p['hilo']}"),
+                                                p["fecha"], propias)
+                mid = re.sub(r'[\s"\\]', "", p.get("message_id") or "")
+                if not uid and mid:
+                    uid = self._nuestro_despues(conn, self._buscar_en_todos(conn, f'HEADER In-Reply-To "{mid}"'),
+                                                p["fecha"], propias)
+                yield p, (self._descargar(conn, uid.decode()) if uid else None)
 
     def respondido_despues(self, gm_thrid: str, desde: datetime, propias: set[str]) -> bool:
         """True si alguna de nuestras direcciones escribió en el hilo después de `desde`."""
         if not gm_thrid:
             return False
         with self._imap(self.carpeta("\\All")) as conn:
-            return self._escrito_por_nosotros(conn, self._buscar_en_todos(conn, f"X-GM-THRID {gm_thrid}"), desde, propias)
+            return bool(self._nuestro_despues(conn, self._buscar_en_todos(conn, f"X-GM-THRID {gm_thrid}"), desde, propias))
 
     def respondido_a(self, message_id: str, desde: datetime, propias: set[str]) -> bool:
         """True si en ESTE buzón hay una respuesta nuestra a ese Message-ID (In-Reply-To), aunque el
@@ -304,8 +321,8 @@ class GmailClient:
         if not mid:
             return False
         with self._imap(self.carpeta("\\All")) as conn:
-            return self._escrito_por_nosotros(conn, self._buscar_en_todos(conn, f'HEADER In-Reply-To "{mid}"'),
-                                              desde, propias)
+            return bool(self._nuestro_despues(conn, self._buscar_en_todos(conn, f'HEADER In-Reply-To "{mid}"'),
+                                              desde, propias))
 
     def marcar_leido(self, gm_msgid: str) -> None:
         try:
