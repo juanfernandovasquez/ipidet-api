@@ -24,7 +24,7 @@ from webapp import db as pdb
 from webapp import fotos, organizacion, tributos
 from webapp import seguridad
 from webapp.sitio import compartir as compartir_img
-from webapp.sitio import (admision, avisos, biblioteca, config, cuentas, empresas, eventos, imagenes, niubiz, ordenes,
+from webapp.sitio import (admision, avisos, biblioteca, config, cuentas, empresas, eventos, identidad, imagenes, niubiz, ordenes,
                           pagos, portadas, vitrina)
 from webapp.web_publica import _TEMAS_CONTACTO, _ficha_publico, _ip, dato_persona, email_valido
 
@@ -560,7 +560,7 @@ def completar(request: Request, next: str = ""):
         return _a_ingresar(request)
     if p["registrada"]:
         return RedirectResponse(_siguiente(next), status_code=303)
-    return _pagina(request, "completar.html", "cuenta", siguiente=_siguiente(next))
+    return _pagina(request, "completar.html", "cuenta", siguiente=_siguiente(next), documentos=admision.TIPOS_DOCUMENTO)
 
 
 def _comprobantes_de(p: dict, mis_ordenes: list[dict], detalle: dict | None = None) -> list[dict]:
@@ -703,7 +703,7 @@ def cuenta(request: Request):
                                                                      "linkedin": 1, "centro_trabajo": 1, "emails": 1,
                                                                      "nombres": 1, "apellidos": 1, "directorio": 1,
                                                                      "fecha_ingreso": 1, "titulo": 1, "ubicacion": 1}) if p.get("member_id") else None
-    return _pagina(request, "cuenta.html", "cuenta", periodos=periodos, por_pagar=por_pagar,
+    return _pagina(request, "cuenta.html", "cuenta", documentos=admision.TIPOS_DOCUMENTO, periodos=periodos, por_pagar=por_pagar,
                    ficha=ficha or {}, sexos=perfil_socio.SEXOS,
                    alterno=perfil_socio.correo_alternativo(ficha or {}), tratamiento=perfil_socio.tratamiento_de(ficha),
                    empresa=empresas.acceso(p["email"]),
@@ -800,8 +800,11 @@ def pagar(request: Request, orden_id: str):
                    metodos=[m for m in pagos.disponibles("eventos" if o["tipo"] == "evento" else "cuotas")
                             if fraccionamiento.medio_permitido_web(o, m)],
                    solo_deposito=fraccionamiento.es_cuota_de_fraccionamiento(o),
+                   boleta_fija=(p.get("documento") or {}).get("tipo") == "dni",
                    fact={**f, "dni": f.get("dni") or ((p.get("socio") or {}).get("dni") or ""),
-                         "nombre": f.get("nombre") or p["nombre_completo"]})
+                         "nombre": f.get("nombre") or p["nombre_completo"],
+                         **({"dni": p["documento"]["numero"], "nombre": p["nombre_completo"]}
+                            if (p.get("documento") or {}).get("tipo") == "dni" else {})})
     if con_tarjeta:
         resp.headers["x-csp-niubiz"] = "1"
     return resp
@@ -822,7 +825,8 @@ def api_niubiz_iniciar(request: Request, orden_id: str, datos: dict = Body(...))
         return _error("Las cuotas de un fraccionamiento se pagan por depósito o transferencia.", 422)
     if o.get("estado") not in ordenes.SIN_COBRAR:
         raise ordenes.Invalido("Esta solicitud ya no admite pagos.")
-    fact = ordenes._facturacion({k: str(datos.get(k) or "") for k in ("comp_tipo", "comp_nombre", "dni", "ruc", "razon_social", "direccion")},
+    fact = ordenes._facturacion(identidad.para_boleta(p, {k: str(datos.get(k) or "") for k in (
+                                    "comp_tipo", "comp_nombre", "dni", "ruc", "razon_social", "direccion")}),
                                 o["monto"])
     ordenes.ordenes_col.update_one({"_id": ObjectId(orden_id), "estado": {"$in": list(ordenes.SIN_COBRAR)}},
                                    {"$set": {"facturacion": fact, "metodo": {"id": "niubiz", "tipo": "tarjeta", "nombre": niubiz.medio_de_pago()}}})
@@ -941,13 +945,32 @@ def api_salir(request: Request):
 
 
 @router.post("/api/perfil")
-def api_perfil(request: Request, datos: dict = Body(...)):
+def api_perfil(request: Request, tareas: BackgroundTasks, datos: dict = Body(...)):
     p = cuentas.persona(request)
     if not p:
         raise HTTPException(401, "Ingresa a tu cuenta para continuar.")
-    if not p["registrada"] and not datos.get("acepta"):
+    nueva, ident = not p["registrada"], None
+    if nueva and not datos.get("acepta"):
         return _error("Para crear tu cuenta necesitas aceptar los términos y la política de privacidad.")
     cambiados: list[str] = []
+    try:
+        # Cuenta nueva: el documento es obligatorio. Una anterior sin documento lo agrega cuando quiera en Mis datos.
+        if nueva:
+            _limite(f"registro:{p['id']}", 20)
+        if nueva or (not p.get("documento") and datos.get("numero_documento")):
+            ident = identidad.resolver(p, datos, _ip(request))
+            if not p.get("socio"):
+                identidad.guardar(p, ident)
+                datos = {**datos, "nombre": ident["nombre"], "apellido": ident["apellido"]}
+        elif (p.get("documento") or {}).get("verificado"):      # el nombre de su DNI no se reescribe
+            datos = {**datos, "nombre": p["nombre"], "apellido": p["apellido"]}
+        if p.get("socio") and (p["socio"].get("dni") or "") != str(datos.get("dni") or "") \
+                and re.fullmatch(r"[0-9]{8}", str(datos.get("dni") or "").strip()):
+            ident = identidad.resolver(p, {**datos, "tipo_documento": "dni", "numero_documento": datos["dni"],
+                                           "nombre": p["nombre"], "apellido": p["apellido"]}, _ip(request))
+    except identidad.Invalido as e:
+        campos_mal = {("dni" if p.get("socio") and k == "numero_documento" else k): v for k, v in e.campos.items()}
+        return JSONResponse({"ok": False, "error": str(e), "campos": campos_mal}, status_code=400)
     if p.get("socio") and p.get("member_id"):
         # Socio: se guarda en su ficha del padrón (la misma que ve el equipo). El nombre lo cambia el equipo.
         from webapp.sitio import perfil_socio
@@ -965,6 +988,9 @@ def api_perfil(request: Request, datos: dict = Body(...)):
         campos["celular"] = re.sub(r"[^0-9+() -]", "", str(datos.get("celular") or ""))[:30].strip()
         if not campos["nombre"] or not campos["apellido"]:
             return _error("Escribe tu nombre y tus apellidos.")
+    if p.get("socio") and ident:       # su DNI ya quedó en la ficha; la cuenta recuerda que se comprobó
+        pdb_doc = {k: ident[k] for k in ("tipo", "numero", "verificado")}
+        cuentas.cuentas_col.update_one({"_id": ObjectId(p["id"])}, {"$set": {"documento": pdb_doc}})
     avisar = bool(datos.get("acepta_avisos"))
     cambios = {**campos, "acepta_avisos": avisar, "updated_at": config.ahora()}
     if not p["registrada"]:
@@ -972,6 +998,12 @@ def api_perfil(request: Request, datos: dict = Body(...)):
     tenia_ficha = bool(pdb.publico_col.find_one({"email": p["email"]}, {"_id": 1}))
     pid = _ficha_publico(p["email"], campos, "web-cuenta", "Cuenta de la web")
     cambios["prospecto_id"] = pid
+    if ident and not p.get("socio_detectado"):
+        identidad.a_publico(pid, ident)
+        otro = identidad.otro_socio(ident["numero"], None)
+        if otro:      # nunca le da acceso: solo avisa, para que el equipo agregue el correo si corresponde
+            tareas.add_task(avisos.equipo, f"🪪 {p['email']} creó su cuenta con el documento del asociado {otro}, pero ese correo no "
+                                           "está en su ficha. Si es la misma persona, agrega el correo en su ficha.")
     cuentas.cuentas_col.update_one({"_id": ObjectId(p["id"])}, {"$set": cambios})
     if avisar:
         pdb.publico_col.update_one({"_id": ObjectId(pid)},
@@ -980,8 +1012,24 @@ def api_perfil(request: Request, datos: dict = Body(...)):
         # No autorizó o retiró su autorización: sale de los envíos masivos a Público.
         pdb.publico_col.update_one({"_id": ObjectId(pid)},
                                    {"$set": {"sin_avisos": True}, "$pull": {"tags": "boletin"}})
-    return _bien(ir=_siguiente(datos.get("next")), mensaje="Tus datos quedaron guardados." + (
-        " Ya están en tu ficha de asociado." if cambiados else ""))
+    return JSONResponse({"ok": True, "ir": _siguiente(datos.get("next")), "mensaje": "Tus datos quedaron guardados." + (
+        " Ya están en tu ficha de asociado." if cambiados else "")}, background=tareas)
+
+
+@router.post("/api/dni")
+def api_dni(request: Request, datos: dict = Body(...)):
+    """Nombres y apellidos de un DNI, para llenar el registro. Muestra el nombre de una persona: solo con el correo ya
+    verificado, mientras la cuenta no tenga documento y con topes por cuenta, por conexión y en total."""
+    p = cuentas.persona(request)
+    if not p:
+        raise HTTPException(401, "Ingresa a tu cuenta para continuar.")
+    dni = str(datos.get("dni") or "")
+    if p.get("documento") or p.get("socio") or not re.fullmatch(r"[0-9]{8}", dni):
+        return _bien(encontrado=False)
+    of = identidad.oficial(p, dni, _ip(request))
+    if of.get("error"):
+        return _bien(encontrado=False)
+    return _bien(encontrado=True, nombre=of["nombres"].title(), apellido=of["apellidos"].title())
 
 
 # ── API: inscripciones y pagos ────────────────────────────────────────────────
@@ -1080,6 +1128,7 @@ def api_informar(request: Request, orden_id: str, tareas: BackgroundTasks,
     _limite("informar:todos", 300, 86400)
     datos = {"metodo_id": metodo_id, "fecha_pago": fecha_pago, "operacion": operacion, "comp_tipo": comp_tipo,
              "comp_nombre": comp_nombre, "dni": dni, "ruc": ruc, "razon_social": razon_social, "direccion": direccion}
+    datos = identidad.para_boleta(p, datos)
     crudo = archivo.file.read(ordenes.MAX_ARCHIVO + 1) if archivo and archivo.filename else b""
     o = ordenes.informar_pago(o, datos, crudo, p["email"])
     _recordar_facturacion(p, o.get("facturacion"), guardar_datos)
@@ -1117,12 +1166,16 @@ def api_ruc(request: Request, datos: dict = Body(...)):
 
 
 @router.post("/api/mis-datos")
-def api_mis_datos(request: Request, datos: dict = Body(...)):
+def api_mis_datos(request: Request, tareas: BackgroundTasks, datos: dict = Body(...)):
     """Mi cuenta → Mis datos: un solo botón guarda los datos personales, el directorio, los datos para comprobantes y
     el CV.     Todo se valida antes de escribir: si algo está mal, no se guarda una parte sí y otra no."""
     from webapp.sitio import directorio
     p = _con_cuenta(request)
     _limite(f"mis-datos:{p['id']}", 60)
+    if (p.get("documento") or {}).get("tipo") == "dni":
+        datos = {**datos, **({} if p.get("socio") else {"dni": p["documento"]["numero"]})}
+    elif not p.get("socio") and datos.get("tipo_documento") == "dni" and datos.get("numero_documento"):
+        datos = {**datos, "dni": datos["numero_documento"]}      # un solo DNI: el de su cuenta y el de su boleta
     factura = cuentas.validar_facturacion(p["id"], datos, socio=bool(p.get("socio")))
     # El LinkedIn de un socio vive en su ficha (el directorio lo lee de ahí): no se copia en el CV
     del_cv = {**datos, "linkedin": ""} if p.get("member_id") else datos
@@ -1130,7 +1183,7 @@ def api_mis_datos(request: Request, datos: dict = Body(...)):
         cv = admision.validar_cv(del_cv)
     except admision.Invalido as e:
         return _invalido(e)
-    r = api_perfil(request, datos)          # valida y guarda la ficha; con un error no se escribe nada
+    r = api_perfil(request, tareas, datos)          # valida y guarda la ficha; con un error no se escribe nada
     if r.status_code != 200:
         return r
     cuentas.guardar_facturacion(p["id"], factura)
@@ -1225,17 +1278,21 @@ def api_solicitud(request: Request, tareas: BackgroundTasks, datos: dict = Body(
     _limite(f"solicitud:{p['id']}", 80)
     titular = admision.titular_de(p)
     try:
-        sol = admision.guardar_solicitud(pos, datos)
+        sol = admision.guardar_solicitud(pos, datos, p)
         admision.guardar_cv(titular, datos, p["email"])
         # Mis datos y la solicitud dicen lo mismo: nombre, apellidos y celular quedan también en la cuenta.
-        al_dia = {k: sol[c] for k, c in (("nombre", "nombres"), ("apellido", "apellidos"), ("celular", "celular")) if sol.get(c)}
+        al_dia = {k: sol[c] for k, c in (("nombre", "nombres"), ("apellido", "apellidos"), ("celular", "celular")) if sol.get(c)
+                 and not (k != "celular" and (p.get("documento") or {}).get("verificado"))}
         if al_dia:
             cuentas.cuentas_col.update_one({"_id": ObjectId(p["id"])}, {"$set": al_dia})
         if datos.get("accion") != "enviar":
             return _bien(mensaje="Guardamos tu avance. Puedes seguir cuando quieras.")
-        pos = admision.enviar_solicitud(pos, titular, p["id"])
-        sol = pos["web"]["solicitud"]          # con el nombre de su DNI: la cuenta queda igual
-        cuentas.cuentas_col.update_one({"_id": ObjectId(p["id"])}, {"$set": {"nombre": sol["nombres"], "apellido": sol["apellidos"]}})
+        pos = admision.enviar_solicitud(pos, titular, p["id"], bool((p.get("documento") or {}).get("verificado")))
+        sol = pos["web"]["solicitud"]          # con el nombre de su DNI: la cuenta queda igual, con su documento
+        cuentas.cuentas_col.update_one({"_id": ObjectId(p["id"])}, {"$set": {
+            "nombre": sol["nombres"], "apellido": sol["apellidos"],
+            "documento": {"tipo": sol["tipo_documento"], "numero": sol["numero_documento"],
+                          "verificado": pos["web"]["nombre_verificado"] == "si"}}})
     except admision.ErroresEnvio as e:
         return JSONResponse({"ok": False, "error": str(e), "campos": e.campos}, status_code=400)
     except admision.Invalido as e:

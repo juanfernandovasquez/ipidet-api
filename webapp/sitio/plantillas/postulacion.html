@@ -8,6 +8,10 @@
 <div data-campo="{{ c }}">
   <label for="s-{{ c }}">{{ etq }}{% if obligatorio %} <span class="obligatorio">*</span>{% endif %}</label>
   {% set v = sol.get(c, '') %}
+  {% set doc = persona.documento or {} %}
+  {% if (doc.verificado or doc.tipo in ('ce', 'pasaporte')) and (c in ('tipo_documento', 'numero_documento') or (doc.verificado and c in ('nombres', 'apellidos'))) %}
+    <p class="campo campo--fijo">{{ opciones.documento.get(v, v) if tipo == 'documento' else v }}</p>
+  {% else %}
   {% if tipo == 'documento' %}
     <select class="campo" id="s-{{ c }}" name="{{ c }}" {% if obligatorio %}data-obligatorio{% endif %}>
       <option value="">Elige…</option>{% for k, t in opciones.documento.items() %}<option value="{{ k }}" {% if v == k %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
@@ -21,6 +25,7 @@
   {% else %}
     <input class="campo" id="s-{{ c }}" name="{{ c }}" maxlength="{{ largo }}" value="{{ v }}" {% if obligatorio %}data-obligatorio{% endif %}
       {% if tipo == 'fecha' %}type="date" max="{{ hoy }}"{% elif tipo == 'anio' %}inputmode="numeric" placeholder="2015"{% elif tipo == 'tel' %}inputmode="tel"{% endif %}>
+  {% endif %}
   {% endif %}
 </div>
 {% endmacro %}
@@ -70,7 +75,8 @@
     <form class="solicitud" data-json="{{ B }}/api/postulacion/solicitud" novalidate>
       {% for titulo, campos in bloques %}
       <fieldset class="seccion-cv"><legend>{{ titulo }}</legend>
-        {% if loop.first %}<p class="ayuda">Escribe tus nombres y apellidos como figuran en tu DNI. Al enviar los comprobamos con tu número: con ellos saldrán tu comprobante y tu registro de asociado.</p>{% endif %}
+        {% if loop.first and (persona.documento.verificado or persona.documento.tipo in ('ce', 'pasaporte')) %}<p class="ayuda">Tu documento{% if persona.documento.verificado %} y tu nombre son los{% else %} es el{% endif %} de tu cuenta: con ellos saldrán tu comprobante y tu registro de asociado. Si hay un error, escríbenos.</p>
+        {% elif loop.first %}<p class="ayuda">Escribe tus nombres y apellidos como figuran en tu DNI. Al enviar los comprobamos con tu número: con ellos saldrán tu comprobante y tu registro de asociado.</p>{% endif %}
         <div class="formulario">{% for c, etq, largo, obligatorio, tipo in campos %}{{ campo(c, etq, largo, obligatorio, tipo) }}{% endfor %}</div>
       </fieldset>
       {% endfor %}

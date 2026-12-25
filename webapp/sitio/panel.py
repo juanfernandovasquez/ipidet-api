@@ -361,8 +361,11 @@ def lista_cuentas(request: Request, search: str = "", page: int = 1):
 
 @router.post("/sitio/cuentas/{cuenta_id}/{accion}")
 def cuenta_accion(cuenta_id: str, accion: str):
-    if not config.id_valido(cuenta_id) or accion not in ("suspender", "reactivar", "cerrar-sesiones"):
+    if not config.id_valido(cuenta_id) or accion not in ("suspender", "reactivar", "cerrar-sesiones", "pedir-documento"):
         raise HTTPException(404)
+    if accion == "pedir-documento":      # se equivocó de número: lo vuelve a poner en Mis datos y se comprueba de nuevo
+        cuentas.cuentas_col.update_one({"_id": ObjectId(cuenta_id)}, {"$unset": {"documento": ""}})
+        return _volver("/sitio/cuentas", ok="Listo: puede volver a poner su documento en Mis datos.")
     if accion != "cerrar-sesiones":
         cuentas.cuentas_col.update_one({"_id": ObjectId(cuenta_id)}, {"$set": {"bloqueada": accion == "suspender"}})
     if accion != "reactivar":

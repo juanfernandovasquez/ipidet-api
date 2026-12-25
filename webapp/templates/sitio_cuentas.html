@@ -10,7 +10,8 @@
   <tbody>
   {% for k in cuentas_web %}
   <tr class="border-b border-slate-50">
-    <td class="p-3"><div class="font-medium">{{ (k.nombre ~ ' ' ~ k.apellido) | trim or '(sin completar)' }}</div><div class="text-xs text-slate-500">{{ k.email }}</div></td>
+    <td class="p-3"><div class="font-medium">{{ (k.nombre ~ ' ' ~ k.apellido) | trim or '(sin completar)' }}</div><div class="text-xs text-slate-500">{{ k.email }}</div>
+      {% if k.documento %}<div class="text-xs {{ 'text-slate-500' if k.documento.verificado else 'text-amber-700' }}">{{ k.documento.tipo | upper }} {{ k.documento.numero }}{{ '' if k.documento.verificado else ' · nombre sin comprobar' }}</div>{% endif %}</td>
     <td class="p-3">
       {% if k.bloqueada %}<span class="badge badge-red">Suspendida</span>
       {% elif not k.perfil_completo %}<span class="badge badge-gray">Registro incompleto</span>
@@ -21,6 +22,7 @@
     <td class="p-3 text-xs">{{ 'Autorizó' if k.acepta_avisos else 'No autorizó' }}</td>
     <td class="p-3"><div class="flex flex-wrap justify-end gap-2">
       <form method="post" action="/sitio/cuentas/{{ k._id }}/cerrar-sesiones"><button class="btn-ghost text-xs">Cerrar sesiones</button></form>
+      {% if k.documento %}<form method="post" action="/sitio/cuentas/{{ k._id }}/pedir-documento" data-confirm="¿Volver a pedirle su documento? Úsalo si se equivocó de número."><button class="btn-ghost text-xs">Corregir documento</button></form>{% endif %}
       {% if k.bloqueada %}<form method="post" action="/sitio/cuentas/{{ k._id }}/reactivar"><button class="btn-ghost text-xs">Reactivar</button></form>
       {% else %}<form method="post" action="/sitio/cuentas/{{ k._id }}/suspender" data-confirm="¿Suspender esta cuenta de la web?"><button class="btn-danger text-xs">Suspender</button></form>{% endif %}
     </div></td>

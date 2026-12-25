@@ -412,16 +412,32 @@
     </div>
     {% from "_ubicacion_campo.html" import campo_ubicacion %}
     <form method="post" action="/members/nuevo" class="space-y-4"
-          x-data="{ lugar: '', pais: '', categoria: '', tocada: false }"
+          x-data="{ lugar: '', pais: '', categoria: '', tocada: false, dni: '', ape: '', nom: '', aviso: '', alerta: false,
+            async buscarDni() {
+              this.aviso = ''; this.alerta = false; const n = this.dni.trim();
+              if (!/^[0-9]{8}$/.test(n)) return;
+              this.aviso = 'Buscando…';
+              let d = {};
+              try { d = await (await fetch('/members/consulta-dni', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({dni: n})})).json(); } catch (e) { d = {ok: false, error: 'No se pudo consultar. Escribe el nombre a mano.'}; }
+              if (n !== this.dni.trim()) return;
+              if (!d.ok) { this.aviso = d.error || ''; this.alerta = !!d.error; return; }
+              this.ape = d.apellidos; this.nom = d.nombres; this.alerta = !!d.socio;
+              this.aviso = d.socio ? 'Ese DNI ya es del socio ' + d.socio + '.' : 'Nombre según su DNI.';
+            } }"
           x-effect="if (!tocada) categoria = !lugar ? '' : (['Lima', 'Callao', 'extranjero'].includes(lugar) ? 'ordinario' : 'filial')">
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">DNI <span class="text-red-500">*</span></label>
+        <input name="dni" x-model="dni" @input="buscarDni()" required minlength="6" maxlength="12" class="input w-full font-mono">
+        <p class="text-[11px] mt-1" :class="alerta ? 'text-amber-700' : 'text-slate-500'" role="status" x-text="aviso || 'Llena sus nombres y apellidos. Si es extranjero, su carné o pasaporte.'"></p>
+      </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="block text-xs font-medium text-slate-600 mb-1">Apellidos <span class="text-red-500">*</span></label>
-          <input name="apellidos" required placeholder="VASQUEZ VERGARA" class="input w-full">
+          <input name="apellidos" x-model="ape" required placeholder="VASQUEZ VERGARA" class="input w-full">
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-600 mb-1">Nombres <span class="text-red-500">*</span></label>
-          <input name="nombres" required placeholder="Juan Carlos" class="input w-full">
+          <input name="nombres" x-model="nom" required placeholder="Juan Carlos" class="input w-full">
         </div>
       </div>
       <div class="grid grid-cols-2 gap-3">

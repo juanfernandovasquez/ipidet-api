@@ -33,6 +33,7 @@ def asegurar_indices() -> None:
     for col, clave, opciones in (
         (cuentas_col, "email", {"unique": True}),
         (cuentas_col, "created_at", {}),
+        (cuentas_col, "documento.numero", {"sparse": True}),
         (sesiones_col, "token", {"unique": True}),
         (sesiones_col, "cuenta_id", {}),
         (sesiones_col, "expira", {"expireAfterSeconds": 0}),
@@ -211,6 +212,14 @@ def guardar_facturacion(cuenta_id: str, validada: dict) -> None:
     db.web_cuentas.update_one({"_id": ObjectId(cuenta_id)}, {"$set": {"facturacion": validada, "updated_at": config.ahora()}})
 
 
+def _documento(cuenta: dict, ficha: dict) -> dict:
+    """Su documento, una sola vez: en un socio manda el DNI de su ficha. {} en las cuentas anteriores a pedirlo."""
+    doc, dni = cuenta.get("documento") or {}, str((ficha or {}).get("dni") or "").strip()
+    if re.fullmatch(r"[0-9]{8}", dni) and doc.get("numero") != dni:
+        return {"tipo": "dni", "numero": dni, "verificado": False}
+    return doc
+
+
 def de_cuenta(cuenta: dict) -> dict:
     socio = socio_de(cuenta["email"])
     nombre, apellido = cuenta.get("nombre") or "", cuenta.get("apellido") or ""
@@ -236,4 +245,5 @@ def de_cuenta(cuenta: dict) -> dict:
         "member_id": socio["member_id"] if socio and cuenta.get("perfil_completo") else None,
         # Datos para sus comprobantes (SUNAT): se proponen al pagar. Del socio, el DNI sale de su ficha.
         "facturacion": cuenta.get("facturacion") or {},
+        "documento": _documento(cuenta, ficha),
     }

@@ -38,7 +38,7 @@ class PrimeraCuota(unittest.TestCase):
         self.assertIsNotNone(db.payments.find_one({"_id": pagado}))
 
     def test_socio_nuevo_desde_el_anio_siguiente(self):
-        mid = pdb.create_member("OTRO", "Socio", ubicacion="Lima", periodo_actual="2026", cuota_desde="2027")
+        mid = pdb.create_member("OTRO", "Socio", ubicacion="Lima", periodo_actual="2026", cuota_desde="2027", dni="00000021")
         self.assertEqual([p["periodo"] for p in db.payments.find({"member_id": mid})], ["2027"])
         self.assertEqual(db.members.find_one({"member_id": mid})["cuota_desde"], "2027")
 

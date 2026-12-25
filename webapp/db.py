@@ -267,6 +267,17 @@ def _next_member_id() -> str:
     return f"IPIDET-{(max(nums) + 1 if nums else 1):04d}"
 
 
+def documento_de_socio(valor: str) -> str:
+    """DNI de 8 dígitos o, si es extranjero, carné o pasaporte (6 a 12 letras o números, con al menos 9 si son solo
+    números: así un DNI incompleto no pasa por otro documento). ValueError si falta o no es válido."""
+    n = _re.sub(r"[^0-9A-Za-z]", "", str(valor or "")).upper()
+    if not n:
+        raise ValueError("Falta su DNI: todo socio nuevo se registra con su documento")
+    if n == "00000000" or not (_re.fullmatch(r"[0-9]{8}|[0-9]{9,12}", n) or (_re.fullmatch(r"[0-9A-Z]{6,12}", n) and not n.isdigit())):
+        raise ValueError("Revisa el documento: el DNI tiene 8 dígitos")
+    return n
+
+
 def create_member(
     apellidos: str,
     nombres: str,
@@ -282,10 +293,16 @@ def create_member(
     extranjero: bool = False,
     categoria: str = "",
     cuota_desde: str | None = None,
+    dni: str = "",
 ) -> str:
     """Crea un socio nuevo y su registro de pago del período actual. Devuelve el member_id.
+    Todo socio nuevo entra con su documento (decisión del usuario, 2026-12-25); los anteriores pueden no tenerlo.
     La ubicación debe ser un departamento del Perú o, con `extranjero`, el país (ValueError si no). La categoría se
     fija aquí, al inscribirse: la elegida o, si no viene, la de su ubicación (Lima o extranjero = ordinario)."""
+    dni = documento_de_socio(dni)
+    ya = members_col.find_one({"dni": dni}, {"member_id": 1})
+    if ya:
+        raise ValueError(f"Ese documento ya es del socio {ya['member_id']}")
     linkedin = normalizar_linkedin(linkedin)
     ubicacion = normalizar_ubicacion(ubicacion, extranjero)
     categoria = (categoria or "").strip().lower() or categoria_al_inscribirse(ubicacion)
@@ -315,6 +332,7 @@ def create_member(
         "member_id":       member_id,
         "apellidos":       apellidos.strip().upper(),
         "nombres":         nombres.strip().title(),
+        "dni":             dni,
         "titulo":          titulo.strip(),
         "celular":         celular.strip(),
         "centro_trabajo":  centro_trabajo.strip(),
@@ -6942,7 +6960,8 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
     conv = convocatorias.por_id(d.get("convocatoria_id") or "") or {}
     primera = (pagos["anual"] or {}).get("periodo") or periodo_actual or conv.get("periodo_cuota") or None
     mid = convert_prospecto_to_member(d["prospecto_id"], primera, cerrar_postulacion=False,
-                                      ubicacion=departamento_de(persona.get("ciudad")), categoria=categoria, cuota_desde=primera)
+                                      ubicacion=departamento_de(persona.get("ciudad")), categoria=categoria, cuota_desde=primera,
+                                      dni=_dni_de_postulante(d, persona) or _otro_documento_de_postulante(d))
     # Desde aquí ya es socio: primero se cierra la postulación, así un error al unir pagos no permite otra alta
     detalle = mid + ("" if pagos["ingreso"] else " · sin su cuota de ingreso registrada")
     postulantes_col.update_one({"_id": d["_id"]}, {
@@ -6950,9 +6969,6 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
                  "fecha_seguimiento": "", "updated_at": datetime.now(timezone.utc)},
         "$push": {"historial": _hist("alta como socio", usuario, detalle)},
     })
-    dni = _dni_de_postulante(d, persona)
-    if dni and not members_col.find_one({"dni": dni}, {"_id": 1}):
-        update_member_dni(mid, dni)
     pi = d.get("pago_ingreso") or {}
     anual_web = next((i for i in pi.get("items") or [] if i.get("concepto") == "anual"), None)
     if anual_web:   # pagó en la página web y el equipo (o Niubiz) lo confirmó: su primera cuota nace pagada (R3)
@@ -6961,6 +6977,12 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
                        pagado_por="Pago de ingreso (web)")
     _unir_comprobantes_de_ingreso(postulante_id, mid)
     return mid
+
+
+def _otro_documento_de_postulante(d: dict) -> str:
+    """Carné de extranjería o pasaporte declarado en su solicitud de la página web."""
+    sol = ((d.get("web") or {}).get("solicitud") or {})
+    return sol.get("numero_documento") or "" if sol.get("tipo_documento") in ("ce", "pasaporte") else ""
 
 
 def _dni_de_postulante(d: dict, persona: dict) -> str:
@@ -7026,7 +7048,7 @@ def tablero_postulantes(docs: list | None = None) -> dict:
 
 def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = None,
                                 cerrar_postulacion: bool = True, ubicacion: str | None = None,
-                                categoria: str = "", cuota_desde: str | None = None) -> str:
+                                categoria: str = "", cuota_desde: str | None = None, dni: str = "") -> str:
     """Crea un socio desde el prospecto y lo marca como convertido. Devuelve el member_id.
     Si tiene una postulación abierta, queda cerrada como «Ya es socio»."""
     p = publico_col.find_one({"_id": ObjectId(prospecto_id)})
@@ -7057,6 +7079,7 @@ def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = 
         periodo_actual = periodo_actual,
         categoria      = categoria,
         cuota_desde    = cuota_desde,
+        dni            = dni or p.get("dni") or "",
     )
     if ciudad and not ubicacion:
         add_comentario(mid, f"En Público figuraba la ciudad «{ciudad}», que no es un departamento: elige su departamento "

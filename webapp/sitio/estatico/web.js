@@ -406,6 +406,42 @@
     });
   }
 
+  /* Documento → nombres y apellidos. Con DNI los trae la consulta y no se editan; con otro documento, o si la consulta
+     no responde, se escriben. El servidor vuelve a comprobarlo al guardar. */
+  function buscarDni() {
+    $$("[data-dni]").forEach((num) => {
+      const f = num.form, tipo = f.elements.tipo_documento, aviso = $("[data-dni-aviso]", f);
+      const campos = [f.elements.nombre, f.elements.apellido];
+      const previos = campos.map((c) => c.value);          // una cuenta anterior conserva su nombre hasta comprobarlo
+      let ultimo = "", llenado = false;
+      const abrir = (si) => campos.forEach((c) => { c.readOnly = !si; });
+      const revisar = async () => {
+        const dni = tipo.value === "dni", n = num.value.trim();
+        num.inputMode = dni ? "numeric" : "text";
+        const clave = `${tipo.value}:${n}`;
+        if (clave === ultimo) return;
+        ultimo = clave;
+        if (llenado) { campos.forEach((c, i) => { c.value = previos[i]; }); llenado = false; }
+        if (!dni) { abrir(true); aviso.textContent = "Escribe tu nombre como figura en tu documento."; return; }
+        abrir(!num.required);
+        aviso.textContent = "Con tu DNI llenamos tus nombres y apellidos.";
+        if (!/^[0-9]{8}$/.test(n)) return;
+        aviso.textContent = "Buscando…";
+        let d = {};
+        try { d = await enviar(num.dataset.dni, { dni: n }); } catch (_) { /* se escribe a mano */ }
+        if (ultimo !== clave) return;
+        if (!d.encontrado) { abrir(true); aviso.textContent = "No pudimos traer tu nombre: escríbelo como figura en tu DNI."; return; }
+        limpiarErrores(f);
+        campos[0].value = d.nombre; campos[1].value = d.apellido;
+        llenado = true; abrir(false);
+        aviso.textContent = "¿Eres tú? Si no, revisa el número.";
+      };
+      num.addEventListener("input", revisar);
+      tipo.addEventListener("change", revisar);
+      revisar();
+    });
+  }
+
   function comprobante() {
     $$("[data-comprobante]").forEach((sel) => {
       const aplicar = () => $$("[data-solo]", sel.form).forEach((x) => {
@@ -590,7 +626,7 @@
     });
   }
 
-  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, buscarRuc, comprobante, empresa, medioDePago, galeria, filas, proponentes, errores].forEach((f) => f());
+  [menu, cabecera, aparecer, filtros, sede, pestanas, linea, formularios, acceso, botones, buscarRuc, buscarDni, comprobante, empresa, medioDePago, galeria, filas, proponentes, errores].forEach((f) => f());
 })();
 
 // Copiar el número de cuenta, el celular del Yape o el CCI (para pagar desde el mismo celular, sin escanear el QR).

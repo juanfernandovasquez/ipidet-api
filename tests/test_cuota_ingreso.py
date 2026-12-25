@@ -44,6 +44,7 @@ class PagoDeIngreso(unittest.TestCase):
 
     def postulante(self, nombre, apellido, sede, etapa="aprobado"):
         pub = db.publico.insert_one({"nombre": nombre, "apellido": apellido, "email": f"{nombre.lower()}@ejemplo.test",
+                                     "dni": f"{10000000 + db.publico.count_documents({})}",
                                      "ciudad": "Piura"}).inserted_id
         return str(db.postulantes.insert_one({"prospecto_id": str(pub), "etapa": etapa, "sede": sede,
                                               "convocatoria_id": self.conv, "historial": []}).inserted_id)
@@ -76,6 +77,7 @@ class PagoDeIngreso(unittest.TestCase):
         self.assertEqual(ordenes.detalle_ingreso(db.postulantes.find_one({}))["total"], 1560.0)
 
     def test_comprobante_con_los_dos_pagos_y_alta(self):
+        db.publico.update_one({}, {"$unset": {"dni": ""}})       # su ficha no lo tenía: llega con el comprobante
         r = self.registrar([self.linea("cuota_ingreso_filial"), self.linea("cuota_provincia")])
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual({k: self.pagos()[k]["estado"] for k in ("ingreso", "anual")}, {"ingreso": "emitido", "anual": "emitido"})
@@ -210,6 +212,20 @@ class PagoDeIngreso(unittest.TestCase):
         pdb.registrar_nota_credito(cid, "E001-90", "2026-12-25", "01", "Error en el nombre", 50.0, None, "reemplazo")
         self.assertIsNone(self.pagos()["ingreso"])
         self.assertEqual(self.registrar([self.linea("cuota_ingreso_filial")], numero="E001-12").status_code, 200)
+
+    def test_alta_sin_documento_lo_pide(self):
+        db.publico.update_one({}, {"$unset": {"dni": ""}})
+        self.assertIn('name="dni" required', self.c.get(f"/postulantes/{self.pos}").text)
+        self.c.post(f"/postulantes/{self.pos}/alta", data={"sin_pago": "1"})
+        self.assertEqual(db.members.count_documents({}), 0)
+        self.c.post(f"/postulantes/{self.pos}/alta", data={"sin_pago": "1", "dni": "00000031"})
+        self.assertEqual(db.members.find_one({})["dni"], "00000031")
+
+    def test_nuevo_socio_en_el_panel(self):
+        datos = {"apellidos": "PRUEBA", "nombres": "Carla", "ubicacion": "Lima", "categoria": "ordinario", "cuota_desde": "2027"}
+        self.assertIn("error=", self.c.post("/members/nuevo", data=datos, follow_redirects=False).headers["location"])
+        r = self.c.post("/members/nuevo", data={**datos, "dni": "00000032"}, follow_redirects=False)
+        self.assertIn("/members/IPIDET-", r.headers["location"])
 
     def test_pantallas(self):
         t = self.c.get(f"/postulantes/{self.pos}").text

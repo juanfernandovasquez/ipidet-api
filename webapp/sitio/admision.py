@@ -330,14 +330,28 @@ def propuesta(pos: dict | None, persona: dict) -> dict:
     """Lo guardado y, en lo vacío, lo que ya sabemos de su cuenta (Mis datos) y de su ficha en Público."""
     sol = dict((_web(pos).get("solicitud") or {}) if pos else {})
     ficha = db.publico.find_one({"email": persona["email"]}, {"dni": 1, "celular": 1, "ciudad": 1}) or {}
+    if not (pos and enviada(pos)):
+        sol.update(_de_la_cuenta(persona))
     for clave, valor in (("nombres", persona.get("nombre")), ("apellidos", persona.get("apellido")),
                          ("celular", persona.get("celular") or ficha.get("celular")),
-                         ("numero_documento", ficha.get("dni") or (persona.get("facturacion") or {}).get("dni"))):
+                         ("numero_documento", (persona.get("documento") or {}).get("numero") or ficha.get("dni") or (persona.get("facturacion") or {}).get("dni"))):
         if valor and not sol.get(clave):
             sol[clave] = valor
     if sol.get("numero_documento") and not sol.get("tipo_documento"):
         sol["tipo_documento"] = "dni"
     return sol
+
+
+def _de_la_cuenta(persona: dict | None) -> dict:
+    """Lo que ya dijo al crear su cuenta no se vuelve a escribir: su documento y, si se comprobó, su nombre. Un DNI
+    que no se pudo comprobar sigue editable: al enviar se consulta otra vez."""
+    doc = (persona or {}).get("documento") or {}
+    if not doc or (doc["tipo"] == "dni" and not doc.get("verificado")):
+        return {}
+    fijo = {"tipo_documento": doc["tipo"], "numero_documento": doc["numero"]}
+    if doc.get("verificado"):
+        fijo.update(nombres=persona["nombre"], apellidos=persona["apellido"])
+    return fijo
 
 
 def _lista_con_otra(valor: str, otra: str, catalogo: list[str], largo: int) -> str:
@@ -347,7 +361,7 @@ def _lista_con_otra(valor: str, otra: str, catalogo: list[str], largo: int) -> s
     return valor if valor in catalogo else _texto(valor, largo)
 
 
-def guardar_solicitud(pos: dict, datos: dict) -> dict:
+def guardar_solicitud(pos: dict, datos: dict, persona: dict | None = None) -> dict:
     if enviada(pos):
         raise Invalido("Tu solicitud ya fue enviada. Si necesitas corregir algo, escríbenos.")
     op = opciones()
@@ -369,6 +383,7 @@ def guardar_solicitud(pos: dict, datos: dict) -> dict:
         else:
             v = _texto(v, largo)
         sol[clave] = v
+    sol.update(_de_la_cuenta(persona))
     postulantes_col.update_one({"_id": pos["_id"]}, {"$set": {
         "web.solicitud": sol, "web.estado": _web(pos).get("estado") or "borrador", "web.actualizada_at": _ahora(),
         "updated_at": _ahora()}})
@@ -423,14 +438,14 @@ def nombre_segun_dni(sol: dict, quien: str) -> tuple[dict, str]:
     return {**sol, "nombres": of["nombres"].title(), "apellidos": of["apellidos"].title()}, "si"
 
 
-def enviar_solicitud(pos: dict, titular: str, quien: str = "") -> dict:
+def enviar_solicitud(pos: dict, titular: str, quien: str = "", verificado_antes: bool = False) -> dict:
     pos = postulantes_col.find_one({"_id": pos["_id"]})
     cv = cv_de(titular)
     sol = _web(pos).get("solicitud") or {}
     errores = errores_envio(sol, cv)
     if errores:
         raise ErroresEnvio(errores)
-    sol, verificado = nombre_segun_dni(sol, quien or titular)
+    sol, verificado = (sol, "si") if verificado_antes else nombre_segun_dni(sol, quien or titular)
     copia = {k: cv.get(k) or [] for k, _, _ in CV_SECCIONES} | {"resumen": cv.get("resumen", ""),
                                                                   "especialidades": cv.get("especialidades", ""),
                                                                   "linkedin": cv.get("linkedin", "")}

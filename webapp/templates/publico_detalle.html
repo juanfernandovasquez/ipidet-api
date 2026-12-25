@@ -414,6 +414,10 @@
         <p class="text-xs text-slate-500 mb-3">Crea un nuevo socio en el padrón sin pasar por Postulantes.</p>
         <form method="post" action="/publico/{{ prospecto._id }}/convertir"
               data-confirm="¿Convertir este prospecto en socio? Esta acción no se puede deshacer.">
+          {% if not prospecto.dni %}<div class="mb-3">
+            <label class="block text-xs font-medium text-slate-600 mb-1">DNI <span class="text-red-500">*</span></label>
+            <input name="dni" required maxlength="12" class="input w-full text-sm font-mono">
+          </div>{% endif %}
           <div class="mb-3">
             <label class="block text-xs font-medium text-slate-600 mb-1">Período inicial</label>
             <select name="periodo_actual" class="input w-full text-sm">

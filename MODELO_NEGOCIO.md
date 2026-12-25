@@ -77,6 +77,9 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
     varios admitidos en una sola factura.
   - Paga en la página web o por fuera (transferencia…); lo de fuera el equipo lo registra **en Comprobantes** (2026-12-25).
   - La cuota de ingreso **no es una cuota anual**: nunca entra a cobranzas ni salda deudas.
+- **DNI primero** (2026-12-25): toda cuenta nueva de la página web y todo socio nuevo se registran con su documento; con
+  el DNI, los nombres y apellidos son los oficiales, no los que alguien escribe. Las cuentas y socios anteriores pueden
+  no tenerlo y siguen igual: se comprueba cuando actualicen sus datos.
 - El **alta** pide la cuota de ingreso pagada. Recién ahí aparece en el padrón; su primera cuota anual queda pagada si ya
   la pagó y, si no, queda por cobrar como la de cualquier socio.
 

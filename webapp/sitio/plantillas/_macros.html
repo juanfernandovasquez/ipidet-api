@@ -125,3 +125,11 @@
 </div></section>
 {% endif %}
 {% endmacro %}
+
+{# Documento primero: con el DNI se llenan nombres y apellidos (web.js → buscarDni; reglas en sitio/identidad.py) #}
+{% macro campos_identidad(B, documentos, nombre='', apellido='', obligatorio=true) %}
+<div data-campo="tipo_documento"><label for="id-tipo">Documento</label><select class="campo" id="id-tipo" name="tipo_documento">{% for k, t in documentos.items() %}<option value="{{ k }}">{{ t }}</option>{% endfor %}</select></div>
+<div data-campo="numero_documento"><label for="id-num">Número</label><input class="campo" id="id-num" name="numero_documento" maxlength="12" inputmode="numeric" autocomplete="off" data-dni="{{ B }}/api/dni" {% if obligatorio %}required{% endif %}><span class="ayuda" data-dni-aviso role="status">Con tu DNI llenamos tus nombres y apellidos.</span></div>
+<div data-campo="nombre"><label for="id-nombre">Nombres</label><input class="campo" id="id-nombre" name="nombre" maxlength="80" value="{{ nombre }}" autocomplete="given-name" {% if obligatorio %}readonly{% endif %} required></div>
+<div data-campo="apellido"><label for="id-apellido">Apellidos</label><input class="campo" id="id-apellido" name="apellido" maxlength="80" value="{{ apellido }}" autocomplete="family-name" {% if obligatorio %}readonly{% endif %} required></div>
+{% endmacro %}

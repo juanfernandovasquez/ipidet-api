@@ -739,8 +739,9 @@
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">DNI</label>
-            <input type="text" x-model="form.dni"
-                   class="input w-full text-sm font-mono" maxlength="8" placeholder="12345678">
+            <input type="text" x-model="form.dni" @input="revisarDni()"
+                   class="input w-full text-sm font-mono" maxlength="12" placeholder="12345678">
+            <p x-show="dniAviso" x-cloak role="status" class="text-[11px] mt-1" :class="dniAlerta ? 'text-amber-700' : 'text-slate-500'" x-text="dniAviso"></p>
           </div>
         </div>
       </div>
@@ -948,6 +949,7 @@ function memberPage() {
       this.error     = '';
       this.editOpen  = true;
     },
+    dniAviso: '', dniAlerta: false,
     catOpen: false, catGuardando: false, catError: '',
     cat: { categoria: '', motivo: '', desde: '{{ periodo_actual }}' },
     abrirCategoria() { this.catError = ''; this.catOpen = true; },
@@ -961,6 +963,22 @@ function memberPage() {
         if (r.ok) { location.reload(); } else { this.catError = d.detail || 'No se pudo guardar.'; }
       } catch (_) { this.catError = 'Error de red.'; }
       finally { this.catGuardando = false; }
+    },
+    // Al completar el DNI de un socio antiguo: dice de quién es y avisa si no corresponde. No cambia nada solo.
+    async revisarDni() {
+      this.dniAviso = ''; this.dniAlerta = false;
+      const n = String(this.form.dni || '').trim();
+      if (!/^[0-9]{8}$/.test(n)) return;
+      let d = {};
+      try {
+        d = await (await fetch('/members/consulta-dni', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dni: n, member_id: {{ member.member_id | tojson }}, nombre: this.form.nombres + ' ' + this.form.apellidos }) })).json();
+      } catch (e) { return; }
+      if (n !== String(this.form.dni).trim() || !d.ok) return;
+      this.dniAlerta = !!d.socio || d.comparacion !== 'igual';
+      this.dniAviso = d.socio ? 'Ese DNI ya es del socio ' + d.socio + '.'
+        : d.comparacion === 'igual' ? 'Coincide con su DNI.'
+        : 'Ese DNI es de ' + d.apellidos + ', ' + d.nombres + '. ' + (d.comparacion === 'otro' ? 'Revisa el número.' : 'Corrige el nombre de la ficha.');
     },
     async guardar() {
       if (this.guardando) return;

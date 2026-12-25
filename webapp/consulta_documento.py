@@ -77,6 +77,11 @@ _recientes: dict[str, tuple[float, dict]] = {}
 _MINUTOS_DNI = 10
 
 
+def en_memoria(dni: str) -> bool:
+    """¿Ya se consultó hace unos minutos? Entonces repetirlo no gasta del plan."""
+    return str(dni or "") in _recientes
+
+
 def persona_de_dni(dni: str) -> dict:
     """{nombres, apellidos, nombre} oficiales de ese DNI o {error}. Siempre del servicio, nunca de nuestro padrón:
     sirve para comprobar lo que tenemos escrito."""

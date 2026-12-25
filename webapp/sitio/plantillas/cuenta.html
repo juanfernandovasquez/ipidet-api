@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import i, heroe %}
+{% from "_macros.html" import i, heroe, campos_identidad %}
 {% from "_cv.html" import campos_cv %}
 {% block titulo %}Mi cuenta — IPIDET{% endblock %}
 {% macro renglon(icono, titulo, detalle='') %}
@@ -250,7 +250,8 @@
           <div><label>Miembro desde</label><p class="campo campo--fijo">{{ (ficha.fecha_ingreso | fecha).larga or 'Por confirmar' }}</p>{% if not (ficha.fecha_ingreso | fecha).larga %}<span class="ayuda">Aún no tenemos tu fecha de ingreso. Escríbenos si la recuerdas.</span>{% endif %}</div>
           <div><label>Profesión</label><p class="campo campo--fijo">{{ ficha.titulo or 'Por confirmar' }}</p></div>
           <div><label>Ubicación</label><p class="campo campo--fijo">{{ ficha.ubicacion or 'Por confirmar' }}</p></div>
-          <div><label for="d-dni">DNI o carné de extranjería</label><input class="campo" id="d-dni" name="dni" inputmode="numeric" maxlength="12" value="{{ ficha.dni or '' }}"></div>
+          <div data-campo="dni"><label for="d-dni">DNI o carné de extranjería</label>{% if persona.documento.tipo == 'dni' and persona.documento.numero == ficha.dni %}<p class="campo campo--fijo num">{{ ficha.dni }}</p></div>
+          {% else %}<input class="campo" id="d-dni" name="dni" inputmode="numeric" maxlength="12" value="{{ ficha.dni or '' }}"></div>{% endif %}
           <div><label for="d-sexo">Sexo</label><select class="campo" id="d-sexo" name="sexo"><option value="">Prefiero no decirlo</option>{% for k, v in sexos.items() %}<option value="{{ k }}" {% if ficha.sexo == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
           <div><label for="d-nac">Fecha de nacimiento</label><input class="campo" id="d-nac" name="fecha_nacimiento" type="date" max="{{ hoy }}" value="{{ (ficha.fecha_nacimiento | string)[:10] if ficha.fecha_nacimiento else '' }}"></div>
           <div><label for="d-cel">Celular</label><input class="campo" id="d-cel" name="celular" inputmode="tel" maxlength="40" value="{{ ficha.celular or '' }}"></div>
@@ -259,8 +260,12 @@
           <div class="ancho"><label for="d-alt">Correo alternativo</label><input class="campo" id="d-alt" name="correo_alternativo" type="email" maxlength="120" value="{{ alterno }}"><span class="ayuda">También podrás ingresar con él y te escribiremos ahí si tu correo principal falla.</span></div>
           <p class="suave ancho">Ingresaste con <strong>{{ persona.email }}</strong>. Correos en tu ficha: {% for e in ficha.emails or [] if e.estado != 'inhabilitado' %}{{ e.email }}{% if e.principal %} (principal){% elif e.estado == 'rebotado' %} (no recibe correos){% endif %}{{ ', ' if not loop.last }}{% endfor %}. Esta es tu ficha de asociado, la misma que ve el equipo de IPIDET: lo que guardes aquí se actualiza allá.</p>
           {% else %}
-          {% for campo, texto in (('nombre', 'Nombres'), ('apellido', 'Apellidos'), ('celular', 'Celular'), ('ciudad', 'Ciudad'), ('empresa', 'Empresa')) %}
-          <div {% if campo == 'empresa' %}class="ancho"{% endif %}><label for="d-{{ campo }}">{{ texto }}</label><input class="campo" id="d-{{ campo }}" name="{{ campo }}" maxlength="80" value="{{ persona[campo] }}" {% if campo in ('nombre', 'apellido') %}required{% endif %}></div>
+          {% if persona.documento %}
+          <div class="ancho"><label>Nombre</label><p class="campo campo--fijo">{{ persona.nombre_completo }}</p><span class="ayuda">{% if persona.documento.verificado %}Según tu DNI. {% endif %}Para corregirlo, escríbenos.</span></div>
+          <div><label>Documento</label><p class="campo campo--fijo num">{{ documentos[persona.documento.tipo] }} {{ persona.documento.numero }}</p></div>
+          {% else %}{{ campos_identidad(B, documentos, persona.nombre, persona.apellido, obligatorio=false) }}{% endif %}
+          {% for campo, texto in (('celular', 'Celular'), ('ciudad', 'Ciudad'), ('empresa', 'Empresa')) %}
+          <div {% if campo == 'empresa' %}class="ancho"{% endif %}><label for="d-{{ campo }}">{{ texto }}</label><input class="campo" id="d-{{ campo }}" name="{{ campo }}" maxlength="80" value="{{ persona[campo] }}"></div>
           {% endfor %}
           <p class="suave ancho">Correo de ingreso: <strong>{{ persona.email }}</strong></p>
           {% endif %}
@@ -298,6 +303,8 @@
             <option value="factura" {% if fc.tipo == 'factura' %}selected{% endif %}>Factura a una empresa (RUC)</option></select></div>
           {% if persona.socio %}
           <p class="suave ancho" data-solo="boleta" {% if fc.tipo == 'factura' %}hidden{% endif %}>La boleta sale a nombre de {{ ficha.nombres }} {{ ficha.apellidos }}{% if ficha.dni %}, DNI {{ ficha.dni }}{% else %}. Agrega tu DNI arriba si tus pagos superan S/ 700{% endif %}.</p>
+          {% elif persona.documento.tipo == 'dni' or not persona.documento %}
+          <p class="suave ancho" data-solo="boleta" {% if fc.tipo == 'factura' %}hidden{% endif %}>La boleta sale a tu nombre{% if persona.documento %}: {{ persona.nombre_completo }}, DNI {{ persona.documento.numero }}{% else %}, con el DNI que agregues arriba{% endif %}.</p>
           {% else %}
           <div data-solo="boleta" {% if fc.tipo == 'factura' %}hidden{% endif %}><label for="f-dni">DNI <span class="ayuda">(obligatorio en boletas de más de S/ 700)</span></label><input class="campo" id="f-dni" name="dni" inputmode="numeric" maxlength="8" value="{{ fc.dni or '' }}"></div>
           {% endif %}

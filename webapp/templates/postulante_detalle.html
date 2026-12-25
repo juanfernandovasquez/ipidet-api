@@ -77,6 +77,7 @@
       {% elif pagos.anual.estado == 'credito' %}Su cuota {{ pagos.anual.periodo }} queda a cargo de {{ pagos.anual.empresa or 'su empresa' }}.
       {% else %}Su cuota {{ pagos.anual.periodo }} queda pagada.{% endif %}</p>
     <form method="post" action="/postulantes/{{ pos._id }}/alta" class="mt-4" data-confirm="¿Dar de alta a {{ quien }} como socio {{ 'filial' if filial else 'ordinario' }}? No se puede deshacer.">
+      {% if not tiene_doc %}<label class="block text-sm text-slate-600 mb-3">DNI <input name="dni" required maxlength="12" class="input text-sm font-mono w-40 ml-2"> <span class="text-xs text-slate-500">Falta en su ficha y es obligatorio para el padrón.</span></label>{% endif %}
       <button class="btn-primary text-sm">Dar de alta como socio</button></form>
     {% else %}
     <h2 class="text-lg font-semibold text-slate-800">Registra su pago de ingreso</h2>
@@ -144,6 +145,7 @@
         <form method="post" action="/postulantes/{{ pos._id }}/alta" class="mt-2" data-confirm="{{ quien }} no tiene registrada su cuota de ingreso. ¿Darle de alta como socio igual?">
           <input type="hidden" name="sin_pago" value="1">
           <p class="text-slate-600 mb-2">Solo si IPIDET lo decidió así. Queda anotado, y su cuota {{ ing.periodo }} queda por pagar.</p>
+          {% if not tiene_doc %}<label class="block text-sm text-slate-600 mb-3">DNI <input name="dni" required maxlength="12" class="input text-sm font-mono w-40 ml-2"> <span class="text-xs text-slate-500">Falta en su ficha y es obligatorio para el padrón.</span></label>{% endif %}
           <button class="btn-ghost text-sm">Dar de alta sin pago</button></form>
       </details>
       {% endif %}

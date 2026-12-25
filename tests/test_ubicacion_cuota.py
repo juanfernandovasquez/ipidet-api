@@ -84,9 +84,9 @@ class CategoriaCuota(unittest.TestCase):
         self.assertEqual(len(res["no_ajustables"]), 1)
 
     def test_socio_nuevo_queda_con_categoria(self):
-        mid = pdb.create_member("NUEVO", "Socio", ubicacion="Arequipa", periodo_actual="2026")
+        mid = pdb.create_member("NUEVO", "Socio", ubicacion="Arequipa", periodo_actual="2026", dni="00000021")
         self.assertEqual(db.members.find_one({"member_id": mid})["tipo_socio"], "filial")
-        mid2 = pdb.create_member("OTRO", "Socio", ubicacion="Chile", extranjero=True, periodo_actual="2026")
+        mid2 = pdb.create_member("OTRO", "Socio", ubicacion="Chile", extranjero=True, periodo_actual="2026", dni="000000222")
         self.assertEqual(db.members.find_one({"member_id": mid2})["tipo_socio"], "ordinario")
         pdb.update_member_tipo_socio(mid, "ordinario")          # una categoría guardada no cambia por aquí
         self.assertEqual(db.members.find_one({"member_id": mid})["tipo_socio"], "filial")

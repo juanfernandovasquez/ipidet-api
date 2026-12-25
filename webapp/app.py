@@ -521,6 +521,35 @@ def members_export(
     )
 
 
+def _nombre_segun_dni(dni: str, nombres: str, apellidos: str) -> tuple[str, str]:
+    """Nombres y apellidos como en su DNI, para quien entra al padrón. Si el DNI es de otra persona, ValueError; con otro
+    documento o sin servicio, quedan los escritos."""
+    from webapp import consulta_documento
+    of = consulta_documento.persona_de_dni(dni)
+    if of.get("error"):
+        return nombres, apellidos
+    if consulta_documento.comparar(f"{nombres} {apellidos}", of) == "otro":
+        raise ValueError(f"El DNI {dni.strip()} es de {of['nombre']}: revisa el número o el nombre antes de crear al socio")
+    return of["nombres"].title(), of["apellidos"].title()
+
+
+@app.post("/members/consulta-dni")
+def member_consulta_dni(request: Request, datos: dict = Body(...)):
+    """Nombre oficial de un DNI, para «Nuevo socio» y para revisar el de una ficha. No guarda nada."""
+    from webapp import consulta_documento
+    from webapp.sitio import cuentas as _cuentas_web
+    dni = str(datos.get("dni") or "").strip()
+    if not _cuentas_web.permitido(f"consulta-doc:{_usuario(request)}", 60, 3600):
+        return {"ok": False, "error": "Hiciste muchas consultas seguidas. Escribe los datos a mano."}
+    of = consulta_documento.persona_de_dni(dni)
+    if of.get("error"):
+        return {"ok": False, "error": "" if of.get("sin_token") else of["error"]}
+    ya = pdb.members_col.find_one({"dni": dni, "member_id": {"$ne": str(datos.get("member_id") or "")}}, {"member_id": 1})
+    escrito = str(datos.get("nombre") or "").strip()
+    return {"ok": True, "nombres": of["nombres"].title(), "apellidos": of["apellidos"], "socio": (ya or {}).get("member_id", ""),
+            "comparacion": consulta_documento.comparar(escrito, of) if escrito else ""}
+
+
 @app.post("/members/nuevo")
 async def member_nuevo(
     request:         Request,
@@ -537,8 +566,10 @@ async def member_nuevo(
     fecha_ingreso:   str = Form(""),
     notas:           str = Form(""),
     linkedin:        str = Form(""),
+    dni:             str = Form(""),
 ):
     try:
+        nombres, apellidos = await _en_hilo(_nombre_segun_dni, dni, nombres, apellidos)
         ubicacion = pdb.normalizar_ubicacion(ubicacion, bool(extranjero))
     except ValueError as exc:
         return RedirectResponse(f"/members?error={_quote(str(exc))}", status_code=303)
@@ -548,12 +579,16 @@ async def member_nuevo(
         # El enlace es opcional: un dato mal escrito no debe impedir crear el socio.
         linkedin = ""
         request.session["_flash"] = "Socio creado. El LinkedIn no era un enlace válido y no se guardó."
-    member_id = pdb.create_member(
-        apellidos=apellidos, nombres=nombres, titulo=titulo,
-        email=email, celular=celular, centro_trabajo=centro_trabajo,
-        ubicacion=ubicacion, fecha_ingreso=fecha_ingreso, notas=notas, linkedin=linkedin, extranjero=bool(extranjero),
-        categoria=categoria, cuota_desde=cuota_desde.strip() or None,
-    )
+    try:
+        member_id = pdb.create_member(
+            apellidos=apellidos, nombres=nombres, titulo=titulo,
+            email=email, celular=celular, centro_trabajo=centro_trabajo,
+            ubicacion=ubicacion, fecha_ingreso=fecha_ingreso, notas=notas, linkedin=linkedin, extranjero=bool(extranjero),
+            categoria=categoria, cuota_desde=cuota_desde.strip() or None, dni=dni,
+        )
+    except ValueError as exc:
+        request.session.pop("_flash", None)
+        return RedirectResponse(f"/members?error={_quote(str(exc))}", status_code=303)
     return RedirectResponse(f"/members/{member_id}", status_code=303)
 
 
@@ -6982,8 +7017,12 @@ async def publico_convertir(
     request:       Request,
     prospecto_id:  str,
     periodo_actual: str = Form(""),
+    dni:           str = Form(""),
 ):
     try:
+        pub = pdb.publico_col.find_one({"_id": ObjectId(prospecto_id)}, {"nombre": 1, "apellido": 1, "dni": 1}) or {}
+        if pub:
+            await _en_hilo(_prospecto_con_su_dni, pub, pdb.documento_de_socio(dni or pub.get("dni")), True)
         member_id = pdb.convert_prospecto_to_member(prospecto_id, periodo_actual=periodo_actual or None)
     except Exception as exc:
         return RedirectResponse(f"/publico/{prospecto_id}?error=" + _quote(str(exc)), status_code=303)
@@ -7206,6 +7245,7 @@ def postulante_detalle(request: Request, postulante_id: str):
         conv_estado=(lambda c: _convocatorias.estado(c) if c else None)(_convocatorias.por_id(d.get("convocatoria_id") or "")),
         web=_expediente_web(postulante_id),
         ingreso=_ingreso_de_postulante(d),
+        tiene_doc=bool(pdb._dni_de_postulante(d, d["persona"]) or pdb._otro_documento_de_postulante(d)),
     ))
 
 
@@ -7345,29 +7385,31 @@ async def postulante_nota(request: Request, postulante_id: str, texto: str = For
     return RedirectResponse(f"/postulantes/{postulante_id}?ok=" + _quote("Nota agregada"), status_code=303)
 
 
-def _nombre_oficial_de_postulante(postulante_id: str) -> None:
+def _nombre_oficial_de_postulante(postulante_id: str, dni: str = "") -> None:
     """Antes del alta: sus nombres y apellidos quedan como en su DNI (lo que llega por correo suele venir incompleto o
     cruzado) y así pasan al padrón. Un DNI de otra persona detiene el alta; sin DNI o sin servicio, sigue como está."""
-    from webapp import consulta_documento
     d = pdb.postulantes_col.find_one({"_id": ObjectId(postulante_id)}) if ObjectId.is_valid(postulante_id) else None
     if not d or d.get("etapa") != "aprobado":
         return
     pub = pdb.publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}, {"nombre": 1, "apellido": 1, "dni": 1}) or {}
-    dni = pdb._dni_de_postulante(d, pub)
-    of = consulta_documento.persona_de_dni(dni) if dni else {"error": "sin DNI"}
-    if of.get("error"):
+    if dni:                              # escrito en el botón de alta porque su ficha no lo tenía
+        dni = pdb.documento_de_socio(dni)
+    _prospecto_con_su_dni(pub, dni or pdb._dni_de_postulante(d, pub), guardar_dni=bool(dni))
+
+
+def _prospecto_con_su_dni(pub: dict, dni: str, guardar_dni: bool = False) -> None:
+    if not dni:
         return
-    actual = f"{pub.get('nombre') or ''} {pub.get('apellido') or ''}"
-    if consulta_documento.comparar(actual, of) == "otro":
-        raise ValueError(f"Su DNI {dni} es de {of['nombre']}: corrige su DNI o su nombre en su ficha de Público antes de darle de alta")
-    pdb.publico_col.update_one({"_id": pub["_id"]}, {"$set": {"nombre": of["nombres"].title(), "apellido": of["apellidos"].title()}})
+    nombre, apellido = _nombre_segun_dni(dni, pub.get("nombre") or "", pub.get("apellido") or "")
+    pdb.publico_col.update_one({"_id": pub["_id"]}, {"$set": {"nombre": nombre, "apellido": apellido,
+                                                             **({"dni": dni} if guardar_dni else {})}})
 
 
 @app.post("/postulantes/{postulante_id}/alta")
 async def postulante_alta(request: Request, postulante_id: str, periodo_actual: str = Form(""), sin_pago: str = Form(""),
-                          volver: str = Form("")):
+                          volver: str = Form(""), dni: str = Form("")):
     try:
-        await _en_hilo(_nombre_oficial_de_postulante, postulante_id)
+        await _en_hilo(_nombre_oficial_de_postulante, postulante_id, dni.strip())
         mid = pdb.alta_postulante_como_socio(postulante_id, periodo_actual or None, _usuario(request), sin_pago=sin_pago == "1")
     except ValueError as e:
         return RedirectResponse(f"/postulantes/{postulante_id}?error=" + _quote(str(e)), status_code=303)
