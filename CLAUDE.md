@@ -2,6 +2,10 @@
 
 Proyecto de automatización para la administración de IPIDET (asociación profesional peruana). Incluye un agente de email, un bot de Telegram, una web admin y una base de datos de socios.
 
+> **Lógica del negocio → [`MODELO_NEGOCIO.md`](MODELO_NEGOCIO.md).** Categorías de socio, cuotas, ingreso, quién paga,
+> comprobantes, banco y principios. Léelo antes de tocar cualquier regla de cobro o de socios; si una decisión nueva del
+> usuario cambia el negocio, actualízalo en el mismo cambio.
+
 ---
 
 ## Tabla de contenidos
