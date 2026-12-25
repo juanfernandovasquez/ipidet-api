@@ -1,9 +1,12 @@
 """Consulta de RUC y DNI: respuestas simuladas (nunca internet) y datos inventados."""
 import tests  # noqa: F401  (base local, antes que webapp)
+import base64
+import json
 import unittest
 from unittest import mock
 
 import httpx
+import itsdangerous
 
 from config import settings
 from webapp import app as panel, auth, consulta_documento as cd, db as pdb
@@ -81,6 +84,72 @@ class TestConsulta(unittest.TestCase):
         cd._recientes.clear()
         self.api({}, 500)
         self.assertEqual(rev("Ana"), "sin_consulta")
+
+    def factura(self, razon, **k):
+        """Factura en borrador de una empresa registrada con esa razón social; devuelve su id y el de la empresa."""
+        eid = pdb.companies_col.insert_one({"nombre": "Comercial", "razon_social": razon, "ruc": RUC, **k}).inserted_id
+        cid = pdb.comprobantes_col.insert_one({
+            "tipo": "factura", "estado": "pre_registrado", "numero": "", "origen_emision": "plataforma", "empresa": "Comercial",
+            "empresa_id": str(eid), "ruc_empresa": RUC, "monto_total": 10.0, "socios": [], "fecha_emision": "",
+            "items": [{"producto_nombre": "Servicio", "monto": 10.0, "tipo_afectacion": "20"}]}).inserted_id
+        self.addCleanup(pdb.comprobantes_col.delete_many, {})
+        return str(cid), eid
+
+    def emitir(self, cid):
+        """Emite con el envío a SUNAT simulado: (respuesta, razones sociales enviadas)."""
+        from fastapi.testclient import TestClient
+        enviados = []
+
+        def envio(comp, empresa):
+            enviados.append((empresa["razon_social"], empresa["ruc"]))
+            return {"ok": True, "accepted": True, "cdr_code": "0"}
+        with mock.patch("webapp.sunat_client.emitir_factura", side_effect=envio), \
+                mock.patch("webapp.sunat_client.check_configured", return_value=True):
+            sesion = base64.b64encode(json.dumps({"user_email": "admin@ejemplo.test", "user_role": "admin"}).encode())
+            cookie = itsdangerous.TimestampSigner(str(panel.SECRET_KEY)).sign(sesion).decode()
+            auth.users_col.update_one({"email": "admin@ejemplo.test"}, {"$set": {"role": "admin", "active": True}}, upsert=True)
+            auth.invalidar_accesos()
+            r = TestClient(panel.app, cookies={"session": cookie}).post(f"/comprobantes/{cid}/sunat/emitir")
+        return r, enviados
+
+    def test_factura_sale_con_la_razon_social_de_su_ruc(self):
+        self.api(FICHA)
+        cid, eid = self.factura("Empresa Prueba SAC")
+        r, enviados = self.emitir(cid)
+        self.assertTrue(r.status_code == 200 and r.json()["ok"], r.text)
+        self.assertEqual(enviados, [("EMPRESA DE PRUEBA S.A.C.", RUC)])
+        c, e = pdb.comprobantes_col.find_one({}), pdb.companies_col.find_one({"_id": eid})
+        self.assertEqual((c["razon_social"], c["estado"]), ("EMPRESA DE PRUEBA S.A.C.", "emitido"))
+        self.assertEqual((e["razon_social"], e["direccion"], e["nombre"]),
+                         ("EMPRESA DE PRUEBA S.A.C.", "AV. FICTICIA 123, LIMA - LIMA - LIMA", "Comercial"))
+
+    def test_factura_con_ruc_de_otra_empresa_no_sale(self):
+        self.api(FICHA)
+        cid, eid = self.factura("Transportes Lejanos S.A.C.")
+        r, enviados = self.emitir(cid)
+        self.assertFalse(r.json()["ok"])
+        self.assertIn("es de EMPRESA DE PRUEBA", r.json()["error"])
+        self.assertEqual((enviados, pdb.comprobantes_col.find_one({})["estado"]), ([], "pre_registrado"))
+        self.assertEqual(pdb.companies_col.find_one({"_id": eid})["razon_social"], "Transportes Lejanos S.A.C.")
+
+    def test_factura_sin_servicio_sale_con_lo_registrado_y_completa_el_ruc(self):
+        self.api({}, 500)
+        cid, eid = self.factura("Empresa Prueba SAC")
+        self.assertEqual(self.emitir(cid)[1], [("Empresa Prueba SAC", RUC)])
+        self.assertNotIn("direccion", pdb.companies_col.find_one({"_id": eid}))
+        self.api(FICHA)
+        pdb.companies_col.update_one({"_id": eid}, {"$unset": {"ruc": ""}})
+        self.assertTrue(cd.completar_ficha(cid))
+        self.assertEqual(pdb.companies_col.find_one({"_id": eid})["ruc"], RUC)
+
+    def test_pdf_dice_lo_que_recibio_sunat(self):
+        from webapp.pdf_builder import _razon_emitida
+        u = "urn:oasis:names:specification:ubl:schema:xsd:"
+        x = (f'<Invoice xmlns:a="{u}CommonAggregateComponents-2" xmlns:b="{u}CommonBasicComponents-2"><a:AccountingCustomerParty><a:Party>'
+             "<a:PartyLegalEntity><b:RegistrationName>OFICIAL S.A.C.</b:RegistrationName></a:PartyLegalEntity></a:Party></a:AccountingCustomerParty></Invoice>")
+        self.assertEqual(_razon_emitida({"sunat_xml": x}), "OFICIAL S.A.C.")
+        self.assertEqual(_razon_emitida({"sunat_xml": base64.b64encode(x.encode()).decode()}), "OFICIAL S.A.C.")
+        self.assertEqual((_razon_emitida({}), _razon_emitida({"sunat_xml": "roto"})), ("", ""))
 
     def test_la_web_solo_da_lo_publico_del_ruc(self):
         pdb.add_company("Prueba", RUC, "Empresa de Prueba")

@@ -126,6 +126,23 @@ def _build_qr_png(content: str) -> bytes | None:
         return None
 
 
+def _razon_emitida(comp: dict) -> str:
+    """La razón social con que la factura salió a SUNAT: la guardada al emitir o, en las anteriores, la de su XML."""
+    if comp.get("razon_social") or not comp.get("sunat_xml"):
+        return comp.get("razon_social") or ""
+    import base64
+    import xml.etree.ElementTree as ET
+    crudo = comp["sunat_xml"].encode() if isinstance(comp["sunat_xml"], str) else bytes(comp["sunat_xml"])
+    try:
+        if not crudo.lstrip().startswith(b"<"):
+            crudo = base64.b64decode(crudo)
+        cac, cbc = ("{urn:oasis:names:specification:ubl:schema:xsd:" + x + "-2}" for x in ("CommonAggregateComponents", "CommonBasicComponents"))
+        n = ET.fromstring(crudo).find(f"{cac}AccountingCustomerParty/{cac}Party/{cac}PartyLegalEntity/{cbc}RegistrationName")
+        return (n.text or "").strip() if n is not None else ""
+    except (ValueError, ET.ParseError):
+        return ""
+
+
 def build_comprobante_pdf(
     comp: dict,
     socios_info: list,
@@ -286,7 +303,7 @@ def build_comprobante_pdf(
 
     empresa = comp.get("empresa") or ""
     if empresa:
-        _row_receptor(pdf, LM, CW, "Razón social", empresa)
+        _row_receptor(pdf, LM, CW, "Razón social", _razon_emitida(comp) or empresa)
         if comp.get("ruc_empresa"):
             _row_receptor(pdf, LM, CW, "RUC", comp["ruc_empresa"])
     elif socios_info and not comp.get("destinatario_nombre"):

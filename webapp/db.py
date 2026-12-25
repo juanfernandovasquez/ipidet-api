@@ -5222,8 +5222,8 @@ def empresa_de_comprobante(comp: dict) -> dict | None:
     eid = comp.get("empresa_id") or ""
     if eid and ObjectId.is_valid(eid):
         doc = companies_col.find_one({"_id": ObjectId(eid)})
-        if doc:
-            return doc
+        if doc:       # si su ficha no tiene RUC, vale el que se escribió en el comprobante
+            return doc if doc.get("ruc") else {**doc, "ruc": comp.get("ruc_empresa") or ""}
     if comp.get("ruc_empresa") and comp.get("empresa"):
         return {"ruc": comp["ruc_empresa"], "razon_social": comp["empresa"]}
     return None

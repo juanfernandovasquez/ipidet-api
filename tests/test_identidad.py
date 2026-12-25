@@ -135,6 +135,17 @@ class Identidad(unittest.TestCase):
             pdb.create_member("OTRA", "Persona", ubicacion="Lima", cuota_desde="2027", dni="00000011")
         self.assertEqual(db.members.count_documents({}), 1)
 
+    def test_aviso_actualiza_tus_datos(self):
+        self.socio()
+        w = self.entrar(perfil_completo=True, nombre="Ana", apellido="Prueba")
+        self.assertIn("Nos falta tu DNI.", w.get("/web/cuenta").text)
+        db.members.update_one({}, {"$set": {"dni": "00000011"}})
+        self.assertNotIn("Actualiza tus datos", w.get("/web/cuenta").text)
+        db.members.update_one({}, {"$set": {"celular": ""}})
+        self.assertIn("Nos falta tu celular.", w.get("/web/cuenta").text)
+        w = self.entrar("beto@ejemplo.com", perfil_completo=True, nombre="Beto", apellido="Prueba")
+        self.assertIn("Nos falta tu documento de identidad.", w.get("/web/cuenta").text)
+
     def test_boleta_emitida_completa_la_ficha(self):
         def boleta(**k):
             return str(db.comprobantes.insert_one({"tipo": "boleta", "estado": "emitido", "numero": "B001-1", "destinatario_id": "IPIDET-9001",

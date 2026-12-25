@@ -193,16 +193,29 @@ class PagoDeIngreso(unittest.TestCase):
     def test_nombre_del_dni_en_la_boleta_y_en_el_padron(self):
         from webapp import consulta_documento as cd
         of = {"nombres": "ANA MARIA", "apellidos": "PRUEBA FICTICIA", "nombre": "PRUEBA FICTICIA ANA MARIA"}
-        with mock.patch.object(cd, "persona_de_dni", lambda dni: of), \
+        otra = {"nombres": "BETO", "apellidos": "DISTINTO LEJANO", "nombre": "DISTINTO LEJANO BETO"}
+        enviados, de_quien = [], [otra]
+
+        def emitir(comp, socio):
+            enviados.append(comp["destinatario_nombre"])
+            return {"ok": True, "accepted": True, "cdr_code": "0"}
+        with mock.patch.object(cd, "persona_de_dni", lambda dni: de_quien[0]), \
                 mock.patch("webapp.sunat_client.check_configured", return_value=True), \
-                mock.patch("webapp.sunat_client.emitir_boleta", side_effect=AssertionError("no debe emitir")):
+                mock.patch("webapp.sunat_client.emitir_boleta", side_effect=emitir):
             cid = self.registrar([self.linea("cuota_ingreso_filial")], numero="").json()["id"]
             pre = self.c.get(f"/api/sunat/preflight/{cid}").json()
-            self.assertEqual((pre["puede_emitir"], pre["nombre_dni"]), (False, of["nombre"]))
+            self.assertFalse(pre["puede_emitir"])                    # el DNI es de otra persona: no sale
             self.assertFalse(self.c.post(f"/comprobantes/{cid}/sunat/emitir").json()["ok"])
-            self.assertTrue(self.c.post(f"/comprobantes/{cid}/nombre-del-dni").json()["ok"])
+            self.assertEqual(enviados, [])
+            de_quien[0] = of                                         # la misma persona: sale con el nombre de su DNI
             pre = self.c.get(f"/api/sunat/preflight/{cid}").json()
             self.assertFalse(any("DNI" in e for e in pre["errores"]), pre["errores"])
+            self.assertTrue(any(of["nombre"] in a for a in pre["advertencias"]))
+            self.assertEqual(self.c.get(f"/comprobantes/{cid}/pdf?previa=1").status_code, 200)
+            self.assertNotEqual(db.comprobantes.find_one({})["destinatario_nombre"], of["nombre"])   # ver no guarda
+            r = self.c.post(f"/comprobantes/{cid}/sunat/emitir").json()
+            self.assertTrue(r["ok"], r)
+            self.assertEqual((enviados, db.comprobantes.find_one({})["destinatario_nombre"]), ([of["nombre"]], of["nombre"]))
             self.c.post(f"/postulantes/{self.pos}/alta")
         socio = db.members.find_one({})
         self.assertEqual((socio["apellidos"].upper(), socio["nombres"]), ("PRUEBA FICTICIA", "Ana Maria"))

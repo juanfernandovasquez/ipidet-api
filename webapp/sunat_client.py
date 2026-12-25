@@ -404,7 +404,7 @@ def serie_nota_credito(serie_original: str) -> str:
 def _cliente_de(comprobante: dict, member: dict | None, empresa: dict | None) -> dict:
     if comprobante.get("tipo") == "factura":
         ruc = (empresa or {}).get("ruc", "").strip() or comprobante.get("ruc_empresa", "")
-        razon = ((empresa or {}).get("razon_social") or comprobante.get("empresa") or "CLIENTE").strip()
+        razon = (comprobante.get("razon_social") or (empresa or {}).get("razon_social") or comprobante.get("empresa") or "CLIENTE").strip()
         return {"tipoDoc": "6", "numDoc": ruc, "rznSocial": razon.upper()}
     dni = comprobante.get("destinatario_dni") or (member or {}).get("dni") or "00000000"
     nombre = (comprobante.get("destinatario_nombre") or " ".join(filter(None, [

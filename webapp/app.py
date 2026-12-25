@@ -3265,6 +3265,8 @@ async def comprobante_update(comprobante_id: str, request: Request):
             fields["estado_credito"] = "pendiente"
 
     pdb.update_comprobante(comprobante_id, fields)
+    if not en_sunat:       # se vuelve a poner al emitir, con la empresa que quede
+        pdb.comprobantes_col.update_one({"_id": _oid(comprobante_id)}, {"$unset": {"razon_social": ""}})
     if items:
         pdb.sync_comprobante_to_payments(
             items=items,
@@ -3501,6 +3503,10 @@ def sunat_preflight(comp_id: str, request: Request):
     elif tipo == "factura":
         empresa = pdb.empresa_de_comprobante(comp)
 
+    from webapp import consulta_documento
+    comp, rev = consulta_documento.con_nombre_del_dni(comp, member)
+    if tipo == "factura" and comp.get("origen_emision") != "sol":
+        comp, empresa, rev = consulta_documento.con_razon_social_del_ruc(comp, empresa)
     if comp.get("origen_emision") == "sol":
         return {"errores": ["Este comprobante se emite en el portal SOL. Cuando lo emitas, importa su XML o "
                             "regístralo con su número."], "advertencias": [], "puede_emitir": False,
@@ -3527,34 +3533,12 @@ def sunat_preflight(comp_id: str, request: Request):
     if ya and comp.get("sunat_estado") not in ("error", "por_verificar", "enviando"):
         res.setdefault("errores", []).insert(0, _texto_ya_facturado(ya))
         res["puede_emitir"] = False
-    from webapp import consulta_documento
-    rev = consulta_documento.revisar_nombre(comp, member)
-    if rev["estado"] in ("parecido", "otro"):
+    if rev["estado"] in ("otro", "otra"):
         res.setdefault("errores", []).insert(0, rev["mensaje"])
         res["puede_emitir"] = False
-        if rev["estado"] == "parecido":
-            res["nombre_dni"] = rev["oficial"]      # la ventana ofrece «Usar este nombre»
-    elif rev["estado"] == "sin_consulta":
+    elif rev.get("mensaje"):
         res.setdefault("advertencias", []).append(rev["mensaje"])
     return res
-
-
-@app.post("/comprobantes/{comp_id}/nombre-del-dni")
-def comprobante_nombre_del_dni(comp_id: str, request: Request):
-    """Pone en una boleta que aún no está en SUNAT el nombre que corresponde a su DNI (solo si es la misma persona)."""
-    from webapp import consulta_documento
-    comp = pdb.get_comprobante_by_id(comp_id) if _oid_valido(comp_id) else None
-    if not comp:
-        raise HTTPException(404, "Comprobante no encontrado")
-    if comp.get("sunat_estado") in ("emitido", "anulado_sunat", "enviando", "por_verificar") or comp.get("estado") == "anulado" \
-            or comp.get("origen_emision") == "sol":
-        return JSONResponse({"ok": False, "error": "Esta boleta ya se envió a SUNAT: su nombre no se cambia aquí."}, status_code=409)
-    member = pdb.get_member(comp["socios"][0]) if comp.get("socios") else None
-    rev = consulta_documento.revisar_nombre(comp, member)
-    if rev["estado"] != "parecido":
-        return JSONResponse({"ok": False, "error": rev.get("mensaje") or "El nombre ya corresponde al DNI."}, status_code=409)
-    pdb.comprobantes_col.update_one({"_id": _oid(comp_id)}, {"$set": {"destinatario_nombre": rev["oficial"]}})
-    return {"ok": True, "nombre": rev["oficial"]}
 
 
 @app.get("/api/sunat/siguiente-correlativo")
@@ -3630,9 +3614,20 @@ async def sunat_emitir(comp_id: str, request: Request):
     if tipo == "boleta":
         from webapp import consulta_documento
         socio_rev = pdb.get_member(comp["socios"][0]) if comp.get("socios") else None
-        rev = await _en_hilo(consulta_documento.revisar_nombre, comp, socio_rev)
-        if rev["estado"] in ("parecido", "otro"):
+        comp, rev = await _en_hilo(consulta_documento.con_nombre_del_dni, comp, socio_rev)
+        if rev["estado"] == "otro":
             return {"ok": False, "error": rev["mensaje"]}
+        if rev["estado"] == "parecido":
+            pdb.comprobantes_col.update_one({"_id": _oid(comp_id)}, {"$set": {"destinatario_nombre": rev["oficial"]}})
+
+    empresa_pre = None
+    if tipo == "factura":      # lo mismo con la empresa: la razón social es la de su RUC
+        from webapp import consulta_documento
+        comp, empresa_pre, rev = await _en_hilo(consulta_documento.con_razon_social_del_ruc, comp, pdb.empresa_de_comprobante(comp))
+        if rev["estado"] == "otra":
+            return {"ok": False, "error": rev["mensaje"]}
+        if comp.get("razon_social"):
+            pdb.comprobantes_col.update_one({"_id": _oid(comp_id)}, {"$set": {"razon_social": comp["razon_social"]}})
 
     if not pdb.reservar_emision(comp_id):
         return {"ok": False, "error": "Este comprobante ya se está enviando a SUNAT. Espera y vuelve a cargar la página."}
@@ -3649,12 +3644,10 @@ async def sunat_emitir(comp_id: str, request: Request):
             pdb.update_comprobante(comp_id, {"numero": numero, "fecha_emision": comp["fecha_emision"],
                                              "origen_emision": "plataforma", "sunat_estado": "enviando"})
 
-        member_pre = empresa_pre = None
+        member_pre = None
         if tipo == "boleta":
             socios = comp.get("socios") or []
             member_pre = pdb.get_member(socios[0]) if socios else None
-        else:
-            empresa_pre = pdb.empresa_de_comprobante(comp)
         ultimo = None
         try:
             ultimo = pdb.get_ultimo_correlativo_emitido_excepto(numero, comp_id)
@@ -3786,6 +3779,10 @@ def comprobante_pdf(comp_id: str, request: Request, previa: str = ""):
                 "_vista_previa": True}
     elif previa:
         comp = {**comp, "_vista_previa": comp.get("sunat_estado") not in ("emitido", "anulado_sunat")}
+    if comp.get("_vista_previa") and comp.get("origen_emision") != "sol":      # el nombre con que saldrá: el de su DNI
+        from webapp import consulta_documento
+        comp, _ = consulta_documento.con_nombre_del_dni(comp, pdb.get_member(comp["socios"][0]) if comp.get("socios") else None)
+        comp, _, _ = consulta_documento.con_razon_social_del_ruc(comp, pdb.empresa_de_comprobante(comp))
     info = pdb.get_comprobante_email_info(comp_id) or {}
     socios_info = info.get("socios_info") or []
     pdf_bytes = build_comprobante_pdf(comp, socios_info)

@@ -39,6 +39,9 @@
     </div>
 
     <div role="tabpanel" id="p-resumen" aria-labelledby="t-resumen" class="panel-pestana">
+      {% if faltan_datos %}
+      <div class="aviso aviso--gestion"><span><strong>Actualiza tus datos.</strong> Nos falta {{ faltan_datos | join(' y ') }}.</span><button class="btn btn--primario btn--chico" type="button" data-ir-pestana="p-datos" data-ir-a="datos-personales">Actualizar</button></div>
+      {% endif %}
       {% if postulacion %}
       <div class="postulacion {% if not postulacion.abierta %}postulacion--cerrada{% endif %}">
         <div class="postulacion__cabeza"><strong>Tu postulación{% if postulacion.conv %} · {{ postulacion.conv.nombre }}{% endif %}</strong></div>

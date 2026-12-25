@@ -141,18 +141,78 @@ def revisar_nombre(comp: dict, member: dict | None = None) -> dict:
         return {"estado": "sin_consulta", "mensaje": f"No se pudo comprobar el nombre con el DNI {dni}: {p['error']} "
                                                      "Compáralo con su documento antes de emitir."}
     estado = comparar(nombre, p)
-    mensaje = {"igual": "", "parecido": f"El DNI {dni} es de {p['nombre']}, pero la boleta dice «{_texto(nombre)}». Corrige el nombre.",
+    mensaje = {"igual": "", "parecido": f"El DNI {dni} es de {p['nombre']}, pero la boleta dice «{_texto(nombre)}». Saldrá con el nombre "
+                                         "de su DNI.",
                "otro": f"El DNI {dni} es de {p['nombre']}, no de «{_texto(nombre)}». Revisa el número de DNI."}[estado]
     return {"estado": estado, "oficial": p["nombre"], "mensaje": mensaje}
 
 
+def con_nombre_del_dni(comp: dict, member: dict | None = None) -> tuple[dict, dict]:
+    """La boleta con el nombre oficial de su DNI (si es la misma persona) y el resultado de `revisar_nombre`. SUNAT no
+    pone el nombre a partir del DNI: imprime el que le mandamos. No guarda nada."""
+    rev = revisar_nombre(comp, member)
+    return ({**comp, "destinatario_nombre": rev["oficial"]} if rev["estado"] == "parecido" else comp), rev
+
+
+# Lo que no distingue a una empresa de otra
+_FORMA_LEGAL = set("S A C R L E I SA SAC SAA SRL EIRL SCRL SOCIEDAD ANONIMA CERRADA ABIERTA CIVIL COMERCIAL RESPONSABILIDAD LIMITADA "
+                   "EMPRESA INDIVIDUAL DE DEL LA LAS LOS EL Y EN ASOCIADOS CONSULTORES GRUPO GROUP PERU CIA COMPANIA".split())
+
+
+def con_razon_social_del_ruc(comp: dict, empresa: dict | None) -> tuple[dict, dict | None, dict]:
+    """La factura con la razón social oficial de su RUC: (comprobante, empresa, {estado, mensaje, direccion}). Estado:
+    igual | corregida | otra (el RUC es de una empresa distinta: no se emite) | sin_consulta | "" (no aplica).
+    `comp["razon_social"]` es lo que se manda a SUNAT y lo que imprime el PDF. No guarda nada."""
+    ruc = str((empresa or {}).get("ruc") or "").strip()
+    if comp.get("tipo") != "factura" or not pdb.ruc_valido(ruc):
+        return comp, empresa, {"estado": ""}
+    escrita = _texto(empresa.get("razon_social"))
+    d = _ruc(ruc)
+    oficial = d.get("razon_social")
+    if not oficial:
+        return ({**comp, "razon_social": escrita or _texto(comp.get("empresa"))}, empresa,
+                {"estado": "sin_consulta", "mensaje": f"No se pudo comprobar la razón social del RUC {ruc}. Revísala antes de emitir."})
+    aviso = f"SUNAT indica que el RUC {ruc} está {d['alerta']}." if d.get("alerta") else ""
+    if escrita and not (set(_palabras(escrita)) - _FORMA_LEGAL) & set(_palabras(oficial)) and _palabras(escrita) != _palabras(oficial):
+        return comp, empresa, {"estado": "otra", "mensaje": f"El RUC {ruc} es de {oficial}, no de «{escrita}». Revisa el RUC o "
+                                                            "corrige la razón social en Empresas."}
+    igual = _palabras(escrita) == _palabras(oficial)
+    if not igual:
+        aviso = f"Saldrá con la razón social de su RUC: {oficial}. {aviso}".strip()
+    return ({**comp, "razon_social": oficial}, {**empresa, "razon_social": oficial},
+            {"estado": "igual" if igual else "corregida", "mensaje": aviso, "direccion": d.get("direccion") or ""})
+
+
+def _completar_empresa(comp: dict) -> bool:
+    """Factura emitida: la empresa queda con la razón social oficial de su RUC y, si le faltaban, su RUC y su dirección.
+    El nombre comercial no se toca."""
+    empresa = pdb.empresa_de_comprobante(comp)
+    if comp.get("estado") != "emitido" or not (empresa or {}).get("_id"):
+        return False
+    _, nueva, rev = con_razon_social_del_ruc(comp, empresa)
+    if rev["estado"] not in ("igual", "corregida"):
+        return False
+    guardada = pdb.companies_col.find_one({"_id": empresa["_id"]}, {"ruc": 1, "razon_social": 1, "direccion": 1}) or {}
+    cambios = {"razon_social": nueva["razon_social"]} if rev["estado"] == "corregida" else {}
+    if not guardada.get("ruc") and not pdb.companies_col.find_one({"ruc": empresa["ruc"]}, {"_id": 1}):
+        cambios["ruc"] = empresa["ruc"]
+    if not guardada.get("direccion") and rev["direccion"]:
+        cambios["direccion"] = rev["direccion"]
+    if cambios:
+        pdb.companies_col.update_one({"_id": empresa["_id"]}, {"$set": cambios})
+    return bool(cambios)
+
+
 def completar_ficha(comp_id: str) -> bool:
     """Boleta emitida a nombre de un asociado (por su llave, `destinatario_id`) cuya ficha no tenía DNI: lo guarda en su
-    ficha. Nunca reemplaza un DNI ya escrito, ni pone uno que es de otro socio o de otra persona. Un fallo aquí no puede
+    ficha. Con una factura, completa la empresa (`_completar_empresa`). Nunca reemplaza un DNI ya escrito, ni pone uno que es de otro socio o de otra persona. Un fallo aquí no puede
     afectar a la boleta, que ya está emitida."""
     try:
         comp = pdb.comprobantes_col.find_one({"_id": ObjectId(comp_id)}, {
-            "tipo": 1, "estado": 1, "numero": 1, "empresa": 1, "destinatario_id": 1, "destinatario_dni": 1, "destinatario_nombre": 1}) or {}
+            "tipo": 1, "estado": 1, "numero": 1, "empresa": 1, "destinatario_id": 1, "destinatario_dni": 1, "destinatario_nombre": 1,
+            "empresa_id": 1, "ruc_empresa": 1}) or {}
+        if comp.get("tipo") == "factura":
+            return _completar_empresa(comp)
         mid, dni = comp.get("destinatario_id"), str(comp.get("destinatario_dni") or "").strip()
         if (comp.get("tipo") != "boleta" or comp.get("estado") != "emitido" or comp.get("empresa") or not mid
                 or dni == "00000000" or not re.fullmatch(r"[0-9]{8}", dni)):

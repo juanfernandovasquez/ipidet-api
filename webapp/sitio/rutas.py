@@ -704,7 +704,7 @@ def cuenta(request: Request):
                                                                      "nombres": 1, "apellidos": 1, "directorio": 1,
                                                                      "fecha_ingreso": 1, "titulo": 1, "ubicacion": 1}) if p.get("member_id") else None
     return _pagina(request, "cuenta.html", "cuenta", documentos=admision.TIPOS_DOCUMENTO, periodos=periodos, por_pagar=por_pagar,
-                   ficha=ficha or {}, sexos=perfil_socio.SEXOS,
+                   faltan_datos=_datos_por_completar(p, ficha), ficha=ficha or {}, sexos=perfil_socio.SEXOS,
                    alterno=perfil_socio.correo_alternativo(ficha or {}), tratamiento=perfil_socio.tratamiento_de(ficha),
                    empresa=empresas.acceso(p["email"]),
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
@@ -716,6 +716,13 @@ def cuenta(request: Request):
                    firmas=admision.de_socio(p["member_id"]) if p.get("member_id") else None,
                    dir_pref=_directorio_mod().preferencias(ficha), campos_directorio=_directorio_mod().CAMPOS,
                    mi_pos=None if p.get("socio") else _avance_postulacion(p))
+
+
+def _datos_por_completar(p: dict, ficha: dict | None) -> list[str]:
+    """Lo que falta para «Actualiza tus datos» en Mi cuenta. Vacío = no se muestra."""
+    if not p.get("socio"):
+        return [] if p.get("documento") else ["tu documento de identidad"]
+    return [texto for campo, texto in (("dni", "tu DNI"), ("celular", "tu celular")) if not str((ficha or {}).get(campo) or "").strip()]
 
 
 def _para_ti(p: dict, mis_eventos: list[dict]) -> dict:

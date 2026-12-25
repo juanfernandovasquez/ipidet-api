@@ -1566,15 +1566,6 @@ function sendCompModal() {
     this.cargando = false;
   },
 
-  async usarNombreDni() {
-    const r = await fetch('/comprobantes/' + this.compId + '/nombre-del-dni', {method: 'POST'});
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || !d.ok) { avisar(d.error || 'No se pudo corregir el nombre.', 'error'); return; }
-    avisar('La boleta saldrá a nombre de ' + d.nombre);
-    actualizarListaComprobantes();
-    this.abrir(this.compId);
-  },
-
   async confirmar() {
     if (!this.puedeEmitir) return;
     this.emitiendo = true;
@@ -1746,8 +1737,6 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
                   </li>
                 </template>
               </ul>
-              <button type="button" x-show="preflight.nombre_dni" class="btn-primary text-xs" @click="usarNombreDni()">
-                <span x-text="'Usar el nombre del DNI: ' + preflight.nombre_dni"></span></button>
             </div>
           </template>
 
