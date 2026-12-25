@@ -531,6 +531,7 @@ async def member_nuevo(
     centro_trabajo:  str = Form(""),
     ubicacion:       str = Form(""),
     extranjero:      str = Form(""),
+    categoria:       str = Form(""),
     fecha_ingreso:   str = Form(""),
     notas:           str = Form(""),
     linkedin:        str = Form(""),
@@ -549,6 +550,7 @@ async def member_nuevo(
         apellidos=apellidos, nombres=nombres, titulo=titulo,
         email=email, celular=celular, centro_trabajo=centro_trabajo,
         ubicacion=ubicacion, fecha_ingreso=fecha_ingreso, notas=notas, linkedin=linkedin, extranjero=bool(extranjero),
+        categoria=categoria,
     )
     return RedirectResponse(f"/members/{member_id}", status_code=303)
 
@@ -576,6 +578,7 @@ def member_detail(request: Request, member_id: str):
         titulos=pdb.get_member_titulos(),
         departamentos=pdb.DEPARTAMENTOS_PERU,
         lugar_form=pdb.partes_ubicacion(doc.get("ubicacion")),
+        periodos_categoria=sorted(set(catalogos.get_periodos()) | {catalogos.get_periodo_actual()}, reverse=True),
     ))
 
 
@@ -721,6 +724,18 @@ async def member_update(member_id: str, request: Request):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True}
+
+
+@app.post("/members/{member_id}/categoria")
+async def member_categoria(member_id: str, request: Request):
+    """Cambia (o define) la categoría: decisión explícita con motivo y desde qué año. Mudarse no la cambia."""
+    data = await request.json()
+    try:
+        res = pdb.cambiar_categoria(member_id, str(data.get("categoria") or ""), str(data.get("motivo") or ""),
+                                    str(data.get("desde") or ""), usuario=request.session.get("user_email", ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, **res}
 
 
 @app.post("/members/{member_id}/constancia/enviar")

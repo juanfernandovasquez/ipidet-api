@@ -1,6 +1,6 @@
-{#- Ubicación de un socio: departamento del Perú (lista oficial, db.DEPARTAMENTOS_PERU) o «Vive en el extranjero» + país.
-    De ella sale la categoría y la cuota: Lima o extranjero = ordinario (cuota de Lima); otro departamento = filial
-    (cuota de provincia). Nunca texto libre: una ciudad escrita a mano («Trujillo») se leería como extranjero.
+{#- Ubicación de un socio (dónde vive hoy): departamento del Perú (lista oficial, db.DEPARTAMENTOS_PERU) o «Vive en el
+    extranjero» + país. Nunca texto libre. No decide la categoría ni la cuota de un socio inscrito (solo propone la
+    categoría de quien se inscribe).
     `lugar` y `pais` son las variables Alpine del formulario; `con_nombres` agrega los campos que envía un <form> normal. -#}
 {% macro campo_ubicacion(departamentos, lugar, pais, con_nombres=False) %}
 <select x-model="{{ lugar }}" class="input w-full text-sm" aria-label="Ubicación">
@@ -16,7 +16,4 @@
 <input type="hidden" name="ubicacion" :value="{{ lugar }} === 'extranjero' ? {{ pais }} : {{ lugar }}">
 <input type="hidden" name="extranjero" :value="{{ lugar }} === 'extranjero' ? '1' : ''">
 {% endif %}
-<p class="text-[11px] text-slate-500 mt-1"
-   x-text="!{{ lugar }} ? 'Sin ubicación: se cobra la cuota de Lima hasta que la completes.'
-           : ({{ lugar }} === 'Lima' || {{ lugar }} === 'extranjero' ? 'Ordinario · cuota de Lima' : 'Filial · cuota de provincia')"></p>
 {% endmacro %}

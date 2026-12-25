@@ -122,9 +122,6 @@ python migrate_borradores_web.py --probar
 # Pone a los comprobantes sin método de pago el de los pagos que salda, solo por FK (idempotente)
 python migrate_medio_comprobantes.py --probar
 
-# Ubicación → categoría → cuota: quita categorías que contradicen la ubicación y ajusta las cuotas sin pagar (idempotente)
-python migrate_cuota_ubicacion.py --probar
-
 # Pasa los pagos con estados eliminados (Pendiente, Por cobrar, Revisar, En revisión) a los que quedan (idempotente)
 python migrate_estados_pago.py --probar
 
@@ -686,31 +683,32 @@ nombres          string    en Title Case
 titulo           string    normalizado: "Contador" | "Abogado" | "Economista" | etc.
 centro_trabajo   string
 celular          string
-ubicacion        string    departamento del Perú con su nombre oficial (`db.DEPARTAMENTOS_PERU`: "Lima", "La Libertad",
-                           "Junín"…) o, si vive fuera, el país. Se elige de una lista (`_ubicacion_campo.html`: departamento
-                           o «Vive en el extranjero» + país), nunca texto libre: `db.normalizar_ubicacion` rechaza una
-                           ciudad («Trujillo» se leería como extranjero y cobraría la cuota de Lima). De Público/Postulantes
-                           solo pasa la ciudad si es un departamento (`departamento_de`); el alta de un postulante exige que
-                           su sede (lima | provincia) y la ciudad digan lo mismo.
-tipo_socio       string    categoría: "ordinario" (Lima o extranjero, S/ 780) | "filial" (departamento del Perú fuera de
-                           Lima, S/ 350). Los demás tipos del catálogo no existen en la práctica (usuario, 2026-12-22).
-                           Casi todas las fichas aún no la tienen: se llenará con un consolidado del usuario; no llenarla
-                           por deducción. Mientras, `db.categoria_socio` la deduce de la ubicación (`sede_de`) solo para
-                           mostrarla en la cabecera de la ficha («Ordinario · Lima (por ubicación)») con avisos si la
-                           ubicación falta o si la cuota del período no corresponde. La cuota que se genera
-                           (`_tipo_cuota`) es de provincia solo para un departamento del Perú fuera de Lima; Lima, el
-                           extranjero y sin ubicación generan la cuota anual.
-                           **La cuota sigue a la ubicación** (2026-12-24, caso real: un socio de Lima debía la cuota de
-                           provincia): al cambiar la ubicación de Lima a provincia o al revés, `update_member` llama a
-                           `ajustar_cuotas_a_ubicacion`, que cambia el producto de las cuotas sin dinero ni documento
-                           (`motivo_no_ajustar_cuota`: pagado, cuotas, parciales, comprobante o borrador, descuento,
-                           acuerdo, factura al crédito o pago web por verificar no se tocan) y lo anota en la ficha. Todo
-                           pago nuevo nace con su cuota (`create_member`, `generar_cobros_periodo`, `get_or_create_payment`).
-                           Una solicitud de pago web con el monto anterior se cierra (`ordenes.cerrar_cuotas_ya_pagadas`).
-                           **Categoría:** ordinario y filial los decide la ubicación; la ficha ya no pone «ordinario» por
-                           defecto al guardar (así se llenaron 30 fichas, 6 contradiciendo su ubicación) y `update_member`
-                           rechaza una categoría que la contradiga («Según la ubicación» = vacío).
-                           `migrate_cuota_ubicacion.py` corrigió lo anterior.
+ubicacion        string    dónde vive HOY: departamento del Perú con su nombre oficial (`db.DEPARTAMENTOS_PERU`: "Lima",
+                           "La Libertad", "Junín"…) o, si vive fuera, el país. Se elige de una lista (`_ubicacion_campo.html`:
+                           departamento o «Vive en el extranjero» + país), nunca texto libre (`db.normalizar_ubicacion`
+                           rechaza una ciudad como «Trujillo»). De Público solo pasa la ciudad si es un departamento
+                           (`departamento_de`). **Cambiarla no cambia la categoría ni la cuota.**
+tipo_socio       string    categoría: "ordinario" (cuota de Lima, S/ 780) | "filial" (cuota de provincia, S/ 350). Los demás
+                           tipos del catálogo casi no existen (usuario, 2026-12-22).
+                           **Se fija al inscribirse y no cambia si se muda** (decisión del usuario, 2026-12-24; antes se tomó
+                           por error la ubicación como regla y se deshizo): al inscribirse sale de dónde vive entonces
+                           (`categoria_al_inscribirse`: Lima o extranjero = ordinario, otro departamento = filial), del alta
+                           de un postulante sale de su sede (lima | provincia) y en «Nuevo socio» es obligatoria
+                           (`create_member(categoria=)`). **De ella sale la cuota** (`tipo_cuota_de_socio`, usado por
+                           `create_member`, `generar_cobros_periodo` y `get_or_create_payment`).
+                           **Se cambia solo con una decisión explícita**: botón de la categoría en la cabecera de la ficha →
+                           `POST /members/{id}/categoria` → `db.cambiar_categoria(categoria, motivo, desde)`, que guarda
+                           `categoria_historial` [{de, a, motivo, desde, usuario, fecha}], deja un comentario y pasa a la
+                           cuota de la nueva categoría las cuotas de ese año en adelante sin dinero ni documento
+                           (`motivo_no_ajustar_cuota`: pagado, cuotas, parciales, comprobante o borrador, descuento, acuerdo,
+                           factura al crédito o pago web por verificar no se tocan; se avisan). «Editar» de la ficha ya no
+                           edita la categoría (antes ponía «ordinario» por defecto al guardar: así se llenaron unas 30 fichas,
+                           que hay que confirmar con el consolidado) y `update_member_tipo_socio` solo pone la de inscripción
+                           si la ficha no tiene una.
+                           **Sin categoría guardada** (casi todas, hasta el consolidado del usuario): la cuota de cada año es
+                           la de su último año cobrado (`_ultimas_cuotas`); si no tiene ninguno, la de su ubicación. La ficha
+                           lo muestra («Filial (por su último cobro)»). Una solicitud de pago web con el monto anterior se
+                           cierra (`ordenes.cerrar_cuotas_ya_pagadas`).
 dni              string | null
 wp_user_id       int | null   ID del usuario en WordPress/WooCommerce
 fecha_ingreso    datetime | null
@@ -2372,7 +2370,7 @@ Datos de un caso real, para no volver a descubrirlos. Los montos de ejemplo son 
 
 ## 32. Salud del ecosistema y pruebas {#salud}
 
-**`/salud`** (`webapp/salud.py`, permiso `salud`, 2026-12-23): registros a los que les falta la llave que los une con otro módulo (R16): pagos con empresa o comprobante escritos sin vínculo, pagos sin fecha, cuotas facturadas sin su pago, facturas sin empresa, líneas sin producto, pagos web sin comprobante, empresas por revisar, socios sin vincular a la empresa que pagó su cuota, banco sin conciliar, egresos sin operación o proveedor, socios sin correo habilitado, correos en dos fichas, socios sin ubicación, categoría que contradice la ubicación y deudas con la cuota que no corresponde a la ubicación.
+**`/salud`** (`webapp/salud.py`, permiso `salud`, 2026-12-23): registros a los que les falta la llave que los une con otro módulo (R16): pagos con empresa o comprobante escritos sin vínculo, pagos sin fecha, cuotas facturadas sin su pago, facturas sin empresa, líneas sin producto, pagos web sin comprobante, empresas por revisar, socios sin vincular a la empresa que pagó su cuota, banco sin conciliar, egresos sin operación o proveedor, socios sin correo habilitado, correos en dos fichas, socios activos sin categoría guardada y deudas con la cuota que no corresponde a su categoría.
 - **Solo lee.** No corrige ni sugiere a quién corresponde: enlaza a la pantalla donde se completa. No agregar botones de «corregir todo».
 - Mira desde el primer día del mes anterior (lo pasado no se corrige); `?desde=` cambia la fecha.
 - Cada revisión declara la sección donde se corrige y solo la ve quien la tiene. Un vínculo nuevo entre módulos lleva su revisión en `salud.revisar`.

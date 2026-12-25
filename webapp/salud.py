@@ -162,35 +162,30 @@ def revisar(desde: str, ve=lambda seccion: True) -> list[dict]:
                 [{"texto": " y ".join(_nombre(activos[i], i) for i in sorted(ids)), "detalle": correo, "fecha": "",
                   "enlace": f"/members/{quote(sorted(ids)[0])}"} for correo, ids in correos.items() if len(ids) > 1])
 
-        # Ubicación → categoría → cuota: deben decir lo mismo (db._tipo_cuota es la única regla)
+        # Categoría → cuota (la categoría se fija al inscribirse; la ubicación solo dice dónde vive)
         from config import catalogos
         from webapp import db as pdb
+
         def de_socio(mid, detalle):
             return {"texto": _nombre(activos.get(mid) or socios.get(mid), mid), "detalle": detalle, "fecha": "",
                     "enlace": f"/members/{quote(mid)}"}
-        agregar("socio_ubicacion", "members", "Socios activos sin ubicación",
-                "Sin el departamento (o el país) no se sabe si es de Lima o de provincia: se le cobra la cuota de Lima.",
-                "Abre la ficha, «Editar» y elige su departamento o «Vive en el extranjero».",
-                [de_socio(mid, mid) for mid, m in activos.items() if not (m.get("ubicacion") or "").strip()])
-        agregar("socio_categoria", "members", "Categoría que no corresponde a la ubicación",
-                "Ordinario es Lima o el extranjero y filial es un departamento fuera de Lima.",
-                "Abre la ficha, «Editar» y deja «Según la ubicación» o corrige la ubicación.",
-                [de_socio(mid, f"{m.get('tipo_socio')} · {m.get('ubicacion')}") for mid, m in activos.items()
-                 if m.get("tipo_socio") in ("ordinario", "filial") and pdb.sede_de(m.get("ubicacion"))
-                 and m["tipo_socio"] != ("filial" if pdb.sede_de(m.get("ubicacion")) == "Provincia" else "ordinario")])
+        agregar("socio_categoria", "members", "Socios activos sin categoría guardada",
+                "Mientras no la tengan, su cuota de cada año se toma de la de su último año cobrado.",
+                "Abre la ficha y usa el botón de la categoría (o carga el consolidado de categorías).",
+                [de_socio(mid, m.get("ubicacion") or "Sin ubicación") for mid, m in activos.items()
+                 if (m.get("tipo_socio") or "") not in pdb.CATEGORIA_CUOTA])
         cuotas = {str(p["_id"]): p for p in db.productos.find({"tipo": {"$in": list(catalogos.TIPOS_CUOTA)}}, {"tipo": 1, "nombre": 1})}
         filas = []
         for p in db.payments.find({"estado": {"$in": list(catalogos.ESTADOS_CON_DEUDA)}},
                                   {"member_id": 1, "periodo": 1, "producto_id": 1}):
             m, prod = activos.get(p.get("member_id")), cuotas.get(str(p.get("producto_id") or ""))
-            if m and prod and prod["tipo"] != pdb._tipo_cuota(m.get("ubicacion")):
-                filas.append(de_socio(p["member_id"], f"{p.get('periodo')}: debe «{prod.get('nombre')}» y vive en "
-                                                      f"{m.get('ubicacion') or 'sin ubicación'}"))
-        agregar("cuota_ubicacion", "members", "Deudas con la cuota que no corresponde a la ubicación",
-                "Se le cobra la cuota de provincia viviendo en Lima (o al revés). Al cambiar la ubicación la cuota se "
-                "ajusta sola, salvo que ya tenga cuotas, pagos a cuenta, comprobante o descuento.",
-                "Si la ubicación está mal, corrígela en la ficha (la cuota se ajusta sola). Si está bien, el pago ya tiene "
-                "cuotas, pagos a cuenta, comprobante o descuento: la ficha dice cuál y se revisa en Cobranzas.",
+            esperado = pdb.CATEGORIA_CUOTA.get((m or {}).get("tipo_socio") or "")
+            if prod and esperado and prod["tipo"] != esperado:
+                filas.append(de_socio(p["member_id"], f"{p.get('periodo')}: debe «{prod.get('nombre')}» y es {m['tipo_socio']}"))
+        agregar("cuota_categoria", "members", "Deudas con la cuota que no corresponde a su categoría",
+                "Se le cobra la cuota de provincia siendo ordinario (o al revés).",
+                "Si la categoría está mal, cámbiala en la ficha (la cuota se ajusta). Si está bien y el pago ya tiene "
+                "cuotas, pagos a cuenta o comprobante, revísalo en Cobranzas.",
                 filas)
     return res
 

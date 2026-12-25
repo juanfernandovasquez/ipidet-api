@@ -280,11 +280,16 @@ def create_member(
     periodo_actual: str | None = None,
     linkedin: str = "",
     extranjero: bool = False,
+    categoria: str = "",
 ) -> str:
     """Crea un socio nuevo y su registro de pago del período actual. Devuelve el member_id.
-    La ubicación debe ser un departamento del Perú o, con `extranjero`, el país (ValueError si no)."""
+    La ubicación debe ser un departamento del Perú o, con `extranjero`, el país (ValueError si no). La categoría se
+    fija aquí, al inscribirse: la elegida o, si no viene, la de su ubicación (Lima o extranjero = ordinario)."""
     linkedin = normalizar_linkedin(linkedin)
     ubicacion = normalizar_ubicacion(ubicacion, extranjero)
+    categoria = (categoria or "").strip().lower() or categoria_al_inscribirse(ubicacion)
+    if categoria and categoria not in CATEGORIA_CUOTA and categoria not in catalogos.get_valores_validos("tipos_socio"):
+        raise ValueError("Elige la categoría de la lista.")
     periodo_actual = periodo_actual or catalogos.get_periodo_actual()
     member_id = _next_member_id()
     # Guard against race condition where two requests call _next_member_id() simultaneously
@@ -317,10 +322,11 @@ def create_member(
         "linkedin":        linkedin,
         "comentarios":     [],
         "created_at":      datetime.now(timezone.utc),
+        **({"tipo_socio": categoria} if categoria else {}),
     })
 
     pago = {"member_id": member_id, "periodo": periodo_actual, "estado": "debe"}
-    producto_id = _producto_cuota_id(periodo_actual, _tipo_cuota(ubicacion))
+    producto_id = _producto_cuota_id(periodo_actual, CATEGORIA_CUOTA.get(categoria) or _tipo_cuota(ubicacion))
     if producto_id:
         pago["producto_id"] = producto_id
     payments_col.insert_one(pago)
@@ -625,16 +631,12 @@ def get_excluidos_comunicaciones() -> list:
 
 
 def update_member_tipo_socio(member_id: str, tipo_socio: str):
-    if tipo_socio not in catalogos.get_valores_validos("tipos_socio"):
+    """Categoría de inscripción (alta desde Público o Postulantes): solo si la ficha aún no tiene una. Una categoría
+    guardada no cambia por aquí: se cambia con `cambiar_categoria` (decisión explícita, con motivo)."""
+    if tipo_socio not in CATEGORIA_CUOTA and tipo_socio not in catalogos.get_valores_validos("tipos_socio"):
         return
-    if tipo_socio in ("ordinario", "filial"):
-        # Ordinario y filial los decide la ubicación: no se guarda una categoría que la contradiga
-        m = members_col.find_one({"member_id": member_id}, {"ubicacion": 1}) or {}
-        esperado = {"Lima": "ordinario", "Extranjero": "ordinario", "Provincia": "filial"}.get(sede_de(m.get("ubicacion")))
-        if esperado and esperado != tipo_socio:
-            return
     members_col.update_one(
-        {"member_id": member_id},
+        {"member_id": member_id, "tipo_socio": {"$in": [None, ""]}},
         {"$set": {"tipo_socio": tipo_socio}},
     )
 
@@ -672,12 +674,11 @@ ESTADOS_SOCIO = ("activo", "retirar")
 
 
 def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
-    """Edita la ficha. La ubicación se guarda como departamento o país (`extranjero`), la categoría guardada no puede
-    contradecirla, y si la ubicación cambia de Lima a provincia (o al revés) las cuotas aún sin pagar se ajustan
-    (`ajustar_cuotas_a_ubicacion`)."""
+    """Edita la ficha. La ubicación (dónde vive hoy) se guarda como departamento o país (`extranjero`) y cambiarla no
+    cambia la categoría ni la cuota. La categoría no se edita aquí: `cambiar_categoria`."""
     if "linkedin" in fields:
         fields = {**fields, "linkedin": normalizar_linkedin(fields["linkedin"])}
-    actual = members_col.find_one({"member_id": member_id}, {"ubicacion": 1, "tipo_socio": 1, "estado": 1}) or {}
+    actual = members_col.find_one({"member_id": member_id}, {"ubicacion": 1, "estado": 1}) or {}
     if "ubicacion" in fields:
         v = " ".join(str(fields.get("ubicacion") or "").split())
         # Lo guardado antes de esta regla se respeta mientras no lo cambien
@@ -685,18 +686,8 @@ def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
                   else normalizar_ubicacion(v, bool(fields.get("extranjero")))}
     if "estado" in fields and fields["estado"] not in ESTADOS_SOCIO and fields["estado"] != actual.get("estado"):
         raise ValueError("El estado del socio es «activo» o «retirar».")
-    if "tipo_socio" in fields:
-        ts = (fields.get("tipo_socio") or "").strip().lower()
-        if ts and ts not in ("ordinario", "filial") and ts not in catalogos.get_valores_validos("tipos_socio"):
-            raise ValueError("Ese tipo de socio no está en el catálogo.")
-        sede = sede_de(fields.get("ubicacion", actual.get("ubicacion")))
-        esperado = {"Lima": "ordinario", "Extranjero": "ordinario", "Provincia": "filial"}.get(sede)
-        if ts in ("ordinario", "filial") and esperado and ts != esperado:
-            raise ValueError(f"La ubicación ({fields.get('ubicacion', actual.get('ubicacion'))}) corresponde a un socio "
-                             f"{esperado}, no {ts}. Deja «Según la ubicación» o corrige la ubicación.")
-        fields = {**fields, "tipo_socio": ts}
     ALLOWED = {"apellidos", "nombres", "titulo", "centro_trabajo", "celular",
-               "ubicacion", "tipo_socio", "estado", "dni",
+               "ubicacion", "estado", "dni",
                "fecha_ingreso", "fecha_nacimiento", "wp_user_id", "linkedin", "sexo"}
     update: dict = {}
     unset:  dict = {}
@@ -717,9 +708,6 @@ def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
                 unset[k] = ""
         else:
             update[k] = (v or "").strip() if isinstance(v, str) else v
-    if update.get("tipo_socio") == "":
-        unset["tipo_socio"] = ""
-        update.pop("tipo_socio")
     ops: dict = {}
     if update:
         ops["$set"] = update
@@ -729,8 +717,6 @@ def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
         members_col.update_one({"member_id": member_id}, ops)
     if "ubicacion" in update and update["ubicacion"] != (actual.get("ubicacion") or ""):
         catalogos.invalidar()
-        if _tipo_cuota(update["ubicacion"]) != _tipo_cuota(actual.get("ubicacion")):
-            ajustar_cuotas_a_ubicacion(member_id, usuario)
 
 
 def auto_set_wp_user_id(member_id: str, wp_user_id: int):
@@ -743,9 +729,10 @@ def auto_set_wp_user_id(member_id: str, wp_user_id: int):
 
 # ── Payments ──────────────────────────────────────────────────────────────────
 
-# La ubicación de un socio es un departamento del Perú (con su nombre oficial) o, si vive fuera, el país. Quien vive
-# en un departamento distinto de Lima es filial (provincia); Lima y el extranjero son ordinarios (decisión del
-# usuario, 2026-12-22). Es geografía, no un dato de negocio editable.
+# La ubicación de un socio es dónde vive hoy: un departamento del Perú (con su nombre oficial) o, si vive fuera, el
+# país. Es geografía, no un dato de negocio editable. Solo decide la categoría AL INSCRIBIRSE (Lima o extranjero =
+# ordinario; otro departamento = filial); después, mudarse no cambia la categoría ni la cuota (decisión del usuario,
+# 2026-12-24).
 DEPARTAMENTOS_PERU = (
     "Lima", "Amazonas", "Áncash", "Apurímac", "Arequipa", "Ayacucho", "Cajamarca", "Callao", "Cusco", "Huancavelica",
     "Huánuco", "Ica", "Junín", "La Libertad", "Lambayeque", "Loreto", "Madre de Dios", "Moquegua", "Pasco", "Piura",
@@ -805,33 +792,70 @@ def sede_de(ubicacion: str | None) -> str:
 
 
 def _tipo_cuota(ubicacion: str | None) -> str:
-    """Tipo de producto de cuota según la ubicación: solo un departamento del Perú fuera de Lima paga la cuota de
-    provincia. Lima, el extranjero y una ficha sin ubicación pagan la cuota anual (ordinario)."""
+    """Tipo de cuota que corresponde a una ubicación, para quien se inscribe: solo un departamento del Perú fuera de
+    Lima paga la cuota de provincia. No decide la cuota de un socio inscrito: `tipo_cuota_de_socio`."""
     return "cuota_provincia" if sede_de(ubicacion) == "Provincia" else "cuota_anual"
 
 
+CATEGORIA_CUOTA = {"ordinario": "cuota_anual", "filial": "cuota_provincia"}
+CUOTA_CATEGORIA = {v: k for k, v in CATEGORIA_CUOTA.items()}
+
+
+def categoria_al_inscribirse(ubicacion: str | None) -> str:
+    """Ordinario (vive en Lima o en el extranjero) o filial (otro departamento) para quien se inscribe; "" sin ubicación."""
+    sede = sede_de(ubicacion)
+    return ("filial" if sede == "Provincia" else "ordinario") if sede else ""
+
+
+def _ultimas_cuotas(member_ids: list | None = None) -> dict:
+    """{member_id: tipo de la cuota anual de su período más reciente} (una consulta para todos)."""
+    tipos = {str(p["_id"]): p["tipo"] for p in productos_col.find({"tipo": {"$in": list(catalogos.TIPOS_CUOTA)}}, {"tipo": 1})}
+    q: dict = {"producto_id": {"$in": list(tipos)}}
+    if member_ids is not None:
+        q["member_id"] = {"$in": list(member_ids)}
+    out: dict = {}
+    for p in payments_col.find(q, {"member_id": 1, "periodo": 1, "producto_id": 1}).sort("periodo", -1):
+        out.setdefault(p["member_id"], tipos[str(p["producto_id"])])
+    return out
+
+
+def tipo_cuota_de_socio(member: dict, ultima: str | None = None) -> str:
+    """Cuota anual (Lima) o de provincia de un socio inscrito. La decide su categoría, que se fija al inscribirse y no
+    cambia si se muda. Sin categoría guardada (pendiente del consolidado del usuario): la de su último año cobrado;
+    si no tiene ninguno, la de su ubicación. `ultima`: el tipo de su última cuota, si ya se leyó."""
+    cat = (member.get("tipo_socio") or "").strip().lower()
+    if cat in CATEGORIA_CUOTA:
+        return CATEGORIA_CUOTA[cat]
+    if ultima is None and member.get("member_id"):
+        ultima = _ultimas_cuotas([member["member_id"]]).get(member["member_id"], "")
+    return ultima or _tipo_cuota(member.get("ubicacion"))
+
+
 def categoria_socio(member: dict, pagos: list | None = None) -> dict:
-    """Para la cabecera de la ficha: categoría (ordinario | filial), sede y si algo no cuadra. No escribe nada.
-    La categoría guardada (`tipo_socio`) manda; si falta, se deduce de la ubicación y se marca como deducida."""
-    sede = sede_de(member.get("ubicacion"))
-    deducida = {"Lima": "ordinario", "Extranjero": "ordinario", "Provincia": "filial"}.get(sede, "")
+    """Para la cabecera de la ficha: categoría, de dónde sale, dónde vive y si su cuota no cuadra. No escribe nada.
+    La guardada manda; sin guardar se toma de su último cobro (y, si no tiene, de su ubicación) y se dice así.
+    Vivir en otro lugar que el de su categoría no es un error: la categoría se fija al inscribirse."""
+    tipos = {str(p["_id"]): p for p in productos_col.find({"tipo": {"$in": list(catalogos.TIPOS_CUOTA)}}, {"tipo": 1, "nombre": 1})}
+    con_cuota = sorted((p for p in pagos or [] if str(p.get("producto_id") or "") in tipos),
+                       key=lambda p: str(p.get("periodo") or ""), reverse=True)
     guardada = (member.get("tipo_socio") or "").strip().lower()
-    categoria = guardada if guardada in ("ordinario", "filial") else deducida
+    if guardada in CATEGORIA_CUOTA:
+        categoria, origen = guardada, ""
+    elif con_cuota:
+        categoria, origen = CUOTA_CATEGORIA[tipos[str(con_cuota[0]["producto_id"])]["tipo"]], "por su último cobro"
+    else:
+        categoria, origen = categoria_al_inscribirse(member.get("ubicacion")), "por su ubicación"
     avisos = []
-    if not sede:
-        avisos.append("La ficha no tiene ubicación: no se sabe si es de Lima o de provincia.")
-    elif guardada in ("ordinario", "filial") and deducida and guardada != deducida:
-        avisos.append(f"La categoría dice {guardada} pero la ubicación ({member.get('ubicacion')}) corresponde a {deducida}.")
-    esperado = {"ordinario": "cuota_anual", "filial": "cuota_provincia"}.get(categoria)
+    esperado = CATEGORIA_CUOTA.get(categoria)
     periodo = catalogos.get_periodo_actual()
-    for p in pagos or []:
-        if str(p.get("periodo")) != periodo or not esperado or not ObjectId.is_valid(str(p.get("producto_id") or "")):
-            continue
-        prod = productos_col.find_one({"_id": ObjectId(str(p["producto_id"]))}, {"tipo": 1, "nombre": 1}) or {}
-        if prod.get("tipo") in ("cuota_anual", "cuota_provincia") and prod["tipo"] != esperado:
-            avisos.append(f"Su cuota {periodo} figura como «{prod.get('nombre')}», que no corresponde a un socio {categoria}.")
-    return {"categoria": categoria, "sede": sede, "lugar": (member.get("ubicacion") or "").strip(),
-            "deducida": bool(categoria) and guardada not in ("ordinario", "filial"), "avisos": avisos}
+    if guardada in CATEGORIA_CUOTA:
+        for p in con_cuota:
+            prod = tipos[str(p["producto_id"])]
+            if str(p.get("periodo")) == periodo and prod["tipo"] != esperado:
+                avisos.append(f"Su cuota {periodo} figura como «{prod.get('nombre')}», que no corresponde a un socio {categoria}.")
+    return {"categoria": categoria, "origen": origen, "deducida": bool(origen) and bool(categoria),
+            "sede": sede_de(member.get("ubicacion")), "lugar": (member.get("ubicacion") or "").strip(),
+            "historial": member.get("categoria_historial") or [], "avisos": avisos}
 
 
 def _producto_cuota_id(periodo: str, tipo: str) -> str | None:
@@ -840,7 +864,7 @@ def _producto_cuota_id(periodo: str, tipo: str) -> str | None:
 
 
 def motivo_no_ajustar_cuota(pago: dict, a_cargo: dict | None = None) -> str:
-    """Por qué la cuota de un pago no se puede cambiar sola al cambiar la ubicación del socio ("" = se puede).
+    """Por qué la cuota de un pago no se puede cambiar sola al cambiar la categoría del socio ("" = se puede).
     Solo se ajusta lo que aún no tiene dinero ni documento: lo pagado, lo fraccionado, lo cobrado en parte, lo que
     tiene comprobante o descuento, o lo que se paga en la web en este momento lo corrige una persona en Cobranzas."""
     if pago.get("estado") not in ("debe", "exonerado", "no_aplica", "retirar"):
@@ -861,39 +885,56 @@ def motivo_no_ajustar_cuota(pago: dict, a_cargo: dict | None = None) -> str:
     return ""
 
 
-def ajustar_cuotas_a_ubicacion(member_id: str, usuario: str = "") -> dict:
-    """Pone a cada cuota del socio que aún no tiene dinero ni documento el producto que corresponde a su ubicación
-    (cuota de Lima o de provincia del mismo período). Antes la cuota quedaba con el producto del día en que se creó y
-    un cambio de ubicación no la corregía: así un socio de Lima quedó debiendo la cuota de provincia. No cambia el
-    estado (R3). Deja constancia en la ficha. Devuelve {cambiadas: [texto], no_ajustables: [texto]}."""
-    m = members_col.find_one({"member_id": member_id}, {"ubicacion": 1}) or {}
-    tipo = _tipo_cuota(m.get("ubicacion"))
-    nombres = {str(p["_id"]): p for p in productos_col.find({"tipo": {"$in": list(catalogos.TIPOS_CUOTA)}},
-                                                            {"nombre": 1, "tipo": 1, "periodo": 1})}
+def cambiar_categoria(member_id: str, categoria: str, motivo: str, desde: str, usuario: str = "") -> dict:
+    """Única forma de cambiar (o definir por primera vez) la categoría de un socio: decisión explícita con motivo y
+    desde qué período (decisión del usuario, 2026-12-24: se fija al inscribirse y mudarse no la cambia). Las cuotas de
+    ese período en adelante que aún no tienen dinero ni documento toman la cuota de la nueva categoría; las demás se
+    dejan y se avisan. No cambia estados (R3). Queda en `categoria_historial` y en los comentarios de la ficha.
+    Devuelve {cambiadas: [texto], no_ajustables: [texto]}."""
+    cat = (categoria or "").strip().lower()
+    if cat not in CATEGORIA_CUOTA and cat not in catalogos.get_valores_validos("tipos_socio"):
+        raise ValueError("Elige una categoría de la lista.")
+    motivo = " ".join((motivo or "").split())[:300]
+    if len(motivo) < 3:
+        raise ValueError("Escribe el motivo del cambio de categoría.")
+    desde = (desde or "").strip()
+    if not _re.fullmatch(r"\d{4}", desde):
+        raise ValueError("Elige desde qué año rige.")
+    m = members_col.find_one({"member_id": member_id}, {"tipo_socio": 1})
+    if not m:
+        raise ValueError("Socio no encontrado.")
+    anterior = (m.get("tipo_socio") or "").strip().lower()
+    if anterior == cat:
+        raise ValueError(f"Ya es {cat}.")
+    members_col.update_one({"_id": m["_id"]}, {
+        "$set": {"tipo_socio": cat},
+        "$push": {"categoria_historial": {"de": anterior, "a": cat, "motivo": motivo, "desde": desde,
+                                          "usuario": usuario, "fecha": datetime.now(timezone.utc)}}})
     res: dict = {"cambiadas": [], "no_ajustables": []}
-    a_cargo = pagos_a_cargo_de_empresa()
-    for p in payments_col.find({"member_id": member_id}):
-        actual = nombres.get(str(p.get("producto_id") or ""))
-        if p.get("producto_id") and not actual:
-            continue   # otro tipo de producto (no es una cuota anual): no se toca
-        if actual and actual.get("tipo") == tipo:
-            continue
-        nuevo = _producto_cuota_id(str(p.get("periodo") or ""), tipo)
-        if not nuevo or nuevo == str(p.get("producto_id") or ""):
-            continue
-        antes = actual.get("nombre") if actual else "sin producto"
-        motivo = motivo_no_ajustar_cuota(p, a_cargo)
-        if motivo:
-            if p.get("estado") in catalogos.ESTADOS_CON_DEUDA:   # lo ya pagado es historia: no se avisa
-                res["no_ajustables"].append(f"{p.get('periodo')}: sigue como «{antes}» ({motivo})")
-            continue
-        payments_col.update_one({"_id": p["_id"], "producto_id": p.get("producto_id")}, {"$set": {"producto_id": nuevo}})
-        res["cambiadas"].append(f"{p.get('periodo')}: «{antes}» → «{nombres[nuevo]['nombre']}»")
-    if res["cambiadas"] or res["no_ajustables"]:
-        texto = f"Cuota según la ubicación ({m.get('ubicacion') or 'sin ubicación'}): " + "; ".join(
-            res["cambiadas"] + [f"revisar en Cobranzas — {x}" for x in res["no_ajustables"]])
-        add_comentario(member_id, texto + (f" · {usuario}" if usuario else ""))
-        catalogos.invalidar()
+    tipo = CATEGORIA_CUOTA.get(cat)
+    if tipo:
+        nombres = {str(p["_id"]): p for p in productos_col.find({"tipo": {"$in": list(catalogos.TIPOS_CUOTA)}},
+                                                                {"nombre": 1, "tipo": 1})}
+        a_cargo = pagos_a_cargo_de_empresa()
+        for p in payments_col.find({"member_id": member_id, "periodo": {"$gte": desde}}).sort("periodo", 1):
+            actual = nombres.get(str(p.get("producto_id") or ""))
+            if (p.get("producto_id") and not actual) or (actual and actual["tipo"] == tipo):
+                continue   # otro producto (no es la cuota anual) o ya es la cuota que corresponde
+            nuevo = _producto_cuota_id(str(p.get("periodo") or ""), tipo)
+            if not nuevo:
+                continue
+            antes = actual["nombre"] if actual else "sin producto"
+            falta = motivo_no_ajustar_cuota(p, a_cargo)
+            if falta:
+                res["no_ajustables"].append(f"{p.get('periodo')}: sigue como «{antes}» ({falta})")
+                continue
+            payments_col.update_one({"_id": p["_id"], "producto_id": p.get("producto_id")}, {"$set": {"producto_id": nuevo}})
+            res["cambiadas"].append(f"{p.get('periodo')}: «{antes}» → «{nombres[nuevo]['nombre']}»")
+    texto = (f"Categoría: {anterior or 'sin definir'} → {cat} desde {desde}. Motivo: {motivo}."
+             + (" Cuotas: " + "; ".join(res["cambiadas"]) + "." if res["cambiadas"] else "")
+             + (" Revisar en Cobranzas: " + "; ".join(res["no_ajustables"]) + "." if res["no_ajustables"] else ""))
+    add_comentario(member_id, texto + (f" · {usuario}" if usuario else ""))
+    catalogos.invalidar()
     return res
 
 
@@ -901,7 +942,8 @@ def generar_cobros_periodo(periodo: str) -> dict:
     """Crea registros 'debe' para todos los socios activos sin registro en ese período."""
     producto_por_tipo = {t: _producto_cuota_id(periodo, t) for t in catalogos.TIPOS_CUOTA}
 
-    activos = list(members_col.find({"estado": "activo"}, {"member_id": 1, "ubicacion": 1}))
+    activos = list(members_col.find({"estado": "activo"}, {"member_id": 1, "ubicacion": 1, "tipo_socio": 1}))
+    ultimas = _ultimas_cuotas()
     existentes = {
         p["member_id"]
         for p in payments_col.find({"periodo": periodo}, {"member_id": 1})
@@ -910,7 +952,7 @@ def generar_cobros_periodo(periodo: str) -> dict:
     creados = 0
     ya_existian = len(existentes)
     for m in faltantes:
-        prod_id = producto_por_tipo[_tipo_cuota(m.get("ubicacion"))]
+        prod_id = producto_por_tipo[tipo_cuota_de_socio(m, ultimas.get(m["member_id"], ""))]
         doc: dict = {"member_id": m["member_id"], "periodo": periodo, "estado": "debe"}
         if prod_id:
             doc["producto_id"] = prod_id
@@ -2154,9 +2196,9 @@ def get_or_create_payment(member_id: str, periodo: str) -> str:
     new_id = ObjectId()
     nuevo = {"_id": new_id, "member_id": member_id, "periodo": periodo, "estado": "debe",
              "created_at": datetime.now(timezone.utc)}
-    # Nace con la cuota que corresponde a la ubicación del socio (como generar_cobros_periodo y create_member)
-    m = members_col.find_one({"member_id": member_id}, {"ubicacion": 1}) or {}
-    producto_id = _producto_cuota_id(periodo, _tipo_cuota(m.get("ubicacion")))
+    # Nace con la cuota de la categoría del socio (como generar_cobros_periodo y create_member)
+    m = members_col.find_one({"member_id": member_id}, {"member_id": 1, "ubicacion": 1, "tipo_socio": 1}) or {}
+    producto_id = _producto_cuota_id(periodo, tipo_cuota_de_socio(m)) if m else None
     if producto_id:
         nuevo["producto_id"] = producto_id
     result = payments_col.update_one(
@@ -6619,23 +6661,16 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
     socio = _socio_con_email((persona or {}).get("email", ""))
     if socio:
         raise ValueError(f"Su correo ya pertenece al socio {socio.get('member_id')}")
-    # La sede que decidió el equipo (lima | provincia) y la ubicación de la ficha deben decir lo mismo: de ellas sale
-    # la cuota de cada año. Nada se deduce: si no cuadran, se corrige antes del alta.
-    ciudad = ((persona or {}).get("ciudad") or "").strip()
-    ubicacion = departamento_de(ciudad)
-    if d.get("sede") == "provincia" and sede_de(ubicacion) != "Provincia":
-        raise ValueError(f"Es socio de provincia, pero su ciudad en Público («{ciudad or 'vacía'}») no es un departamento "
-                         "fuera de Lima. Corrige la ciudad en su ficha de Público (por ejemplo «La Libertad») y vuelve a intentarlo.")
-    if d.get("sede") != "provincia" and sede_de(ubicacion) == "Provincia":
-        raise ValueError(f"Su ciudad en Público es {ubicacion}, pero la sede de la postulación es Lima. "
-                         "Corrige la sede o la ciudad antes del alta.")
+    # Su categoría se fija aquí, al inscribirse, con la sede que decidió el equipo en la postulación (lima → ordinario,
+    # provincia → filial): de ella sale la cuota de cada año, aunque después se mude.
+    ubicacion = departamento_de((persona or {}).get("ciudad"))
+    categoria = "filial" if d.get("sede") == "provincia" else "ordinario"
     pi = d.get("pago_ingreso") or {}
     anual = next((i for i in pi.get("items") or [] if i.get("concepto") == "anual"), None)
     if anual:
         periodo_actual = anual["periodo"]   # pagó esa cuota anual: su primer pago es de ese período
-    mid = convert_prospecto_to_member(d["prospecto_id"], periodo_actual, cerrar_postulacion=False, ubicacion=ubicacion)
-    if d.get("tipo_socio"):
-        update_member_tipo_socio(mid, d["tipo_socio"])
+    mid = convert_prospecto_to_member(d["prospecto_id"], periodo_actual, cerrar_postulacion=False, ubicacion=ubicacion,
+                                      categoria=categoria)
     if anual:
         _aplicar_pago_de_ingreso(mid, pi, anual, usuario)
     postulantes_col.update_one({"_id": d["_id"]}, {
@@ -6692,7 +6727,8 @@ def tablero_postulantes(docs: list | None = None) -> dict:
 
 
 def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = None,
-                                cerrar_postulacion: bool = True, ubicacion: str | None = None) -> str:
+                                cerrar_postulacion: bool = True, ubicacion: str | None = None,
+                                categoria: str = "") -> str:
     """Crea un socio desde el prospecto y lo marca como convertido. Devuelve el member_id.
     Si tiene una postulación abierta, queda cerrada como «Ya es socio»."""
     p = publico_col.find_one({"_id": ObjectId(prospecto_id)})
@@ -6708,6 +6744,9 @@ def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = 
     ciudad = (p.get("ciudad") or "").strip()
     if ubicacion is None:
         ubicacion = departamento_de(ciudad)
+    abierta = postulacion_abierta(prospecto_id) if cerrar_postulacion else None
+    if not categoria and abierta:
+        categoria = "filial" if abierta.get("sede") == "provincia" else "ordinario"   # la sede que decidió el equipo
     mid = create_member(
         apellidos      = p.get("apellido") or "",
         nombres        = p.get("nombre") or "",
@@ -6718,16 +6757,14 @@ def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = 
         ubicacion      = ubicacion,
         notas          = p.get("notas") or "",
         periodo_actual = periodo_actual,
+        categoria      = categoria,
     )
     if ciudad and not ubicacion:
-        add_comentario(mid, f"En Público figuraba la ciudad «{ciudad}», que no es un departamento: "
-                            "elige su departamento (o el país) en «Editar».")
+        add_comentario(mid, f"En Público figuraba la ciudad «{ciudad}», que no es un departamento: elige su departamento "
+                            "(o el país) en «Editar»" + ("." if categoria else " y define su categoría en «Categoría»."))
     update_prospecto(prospecto_id, {"estado": "convertido", "member_id": mid})
     if cerrar_postulacion:
-        abierta = postulacion_abierta(prospecto_id)
         if abierta:
-            if abierta.get("tipo_socio"):
-                update_member_tipo_socio(mid, abierta["tipo_socio"])
             postulantes_col.update_one({"_id": abierta["_id"]}, {
                 "$set": {"etapa": "socio", "etapa_desde": datetime.now(timezone.utc), "member_id": mid,
                          "updated_at": datetime.now(timezone.utc)},
