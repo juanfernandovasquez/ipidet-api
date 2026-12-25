@@ -1566,6 +1566,15 @@ function sendCompModal() {
     this.cargando = false;
   },
 
+  async usarNombreDni() {
+    const r = await fetch('/comprobantes/' + this.compId + '/nombre-del-dni', {method: 'POST'});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) { avisar(d.error || 'No se pudo corregir el nombre.', 'error'); return; }
+    avisar('La boleta saldrá a nombre de ' + d.nombre);
+    actualizarListaComprobantes();
+    this.abrir(this.compId);
+  },
+
   async confirmar() {
     if (!this.puedeEmitir) return;
     this.emitiendo = true;
@@ -1586,13 +1595,15 @@ function sendCompModal() {
         this._btnText('fa-circle-notch fa-spin', 'Enviando documentos…');
         this._btnShow(true);
         try {
-          await fetch('/comprobantes/' + this.compId + '/enviar-sunat-docs', {
+          const rc = await fetch('/comprobantes/' + this.compId + '/enviar-sunat-docs', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({pdf: this.enviarPdf, xml: this.enviarXml,
                                   to: this.envio.para, cc: this.envio.cc})
           });
-        } catch(e) { /* silencioso — no bloquea el flujo */ }
+          const dc = await rc.json().catch(() => ({}));
+          if (!rc.ok || !dc.ok) throw new Error(dc.error || 'error del servidor');
+        } catch(e) { avisar('Se emitió bien, pero el correo no salió (' + e.message + '). Envíalo desde el menú «⋯».', 'error'); }
         this._btnShow(false);
       }
       if (this.$refs.resultadoOk) this.$refs.resultadoOk.style.display = '';
@@ -1735,6 +1746,8 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
                   </li>
                 </template>
               </ul>
+              <button type="button" x-show="preflight.nombre_dni" class="btn-primary text-xs" @click="usarNombreDni()">
+                <span x-text="'Usar el nombre del DNI: ' + preflight.nombre_dni"></span></button>
             </div>
           </template>
 

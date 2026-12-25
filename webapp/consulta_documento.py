@@ -3,9 +3,14 @@ La usan el constructor de comprobantes, los proveedores de Egresos y, solo con R
 
 - Solo lee y propone: no crea ni cambia empresas ni socios; quien factura revisa y guarda.
 - Primero mira lo propio (Empresas por RUC, padrón por DNI). Un RUC consultado se recuerda unos días para no gastar
-  consultas del plan; el DNI es un dato personal: no se guarda la respuesta.
+  consultas del plan; el DNI es un dato personal: no se guarda la respuesta (solo se recuerda unos minutos en memoria,
+  para que revisar y emitir la misma boleta gaste una consulta).
+- `revisar_nombre`: ninguna boleta de la plataforma sale con un nombre que no sea el de su DNI (2026-12-25).
 - Token propio (APISPERU_DNIRUC_TOKEN), distinto del de facturación. Va en la cabecera, nunca en la dirección.
 """
+import re
+import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -68,16 +73,74 @@ def _ruc(ruc: str) -> dict:
     return {"ok": True, "empresa": propia, **datos, "alerta": " y ".join(alerta)}
 
 
+_recientes: dict[str, tuple[float, dict]] = {}
+_MINUTOS_DNI = 10
+
+
+def persona_de_dni(dni: str) -> dict:
+    """{nombres, apellidos, nombre} oficiales de ese DNI o {error}. Siempre del servicio, nunca de nuestro padrón:
+    sirve para comprobar lo que tenemos escrito."""
+    dni = str(dni or "").strip()
+    if not re.fullmatch(r"[0-9]{8}", dni) or dni == "00000000":
+        return {"error": "El DNI debe tener 8 dígitos."}
+    ahora = time.monotonic()
+    for k in [k for k, (t, _) in list(_recientes.items()) if ahora - t > _MINUTOS_DNI * 60]:
+        _recientes.pop(k, None)
+    if dni in _recientes:
+        return _recientes[dni][1]
+    d = _pedir("dni", dni)
+    if d.get("error"):
+        return d
+    apellidos = _texto(f"{_texto(d.get('apellidoPaterno'))} {_texto(d.get('apellidoMaterno'))}")
+    nombres = _texto(d.get("nombres"))
+    if not apellidos or not nombres:
+        return {"error": "Ese DNI no trae el nombre."}
+    res = {"nombres": nombres, "apellidos": apellidos, "nombre": f"{apellidos} {nombres}"}
+    _recientes[dni] = (ahora, res)
+    return res
+
+
+def _palabras(nombre: str) -> list[str]:
+    t = unicodedata.normalize("NFKD", nombre or "").encode("ascii", "ignore").decode().upper()
+    return sorted(p for p in re.split(r"[^A-Z0-9]+", t) if p)
+
+
+def comparar(nombre: str, oficial: str) -> str:
+    """«igual» (mismas palabras, sin importar orden, tildes ni mayúsculas), «parecido» (es la misma persona con el
+    nombre mal escrito o incompleto: comparten al menos dos palabras) u «otro»."""
+    a, b = _palabras(nombre), _palabras(oficial)
+    return "igual" if a == b else "parecido" if len(set(a) & set(b)) >= 2 else "otro"
+
+
+def revisar_nombre(comp: dict, member: dict | None = None) -> dict:
+    """Compara el nombre con que saldría una boleta con el de su DNI: {estado: igual|parecido|otro|sin_consulta|"",
+    oficial, mensaje}. "" = no aplica (factura, o boleta sin DNI)."""
+    if comp.get("tipo") != "boleta" or comp.get("empresa"):
+        return {"estado": ""}
+    m = member or {}
+    dni = str(comp.get("destinatario_dni") or m.get("dni") or "").strip()
+    nombre = comp.get("destinatario_nombre") or f"{m.get('nombres') or ''} {m.get('apellidos') or ''}".strip()
+    if not dni or dni == "00000000":
+        return {"estado": ""}
+    p = persona_de_dni(dni)
+    if p.get("error"):
+        return {"estado": "sin_consulta", "mensaje": f"No se pudo comprobar el nombre con el DNI {dni}: {p['error']} "
+                                                     "Compáralo con su documento antes de emitir."}
+    estado = comparar(nombre, p["nombre"])
+    mensaje = {"igual": "", "parecido": f"El DNI {dni} es de {p['nombre']}, pero la boleta dice «{_texto(nombre)}». Corrige el nombre.",
+               "otro": f"El DNI {dni} es de {p['nombre']}, no de «{_texto(nombre)}». Revisa el número de DNI."}[estado]
+    return {"estado": estado, "oficial": p["nombre"], "mensaje": mensaje}
+
+
 def _dni(dni: str) -> dict:
     socio = pdb.members_col.find_one({"dni": dni}, {"member_id": 1, "apellidos": 1, "nombres": 1})
     if socio:
         nombre = _texto(f"{socio.get('apellidos') or ''} {socio.get('nombres') or ''}")
         return {"ok": True, "nombre": nombre, "member_id": socio["member_id"]}
-    d = _pedir("dni", dni)
+    d = persona_de_dni(dni)
     if d.get("error"):
         return {"ok": False, **d}
-    nombre = _texto(" ".join(_texto(d.get(k)) for k in ("apellidoPaterno", "apellidoMaterno", "nombres")))
-    return {"ok": bool(nombre), "nombre": nombre, **({} if nombre else {"error": "Ese DNI no trae el nombre."})}
+    return {"ok": True, "nombre": d["nombre"]}
 
 
 def consultar(numero: str) -> dict:

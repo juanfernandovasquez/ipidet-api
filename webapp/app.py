@@ -3485,7 +3485,34 @@ def sunat_preflight(comp_id: str, request: Request):
     if ya and comp.get("sunat_estado") not in ("error", "por_verificar", "enviando"):
         res.setdefault("errores", []).insert(0, _texto_ya_facturado(ya))
         res["puede_emitir"] = False
+    from webapp import consulta_documento
+    rev = consulta_documento.revisar_nombre(comp, member)
+    if rev["estado"] in ("parecido", "otro"):
+        res.setdefault("errores", []).insert(0, rev["mensaje"])
+        res["puede_emitir"] = False
+        if rev["estado"] == "parecido":
+            res["nombre_dni"] = rev["oficial"]      # la ventana ofrece «Usar este nombre»
+    elif rev["estado"] == "sin_consulta":
+        res.setdefault("advertencias", []).append(rev["mensaje"])
     return res
+
+
+@app.post("/comprobantes/{comp_id}/nombre-del-dni")
+def comprobante_nombre_del_dni(comp_id: str, request: Request):
+    """Pone en una boleta que aún no está en SUNAT el nombre que corresponde a su DNI (solo si es la misma persona)."""
+    from webapp import consulta_documento
+    comp = pdb.get_comprobante_by_id(comp_id) if _oid_valido(comp_id) else None
+    if not comp:
+        raise HTTPException(404, "Comprobante no encontrado")
+    if comp.get("sunat_estado") in ("emitido", "anulado_sunat", "enviando", "por_verificar") or comp.get("estado") == "anulado" \
+            or comp.get("origen_emision") == "sol":
+        return JSONResponse({"ok": False, "error": "Esta boleta ya se envió a SUNAT: su nombre no se cambia aquí."}, status_code=409)
+    member = pdb.get_member(comp["socios"][0]) if comp.get("socios") else None
+    rev = consulta_documento.revisar_nombre(comp, member)
+    if rev["estado"] != "parecido":
+        return JSONResponse({"ok": False, "error": rev.get("mensaje") or "El nombre ya corresponde al DNI."}, status_code=409)
+    pdb.comprobantes_col.update_one({"_id": _oid(comp_id)}, {"$set": {"destinatario_nombre": rev["oficial"]}})
+    return {"ok": True, "nombre": rev["oficial"]}
 
 
 @app.get("/api/sunat/siguiente-correlativo")
@@ -3556,6 +3583,14 @@ async def sunat_emitir(comp_id: str, request: Request):
         if v.get("existe") is None and comp.get("sunat_estado") in ("por_verificar", "enviando"):
             return {"ok": False, "error": "No pudimos confirmar con SUNAT si ya recibió " + numero + ". " +
                                           (v.get("mensaje") or "") + " Vuelve a intentarlo en unos minutos."}
+
+    # El nombre de una boleta es el de su DNI: con otro no sale (una vez en SUNAT ya no se corrige).
+    if tipo == "boleta":
+        from webapp import consulta_documento
+        socio_rev = pdb.get_member(comp["socios"][0]) if comp.get("socios") else None
+        rev = await _en_hilo(consulta_documento.revisar_nombre, comp, socio_rev)
+        if rev["estado"] in ("parecido", "otro"):
+            return {"ok": False, "error": rev["mensaje"]}
 
     if not pdb.reservar_emision(comp_id):
         return {"ok": False, "error": "Este comprobante ya se está enviando a SUNAT. Espera y vuelve a cargar la página."}
@@ -7310,10 +7345,29 @@ async def postulante_nota(request: Request, postulante_id: str, texto: str = For
     return RedirectResponse(f"/postulantes/{postulante_id}?ok=" + _quote("Nota agregada"), status_code=303)
 
 
+def _nombre_oficial_de_postulante(postulante_id: str) -> None:
+    """Antes del alta: sus nombres y apellidos quedan como en su DNI (lo que llega por correo suele venir incompleto o
+    cruzado) y así pasan al padrón. Un DNI de otra persona detiene el alta; sin DNI o sin servicio, sigue como está."""
+    from webapp import consulta_documento
+    d = pdb.postulantes_col.find_one({"_id": ObjectId(postulante_id)}) if ObjectId.is_valid(postulante_id) else None
+    if not d or d.get("etapa") != "aprobado":
+        return
+    pub = pdb.publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}, {"nombre": 1, "apellido": 1, "dni": 1}) or {}
+    dni = pdb._dni_de_postulante(d, pub)
+    of = consulta_documento.persona_de_dni(dni) if dni else {"error": "sin DNI"}
+    if of.get("error"):
+        return
+    actual = f"{pub.get('nombre') or ''} {pub.get('apellido') or ''}"
+    if consulta_documento.comparar(actual, of["nombre"]) == "otro":
+        raise ValueError(f"Su DNI {dni} es de {of['nombre']}: corrige su DNI o su nombre en su ficha de Público antes de darle de alta")
+    pdb.publico_col.update_one({"_id": pub["_id"]}, {"$set": {"nombre": of["nombres"].title(), "apellido": of["apellidos"].title()}})
+
+
 @app.post("/postulantes/{postulante_id}/alta")
 async def postulante_alta(request: Request, postulante_id: str, periodo_actual: str = Form(""), sin_pago: str = Form(""),
                           volver: str = Form("")):
     try:
+        await _en_hilo(_nombre_oficial_de_postulante, postulante_id)
         mid = pdb.alta_postulante_como_socio(postulante_id, periodo_actual or None, _usuario(request), sin_pago=sin_pago == "1")
     except ValueError as e:
         return RedirectResponse(f"/postulantes/{postulante_id}?error=" + _quote(str(e)), status_code=303)

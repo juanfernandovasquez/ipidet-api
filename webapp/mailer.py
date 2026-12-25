@@ -558,10 +558,10 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
     if empresa:
         ruc = _e(str(comp.get("ruc_empresa") or ""))
         datos.append(("Emitido a", empresa + (f" · RUC {ruc}" if ruc else "")))
+    elif comp.get("destinatario_nombre"):     # el nombre con que salió en SUNAT
+        datos.append(("Emitido a", _e(comp["destinatario_nombre"])))
     elif socios:
         datos.append(("Emitido a", _e(socios[0].get("nombre_completo") or socios[0].get("nombre", ""))))
-    elif comp.get("destinatario_nombre"):
-        datos.append(("Emitido a", _e(comp["destinatario_nombre"])))
     if socios:
         datos.append(("Asociado" if len(socios) == 1 else "Asociados",
                       "<br>".join(f"{_e(s.get('nombre_completo') or s.get('nombre', ''))} · {_e(s.get('member_id', ''))}" for s in socios)))

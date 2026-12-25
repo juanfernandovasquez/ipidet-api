@@ -17,6 +17,7 @@ class TestConsulta(unittest.TestCase):
     def setUp(self):
         for c in (cd.cache_col, pdb.companies_col, pdb.members_col):
             c.delete_many({})
+        cd._recientes.clear()
         p = mock.patch.object(settings, "APISPERU_DNIRUC_TOKEN", "token-inventado")
         p.start(); self.addCleanup(p.stop)
 
@@ -66,6 +67,19 @@ class TestConsulta(unittest.TestCase):
         pdb.members_col.insert_one({"member_id": "IPIDET-9101", "dni": DNI, "apellidos": "OTRA", "nombres": "Ana"})
         self.assertEqual(cd.consultar(DNI)["member_id"], "IPIDET-9101")
         self.assertEqual(get.call_count, 1)
+
+    def test_el_nombre_de_la_boleta_es_el_del_dni(self):
+        get = self.api({"dni": DNI, "nombres": "ANA MARÍA", "apellidoPaterno": "PRUEBA", "apellidoMaterno": "FICTICIA"})
+        def rev(nombre, **k):
+            return cd.revisar_nombre({"tipo": "boleta", "destinatario_nombre": nombre, "destinatario_dni": DNI, **k})["estado"]
+        self.assertEqual(rev("Ana Maria Prueba  Ficticia"), "igual")
+        self.assertEqual(rev("Ana Maria Prueba Prueba"), "parecido")
+        self.assertEqual(rev("Beto Ejemplo"), "otro")
+        self.assertEqual(rev("x", tipo="factura"), "")
+        self.assertEqual(get.call_count, 1)
+        cd._recientes.clear()
+        self.api({}, 500)
+        self.assertEqual(rev("Ana"), "sin_consulta")
 
     def test_la_web_solo_da_lo_publico_del_ruc(self):
         pdb.add_company("Prueba", RUC, "Empresa de Prueba")

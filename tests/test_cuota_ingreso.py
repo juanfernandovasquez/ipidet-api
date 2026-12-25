@@ -188,6 +188,29 @@ class PagoDeIngreso(unittest.TestCase):
         self.assertEqual(len(enviados), 2)
         self.assertIn("Ana PRUEBA", enviados[0]["html_body"])
 
+    def test_nombre_del_dni_en_la_boleta_y_en_el_padron(self):
+        from webapp import consulta_documento as cd
+        of = {"nombres": "ANA MARIA", "apellidos": "PRUEBA FICTICIA", "nombre": "PRUEBA FICTICIA ANA MARIA"}
+        with mock.patch.object(cd, "persona_de_dni", lambda dni: of), \
+                mock.patch("webapp.sunat_client.check_configured", return_value=True), \
+                mock.patch("webapp.sunat_client.emitir_boleta", side_effect=AssertionError("no debe emitir")):
+            cid = self.registrar([self.linea("cuota_ingreso_filial")], numero="").json()["id"]
+            pre = self.c.get(f"/api/sunat/preflight/{cid}").json()
+            self.assertEqual((pre["puede_emitir"], pre["nombre_dni"]), (False, of["nombre"]))
+            self.assertFalse(self.c.post(f"/comprobantes/{cid}/sunat/emitir").json()["ok"])
+            self.assertTrue(self.c.post(f"/comprobantes/{cid}/nombre-del-dni").json()["ok"])
+            pre = self.c.get(f"/api/sunat/preflight/{cid}").json()
+            self.assertFalse(any("DNI" in e for e in pre["errores"]), pre["errores"])
+            self.c.post(f"/postulantes/{self.pos}/alta")
+        socio = db.members.find_one({})
+        self.assertEqual((socio["apellidos"].upper(), socio["nombres"]), ("PRUEBA FICTICIA", "Ana Maria"))
+
+    def test_nota_de_credito_permite_registrar_de_nuevo(self):
+        cid = self.registrar([self.linea("cuota_ingreso_filial")]).json()["id"]
+        pdb.registrar_nota_credito(cid, "E001-90", "2026-12-25", "01", "Error en el nombre", 50.0, None, "reemplazo")
+        self.assertIsNone(self.pagos()["ingreso"])
+        self.assertEqual(self.registrar([self.linea("cuota_ingreso_filial")], numero="E001-12").status_code, 200)
+
     def test_pantallas(self):
         t = self.c.get(f"/postulantes/{self.pos}").text
         self.assertIn("Registra su pago de ingreso", t)

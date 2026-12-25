@@ -289,8 +289,7 @@ def build_comprobante_pdf(
         _row_receptor(pdf, LM, CW, "Razón social", empresa)
         if comp.get("ruc_empresa"):
             _row_receptor(pdf, LM, CW, "RUC", comp["ruc_empresa"])
-    elif socios_info and not (comp.get("destinatario_nombre") and any(i.get("postulante_id") for i in comp.get("items") or [])):
-        # Un pago de ingreso se emitió antes de ser socio: conserva los datos con que salió (los del destinatario)
+    elif socios_info and not comp.get("destinatario_nombre"):
         s = socios_info[0]
         _row_receptor(pdf, LM, CW, "Nombre", s.get("nombre") or "—")
         if s.get("dni"):
@@ -298,10 +297,15 @@ def build_comprobante_pdf(
         if s.get("email"):
             _row_receptor(pdf, LM, CW, "Email", s["email"])
     else:
+        # El nombre y el DNI con que se emite (los mismos que recibe SUNAT)
+        s = next((x for x in socios_info if x.get("member_id") == comp.get("destinatario_id")), socios_info[0]) if socios_info else {}
+        dni_rec = comp.get("destinatario_dni") or s.get("dni")
         if comp.get("destinatario_nombre"):
             _row_receptor(pdf, LM, CW, "Nombre", comp["destinatario_nombre"])
-        if comp.get("destinatario_dni"):
-            _row_receptor(pdf, LM, CW, "Tipo / Nro. doc.", f"DNI / {comp['destinatario_dni']}")
+        if dni_rec:
+            _row_receptor(pdf, LM, CW, "Tipo / Nro. doc.", f"DNI / {dni_rec}")
+        if s.get("email"):
+            _row_receptor(pdf, LM, CW, "Email", s["email"])
 
     pdf.ln(5)
 

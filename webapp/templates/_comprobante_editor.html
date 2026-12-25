@@ -729,6 +729,7 @@ function editorComprobante() {
       if (!varios) {
         if (uno.member_id) this.destinatario = { member_id: uno.member_id, nombre: uno.nombre, dni: uno.dni };
         else { this.externo = true; this.destinatario = { member_id: '', nombre: uno.nombre, dni: uno.dni }; }
+        if (uno.dni) this.consultarDni(uno.dni, uno.member_id ? 'socio' : 'externo');
       }
     },
 
@@ -1006,8 +1007,13 @@ function editorComprobante() {
         this.consulta.texto = 'Ese DNI es del socio ' + d.nombre + ' (' + d.member_id + ').' + (para === 'externo' ? ' Elígelo en el buscador para unir su boleta.' : '');
         return;
       }
-      if (para === 'externo') this._llenar(this.destinatario, 'nombre', d.nombre);
       this.consulta.texto = 'Ese DNI corresponde a ' + d.nombre + '.';
+      if (para === 'externo') {      // la boleta sale con el nombre del DNI, no con el que estuviera escrito
+        const antes = this.destinatario.nombre.trim();
+        if (antes && antes.toUpperCase() !== d.nombre.toUpperCase()) this.consulta.texto = 'Nombre puesto según su DNI (decía «' + antes + '»). Si es otra persona, revisa el DNI.';
+        this.destinatario.nombre = d.nombre;
+        this.llenado.push({ obj: this.destinatario, campo: 'nombre', valor: d.nombre });
+      }
     },
     quitarEmpresa() {
       this.form.empresa = ''; this.form.ruc = ''; this.form.empresa_id = '';
