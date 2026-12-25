@@ -437,7 +437,7 @@ MEMBERS_COLS = [
     ("centro_trabajo", "Centro de trabajo"),
     ("linkedin",       "LinkedIn"),
     ("ubicacion",      "Ubicación"),
-    ("tipo_socio",     "Tipo de socio"),
+    ("tipo_socio",     "Categoría"),
     ("estado",         "Estado"),
     ("pago_actual",    "Pago período actual"),
 ]
@@ -6988,7 +6988,7 @@ def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: st
         etiqueta = r.get("label") or r["id"]
         cab += [etiqueta, "Sustento: " + (r.get("corto") or (etiqueta if len(etiqueta) <= 30 else etiqueta[:29] + "…"))]
         anchos += [12, 34]
-    cab += ["Le falta", "Última comunicación", "Quién escribió último", "Entrevista", "Tipo de socio", "Responsable", "Próxima acción", "Seguimiento",
+    cab += ["Le falta", "Última comunicación", "Quién escribió último", "Entrevista", "Categoría", "Responsable", "Próxima acción", "Seguimiento",
             "Última nota", "Carpeta de documentos", "Origen", "Desde"]
     anchos += [40, 14, 16, 16, 14, 24, 30, 12, 50, 40, 16, 12]
     _encabezado_excel(ws, cab, anchos)
@@ -7007,7 +7007,7 @@ def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: st
         uc = d.get("ultima_comunicacion") or {}
         fila += ["; ".join(r["label"] for r in d["req_detalle"] if not r["hecho"]), uc.get("fecha") or "",
                  {"postulante": "La persona", "ipidet": "IPIDET"}.get(uc.get("de"), ""), entrevista_txt,
-                 tipos.get(d.get("tipo_socio"), d.get("tipo_socio") or ""), d.get("responsable") or "",
+                 "Filial" if d.get("sede") == "provincia" else "Ordinario", d.get("responsable") or "",
                  d.get("proxima_accion") or "", d.get("fecha_seguimiento") or "", nota.get("texto") or "",
                  d.get("documentos_url") or "", catalogos.ORIGENES_POSTULANTE.get(d.get("origen"), d.get("origen") or ""),
                  _celda_texto(d.get("created_at"))]

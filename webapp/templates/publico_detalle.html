@@ -375,10 +375,10 @@
         {% else %}
         <p class="text-xs text-slate-500 mb-3">Si quiere asociarse, regístralo en Postulantes para seguir su proceso de admisión.</p>
         <form method="post" action="/publico/{{ prospecto._id }}/postular" class="space-y-3">
-          <label class="block text-xs font-medium text-slate-600">Tipo de socio
+          <label class="block text-xs font-medium text-slate-600">Categoría al ingresar
             <select name="tipo_socio" class="input w-full mt-1 text-sm font-normal">
-              <option value="">Por definir</option>
-              {% for v, l in tipos_socio_items %}<option value="{{ v }}">{{ l }}</option>{% endfor %}
+              <option value="ordinario">Ordinario (Lima, Callao o extranjero)</option>
+              <option value="filial">Filial (otro departamento)</option>
             </select>
           </label>
           <label class="block text-xs font-medium text-slate-600">Nota

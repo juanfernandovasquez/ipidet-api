@@ -37,6 +37,8 @@ class CategoriaCuota(unittest.TestCase):
             pdb.normalizar_ubicacion("Trujillo")          # una ciudad no es un departamento
         with self.assertRaises(ValueError):
             pdb.normalizar_ubicacion("Perú", extranjero=True)
+        self.assertEqual(pdb.categoria_al_inscribirse("Callao"), "ordinario")   # el Callao cuenta como Lima
+        self.assertEqual(pdb.categoria_al_inscribirse("Ica"), "filial")
 
     def test_mudarse_no_cambia_categoria_ni_cuota(self):
         pdb.update_member("IPIDET-9001", {"ubicacion": "Lima", "tipo_socio": "ordinario"}, usuario="prueba")

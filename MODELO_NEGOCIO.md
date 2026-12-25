@@ -26,8 +26,10 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
 
 | Categoría | Quién | Cuota anual |
 |---|---|---|
-| **Ordinario** | Vivía en **Lima o en el extranjero** al inscribirse | S/ 780 (cuota de Lima) |
+| **Ordinario** | Vivía en **Lima, el Callao o el extranjero** al inscribirse | S/ 780 (cuota de Lima) |
 | **Filial** | Vivía en **otro departamento del Perú** al inscribirse | S/ 350 (cuota de provincia) |
+
+- **El Callao cuenta como Lima** (2026-12-24).
 
 - **La categoría se fija al inscribirse y no cambia si el socio se muda** (2026-12-24). Mudarse a Lima no lo vuelve
   ordinario ni al revés.
@@ -61,7 +63,8 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
 - Postular: solicitud + CV, todo en la página web; **dos asociados proponentes** firman digitalmente. Un proponente
   debe estar activo, tener la antigüedad mínima y no deber años anteriores.
 - Etapas: consulta → documentos → evaluación → **aprobado** → socio (o desistió / no admitido).
-- El equipo decide la **categoría al ingresar** (ordinario u filial) según dónde vive el postulante.
+- El equipo decide la **categoría al ingresar** (ordinario o filial) según dónde vive el postulante. Es el único dato de
+  categoría de la postulación (el antiguo «tipo de socio» se retiró el 2026-12-24).
 - **El admitido paga al ingresar** (2026-11-29 y 2026-12-24):
 
 | Categoría | Cuota de ingreso (una sola vez) | + Cuota anual |
@@ -159,7 +162,5 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
 
 ## 10. Preguntas abiertas
 
-- **Callao**: hoy cuenta como provincia (filial). Si para IPIDET el Callao es Lima, cambia la regla de inscripción.
-- **«Tipo de socio» en la ficha del postulante**: quedó redundante con «Categoría al ingresar».
-- **Categorías leídas de la cuota (2026-12-24)**: 5 filiales y 31 ordinarios se dedujeron solo de lo que deben (nunca
-  pagaron); conviene confirmarlos.
+- Ninguna por ahora. (Resueltas el 2026-12-24: el Callao es Lima; la postulación usa solo «Categoría al ingresar»;
+  las categorías leídas de la cuota se aceptan, incluidas las 36 que salieron solo de lo que deben.)

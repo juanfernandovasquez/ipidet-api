@@ -413,7 +413,7 @@
     {% from "_ubicacion_campo.html" import campo_ubicacion %}
     <form method="post" action="/members/nuevo" class="space-y-4"
           x-data="{ lugar: '', pais: '', categoria: '', tocada: false }"
-          x-effect="if (!tocada) categoria = !lugar ? '' : (lugar === 'Lima' || lugar === 'extranjero' ? 'ordinario' : 'filial')">
+          x-effect="if (!tocada) categoria = !lugar ? '' : (['Lima', 'Callao', 'extranjero'].includes(lugar) ? 'ordinario' : 'filial')">
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="block text-xs font-medium text-slate-600 mb-1">Apellidos <span class="text-red-500">*</span></label>
@@ -441,7 +441,7 @@
             <option value="ordinario">Ordinario (cuota de Lima)</option>
             <option value="filial">Filial (cuota de provincia)</option>
           </select>
-          <p class="text-[11px] text-slate-500 mt-1">Se fija al inscribirse según dónde vive hoy y no cambia si después se muda.</p>
+          <p class="text-[11px] text-slate-500 mt-1">Se fija al inscribirse según dónde vive hoy (Lima, Callao o extranjero = ordinario) y no cambia si después se muda.</p>
         </div>
         <div class="col-span-2">
           <label class="block text-xs font-medium text-slate-600 mb-1">Primera cuota <span class="text-red-500">*</span></label>

@@ -149,10 +149,11 @@
       </select>
     </label>
     {% endif %}
-    <label class="text-xs font-medium text-slate-600">Tipo de socio
+    <label class="text-xs font-medium text-slate-600">Categoría
       <select name="tipo_socio" class="input mt-1 text-sm font-normal" @change="$refs.filtros.submit()">
-        <option value="">Todos</option>
-        {% for v, l in tipos_socio_items %}<option value="{{ v }}" {% if f.tipo_socio == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        <option value="">Todas</option>
+        <option value="ordinario" {% if f.tipo_socio == 'ordinario' %}selected{% endif %}>Ordinario</option>
+        <option value="filial" {% if f.tipo_socio == 'filial' %}selected{% endif %}>Filial</option>
       </select>
     </label>
     <label class="text-xs font-medium text-slate-600">Responsable
@@ -317,10 +318,10 @@
         </div>
         <div class="grid grid-cols-2 gap-3">
           <label class="text-xs font-medium text-slate-600">Celular<input type="text" name="celular" class="input w-full mt-1 text-sm font-normal"></label>
-          <label class="text-xs font-medium text-slate-600">Tipo de socio
+          <label class="text-xs font-medium text-slate-600">Categoría al ingresar
             <select name="tipo_socio" class="input w-full mt-1 text-sm font-normal">
-              <option value="">Por definir</option>
-              {% for v, l in tipos_socio_items %}<option value="{{ v }}">{{ l }}</option>{% endfor %}
+              <option value="ordinario">Ordinario (Lima, Callao o extranjero)</option>
+              <option value="filial">Filial (otro departamento)</option>
             </select>
           </label>
         </div>

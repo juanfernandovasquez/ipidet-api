@@ -205,7 +205,7 @@
         </label>
         <label class="block text-xs font-medium text-slate-600">Categoría al ingresar (decide su cuota de ingreso y su cuota anual)
           <select name="sede" class="input w-full mt-1 text-sm font-normal" {% if pos.pago_ingreso %}disabled{% endif %}>
-            <option value="lima" {% if pos.sede != 'provincia' %}selected{% endif %}>Ordinario (vive en Lima o en el extranjero)</option>
+            <option value="lima" {% if pos.sede != 'provincia' %}selected{% endif %}>Ordinario (vive en Lima, el Callao o el extranjero)</option>
             <option value="provincia" {% if pos.sede == 'provincia' %}selected{% endif %}>Filial (vive en otro departamento)</option>
           </select>
         </label>
@@ -218,12 +218,6 @@
         <label class="block text-xs font-medium text-slate-600">Carpeta de documentos (Drive)
           <input type="url" name="documentos_url" value="{{ pos.documentos_url or '' }}" maxlength="500"
                  class="input w-full mt-1 text-sm font-normal" placeholder="https://drive.google.com/drive/folders/…">
-        </label>
-        <label class="block text-xs font-medium text-slate-600">Tipo de socio
-          <select name="tipo_socio" class="input w-full mt-1 text-sm font-normal">
-            <option value="">Por definir</option>
-            {% for v, l in tipos_socio_items %}<option value="{{ v }}" {% if pos.tipo_socio == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
-          </select>
         </label>
         <label class="block text-xs font-medium text-slate-600">Responsable
           <select name="responsable" class="input w-full mt-1 text-sm font-normal">
@@ -311,7 +305,7 @@
       </details>
       {% endif %}
       {% endif %}
-      <p class="text-xs text-slate-500 mb-3">Crea su ficha en el padrón con los datos de Público{% if pos.tipo_socio %} como socio {{ tipos_map.get(pos.tipo_socio, pos.tipo_socio) | lower }}{% endif %}. No se puede deshacer.</p>
+      <p class="text-xs text-slate-500 mb-3">Crea su ficha en el padrón con los datos de Público como socio {{ 'filial' if pos.sede == 'provincia' else 'ordinario' }}. No se puede deshacer.</p>
       <form method="post" action="/postulantes/{{ pos._id }}/alta" class="space-y-3"
             data-confirm="¿Dar de alta a {{ pe.nombre_completo or pe.email }} como socio de IPIDET? Se creará su ficha en el padrón.">
         {% if pos.pago_ingreso %}

@@ -704,7 +704,7 @@ tipo_socio       string    categoría: "ordinario" (cuota de Lima, S/ 780) | "fi
                            `migrate_categoria_por_cuota.py` la guardó por el producto de sus pagos).
                            **Se fija al inscribirse y no cambia si se muda** (decisión del usuario, 2026-12-24; antes se tomó
                            por error la ubicación como regla y se deshizo): al inscribirse sale de dónde vive entonces
-                           (`categoria_al_inscribirse`: Lima o extranjero = ordinario, otro departamento = filial), del alta
+                           (`categoria_al_inscribirse`: Lima, Callao o extranjero = ordinario, otro departamento = filial; `DEPARTAMENTOS_LIMA`), del alta
                            de un postulante sale de su sede (lima | provincia) y en «Nuevo socio» es obligatoria
                            (`create_member(categoria=)`). **De ella sale la cuota** (`tipo_cuota_de_socio`, usado por
                            `create_member`, `generar_cobros_periodo` y `get_or_create_payment`).

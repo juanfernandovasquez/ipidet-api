@@ -804,12 +804,16 @@ def partes_ubicacion(ubicacion: str | None) -> dict:
     return {"lugar": "extranjero", "pais": ubicacion.strip()}
 
 
+# Departamentos que IPIDET cuenta como Lima (ordinario al inscribirse): Lima y el Callao (decisión del usuario, 2026-12-24)
+DEPARTAMENTOS_LIMA = ("Lima", "Callao")
+
+
 def sede_de(ubicacion: str | None) -> str:
-    """«Lima», «Provincia», «Extranjero» o "" (sin ubicación) según la ubicación de la ficha."""
+    """«Lima», «Provincia», «Extranjero» o "" (sin ubicación) según la ubicación de la ficha. El Callao es Lima."""
     if not (ubicacion or "").strip():
         return ""
     dep = departamento_de(ubicacion)
-    if dep == "Lima":
+    if dep in DEPARTAMENTOS_LIMA:
         return "Lima"
     return "Provincia" if dep else "Extranjero"
 
@@ -6382,7 +6386,8 @@ def crear_postulacion(prospecto_id: str, origen: str = "manual", usuario: str = 
             })
         return str(abierta["_id"]), False
     ahora = datetime.now(timezone.utc)
-    tipos_validos = {t.get("valor") for t in catalogos.get_catalogo("tipos_socio")}
+    # Categoría al ingresar: ordinario → sede «lima», filial → «provincia» (es lo único que decide sus cuotas)
+    sede = "provincia" if tipo_socio == "filial" else "lima"
     from webapp import convocatorias
     conv = convocatorias.para_nueva_postulacion()   # la que recibe postulaciones o, fuera de plazo, la siguiente
     doc = {
@@ -6392,7 +6397,7 @@ def crear_postulacion(prospecto_id: str, origen: str = "manual", usuario: str = 
         "entrevista_hora":   "",
         "etapa":             "consulta",
         "etapa_desde":       ahora,
-        "tipo_socio":        tipo_socio if tipo_socio in tipos_validos else "",
+        "sede":              sede,
         "origen":            origen if origen in catalogos.ORIGENES_POSTULANTE else "manual",
         "responsable":       "",
         "proxima_accion":    "",
@@ -6523,8 +6528,10 @@ def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str =
         q["etapa"] = {"$in": list(catalogos.ETAPAS_POSTULANTE_ABIERTAS)}
     elif etapa in catalogos.ETAPAS_POSTULANTE:
         q["etapa"] = etapa
-    if tipo_socio:
-        q["tipo_socio"] = tipo_socio
+    if tipo_socio == "filial":          # filtro «Categoría»: sale de la sede de la postulación
+        q["sede"] = "provincia"
+    elif tipo_socio == "ordinario":
+        q["sede"] = {"$ne": "provincia"}
     if origen:
         q["origen"] = origen
     if convocatoria == "sin":
