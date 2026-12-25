@@ -1233,7 +1233,9 @@ def api_solicitud(request: Request, tareas: BackgroundTasks, datos: dict = Body(
             cuentas.cuentas_col.update_one({"_id": ObjectId(p["id"])}, {"$set": al_dia})
         if datos.get("accion") != "enviar":
             return _bien(mensaje="Guardamos tu avance. Puedes seguir cuando quieras.")
-        pos = admision.enviar_solicitud(pos, titular)
+        pos = admision.enviar_solicitud(pos, titular, p["id"])
+        sol = pos["web"]["solicitud"]          # con el nombre de su DNI: la cuenta queda igual
+        cuentas.cuentas_col.update_one({"_id": ObjectId(p["id"])}, {"$set": {"nombre": sol["nombres"], "apellido": sol["apellidos"]}})
     except admision.ErroresEnvio as e:
         return JSONResponse({"ok": False, "error": str(e), "campos": e.campos}, status_code=400)
     except admision.Invalido as e:

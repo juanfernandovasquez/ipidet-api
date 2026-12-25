@@ -7358,7 +7358,7 @@ def _nombre_oficial_de_postulante(postulante_id: str) -> None:
     if of.get("error"):
         return
     actual = f"{pub.get('nombre') or ''} {pub.get('apellido') or ''}"
-    if consulta_documento.comparar(actual, of["nombre"]) == "otro":
+    if consulta_documento.comparar(actual, of) == "otro":
         raise ValueError(f"Su DNI {dni} es de {of['nombre']}: corrige su DNI o su nombre en su ficha de Público antes de darle de alta")
     pdb.publico_col.update_one({"_id": pub["_id"]}, {"$set": {"nombre": of["nombres"].title(), "apellido": of["apellidos"].title()}})
 

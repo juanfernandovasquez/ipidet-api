@@ -61,7 +61,7 @@
   <div class="tarjeta paso-post" id="solicitud">
     <h2><span class="paso-post__n">1</span> Tu solicitud de admisión</h2>
     {% if enviada %}
-      <p class="suave">Enviada el {{ ((web.enviada_at | string)[:10] | fecha).larga }}. Si necesitas corregir algo, escríbenos.</p>
+      <p class="suave">Enviada el {{ ((web.enviada_at | string)[:10] | fecha).larga }}. {% if web.nombre_verificado == 'si' %}Tus nombres y apellidos quedaron como figuran en tu DNI. {% endif %}Si necesitas corregir algo, escríbenos.</p>
       <dl class="datos">{% for titulo, campos in bloques %}{% for c, etq, _, _, tipo in campos if sol.get(c) %}<div><dt>{{ etq }}</dt><dd>{{ opciones.documento.get(sol[c], sol[c]) if tipo == 'documento' else sol[c] }}</dd></div>{% endfor %}{% endfor %}</dl>
       <h3 class="espacio-chico">Tu CV</h3>
       {{ ver_cv(web.cv_enviado or {}, cv_secciones) }}
@@ -70,6 +70,7 @@
     <form class="solicitud" data-json="{{ B }}/api/postulacion/solicitud" novalidate>
       {% for titulo, campos in bloques %}
       <fieldset class="seccion-cv"><legend>{{ titulo }}</legend>
+        {% if loop.first %}<p class="ayuda">Escribe tus nombres y apellidos como figuran en tu DNI. Al enviar los comprobamos con tu número: con ellos saldrán tu comprobante y tu registro de asociado.</p>{% endif %}
         <div class="formulario">{% for c, etq, largo, obligatorio, tipo in campos %}{{ campo(c, etq, largo, obligatorio, tipo) }}{% endfor %}</div>
       </fieldset>
       {% endfor %}

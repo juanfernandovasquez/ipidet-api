@@ -10,6 +10,9 @@ usuario, 2026-12-14: «no pretendemos guardar estos documentos en la plataforma�
   R10) con «Otra». El tipo de asociado (sede) lo decide el equipo en el panel, no el postulante.
 - **Enviar** congela la solicitud con una copia del CV (`cv_enviado`) y su `huella` (SHA-256): lo que firman los
   proponentes. Si falta algo, el servidor devuelve todos los campos que faltan a la vez (`ErroresEnvio`).
+- **El nombre es el de su DNI** (`nombre_segun_dni`, 2026-12-25): al enviar, nombres y apellidos quedan como en el DNI,
+  antes de calcular la huella, y de ahí pasan a su cuenta y a su ficha de Público. Si el DNI es de otra persona no se
+  envía, y nunca se le dice de quién es: la página no debe servir para averiguar nombres.
 - **Firmas** (`postulantes.proponentes`): el postulante (o el equipo) invita a un asociado del padrón y él firma
   desde Mi cuenta. Solo firma quien hoy puede avalar (`puede_avalar`: activo, antigüedad mínima y, si se exige,
   sin deuda de años anteriores; reglas en `config.admision_web`). Cada firma guarda fecha, IP, correo de la cuenta
@@ -400,21 +403,48 @@ def _huella(sol: dict, cv: dict) -> str:
     return hashlib.sha256(json.dumps(base, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
 
 
-def enviar_solicitud(pos: dict, titular: str) -> dict:
+def nombre_segun_dni(sol: dict, quien: str) -> tuple[dict, str]:
+    """(solicitud con el nombre oficial, "si" | "no"). «no» = documento distinto del DNI o servicio sin respuesta: se
+    envía igual y el equipo lo comprueba. `quien` = id de la cuenta, para el tope de consultas."""
+    from webapp import consulta_documento
+    from webapp.sitio import cuentas
+    if sol.get("tipo_documento") != "dni":
+        return sol, "no"
+    if not cuentas.permitido(f"dni-solicitud:{quien}", 8, 86400):
+        raise Invalido("Intentaste enviar tu solicitud muchas veces hoy. Tu avance está guardado: escríbenos y te ayudamos.")
+    if not cuentas.permitido("dni-web", 100, 86400):
+        return sol, "no"
+    of = consulta_documento.persona_de_dni(sol["numero_documento"])
+    if of.get("error"):
+        return sol, "no"
+    if consulta_documento.comparar(f"{sol['nombres']} {sol['apellidos']}", of) == "otro":
+        raise ErroresEnvio({"numero_documento": "Este DNI no corresponde a los nombres y apellidos que escribiste. "
+                                                "Revisa el número y escribe tu nombre como figura en tu DNI."})
+    return {**sol, "nombres": of["nombres"].title(), "apellidos": of["apellidos"].title()}, "si"
+
+
+def enviar_solicitud(pos: dict, titular: str, quien: str = "") -> dict:
     pos = postulantes_col.find_one({"_id": pos["_id"]})
     cv = cv_de(titular)
     sol = _web(pos).get("solicitud") or {}
     errores = errores_envio(sol, cv)
     if errores:
         raise ErroresEnvio(errores)
+    sol, verificado = nombre_segun_dni(sol, quien or titular)
     copia = {k: cv.get(k) or [] for k, _, _ in CV_SECCIONES} | {"resumen": cv.get("resumen", ""),
                                                                   "especialidades": cv.get("especialidades", ""),
                                                                   "linkedin": cv.get("linkedin", "")}
     huella = _huella(sol, copia)
     postulantes_col.update_one({"_id": pos["_id"]}, {
         "$set": {"web.estado": "enviada", "web.enviada_at": _ahora(), "web.huella": huella, "web.cv_enviado": copia,
-                 "web.titular": titular, "updated_at": _ahora()},
+                 "web.titular": titular, "web.solicitud": sol, "web.nombre_verificado": verificado, "updated_at": _ahora()},
         "$push": {"historial": _hist("solicitud web", "Envió su solicitud desde la web")}})
+    # Una sola identidad: su ficha de Público (de ahí salen su comprobante y su alta) dice lo mismo que la solicitud.
+    if ObjectId.is_valid(pos.get("prospecto_id") or ""):
+        ficha = {"nombre": sol["nombres"], "apellido": sol["apellidos"]}
+        if sol.get("tipo_documento") == "dni":
+            ficha["dni"] = sol["numero_documento"]
+        db.publico.update_one({"_id": ObjectId(pos["prospecto_id"])}, {"$set": ficha})
     pos = postulantes_col.find_one({"_id": pos["_id"]})
     sincronizar(pos)
     return pos
@@ -638,5 +668,6 @@ def resumen_panel(pos: dict) -> dict:
         sol["tipo_documento"] = TIPOS_DOCUMENTO.get(sol["tipo_documento"], sol["tipo_documento"])
     return {"estado": web.get("estado") or "", "enviada_at": web.get("enviada_at"), "solicitud": sol,
             "observacion": web.get("observacion", ""), "huella": web.get("huella", ""), "cv": cv,
+            "nombre_verificado": web.get("nombre_verificado", ""),
             "trabajo": trabajo_actual(cv), "proponentes": props, "firmas_validas": len(validas),
             "pide_proponentes": bool(web.get("pide_proponentes")), "reglas": reglas()}

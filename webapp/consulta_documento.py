@@ -105,11 +105,16 @@ def _palabras(nombre: str) -> list[str]:
     return sorted(p for p in re.split(r"[^A-Z0-9]+", t) if p)
 
 
-def comparar(nombre: str, oficial: str) -> str:
-    """«igual» (mismas palabras, sin importar orden, tildes ni mayúsculas), «parecido» (es la misma persona con el
-    nombre mal escrito o incompleto: comparten al menos dos palabras) u «otro»."""
-    a, b = _palabras(nombre), _palabras(oficial)
-    return "igual" if a == b else "parecido" if len(set(a) & set(b)) >= 2 else "otro"
+def comparar(nombre: str, persona: dict) -> str:
+    """Un nombre escrito frente al de su DNI (`persona_de_dni`): «igual» (mismas palabras, sin importar orden, tildes ni
+    mayúsculas), «parecido» (la misma persona, incompleto o mal escrito: coincide al menos un nombre de pila y un
+    apellido; solo los apellidos no basta, dos hermanos los comparten) u «otro»."""
+    a = _palabras(nombre)
+    if a == _palabras(persona["nombre"]):
+        return "igual"
+    escritas = set(a) - {"DE", "DEL", "LA", "LAS", "LOS", "Y"}
+    pila, apellidos = (escritas & set(_palabras(persona[k])) for k in ("nombres", "apellidos"))
+    return "parecido" if pila and apellidos and len(pila | apellidos) >= 2 else "otro"
 
 
 def revisar_nombre(comp: dict, member: dict | None = None) -> dict:
@@ -126,7 +131,7 @@ def revisar_nombre(comp: dict, member: dict | None = None) -> dict:
     if p.get("error"):
         return {"estado": "sin_consulta", "mensaje": f"No se pudo comprobar el nombre con el DNI {dni}: {p['error']} "
                                                      "Compáralo con su documento antes de emitir."}
-    estado = comparar(nombre, p["nombre"])
+    estado = comparar(nombre, p)
     mensaje = {"igual": "", "parecido": f"El DNI {dni} es de {p['nombre']}, pero la boleta dice «{_texto(nombre)}». Corrige el nombre.",
                "otro": f"El DNI {dni} es de {p['nombre']}, no de «{_texto(nombre)}». Revisa el número de DNI."}[estado]
     return {"estado": estado, "oficial": p["nombre"], "mensaje": mensaje}

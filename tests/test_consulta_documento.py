@@ -75,6 +75,7 @@ class TestConsulta(unittest.TestCase):
         self.assertEqual(rev("Ana Maria Prueba  Ficticia"), "igual")
         self.assertEqual(rev("Ana Maria Prueba Prueba"), "parecido")
         self.assertEqual(rev("Beto Ejemplo"), "otro")
+        self.assertEqual(rev("Beto Prueba Ficticia"), "otro")      # un hermano: mismos apellidos, otra persona
         self.assertEqual(rev("x", tipo="factura"), "")
         self.assertEqual(get.call_count, 1)
         cd._recientes.clear()
