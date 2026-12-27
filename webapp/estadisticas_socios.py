@@ -149,7 +149,7 @@ def _calcular() -> dict:
     from config.mongo_client import db
     cv_socios = db.cv.count_documents({"member_id": {"$in": ids}, "formacion.0": {"$exists": True}})
     calidad = [
-        ("Correo válido", correo_ok, "/members?email_est=sin_email"),
+        ("Correo válido", correo_ok, "/members?email_est=sin_valido"),
         ("Celular", con("celular"), "/members?tiene_celular=no"),
         ("Fecha de ingreso", sum(1 for f in ingresos.values() if f), ""),
         ("Fecha de nacimiento", sum(1 for f in nacimientos if f), ""),

@@ -137,6 +137,25 @@ def _push_or(query: dict, or_conditions: list) -> None:
         query["$or"] = or_conditions
 
 
+def _con_correo(**campos) -> dict:
+    return {"emails": {"$elemMatch": campos}}
+
+
+_FILTRO_CORREO = {      # correo principal
+    "habilitado": _con_correo(principal=True, estado="habilitado"),
+    "rebotado":   _con_correo(principal=True, estado="rebotado"),
+    "problema":   _con_correo(principal=True, estado={"$in": ["rebotado", "inhabilitado"]}),
+    "sin_valido": {"emails": {"$not": {"$elemMatch": {"estado": "habilitado"}}}},     # ninguno sirve: hay que pedirle uno
+    "sin_email":  {"emails.0": {"$exists": False}},
+}
+_FILTRO_CORREO_ALT = {  # los demás correos
+    "con_alt":      _con_correo(principal={"$ne": True}),
+    "alt_ok":       _con_correo(principal={"$ne": True}, estado="habilitado"),
+    "alt_rebotado": _con_correo(principal={"$ne": True}, estado={"$in": ["rebotado", "inhabilitado"]}),
+    "sin_alt":      {"emails": {"$not": {"$elemMatch": {"principal": {"$ne": True}}}}},
+}
+
+
 def get_members(search: str = "", estado: str = "", pago: str = "",
                 ubicacion: str = "", wp: str = "", page: int = 1, per_page: int = 50,
                 sort: str = "nombre", sort_dir: str = "asc",
@@ -165,7 +184,7 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
     if estado:
         query["estado"] = estado
     if ubicacion:
-        query["ubicacion"] = {"$regex": _re.escape(ubicacion), "$options": "i"}
+        query["ubicacion"] = {"$regex": f"^{_re.escape(ubicacion.strip())}$", "$options": "i"}
     if wp == "con":
         query["wp_user_id"] = {"$exists": True}
     elif wp == "sin":
@@ -184,38 +203,25 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
         else:
             return [], 0
 
-    if tipo_socio:
+    if tipo_socio == "sin_categoria":
+        query["tipo_socio"] = {"$in": [None, ""]}
+    elif tipo_socio:
         query["tipo_socio"] = tipo_socio
 
-    # Filtros de email
-    if email_est == "habilitado":
-        query["emails"] = {"$elemMatch": {"principal": True, "estado": "habilitado"}}
-    elif email_est == "problema":
-        query["emails"] = {"$elemMatch": {"principal": True, "estado": {"$in": ["rebotado", "inhabilitado"]}}}
-    elif email_est == "rebotado":
-        query["emails"] = {"$elemMatch": {"estado": "rebotado"}}
-    elif email_est == "sin_email":
-        _push_or(query, [{"emails": {"$exists": False}}, {"emails": {"$size": 0}}])
+    # Correos: cada columna filtra lo que muestra (el principal o los alternos) y las dos se combinan.
+    for cond in (_FILTRO_CORREO.get(email_est), _FILTRO_CORREO_ALT.get(alt_email_est)):
+        if cond:
+            query.setdefault("$and", []).append(cond)
 
     if tiene_dni == "si":
         query["dni"] = {"$exists": True, "$nin": [None, ""]}
     elif tiene_dni == "no":
-        _push_or(query, [{"dni": {"$exists": False}}, {"dni": {"$in": [None, ""]}}])
+        query["dni"] = {"$in": [None, ""]}
 
     if tiene_celular == "si":
         query["celular"] = {"$exists": True, "$nin": [None, ""]}
     elif tiene_celular == "no":
-        _push_or(query, [{"celular": {"$exists": False}}, {"celular": {"$in": [None, ""]}}])
-
-    if alt_email_est == "con_alt":
-        query["emails"] = {"$elemMatch": {"principal": False}}
-    elif alt_email_est == "sin_alt":
-        _push_or(query, [
-            {"emails": {"$not": {"$elemMatch": {"principal": False}}}},
-            {"emails": {"$exists": False}}, {"emails": {"$size": 0}},
-        ])
-    elif alt_email_est == "alt_rebotado":
-        query["emails"] = {"$elemMatch": {"principal": False, "estado": {"$in": ["rebotado", "inhabilitado"]}}}
+        query["celular"] = {"$in": [None, ""]}
 
     # Orden
     sort_key   = "apellidos" if sort == "nombre" else "member_id"
