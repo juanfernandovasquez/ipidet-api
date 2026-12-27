@@ -170,7 +170,7 @@
         {% endcall %}
         {% if f.fraccionar %}
         <div class="fraccionar">
-          <span>¿Prefieres pagarla en cuotas? Cada cuota se paga por depósito o transferencia.</span>
+          <span>¿Prefieres pagarla en cuotas? Cada cuota se paga con tarjeta, depósito o transferencia.</span>
           {% for o in f.fraccionar %}
           <button class="btn btn--borde btn--chico" type="button" data-post="{{ B }}/api/cuotas/fraccionar"
                   data-cuerpo='{{ {"payment_id": f.payment_id, "cuotas": o.n} | tojson }}'

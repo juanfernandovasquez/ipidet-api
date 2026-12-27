@@ -89,7 +89,7 @@ def vigente(valores: dict[str, str] | None = None) -> dict:
             "a_quien_corresponde": "Provincias = quien vive en cualquier departamento del Perú fuera de Lima. Lima y el "
                                    "extranjero pagan la de Lima.",
             "fraccionamiento": f"Solo la cuota anual de Lima, en {r['min_cuotas']} a {r['max_cuotas']} cuotas iguales. "
-                               "Cada cuota se paga por depósito o transferencia y tiene su comprobante. Cualquier otra "
+                               "Cada cuota se paga con tarjeta, depósito o transferencia y tiene su comprobante. Cualquier otra "
                                "condición (otros plazos, varios años juntos, descuentos) la decide el equipo.",
         },
     }

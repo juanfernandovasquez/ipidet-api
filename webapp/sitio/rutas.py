@@ -806,7 +806,6 @@ def pagar(request: Request, orden_id: str):
                    aviso_ok=request.query_params.get("ok", "")[:200], aviso_error=request.query_params.get("error", "")[:300],
                    metodos=[m for m in pagos.disponibles("eventos" if o["tipo"] == "evento" else "cuotas")
                             if fraccionamiento.medio_permitido_web(o, m)],
-                   solo_deposito=fraccionamiento.es_cuota_de_fraccionamiento(o),
                    boleta_fija=(p.get("documento") or {}).get("tipo") == "dni",
                    fact={**f, "dni": f.get("dni") or ((p.get("socio") or {}).get("dni") or ""),
                          "nombre": f.get("nombre") or p["nombre_completo"],
@@ -829,7 +828,7 @@ def api_niubiz_iniciar(request: Request, orden_id: str, datos: dict = Body(...))
         return _error("El pago con tarjeta no está disponible.", 502)
     from webapp import fraccionamiento
     if not fraccionamiento.medio_permitido_web(o, tarjeta=True):
-        return _error("Las cuotas de un fraccionamiento se pagan por depósito o transferencia.", 422)
+        return _error("Esta solicitud no se puede pagar con tarjeta.", 422)
     if o.get("estado") not in ordenes.SIN_COBRAR:
         raise ordenes.Invalido("Esta solicitud ya no admite pagos.")
     fact = ordenes._facturacion(identidad.para_boleta(p, {k: str(datos.get(k) or "") for k in (

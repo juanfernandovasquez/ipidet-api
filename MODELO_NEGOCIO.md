@@ -93,7 +93,7 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
   cambia su estado.
 - **Pago parcial**: paga a cuenta; queda «parcial» hasta completar.
 - **Fraccionamiento**: el total del año en **2 o 3 cuotas iguales**; **solo la cuota de Lima** (ordinarios). En la página
-  web una cuota de fraccionamiento se paga por depósito o transferencia (sin tarjeta).
+  web una cuota de fraccionamiento se paga con tarjeta, depósito o transferencia (tarjeta desde 2026-12-27).
 - **Acuerdos de varios años** (pocos casos heredados, deudas anteriores a 2025): un solo plan de cuotas que cubre
   varios años; lo cobrado se aplica del año más antiguo al más nuevo.
 

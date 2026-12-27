@@ -19,7 +19,7 @@ NUEVAS = [
      "avance de la postulación se ve en {url_cuenta}."),
     ("¿Cuánto cuesta la cuota anual y se puede pagar en partes?", "Cuotas y pagos",
      "La cuota anual {periodo} es de {cuota_lima} para Lima y de {cuota_provincia} para provincias. La cuota de Lima puede "
-     "pagarse hasta en {max_cuotas} cuotas iguales, por depósito o transferencia. Se paga o se fracciona en {url_cuotas}, "
+     "pagarse hasta en {max_cuotas} cuotas iguales, con tarjeta, depósito o transferencia. Se paga o se fracciona en {url_cuotas}, "
      "ingresando con el correo registrado en IPIDET."),
     ("¿Cómo pago mi cuota o veo cuánto debo?", "Cuotas y pagos",
      "En {url_cuotas}, ingresando con el correo registrado en IPIDET (llega un código, no hay contraseña), se ve lo pendiente "

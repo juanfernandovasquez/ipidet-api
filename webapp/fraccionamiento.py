@@ -6,8 +6,8 @@
   descuento). No se agregan cuotas sueltas: el plan se arma de una vez.
 - **Desde la página web**, el socio solo fracciona el **período actual** (nunca uno pasado, p. ej. 2025). El equipo,
   desde el panel, cualquiera.
-- **Cada cuota se paga por depósito o transferencia** (cuenta bancaria o recaudadora); la tarjeta solo para el pago
-  completo (`medio_permitido_web`).
+- **Cada cuota se paga con tarjeta, depósito o transferencia** (cuenta bancaria o recaudadora); la tarjeta se aceptó
+  para las cuotas el 2026-12-27, antes era solo para el pago completo (`medio_permitido_web`).
 - **Un comprobante por cada cuota**, al registrar su cobro (`registrar_cobro`).
 - **Al cobrar la última cuota el pago pasa solo a «pagado»** (`db._sync_estado_from_cuotas`).
 Nada de esto se escribe en el código como dato: las reglas viven en `config.fraccionamiento_config` (R10).
@@ -148,11 +148,9 @@ def es_cuota_de_fraccionamiento(orden: dict) -> bool:
 
 
 def medio_permitido_web(orden: dict, metodo: dict | None = None, tarjeta: bool = False) -> bool:
-    """Una cuota de fraccionamiento se paga solo por depósito o transferencia (cuenta bancaria o recaudadora)."""
-    if not es_cuota_de_fraccionamiento(orden):
+    """Una cuota de fraccionamiento se paga con tarjeta, depósito o transferencia (cuenta bancaria o recaudadora)."""
+    if tarjeta or not es_cuota_de_fraccionamiento(orden):
         return True
-    if tarjeta:
-        return False
     return (metodo or {}).get("tipo") == "deposito"
 
 
@@ -258,7 +256,7 @@ def _correo_recordatorio(socio: dict, pago: dict, cuotas: list[dict]) -> tuple[s
       <p style="color:#475569;line-height:1.6">{intro} Fraccionamiento de tu {escape(plan)}:</p>
       <table style="border-collapse:collapse;margin:12px 0;color:#1e293b;font-size:14px">{filas}</table>
       <p style="color:#64748b;font-size:13px">Llevas {pagadas} de {n_total} cuotas pagadas.</p>
-      <p style="color:#475569;line-height:1.6">Puedes pagarlas por depósito o transferencia a la cuenta de IPIDET e informar el pago desde tu cuenta en la página web.</p>
+      <p style="color:#475569;line-height:1.6">Puedes pagarlas con tarjeta desde tu cuenta en la página web, o por depósito o transferencia a la cuenta de IPIDET e informar ahí el pago.</p>
       {enlace}
       <p style="color:#475569;line-height:1.6">{cierre} Si ya pagaste, escríbenos a {escape(org.get('email') or '')} y lo revisamos.</p>
       <p style="color:#475569;line-height:1.6;margin-top:24px">Cordialmente,<br><strong>Equipo IPIDET</strong></p>
