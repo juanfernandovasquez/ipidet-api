@@ -95,8 +95,11 @@ def ventas(cache: dict) -> list[dict]:
             numero = f.get("numero") if tipo != "pago" else None
             if bancos.clave_vinculo(tipo, str(p["_id"]), numero) in de_la_web:
                 continue
-            op = por_wc.get(f.get("pagado_por")) or por_id.get(str(f.get("operacion") or "").strip())
-            agregar(bancos.registro(tipo, str(p["_id"]), numero, cache), f["fecha_pago"], "cobranzas", op)
+            anotado = str(f.get("operacion") or "").strip()
+            op = por_wc.get(f.get("pagado_por")) or por_id.get(anotado)
+            es_id = re.fullmatch(r"\d{15}", anotado)   # el ID de Niubiz tiene 15 dígitos; una operación del BCP, 6 o 7
+            agregar(bancos.registro(tipo, str(p["_id"]), numero, cache), f["fecha_pago"], "cobranzas", op,
+                    **({"id_niubiz": anotado} if es_id and not op else {}))
 
     movs = {m["_id"]: m for m in db.bancos_movimientos.find({"claves": {"$exists": True}, "fecha": {"$gte": INICIO}, "monto": {"$gt": 0}},
                                                             {"fecha": 1, "estado_id": 1, "claves": 1})}

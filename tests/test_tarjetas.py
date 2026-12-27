@@ -14,6 +14,7 @@ ABONO = "DE COMPANIA PERUANA DE"
 class Tarjetas(unittest.TestCase):
     def setUp(self):
         limpiar()
+        bancos.asegurar_indices()     # los mismos de producción: lo repetido no se duplica
         from config import catalogos
         db.config.insert_one({"_id": "categorias_movimiento_banco", "valores": ["Comisión de tarjetas (Niubiz)"]})
         catalogos.invalidar()
@@ -138,6 +139,58 @@ class Tarjetas(unittest.TestCase):
         self.assertEqual(bancos.auto_conciliar(self.eid)["ligados"], 1)
         self.assertTrue(self.conciliado(m))
         self.assertEqual(set(self.estados().values()), {"conciliada"})
+
+    @staticmethod
+    def excel(filas):
+        import io
+        import openpyxl
+        wb = openpyxl.Workbook()
+        for f in filas:
+            wb.active.append(f)
+        b = io.BytesIO()
+        wb.save(b)
+        return b.getvalue()
+
+    def archivos(self, ventas, abonado):
+        """Las dos descargas, con sus formatos: «Últimos movimientos» del BCP y «Mis depósitos — detalle» de Niubiz."""
+        banco = self.excel([["Cuenta", "193-1234567-0-12 - PRUEBA"], ["Moneda", "Soles"], [],
+                            ["Fecha", "Fecha valuta", "Descripción operación", "Monto", "Sucursal - agencia", "Nº operación", "Usuario"],
+                            ["22/12/2026", "", ABONO, abonado, "111-008", "0840001", "X"]])
+        cab = ["Cód. Comercio", "Fecha y Hora de Operación", "Fecha de depósito", "Tipo de Operación", "Tarjeta", "Marca de Tarjeta",
+               "Importe de Operación", "Comisión Total", "IGV", "Suma Depositada", "ID Operación"]
+        niubiz = self.excel([cab] + [["1", "21-12-2026 10:15:00", "23-12-2026", "Ventas", "411111******1111", "VI", imp, -imp * .04, 0,
+                                      imp * .96, tid] for tid, imp in ventas])
+        return ("banco.xlsx", banco), ("niubiz.xlsx", niubiz)
+
+    def test_dos_archivos_juntos_ligan_solos(self):
+        db.bancos_estados.delete_many({})
+        ids = [f"99526357000000{i}" for i in range(5)]
+        for t in ids[:4]:
+            self.web("21", t)
+        self.cuota("21", operacion=ids[4])
+        self.assertEqual({v["id_niubiz"] for v in tarjetas.ventas({})}, set(ids))     # el anotado a mano se ve antes del reporte
+        banco, niubiz = self.archivos([(t, 500.0) for t in ids[:4]] + [(ids[4], 200.0)], 2112.0)
+        msg = bancos.cargar_archivos([niubiz, banco], "prueba")                       # en cualquier orden
+        self.assertIn("ligados solos: 1", msg)
+        self.assertEqual(set(self.estados().values()), {"conciliada"})
+        self.assertIn("ligados solos: 0", bancos.cargar_archivos([banco, niubiz], "prueba"))   # repetirlos no duplica
+        self.assertEqual((db.bancos_movimientos.count_documents({}), db.bancos_niubiz_ops.count_documents({})), (1, 5))
+
+    def test_por_separado_da_lo_mismo(self):
+        db.bancos_estados.delete_many({})
+        self.web("21", "995263570000001")
+        banco, niubiz = self.archivos([("995263570000001", 500.0)], 480.0)
+        bancos.cargar_archivos([niubiz], "prueba")
+        self.assertEqual(self.estados(), {"995263570000001": "abonada"})
+        bancos.cargar_archivos([banco], "prueba")
+        self.assertEqual(self.estados(), {"995263570000001": "conciliada"})
+
+    def test_un_archivo_que_no_sirve_no_deja_cargar_nada(self):
+        banco, _ = self.archivos([("995263570000001", 500.0)], 480.0)
+        with self.assertRaises(ValueError) as e:
+            bancos.cargar_archivos([banco, ("otro.xlsx", self.excel([["Hola"]]))], "prueba")
+        self.assertIn("otro.xlsx", str(e.exception))
+        self.assertEqual(db.bancos_movimientos.count_documents({}), 0)
 
     def test_reporte_con_una_venta_sin_id_se_propone(self):
         self.web("21", "T1")

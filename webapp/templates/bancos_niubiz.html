@@ -13,36 +13,27 @@
 {% include "_aviso_query.html" %}
 <div class="space-y-6 max-w-6xl">
 
-  <p class="text-sm text-slate-500 max-w-3xl">
-    Niubiz deposita las ventas con tarjeta menos su comisión, el IGV, un costo por transacción y, a veces, la deuda del
-    mantenimiento mensual. Aquí se ve qué ventas faltan depositar y quiénes forman cada abono. Con el reporte de Niubiz,
-    cada venta se liga sola por su ID de operación; con solo el correo, la plataforma propone el grupo completo de ventas
-    y tú lo confirmas con un clic.
-  </p>
+  {# Un solo lugar para los dos archivos: se reconocen por su contenido (bancos.cargar_archivos) #}
+  <section class="bg-white rounded-2xl border border-slate-200 p-5" x-data="{ nombres: [] }" aria-labelledby="t-subir">
+    <h2 id="t-subir" class="font-semibold text-slate-800">Actualizar: sube los dos archivos</h2>
+    <p class="text-sm text-slate-600 mt-1">Juntos o por separado. Cada abono queda ligado solo a quienes pagaron, por el ID de Niubiz.</p>
+    <div class="grid sm:grid-cols-2 gap-3 mt-3 text-sm text-slate-600">
+      <div class="rounded-xl bg-slate-50 p-3"><p class="font-medium text-slate-800">1. Banco</p>
+        <p>BCP → Últimos movimientos → descargar Excel.</p></div>
+      <div class="rounded-xl bg-slate-50 p-3"><p class="font-medium text-slate-800">2. Niubiz</p>
+        <p><a href="https://www.niubizenlinea.com.pe/reportes/depositos" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline">Mis depósitos</a>
+          → fechas → Buscar → Descargar reportes → Descargar detalle → Excel.</p>
+        {% if ultimo_reporte %}<p class="text-xs text-slate-500 mt-1">Cargado hasta el {{ ultimo_reporte | format_fecha }}. Las fechas repetidas no se duplican.</p>{% endif %}</div>
+    </div>
+    <form method="post" action="/bancos/niubiz/subir" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2 mt-3">
+      <label class="btn-ghost cursor-pointer relative"><i class="fa-solid fa-paperclip mr-1" aria-hidden="true"></i>
+        <span x-text="nombres.length ? nombres.join(' + ') : 'Elegir archivos'">Elegir archivos</span>
+        <input type="file" name="archivo" accept=".xlsx,.csv,.txt" multiple class="sr-only" required @change="nombres = [...$event.target.files].map(a => a.name)"></label>
+      <button type="submit" class="btn-primary" :disabled="nombres.length === 0"><i class="fa-solid fa-upload mr-1" aria-hidden="true"></i>Subir</button>
+    </form>
+  </section>
 
   {% include "_niubiz_cuenta.html" %}
-
-  {# Subir el reporte del mes #}
-  <section class="bg-white rounded-2xl border border-slate-200 p-5" x-data="{ nombre: '' }">
-    <div class="flex flex-wrap items-start gap-4">
-      <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center shrink-0" aria-hidden="true"><i class="fa-solid fa-file-excel"></i></div>
-      <div class="flex-1 min-w-64">
-        <h2 class="font-semibold text-slate-800">Subir el reporte de Niubiz en Línea</h2>
-        <ol class="text-sm text-slate-600 mt-1 list-decimal pl-5 space-y-0.5">
-          <li>En <a href="https://www.niubizenlinea.com.pe/reportes/depositos" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline">Niubiz en Línea → Reportes → Mis depósitos</a>, elige las fechas (hasta unos dos meses) y pulsa «Buscar».</li>
-          <li>«Descargar reportes» → «Descargar detalle» → <strong>EXCEL</strong>.</li>
-          <li>Súbelo aquí. Puedes subir tramos que se repitan: lo que ya está no se duplica.</li>
-        </ol>
-        {% if ultimo_reporte %}<p class="text-xs text-slate-500 mt-2">Último depósito cargado del reporte: {{ ultimo_reporte | format_fecha }}.</p>{% endif %}
-      </div>
-      <form method="post" action="/bancos/niubiz/subir" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2">
-        <label class="btn-ghost cursor-pointer"><i class="fa-solid fa-paperclip mr-1" aria-hidden="true"></i>
-          <span x-text="nombre || 'Elegir archivo'">Elegir archivo</span>
-          <input type="file" name="archivo" accept=".xlsx,.csv,.txt" class="sr-only" required @change="nombre = $event.target.files[0]?.name || ''"></label>
-        <button type="submit" class="btn-primary" :disabled="!nombre"><i class="fa-solid fa-upload mr-1" aria-hidden="true"></i>Subir</button>
-      </form>
-    </div>
-  </section>
 
   {% if anios | length > 1 %}
   <nav class="flex flex-wrap gap-2" aria-label="Año">

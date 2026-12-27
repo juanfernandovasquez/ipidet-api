@@ -1753,25 +1753,54 @@ def ver_avisos_niubiz(request: Request, anio: str = ""):
 def _cargar_reporte_niubiz(raw: bytes, nombre: str, usuario: str) -> tuple[dict, int]:
     h = bancos_niubiz.cargar_reporte(raw, nombre, usuario)
     # Los meses del banco de esas fechas se revisan otra vez: ahora cada depósito trae sus ventas
+    # (Niubiz fecha el depósito uno o dos días después que el banco: sin margen, el último abono cargado no se revisaba)
     ligados = 0
-    for e in list(estados_col.find({"desde": {"$lte": h["hasta"]}, "hasta": {"$gte": h["desde"]}}, {"_id": 1})):
+    desde = (date.fromisoformat(h["desde"]) - timedelta(days=5)).isoformat()
+    for e in list(estados_col.find({"desde": {"$lte": h["hasta"]}, "hasta": {"$gte": desde}}, {"_id": 1})):
         ligados += auto_conciliar(e["_id"])["ligados"]
     return h, ligados
 
 
+def cargar_archivos(archivos: list[tuple[str, bytes]], usuario: str) -> str:
+    """Movimientos del BCP y reporte de Niubiz, juntos o por separado y en cualquier orden: cada archivo se reconoce por
+    su contenido. Todos se leen antes de guardar nada: si uno no sirve, no se carga ninguno. El banco entra primero, así
+    el reporte ya encuentra los abonos y los liga por el ID de cada venta. Devuelve el resumen para la pantalla."""
+    banco, niubiz = [], []
+    for nombre, raw in archivos:
+        try:
+            bancos_bcp.leer_movimientos(raw)
+            banco.append((nombre, raw))
+            continue
+        except ValueError as e:
+            motivo_bcp = str(e)
+        try:
+            bancos_niubiz.leer_reporte(raw, nombre)
+            niubiz.append((nombre, raw))
+        except ValueError as e:
+            raise ValueError(f"«{nombre}» no se reconoce, y no se cargó ningún archivo. Como movimientos del BCP: {motivo_bcp} "
+                             f"Como reporte de Niubiz: {e}")
+    ligados, partes = 0, []
+    for nombre, raw in banco:
+        h = cargar_movimientos(raw, nombre, usuario)
+        ligados += h["ligados"]
+        partes.append(f"BCP: {h['nuevos']} movimiento(s) nuevo(s)"
+                      + (f", {h['cerrados']} de un mes que ya tiene estado de cuenta" if h["cerrados"] else ""))
+    for nombre, raw in niubiz:
+        h, n = _cargar_reporte_niubiz(raw, nombre, usuario)
+        ligados += n
+        partes.append(f"Niubiz: {h['nuevas']} operación(es) nueva(s)")
+    return ". ".join(partes) + f". Abonos y cargos ligados solos: {ligados}."
+
+
 @router.post("/bancos/niubiz/subir")
-async def subir_reporte_niubiz(request: Request, archivo: UploadFile = File(...)):
-    raw = await archivo.read()
-    if len(raw) > 10_000_000:
-        return _volver("/bancos/niubiz", error="El archivo pesa más de 10 MB.")
+async def subir_reporte_niubiz(request: Request, archivo: list[UploadFile] = File(...)):
+    archivos = [(a.filename or "archivo", await a.read()) for a in archivo[:6]]
+    if any(len(raw) > 10_000_000 for _, raw in archivos):
+        return _volver("/bancos/niubiz", error="Un archivo pesa más de 10 MB.")
     try:
-        h, ligados = await run_in_threadpool(_de_a_una, _cargar_reporte_niubiz, raw, archivo.filename or "", _usuario(request))
+        msg = await run_in_threadpool(_de_a_una, cargar_archivos, archivos, _usuario(request))
     except ValueError as e:
         return _volver("/bancos/niubiz", error=str(e))
-    msg = (f"Reporte cargado: {h['operaciones']} operaciones ({h['nuevas']} nuevas), {h['ventas']} ventas y "
-           f"{h['depositos']} depósitos del {h['desde'][8:]}/{h['desde'][5:7]} al {h['hasta'][8:]}/{h['hasta'][5:7]}.")
-    if ligados:
-        msg += f" {ligados} depósito(s) del banco se ligaron solos (revísalos)."
     return _volver("/bancos/niubiz", ok=msg)
 
 

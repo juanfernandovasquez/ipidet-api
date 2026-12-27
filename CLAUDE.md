@@ -2383,6 +2383,9 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
   - **Con el reporte del portal** se liga solo, por el ID de cada venta: `pasarela.transaccion`, `WC#…` o, en un cobro registrado a mano, el ID completo escrito en su «N.º de operación». Si a una venta le falta el ID y hay un único cobro de ese día y monto, se propone; no se liga sola.
   - **Con solo el correo** (o sin aviso), `grupo_de` compara el abono con el grupo COMPLETO de ventas por depositar de los últimos días seguidos, nunca con una combinación escogida (así fallaba con 7 ventas iguales). Es una propuesta de un clic, no una llave: `auto_conciliar` no la liga. Amex y Diners no entran (las deposita otra entidad).
   - Al conciliar un pedido web se forma su depósito de ingresos con su comprobante emitido (`_comprobante_de` acepta `orden`) y el depósito reserva también la clave del pedido, para que Pagos web diga «En el banco». Si el reporte llega después y sus ID no son los de las ventas ligadas, la lista marca «No coincide con el reporte».
+  - **Un solo lugar para subir** (pedido del usuario, 2026-12-26: «conciliar de manera sencilla»): arriba en `/bancos/niubiz` se eligen el Excel del BCP y el de Niubiz, juntos o por separado; `bancos.cargar_archivos` reconoce cada uno por su contenido, los lee todos antes de guardar y carga primero el banco. No volver a separar los pasos en dos pantallas.
+  - La fecha de depósito de Niubiz es posterior a la del banco: al cargar el reporte se revisan los meses con 5 días de margen.
+  - La página de WordPress se apaga pronto: no agregar nada para ella. A un cobro con tarjeta registrado a mano se le escribe su ID de Niubiz (15 dígitos, en «Mis ventas» de Niubiz en Línea) en «N.º de operación».
   - Pruebas: `tests/test_tarjetas.py`.
 
 ### Lo aprendido de Niubiz y del banco (2026-12-07)
