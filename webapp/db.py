@@ -3894,6 +3894,10 @@ def _codigo_sunat_para_producto(tipo: str, periodo: str) -> str | None:
         return f"CUOTA-F-{periodo}"
     if tipo == "fraccionamiento":
         return "FRACC-CUOTA"
+    if tipo == "cuota_ingreso":
+        return "INGRESO"
+    if tipo == "cuota_ingreso_filial":
+        return "INGRESO-F"
     return None
 
 
@@ -3902,7 +3906,7 @@ def _sync_productos_codigo_sunat():
     Solo escribe el campo si está vacío o ausente — no pisa ediciones manuales.
     Genera el código dinámicamente desde tipo + periodo, sin años hardcodeados."""
     for prod in productos_col.find(
-        {"$or": [{"codigo_sunat": {"$exists": False}}, {"codigo_sunat": ""}]}
+        {"codigo_sunat": {"$in": [None, ""]}}
     ):
         codigo = _codigo_sunat_para_producto(prod.get("tipo", ""), prod.get("periodo", ""))
         if codigo:
@@ -3930,6 +3934,7 @@ def create_producto(nombre: str, tipo: str, precio: float | None,
                     codigo_wc: str = "", codigo_sunat: str = "",
                     cuota_numero: int | None = None,
                     wc_product_id: int | None = None, tipo_afectacion: str = "") -> str:
+    codigo_sunat = codigo_sunat.strip() or _codigo_sunat_para_producto(tipo, periodo.strip()) or ""
     doc = {
         "nombre":        nombre.strip(),
         "tipo":          tipo,

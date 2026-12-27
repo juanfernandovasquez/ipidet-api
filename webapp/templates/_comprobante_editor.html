@@ -563,12 +563,12 @@
           <div x-show="!editId && form.tipo !== 'recibo'">
             <label class="block text-xs font-medium text-slate-600 mb-2">¿Dónde se emite?</label>
             <div class="flex rounded-xl border border-slate-200 overflow-hidden text-sm">
-              <button type="button" @click="form.origen = 'sol'"
-                      :class="form.origen === 'sol' ? 'bg-slate-700 text-white font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'"
-                      class="flex-1 px-3 py-2">Portal SOL</button>
               <button type="button" @click="form.origen = 'plataforma'; form.numero = ''"
                       :class="form.origen === 'plataforma' ? 'bg-brand-700 text-white font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'"
-                      class="flex-1 px-3 py-2 border-l border-slate-200">Plataforma (SUNAT)</button>
+                      class="flex-1 px-3 py-2">Plataforma (SUNAT)</button>
+              <button type="button" @click="form.origen = 'sol'"
+                      :class="form.origen === 'sol' ? 'bg-slate-700 text-white font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'"
+                      class="flex-1 px-3 py-2 border-l border-slate-200">Portal SOL</button>
             </div>
           </div>
 
@@ -658,7 +658,7 @@ function editorComprobante() {
   const nuevoForm = () => ({
     tipo: 'boleta', fecha: hoyLocal(), fecha_pago: '', fecha_carga: '',
     empresa: '', empresa_id: '', ruc: '', numero: '', medio_pago: '', concepto: '', orden_compra: '',
-    origen: 'sol', modalidad: 'contado', cuotas: [], fecha_vencimiento: '',
+    origen: 'plataforma', modalidad: 'contado', cuotas: [], fecha_vencimiento: '',
   });
   return {
     productos: [],
@@ -766,7 +766,7 @@ function editorComprobante() {
         fecha_vencimiento: comp.fecha_vencimiento || '',
         modalidad: (comp.cuotas_credito || []).length || comp.fecha_vencimiento ? 'credito' : 'contado',
         cuotas: (comp.cuotas_credito || []).map(c => ({ monto: Number(c.monto).toFixed(2), fecha_venc: c.fecha_venc })),
-        origen: comp.origen_emision || 'sol',
+        origen: comp.origen_emision || (comp.numero ? 'sol' : 'plataforma'),
       });
       this.destinatario = { member_id: comp.destinatario_id || '', nombre: comp.destinatario_nombre || '', dni: comp.destinatario_dni || '' };
       const sm = {};

@@ -263,6 +263,17 @@ class PagoDeIngreso(unittest.TestCase):
         self.assertEqual(self.c.post("/postulantes/etapa", json={"ids": [otro], "etapa": "socio"}).status_code, 400)
         self.assertEqual(self.c.post("/postulantes/etapa", json={"ids": [otro], "etapa": "rechazado"}).status_code, 400)
 
+    def test_productos_de_ingreso_llevan_codigo_en_la_linea(self):
+        from webapp import db as pdb
+        db.productos.update_many({}, {"$set": {"codigo_sunat": None}})
+        db.productos.update_one({"tipo": "cuota_provincia"}, {"$set": {"codigo_sunat": "PROPIO"}})
+        pdb._sync_productos_codigo_sunat()
+        cod = {p["tipo"]: p for p in db.productos.find({})}
+        self.assertEqual([cod[t]["codigo_sunat"] for t in ("cuota_ingreso", "cuota_ingreso_filial", "cuota_provincia")],
+                         ["INGRESO", "INGRESO-F", "PROPIO"])     # lo que escribió el equipo no se pisa
+        linea = pdb.completar_lineas([{"producto_id": str(cod["cuota_ingreso"]["_id"]), "monto": 780.0}])[0]
+        self.assertEqual(linea["codigo_sunat"], "INGRESO")
+
 
 if __name__ == "__main__":
     unittest.main()
