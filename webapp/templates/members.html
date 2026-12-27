@@ -468,7 +468,7 @@ function membersExport() {
     exportar() {
       const selected = Object.keys(this.cols).filter(k => this.cols[k]);
       if (!selected.length) { alert('Selecciona al menos una columna.'); return; }
-      window.location.href = '/members/export?{{ qf }}&cols=' + selected.join(',');
+      window.location.href = {{ ("/members/export?" ~ qf ~ "&cols=") | tojson }} + selected.join(',');
       document.getElementById('modal-export').classList.add('hidden');
     }
   };

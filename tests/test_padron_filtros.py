@@ -44,6 +44,40 @@ class Filtros(unittest.TestCase):
             self.socios.append(m)
         db.members.insert_many([dict(m) for m in self.socios])
 
+    def test_excel_trae_lo_mismo_que_la_tabla(self):
+        """El enlace que arma la pantalla (el del botón «Exportar Excel») respeta todos los filtros puestos."""
+        import io
+        import json
+        import re
+        from unittest import mock
+        from urllib.parse import parse_qsl, urlencode, urlsplit
+
+        import openpyxl
+        from starlette.requests import Request
+
+        from webapp import app as a, auth
+        admin = {"email": "x@ejemplo.test", "role": "admin", "permisos": {}, "acciones": [], "propios": {}, "por_cargo": []}
+
+        def pedir(ruta, f):
+            return Request({"type": "http", "method": "GET", "path": ruta, "raw_path": ruta.encode(), "query_string": urlencode(f).encode(),
+                            "headers": [], "session": {"user_email": admin["email"], "user_role": "admin"}, "app": a.app,
+                            "server": ("l", 80), "client": ("127.0.0.1", 1), "scheme": "http", "root_path": ""})
+
+        for f in ({"tiene_dni": "no", "tipo_socio": "ordinario"}, {"tiene_celular": "si", "ubicacion": "La Libertad"},
+                  {"email_est": "rebotado", "alt_email_est": "alt_ok"}, {"search": "PRUEBA 1", "tiene_dni": "si"}, {}):
+            with self.subTest(f), mock.patch.object(auth, "acceso", return_value=admin):
+                html = a.members_list(pedir("/members", f), **f).body.decode()
+                enlace = json.loads(re.search(r'window\.location\.href = (".*?") \+', html).group(1))
+                q = dict(parse_qsl(urlsplit(enlace).query))
+                self.assertEqual({k: v for k, v in q.items() if v}, f)
+                r = a.members_export(pedir("/members/export", q), **{**q, "cols": "id"})
+
+                async def leer():
+                    return b"".join([x async for x in r.body_iterator]) if hasattr(r, "body_iterator") else r.body
+                import asyncio
+                hoja = openpyxl.load_workbook(io.BytesIO(asyncio.run(leer()))).active
+                self.assertEqual(sorted(c.value for c in hoja["A"][1:]), self.ids(**f))
+
     def ids(self, **f):
         docs, total = pdb.get_members(per_page=100, **f)
         self.assertEqual(len(docs), total)
