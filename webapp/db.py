@@ -493,13 +493,21 @@ def _rx_email(email: str) -> dict:
     return {"$regex": f"^{_re.escape(email.strip())}$", "$options": "i"}
 
 
-def registrar_rebote(email: str, tipo: str, motivo: str = "", origen: str = "") -> dict:
+def email_en_uso(email: str) -> bool:
+    """¿Se le sigue escribiendo a esta dirección? (habilitada en algún socio o en Público)"""
+    rx = _rx_email((email or "").strip().lower())
+    return bool(members_col.find_one({"emails": {"$elemMatch": {"email": rx, "estado": "habilitado"}}}, {"_id": 1})
+                or publico_col.find_one({"email": rx, "email_estado": {"$ne": "rebotado"}}, {"_id": 1}))
+
+
+def registrar_rebote(email: str, tipo: str, motivo: str = "", origen: str = "", cambiar_principal: bool = True) -> dict:
     """Un correo no se pudo entregar a `email` (aviso de Gmail o webhook de Brevo).
 
     hard → el email del socio queda «rebotado» (no recibe comunicaciones) y, si era el principal, pasa a
     principal el siguiente habilitado; en Público la ficha queda con `email_estado: rebotado`.
     soft (buzón lleno) → el email sigue habilitado, pero si era el principal y el socio tiene otro
-    habilitado, ese otro pasa a principal. En Público solo se anota. Devuelve qué se tocó."""
+    habilitado, ese otro pasa a principal (salvo cambiar_principal=False). En Público solo se anota.
+    Devuelve qué se tocó."""
     email = (email or "").strip().lower()
     res: dict = {"email": email, "tipo": tipo, "socios": [], "publico": []}
     if not email or tipo not in ("hard", "soft"):
@@ -516,7 +524,7 @@ def registrar_rebote(email: str, tipo: str, motivo: str = "", origen: str = "") 
                                {"$set": cambios, "$inc": {"emails.$.bounce_count": 1}})
         era_principal = bool(actual.get("principal"))
         nuevo = ""
-        if tipo == "soft" and era_principal:
+        if tipo == "soft" and era_principal and cambiar_principal:
             # Buzón lleno: no se inhabilita (puede liberarse), pero se escribe al otro email si lo hay.
             otro = next((e for e in m.get("emails") or [] if e.get("estado") == "habilitado"
                          and (e.get("email") or "").lower() != email and e.get("bounce_type") != "soft"), None)

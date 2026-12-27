@@ -136,6 +136,23 @@ async def _ejecutar_programados():
 
 # ── Agente de correos ──────────────────────────────────────────────────────────
 
+REBOTES_TICK = 1800  # segundos; Brevo se consulta una vez al día (webapp/brevo_rebotes.py)
+
+
+async def run_rebotes_brevo_scheduler():
+    """Pregunta a Brevo, una vez al día, qué correos rebotaron."""
+    from webapp import brevo_rebotes
+    await asyncio.sleep(90)  # deja terminar el arranque
+    while True:
+        try:
+            res = await asyncio.to_thread(brevo_rebotes.revisar_si_toca)
+            if res:
+                logger.info("Rebotes de Brevo: %s", res)
+        except Exception as exc:
+            logger.error("Rebotes de Brevo: error en el scheduler — %s", exc)
+        await asyncio.sleep(REBOTES_TICK)
+
+
 AGENTE_TICK = 60  # segundos; la frecuencia real (intervalo_min) se edita en /inbox/configuracion
 
 

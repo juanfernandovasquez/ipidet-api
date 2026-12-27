@@ -322,6 +322,7 @@ async def _startup():
     import asyncio
     asyncio.create_task(scheduler.run_programados_scheduler())
     asyncio.create_task(scheduler.run_agente_correo_scheduler())
+    asyncio.create_task(scheduler.run_rebotes_brevo_scheduler())
     # Backfills de datos históricos: como máximo una vez al día (Render despierta la web muchas veces).
     def _backfills():
         # Sin inferencias (R8): solo se resincroniza lo que ya está ligado por FK.
@@ -5421,13 +5422,20 @@ async def producto_delete(producto_id: str):
 
 @app.get("/comunicaciones/rebotes", response_class=HTMLResponse)
 def comunicaciones_rebotes(request: Request):
-    from webapp import agente_correo as _ac
+    from webapp import agente_correo as _ac, brevo_rebotes
     rebotes = pdb.get_bounced_emails()
     avisos_pendientes = agente_db.correos_col.count_documents(
         {**_ac._Q_AVISOS_REBOTE, "rebote_revisado": {"$ne": True}})
     return templates.TemplateResponse(request, "rebotes.html", _ctx(
         request, rebotes=rebotes, avisos_pendientes=avisos_pendientes,
-        brevo_webhook=bool(BREVO_WEBHOOK_TOKEN)))
+        brevo=brevo_rebotes.ultima_revision()))
+
+
+@app.post("/comunicaciones/rebotes/revisar-brevo")
+async def rebotes_revisar_brevo():
+    """Pregunta ahora a Brevo qué correos rebotaron (lo mismo que hace solo una vez al día)."""
+    from webapp import brevo_rebotes
+    return await asyncio.to_thread(brevo_rebotes.revisar)
 
 
 @app.post("/comunicaciones/rebotes/revisar-cola")

@@ -10,7 +10,7 @@
   {% if r.bounce_type == 'hard' %}
   <span class="badge badge-red" title="La dirección no existe o no recibe correos">No existe</span>
   {% else %}
-  <span class="badge badge-amber" title="Buzón lleno: la dirección existe">Buzón lleno</span>
+  <span class="badge badge-amber" title="Buzón lleno o rechazo temporal: la dirección puede existir">{{ 'Temporal' if r.bounce_origen == 'brevo' else 'Buzón lleno' }}</span>
   {% endif %}
 {% endmacro %}
 {% macro origen(r) %}
@@ -26,17 +26,33 @@
         manda un aviso al buzón. La cola de correos lo lee sola: si la dirección no existe, la inhabilita y, si era
         el email principal del socio, pasa a principal su email alternativo. En Público, la ficha deja de recibir
         comunicaciones. Un aviso de «demora» no cambia nada: el servidor todavía está reintentando.</li>
-      <li><strong>Brevo</strong> (comunicaciones masivas): sus rebotes llegan por webhook.
-        {% if brevo_webhook %}<span class="badge badge-green">Configurado</span>
-        {% else %}<span class="badge badge-amber">Falta configurar</span> Define <code>BREVO_WEBHOOK_TOKEN</code> en Render
-        y en Brevo agrega el webhook <code>https://[dominio]/webhook/brevo/bounce</code> con los eventos
-        hard_bounce, soft_bounce, invalid_email y blocked.{% endif %}</li>
+      <li><strong>Brevo</strong> (Comunicaciones, comprobantes y avisos): una vez al día la plataforma le pregunta qué
+        correos rebotaron. Si la dirección no existe, la inhabilita igual que con Gmail; un buzón lleno o un rechazo
+        temporal solo se anota.</li>
       <li>«Buzón lleno»: la dirección existe, así que sigue habilitada; pero si era la principal y el socio tiene
-        otro email, se le escribe al otro. Si algo se marcó por error, usa <strong>Restaurar</strong>.</li>
+        otro email, se le escribe al otro. Si algo se marcó por error, usa <strong>Restaurar</strong>; si vino de Brevo,
+        desbloquéalo también en Brevo (Transactional → Settings → Blocked contacts) o no le llegará.</li>
       <li>Los avisos que no se pudieron leer al llegar se revisan solos en cada ciclo de la cola de correos.
         «Revisar avisos» solo lo adelanta.</li>
     </ul>
   </details>
+
+  <div class="bg-white border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-600 flex flex-wrap items-center gap-3">
+    <div class="flex-1 min-w-[14rem]">
+      <strong class="text-slate-700">Rebotes de Brevo.</strong>
+      <span x-show="!brevoMsg">
+        {% if brevo.fecha %}Última revisión: {{ brevo.fecha | format_fecha }}{% if brevo.cuenta %} (cuenta {{ brevo.cuenta }}){% endif %}.
+        {{ brevo.encontrados or 0 }} dirección(es) con rebote, {{ brevo.inhabilitados or 0 }} inhabilitada(s) y {{ brevo.anotados or 0 }} anotada(s).
+        {% else %}Todavía no se revisan.{% endif %}
+        {% if brevo.error %}<span class="block text-red-700">Último intento: {{ brevo.error }}</span>{% endif %}
+      </span>
+      <span x-show="brevoMsg" x-cloak x-text="brevoMsg" :class="brevoError && 'text-red-700'"></span>
+    </div>
+    <button type="button" class="btn-ghost text-sm" data-escribe :disabled="brevoOcupado" @click="revisarBrevo()">
+      <i class="fa-solid fa-rotate" :class="brevoOcupado && 'animate-spin'"></i> <span x-text="brevoOcupado ? 'Consultando…' : 'Revisar ahora'">Revisar ahora</span>
+    </button>
+    <a href="/comunicaciones/rebotes" class="btn-ghost text-sm" x-show="brevoMsg && !brevoError" x-cloak>Ver cambios</a>
+  </div>
 
   {# Avisos que ya estaban en la cola antes de esta función #}
   {% if avisos_pendientes %}
@@ -199,6 +215,20 @@
 function rebotesPage() {
   return {
     tab: 'socios', soloSinEmail: false,
+    brevoOcupado: false, brevoMsg: '', brevoError: false,
+    async revisarBrevo() {
+      this.brevoOcupado = true; this.brevoMsg = ''; this.brevoError = false;
+      try {
+        const r = await fetch('/comunicaciones/rebotes/revisar-brevo', { method: 'POST' });
+        const d = await r.json();
+        this.brevoError = !r.ok || !!d.error;
+        this.brevoMsg = this.brevoError ? (d.error || 'No se pudo revisar.')
+          : `Listo (cuenta ${d.cuenta}): ${d.encontrados} dirección(es) con rebote, ${d.inhabilitados} inhabilitada(s) ahora y ${d.anotados} anotada(s).`;
+      } catch (e) {
+        this.brevoError = true; this.brevoMsg = 'No se pudo consultar a Brevo. Inténtalo otra vez.';
+      }
+      this.brevoOcupado = false;
+    },
     revisando: false, terminado: false, pendientes: {{ avisos_pendientes }}, procesados: 0, resumenes: [], error: '',
     async revisar() {
       this.revisando = true; this.error = '';
