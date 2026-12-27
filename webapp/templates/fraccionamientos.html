@@ -557,7 +557,7 @@
             <div x-show="registrandoPago" x-cloak class="border-t border-slate-200 px-4 py-4 bg-white"
                  x-data="{ cobro: { fecha_pago: '', medio_pago: '', operacion: '' }, guardandoCobro: false, errorCobro: '' }">
               <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Registrar el cobro — cuota #{{ cuota.numero }} · {{ cuota.monto | soles }}</p>
-              <p class="text-xs text-slate-500 mb-3">Queda pagada y se prepara su comprobante (uno por cuota) para emitirlo por la plataforma. Con el N.º de operación, Bancos la liga sola.</p>
+              <p class="text-xs text-slate-500 mb-3">Queda pagada y se prepara su comprobante (uno por cuota) para emitirlo por la plataforma. Con el N.º de operación (o el ID de operación de Niubiz, si pagó con tarjeta), Bancos la liga sola.</p>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
                 <label class="block"><span class="block text-[11px] font-medium text-slate-500 mb-1">Fecha de pago <span class="text-red-500">*</span></span>
                   <input type="date" x-model="cobro.fecha_pago" class="input text-xs py-1.5 w-full"></label>

@@ -15,9 +15,12 @@
 
   <p class="text-sm text-slate-500 max-w-3xl">
     Niubiz deposita las ventas con tarjeta menos su comisión, el IGV, un costo por transacción y, a veces, la deuda del
-    mantenimiento mensual. Aquí se ve cada depósito con sus ventas. Al conciliar el banco, el depósito se cruza con su
-    detalle y cada venta se liga a su pago en Cobranzas por fecha y monto.
+    mantenimiento mensual. Aquí se ve qué ventas faltan depositar y quiénes forman cada abono. Con el reporte de Niubiz,
+    cada venta se liga sola por su ID de operación; con solo el correo, la plataforma propone el grupo completo de ventas
+    y tú lo confirmas con un clic.
   </p>
+
+  {% include "_niubiz_cuenta.html" %}
 
   {# Subir el reporte del mes #}
   <section class="bg-white rounded-2xl border border-slate-200 p-5" x-data="{ nombre: '' }">
@@ -95,8 +98,8 @@
         <tr class="hover:bg-slate-50/60">
           <td class="px-4 py-2.5 whitespace-nowrap">
             <button type="button" class="flex items-start gap-2 text-left" @click="abierto = !abierto" :aria-expanded="abierto"
-                    {% if not f.detalle %}disabled{% endif %}>
-              <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 mt-1.5 transition-transform" :class="abierto && 'rotate-90'" aria-hidden="true" {% if not f.detalle %}style="visibility:hidden"{% endif %}></i>
+                    {% if not (f.detalle or f.quienes) %}disabled{% endif %}>
+              <i class="fa-solid fa-chevron-right text-[10px] text-slate-400 mt-1.5 transition-transform" :class="abierto && 'rotate-90'" aria-hidden="true" {% if not (f.detalle or f.quienes) %}style="visibility:hidden"{% endif %}></i>
               <span>
                 <span class="font-medium text-slate-800">{{ f.fecha | format_fecha }}</span>
                 <span class="block text-xs text-slate-500">
@@ -117,6 +120,7 @@
             {% else %}<span class="text-slate-600">{{ f.pct }} %</span>{% endif %}
           </td>
           <td class="px-4 py-2.5 whitespace-nowrap">
+            {% if f.no_coinciden %}<span class="badge badge-red" title="El reporte de Niubiz trae estas ventas en este depósito, pero en Bancos no están ligadas a él: {{ f.no_coinciden | map(attribute='quien') | join(', ') }}">No coincide con el reporte</span><br>{% endif %}
             {% if f.movimiento %}
             <a href="/bancos/{{ f.movimiento.estado_id }}?tipo=abonos" class="text-blue-600 hover:underline"><i class="fa-solid fa-circle-check text-brand-600 mr-1" aria-hidden="true"></i>{{ f.movimiento.fecha | format_fecha }}</a>
             {% else %}<span class="text-slate-500">Sin conciliar</span>{% endif %}
@@ -143,7 +147,8 @@
                   <td class="py-1 text-right tabular-nums text-slate-600">{{ v.igv | soles }}</td>
                   <td class="py-1 text-right tabular-nums">{{ v.depositado | soles }}</td>
                   <td class="py-1 pl-4 text-slate-500"><span class="font-mono">{{ v.id_operacion }}</span>
-                    {% if v.wc_pedido %}<span class="block">Pedido #{{ v.wc_pedido }}{% if v.member_id %} · <a href="/members/{{ v.member_id }}" class="text-blue-600 hover:underline">{{ v.wc_nombre or v.member_id }}</a>{% elif v.wc_nombre %} · {{ v.wc_nombre }} (no es socio){% endif %}</span>{% endif %}</td>
+                    {% if v.wc_pedido %}<span class="block">Pedido #{{ v.wc_pedido }}{% if v.member_id %} · <a href="/members/{{ v.member_id }}" class="text-blue-600 hover:underline">{{ v.wc_nombre or v.member_id }}</a>{% elif v.wc_nombre %} · {{ v.wc_nombre }} (no es socio){% endif %}</span>
+                    {% elif v.venta %}<span class="block"><a href="{{ v.venta.url }}" class="text-blue-600 hover:underline">{{ v.venta.quien }}</a> · {{ v.venta.concepto }}</span>{% endif %}</td>
                 </tr>
                 {% endfor %}
                 {% for d in f.desglose or [] if d.concepto not in ('Comisión', 'IGV') %}
@@ -153,6 +158,15 @@
                 {% endfor %}
               </tbody>
             </table>
+          </td>
+        </tr>
+        {% elif f.quienes %}
+        <tr x-show="abierto" x-cloak class="bg-slate-50/70">
+          <td colspan="8" class="px-4 pb-3 pt-1 pl-10">
+            <ul class="text-xs divide-y divide-slate-200/70">
+              {% for v in f.quienes %}<li class="py-1 flex flex-wrap gap-x-3"><a href="{{ v.url or '#' }}" class="text-blue-600 hover:underline">{{ v.quien }}</a>
+                <span class="text-slate-500">{{ v.concepto }} · {{ v.fecha | format_fecha }}</span><span class="ml-auto tabular-nums">{{ v.monto | soles }}</span></li>{% endfor %}
+            </ul>
           </td>
         </tr>
         {% endif %}

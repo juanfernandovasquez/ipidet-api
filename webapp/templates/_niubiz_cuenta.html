@@ -1,0 +1,111 @@
+{# Ventas con tarjeta: qué falta depositar, qué abono se puede conciliar ya y quiénes lo forman (webapp/tarjetas.py) #}
+{% set r = resumen %}
+<section class="space-y-4" aria-labelledby="t-cuenta" x-data="{
+    ver: 'por_abonar', enviando: false,
+    async conciliar(el) {
+      if (this.enviando) return;
+      this.enviando = true;
+      try {
+        const res = await fetch('/bancos/movimientos/' + el.dataset.mov + '/conciliar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vinculos: JSON.parse(el.dataset.ligar), categoria: el.dataset.categoria }) });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || !j.ok) throw new Error(j.error || 'No se pudo conciliar.');
+        location.href = '/bancos/niubiz?ok=' + encodeURIComponent('Abono conciliado con sus ventas.');
+      } catch (e) { avisar(e.message, 'error'); this.enviando = false; }
+    } }">
+  <h2 id="t-cuenta" class="font-semibold text-slate-800">Ventas con tarjeta desde el {{ inicio | format_fecha }}</h2>
+
+  <dl class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <dt class="text-[11px] uppercase tracking-wide text-slate-500">Falta que Niubiz deposite</dt>
+      <dd class="text-2xl font-bold text-slate-900 tabular-nums mt-1">{{ r.total | soles }}</dd>
+      <dd class="text-xs text-slate-500">{{ r.n }} venta(s){% if r.neto and r.n %} · llegarían unos {{ r.neto | soles(0) }} tras la comisión{% endif %}</dd>
+      {% if r.atrasadas %}<dd class="mt-1"><span class="badge badge-red">{{ r.atrasadas }} atrasada(s)</span></dd>{% endif %}
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <dt class="text-[11px] uppercase tracking-wide text-slate-500">Abonos por conciliar</dt>
+      <dd class="text-2xl font-bold {{ 'text-amber-700' if por_conciliar else 'text-slate-900' }} tabular-nums mt-1">{{ por_conciliar | length }}</dd>
+      <dd class="text-xs text-slate-500">{{ por_conciliar | map(attribute='abonado') | sum | soles }}</dd>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <dt class="text-[11px] uppercase tracking-wide text-slate-500">Ya en el banco</dt>
+      <dd class="text-2xl font-bold text-brand-700 tabular-nums mt-1">{{ r.conciliado | soles }}</dd>
+      <dd class="text-xs text-slate-500">{{ r.n_conciliadas }} venta(s) conciliadas</dd>
+    </div>
+  </dl>
+
+  {% for d in por_conciliar %}
+  <article class="bg-white rounded-2xl border border-slate-200 p-5">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="min-w-0">
+        <h3 class="font-semibold text-slate-800">Abono del {{ d.fecha | format_fecha }} · <span class="tabular-nums">{{ d.abonado | soles }}</span></h3>
+        <p class="text-xs text-slate-500 mt-0.5">{% if d.aviso %}{{ d.aviso.texto or ('Ventas ' ~ (d.aviso.ventas | soles)) }}{% else %}Niubiz no envió aviso de este abono.{% endif %}</p>
+      </div>
+      <div class="flex flex-wrap gap-2 w-full sm:w-auto">
+        {% if d.movimiento_id %}
+          {% if d.para_ligar %}
+          <button type="button" class="btn-primary text-sm" data-escribe :disabled="enviando" @click="conciliar($el)" data-mov="{{ d.movimiento_id }}"
+                  data-categoria="{{ d.categoria }}" data-ligar='{{ d.para_ligar | tojson }}'><i class="fa-solid fa-link mr-1" aria-hidden="true"></i>Conciliar {{ d.para_ligar | length }} venta(s)</button>
+          {% endif %}
+          <a href="/bancos/{{ d.estado_id }}?ver=pendientes&amp;tipo=abonos" class="btn-ghost text-sm">{{ 'Ver en el mes' if d.para_ligar else 'Resolver en el mes' }}</a>
+        {% else %}<span class="badge badge-gray">Aún no está en los movimientos cargados</span>{% endif %}
+      </div>
+    </div>
+    {% if d.ventas %}
+    <ul class="mt-3 divide-y divide-slate-100 text-sm">
+      {% for v in d.ventas %}
+      <li class="py-1.5 flex flex-wrap items-baseline gap-x-3">
+        <a href="{{ v.url or '#' }}" class="text-blue-600 hover:underline">{{ v.quien }}</a>
+        <span class="text-xs text-slate-500">{{ v.concepto }}{% if v.fecha %} · {{ v.fecha | format_fecha }} {{ v.hora }}{% endif %}{% if v.ult4 %} · {{ v.marca }} ·•{{ v.ult4 }}{% endif %}</span>
+        <span class="ml-auto tabular-nums">{{ v.monto | soles }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if d.sugerencia %}<p class="text-xs text-slate-600 mt-2">{{ d.sugerencia.razones | join(' · ') }}{% if d.sugerencia.diferencia %} · {{ d.sugerencia.diferencia | abs | soles }} como «{{ d.categoria }}»{% endif %}</p>
+    {% elif d.movimiento_id %}<p class="text-xs text-amber-800 mt-2"><i class="fa-solid fa-circle-exclamation mr-1" aria-hidden="true"></i>Las ventas registradas no suman este abono: falta registrar un cobro con tarjeta, o su fecha o medio están mal en Cobranzas.</p>
+    {% elif not d.ventas %}<p class="text-xs text-amber-800 mt-2"><i class="fa-solid fa-circle-exclamation mr-1" aria-hidden="true"></i>Las ventas registradas no suman lo que dice el aviso.</p>
+    {% else %}<p class="text-xs text-slate-600 mt-2">Carga los movimientos del BCP para conciliarlo.</p>{% endif %}
+  </article>
+  {% endfor %}
+
+  <div class="bg-white rounded-2xl border border-slate-200">
+    <div class="flex flex-wrap gap-2 p-3 border-b border-slate-100" role="group" aria-label="Qué ventas ver">
+      {% for clave, rotulo in [('por_abonar', 'Por depositar'), ('abonada', 'Depositadas, sin conciliar'), ('conciliada', 'En el banco'), ('', 'Todas')] %}
+      <button type="button" class="px-3 py-1.5 rounded-lg border text-sm" @click="ver = '{{ clave }}'" :aria-pressed="ver === '{{ clave }}' ? 'true' : 'false'"
+              :class="ver === '{{ clave }}' ? 'bg-brand-700 text-white border-brand-700' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'">{{ rotulo }}
+        ({{ (ventas_tarjeta | selectattr('estado', 'equalto', clave) | list | length) if clave else (ventas_tarjeta | length) }})</button>
+      {% endfor %}
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <caption class="sr-only">Ventas con tarjeta y su depósito</caption>
+        <thead class="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr>
+          <th scope="col" class="text-left px-4 py-2.5">Venta</th><th scope="col" class="text-left px-3 py-2.5">Quién pagó</th>
+          <th scope="col" class="text-left px-3 py-2.5">Tarjeta e ID de Niubiz</th><th scope="col" class="text-right px-3 py-2.5">Monto</th>
+          <th scope="col" class="text-left px-4 py-2.5">Depósito</th></tr></thead>
+        <tbody>
+          {% for v in ventas_tarjeta %}
+          <tr class="border-t border-slate-100" x-show="!ver || ver === '{{ v.estado }}'" {% if v.estado != 'por_abonar' %}x-cloak{% endif %}>
+            <td class="px-4 py-2 whitespace-nowrap">{{ v.fecha | format_fecha }} <span class="text-xs text-slate-500">{{ v.hora }}</span></td>
+            <td class="px-3 py-2"><a href="{{ v.url or '#' }}" class="text-blue-600 hover:underline">{{ v.quien }}</a>
+              <span class="block text-xs text-slate-500">{{ v.concepto }} · {{ 'página web' if v.origen == 'web' else 'Cobranzas' }}</span>
+              {% if not v.ligable and v.estado != 'conciliada' %}<span class="block text-xs text-amber-800">{{ v.motivo }}</span>{% endif %}</td>
+            <td class="px-3 py-2 text-xs text-slate-600 whitespace-nowrap">{% if v.ult4 %}{{ v.marca }} ·•{{ v.ult4 }}{% endif %}
+              {% if v.id_niubiz %}<span class="block font-mono text-slate-500">{{ v.id_niubiz }}</span>
+              {% elif v.estado == 'por_abonar' %}<span class="badge badge-amber" title="Escribe el ID de operación de Niubiz en el «N.º de operación» del pago o la cuota: con él se liga solo">Sin ID</span>{% endif %}</td>
+            <td class="px-3 py-2 text-right tabular-nums">{{ v.monto | soles }}</td>
+            <td class="px-4 py-2 whitespace-nowrap">
+              {% if v.movimiento %}<a href="/bancos/{{ v.movimiento.estado_id }}?tipo=abonos" class="text-blue-600 hover:underline"><i class="fa-solid fa-circle-check text-brand-600 mr-1" aria-hidden="true"></i>{{ v.abono | format_fecha }}</a>
+              {% elif v.estado == 'abonada' %}<span class="badge badge-amber">Depositada {{ v.abono | format_fecha }}, sin conciliar</span>
+              {% elif v.atrasada %}<span class="badge badge-red">Atrasada: se esperaba el {{ v.esperado | format_fecha }}</span>
+              {% else %}<span class="text-slate-600">Se espera el {{ v.esperado | format_fecha }}</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if not r.n %}<p class="p-6 text-center text-sm text-slate-500" x-show="ver === 'por_abonar'">Niubiz ya depositó todas las ventas registradas.</p>{% endif %}
+    </div>
+  </div>
+</section>

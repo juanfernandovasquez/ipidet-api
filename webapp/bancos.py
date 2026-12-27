@@ -38,7 +38,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 
 from config import catalogos
 from config.mongo_client import db
-from webapp import bancos_bcp, bancos_lote, bancos_niubiz, forma_pago
+from webapp import bancos_bcp, bancos_lote, bancos_niubiz, forma_pago, tarjetas
 
 router = APIRouter()
 # Cargar un archivo revisa todo el mes: corre en un hilo aparte (los demás siguen siendo atendidos) y de a una, para
@@ -281,6 +281,8 @@ def _registro_bd(tipo: str, rid: str, numero=None, cache: dict | None = None) ->
             claves.append(clave_vinculo("comprobante", cid))
             for it in (comps.get(cid) or {}).get("items") or []:
                 pid, tp = it.get("payment_id"), it.get("tipo_pago")
+                if it.get("orden_id"):   # el pedido web que se cobró con ese comprobante
+                    claves.append(clave_vinculo("orden", str(it["orden_id"])))
                 if pid and tp == "principal":
                     claves.append(clave_vinculo("pago", pid))
                 elif pid and tp in ("cuota", "parcial") and it.get("cuota_numero") is not None:
@@ -597,12 +599,15 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
     neto = bool(regla and regla["accion"] == "neto")
     cands = _candidatos(mov, regla, cache)
     aviso = bancos_niubiz.aviso_de(mov, cache) if neto else None
+    grupo = [] if aviso or not neto else tarjetas.grupo_de(mov["fecha"], _con_lote(cache), abono=mov["monto"])
     if aviso:   # con el reporte o el correo de Niubiz se sabe la venta bruta: sin adivinar la comisión
         return _sugerencias_con_aviso(mov, cands, regla, aviso, cache)[:maximo]
     llave = _por_llave(mov, cands)
     if llave:
         return [llave]
     res = []
+    if grupo and all(v["ligable"] for v in grupo):
+        res.append(_sugerencia_de_grupo(mov, grupo, regla, "Niubiz no envió aviso; la comisión está dentro de lo habitual"))
     for r in cands:
         pts, razones = _puntaje(mov, r, neto)
         if pts > 0:
@@ -624,11 +629,30 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
     return unicas[:maximo]
 
 
+def _con_lote(cache: dict | None) -> dict:
+    cache = cache if cache is not None else {}
+    cache.setdefault("lote", bancos_lote.Lote())
+    return cache
+
+
+def _sugerencia_de_grupo(mov: dict, grupo: list[dict], regla: dict, sustento: str, aviso_id: str = "") -> dict:
+    """Todas las ventas con tarjeta que faltaba depositar de esos días (`tarjetas.grupo_de`): un clic, no se liga sola."""
+    dias = sorted({v["fecha"] for v in grupo})
+    rango = " al ".join(f"{d[8:]}/{d[5:7]}" for d in dict.fromkeys((dias[0], dias[-1])))
+    sin_id = sum(1 for v in grupo if not v["id_niubiz"])
+    return {"vinculos": [v["registro"] for v in grupo], "puntaje": 100, "categoria": regla["categoria"],
+            "diferencia": round(sum(v["monto"] for v in grupo) - abs(mov["monto"]), 2),
+            "razones": [f"son todas las ventas con tarjeta por depositar del {rango} ({len(grupo)})", sustento]
+                       + ([f"{sin_id} sin ID de Niubiz anotado"] if sin_id else []),
+            **({"aviso_id": aviso_id} if aviso_id else {})}
+
+
 def _registros_de_venta(v: dict, cache: dict | None) -> list[dict]:
     """El registro de una venta de Niubiz, solo por llaves exactas (nunca por socio, fecha o monto parecido):
     1. Página web propia: el pedido cuya pasarela guarda ese ID Operación (`pasarela.transaccion`).
     2. WordPress (mientras exista): el pago marcado con su pedido (`pagado_por: WC#…`); el pedido se unió a la venta por
-       su Transaction ID. Si ese pago tiene comprobante por el mismo monto, se liga el comprobante (lo que entró)."""
+       su Transaction ID. Si ese pago tiene comprobante por el mismo monto, se liga el comprobante (lo que entró).
+    3. El pago, cuota o parcial que tiene ese ID Operación completo escrito en su «N.º de operación»."""
     from webapp import db as pdb
     lote = bancos_lote.de(cache)
     if v.get("id_operacion"):
@@ -661,6 +685,17 @@ def _registros_de_venta(v: dict, cache: dict | None) -> list[dict]:
                 c = registro("comprobante", p["comprobante_id"], cache=cache)
                 if c and c["valido"] and abs(abs(c["monto"]) - v["importe"]) < TOLERANCIA:
                     out[-1] = c
+    if not out and v.get("id_operacion"):
+        idop = v["id_operacion"]
+        for p in ([p for p in lote.todos("payments") if any((x.get("operacion") or "") == idop for x in
+                                                            [p] + (p.get("cuotas") or []) + (p.get("pagos_parciales") or []))]
+                  if lote else pdb.payments_col.find({"$or": [{"operacion": idop}, {"cuotas.operacion": idop},
+                                                              {"pagos_parciales.operacion": idop}]},
+                                                     {"operacion": 1, "cuotas": 1, "pagos_parciales": 1})):
+            if p.get("operacion") == idop:
+                out.append(registro("pago", str(p["_id"]), cache=cache))
+            for tipo, lista in (("cuota", p.get("cuotas") or []), ("parcial", p.get("pagos_parciales") or [])):
+                out += [registro(tipo, str(p["_id"]), c.get("numero"), cache) for c in lista if c.get("operacion") == idop]
     return [r for r in out if r and r["valido"]]
 
 
@@ -742,11 +777,28 @@ def _sugerencias_con_aviso(mov: dict, cands: list, regla: dict, aviso: dict, cac
                      "razones": [f"cada venta del reporte de Niubiz ({len(combo)}) tiene su registro por su ID de operación",
                                  f"depósito del {aviso['fecha'][8:]}/{aviso['fecha'][5:7]}: {aviso['texto']}"]
                                 + ([] if unico else ["hay más de un depósito de Niubiz con ese monto: confírmalo"])}]
-        return []   # alguna venta sin llave: lo resuelve una persona (la pantalla dice qué corregir)
+        # Alguna venta sin llave: si su día y monto son de un solo cobro con tarjeta sin ID, se propone (nunca se liga sola)
+        completos = [(v, r or tarjetas.para_venta_sin_llave(v, aviso["detalle"], _con_lote(cache))) for v, r in pares]
+        combo = [r for _, r in completos if r]
+        claves = [k for r in combo for k in r["claves"]]
+        if combo and len(combo) == len(completos) and len(claves) == len(set(claves)):
+            faltaban = sum(1 for _, r in pares if not r)
+            return [{"vinculos": combo, "puntaje": 85, "aviso_id": aviso["_id"], "categoria": regla["categoria"],
+                     "diferencia": round(sum(abs(r["monto"]) for r in combo) - abs(mov["monto"]), 2),
+                     "razones": [f"{len(combo) - faltaban} de {len(combo)} ventas por su ID de Niubiz; {faltaban} sin ID anotado: "
+                                 "el único cobro con tarjeta de ese día y monto, confírmalo"]}]
+        return []   # lo resuelve una persona (la pantalla dice qué corregir)
+    # Solo el correo: las ventas son TODAS las que faltaba depositar de esos días
+    grupo = tarjetas.grupo_de(aviso["fecha"], _con_lote(cache), total=objetivo)
+    if grupo and all(v["ligable"] for v in grupo):
+        return [_sugerencia_de_grupo(mov, grupo, regla, f"suman lo que dice el aviso de Niubiz del {aviso['fecha'][8:]}/"
+                                     f"{aviso['fecha'][5:7]}: {aviso['texto']}", aviso["_id"])]
     out = [sugerencia([r], 100, "la venta coincide con el aviso") for r in cands if exacto(abs(r["monto"]))]
     cercanos = sorted(cands, key=lambda r: _dias(ref, r.get("fecha") or ""))[:14]
-    for combo, _ in _subconjuntos(cercanos, exacto, max_tam=6)[:4]:
-        out.append(sugerencia(combo, 95, f"{len(combo)} ventas suman lo del aviso"))
+    combos = _subconjuntos(cercanos, exacto, max_tam=6)
+    for combo, _ in combos[:4]:
+        out.append(sugerencia(combo, 95, f"{len(combo)} ventas suman lo del aviso"
+                              + (f", pero hay {len(combos)} combinaciones con ese total: revisa cuáles son" if len(combos) > 1 else "")))
     return sorted(out, key=lambda s: -s["puntaje"])
 
 
@@ -960,6 +1012,8 @@ def _comprobante_de(r: dict) -> tuple[str, int | None] | None:
             (x for x in p.get("cuotas" if r["tipo"] == "cuota" else "pagos_parciales") or []
              if str(x.get("numero")) == str(r.get("numero"))), {})
         cid = str(fila.get("comprobante_id") or "")
+    elif r["tipo"] == "orden":
+        cid = str((db.web_ordenes.find_one({"_id": _oid(r["id"])}, {"comprobante_id": 1}) or {}).get("comprobante_id") or "")
     if not _oid(cid):
         return None
     c = pdb.comprobantes_col.find_one({"_id": _oid(cid)}, {"tipo": 1, "cuotas_credito": 1, "fecha_vencimiento": 1,
@@ -1693,7 +1747,7 @@ def ver_avisos_niubiz(request: Request, anio: str = ""):
         anio = datos["anios"][0]
         datos = bancos_niubiz.lista(anio)
     return templates.TemplateResponse(request, "bancos_niubiz.html", _ctx(
-        request, **datos, anio=anio, revision=bancos_niubiz.ultima_revision()))
+        request, **datos, **tarjetas.cuenta(datos["filas"]), anio=anio, revision=bancos_niubiz.ultima_revision()))
 
 
 def _cargar_reporte_niubiz(raw: bytes, nombre: str, usuario: str) -> tuple[dict, int]:
