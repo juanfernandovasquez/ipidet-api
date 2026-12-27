@@ -24,6 +24,8 @@
     <p class="text-xs text-slate-500">Cifras de la plataforma · se actualizan cada 2 minutos</p>
   </div>
 
+  {% if ia %}{% include "_asistente.html" %}{% endif %}
+
   <!-- Indicadores principales -->
   <section aria-label="Indicadores principales" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
     {% if ve('bancos') and b %}

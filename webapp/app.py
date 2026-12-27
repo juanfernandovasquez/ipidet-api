@@ -114,6 +114,8 @@ from webapp.sitio import panel as _sitio_panel, rutas as _sitio_rutas  # web pro
 app.include_router(_sitio_panel.router)
 from webapp.sitio import biblioteca as _sitio_biblioteca  # Sitio web → Biblioteca
 app.include_router(_sitio_biblioteca.router)
+from webapp.sitio import registro as _sitio_registro  # Sitio web → Páginas de registro
+app.include_router(_sitio_registro.router)
 from webapp.sitio import empresas as _sitio_empresas  # ficha de empresa: grupo, socios ligados y acceso web
 app.include_router(_sitio_empresas.router)
 from webapp import egresos as _egresos  # Finanzas → Egresos
@@ -122,6 +124,8 @@ from webapp import bancos as _bancos  # Finanzas → Bancos y conciliación
 app.include_router(_bancos.router)
 from webapp import salud as _salud  # Gestión → Salud del ecosistema (solo lectura)
 app.include_router(_salud.router)
+from webapp import asistente as _asistente  # caja «Pregúntale a la IA» del Inicio (solo lectura)
+app.include_router(_asistente.router)
 from webapp import convocatorias as _convocatorias  # cronograma de admisión (antes de /postulantes/{id})
 app.include_router(_convocatorias.router)
 from webapp import estaticos as _estaticos  # caché larga con versión automática (?v=huella)
@@ -347,6 +351,8 @@ async def _startup():
         _ing.asegurar_indices()
         _egresos.asegurar_indices()
         _bancos.asegurar_indices()
+        _asistente.asegurar_indices()
+        _sitio_registro.asegurar_indices()
     asyncio.get_running_loop().run_in_executor(None, _indices_sitio)
     # La web pública deja lista su caché: el primer visitante tras un despliegue no espera las consultas.
     from webapp.sitio import rutas as _rutas_sitio
@@ -378,7 +384,7 @@ def dashboard(request: Request):
     from webapp import inicio
     d = inicio.calcular()
     return templates.TemplateResponse(request, "dashboard.html", _ctx(
-        request, d=d, fechas=[f for f in d.get("fechas") or [] if ve(f.get("seccion", ""))],
+        request, d=d, ia=_asistente.para_inicio(_a), fechas=[f for f in d.get("fechas") or [] if ve(f.get("seccion", ""))],
     ))
 
 

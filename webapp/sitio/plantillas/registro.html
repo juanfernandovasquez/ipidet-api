@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_macros.html" import i %}
+{% block titulo %}{{ pg.titulo }} — IPIDET{% endblock %}
+{% block contenido %}
+{% set f = ev.fecha | fecha if ev else none %}
+<section class="seccion registro"><div class="contenedor acceso acceso--con-beneficios">
+  <aside class="acceso__beneficios">
+    <span class="etiqueta">{{ ev.tipo_texto if ev else 'Registro gratuito' }}</span>
+    <h1 class="registro__titulo">{{ pg.titulo }}</h1>
+    {% if pg.texto %}<p class="registro__texto">{{ pg.texto }}</p>{% endif %}
+    {% if ev %}<p class="registro__evento">{{ i('calendario') }} <span>{{ f.larga }}{% if ev.hora %} · {{ ev.hora }}{% endif %}</span></p>{% endif %}
+    {% if pg.beneficios %}<ul class="lista-check">{% for b in pg.beneficios %}<li>{{ i('check') }} <span>{{ b }}</span></li>{% endfor %}</ul>{% endif %}
+  </aside>
+  <div class="acceso__formularios">
+  {% if listo %}
+  <div class="tarjeta">
+    <div class="tarjeta__icono">{{ i('check') }}</div>
+    <h2 class="registro__listo">¡Listo, ya estás registrado(a)!</h2>
+    <p class="suave">{{ pg.gracias }}</p>
+    <div class="acciones espacio-chico">
+      {% if pg.regalo_url %}<a class="btn btn--primario" href="{{ pg.regalo_url | enlace }}">{{ pg.regalo_texto }} {{ i('flecha') }}</a>{% endif %}
+      {% if ev and proximo %}<a class="btn {{ 'btn--borde' if pg.regalo_url else 'btn--primario' }}" href="{{ B }}/eventos/{{ ev._id }}">Inscribirme al evento {{ i('flecha') }}</a>{% endif %}
+      {% if not persona %}<a class="btn btn--borde" href="{{ B }}/ingresar?nueva=1">Crear mi cuenta</a>{% endif %}
+    </div>
+    {% if not persona %}<p class="ayuda espacio-chico">Con una cuenta gratuita puedes ver grabaciones, inscribirte a eventos y postular a IPIDET.</p>{% endif %}
+  </div>
+  {% else %}
+  <form class="tarjeta" data-json="{{ B }}/api/registro/{{ pg.slug }}" novalidate>
+    <h2 class="registro__listo">Regístrate en un minuto</h2>
+    <p class="suave">Es gratis. Sin contraseñas.</p>
+    <div class="formulario espacio-chico">
+      <div data-campo="nombre"><label for="r-nombre">Nombre</label><input class="campo" id="r-nombre" name="nombre" maxlength="80" autocomplete="given-name" value="{{ persona.nombre if persona else '' }}" aria-required="true"></div>
+      <div data-campo="apellido"><label for="r-apellido">Apellido</label><input class="campo" id="r-apellido" name="apellido" maxlength="80" autocomplete="family-name" value="{{ persona.apellido if persona else '' }}" aria-required="true"></div>
+      <div class="ancho" data-campo="email"><label for="r-email">Correo</label><input class="campo" id="r-email" type="email" name="email" maxlength="120" autocomplete="email" inputmode="email" value="{{ persona.email if persona else '' }}" aria-required="true"></div>
+      <div class="ancho" data-campo="celular"><label for="r-celular">Celular</label><input class="campo" id="r-celular" type="tel" name="celular" maxlength="20" autocomplete="tel" inputmode="tel" value="{{ persona.celular if persona else '' }}" aria-required="true"></div>
+      <input class="trampa" type="text" name="web" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <input type="hidden" name="de" value="{{ de }}">
+      <label class="casilla ancho" data-campo="acepta"><input type="checkbox" name="acepta" aria-required="true"> <span>{{ consentimiento[0] }}<a class="enlace" href="{{ B }}/privacidad" target="_blank">Política de privacidad</a>{{ consentimiento[1] }}</span></label>
+      <p class="estado-form ancho" role="status"></p>
+      <div class="ancho"><button class="btn btn--primario registro__boton" type="submit">{{ pg.boton }} {{ i('flecha') }}</button></div>
+    </div>
+  </form>
+  {% endif %}
+  </div>
+</div></section>
+{% endblock %}
+{% block flotante %}{% endblock %}

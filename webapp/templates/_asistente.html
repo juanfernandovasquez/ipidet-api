@@ -1,0 +1,87 @@
+{# Caja «Pregúntale a la IA» del Inicio (webapp/asistente.py). Solo se incluye si `ia` (quién puede usarla). #}
+<section aria-label="Pregúntale a la IA" class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6" x-data="asistenteIa()">
+  <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+    <div class="min-w-0">
+      <h3 class="text-base font-semibold text-slate-900"><i class="fa-solid fa-wand-magic-sparkles text-slate-500 mr-1.5" aria-hidden="true"></i>Pregúntale a la IA</h3>
+      <p class="text-[13px] text-slate-600 mt-0.5">Consulta los datos de la plataforma y te responde. No envía ni cambia nada.</p>
+    </div>
+    <button type="button" class="btn-ghost text-xs" x-show="mensajes.length > 0" x-cloak :disabled="cargando" @click="nueva()">
+      <i class="fa-solid fa-plus" aria-hidden="true"></i> Nueva conversación</button>
+  </div>
+
+  <div class="mt-4 space-y-4 max-h-[28rem] overflow-y-auto pr-1" x-ref="lista" x-show="mensajes.length > 0" x-cloak role="log" aria-live="polite">
+    <template x-for="(m, n) in mensajes" :key="n">
+      <div class="space-y-2.5">
+        <div class="flex justify-end"><p class="max-w-[85%] rounded-2xl rounded-br-md bg-brand-50 border border-brand-100 px-3.5 py-2 text-sm text-slate-900 whitespace-pre-line break-words" x-text="m.pregunta"></p></div>
+        <div class="max-w-[95%] sm:max-w-[88%] text-sm text-slate-800 leading-relaxed break-words">
+          <p x-show="!m.respuesta && !m.error" class="text-slate-500"><i class="fa-solid fa-circle-notch fa-spin mr-1.5" aria-hidden="true"></i>Consultando los datos…</p>
+          <p x-show="!!m.error" class="text-red-700"><i class="fa-solid fa-circle-exclamation mr-1.5" aria-hidden="true"></i><span x-text="m.error"></span></p>
+          <div x-show="!!m.respuesta" class="space-y-2" x-html="textoIa(m.respuesta)"></div>
+          <p x-show="(m.fuentes || []).length > 0" class="mt-2 text-xs text-slate-500">Lo consulté en
+            <template x-for="(f, k) in m.fuentes || []" :key="f.url"><span><a class="text-blue-700 hover:underline" :href="f.url" x-text="f.nombre"></a><span x-show="k < m.fuentes.length - 1"> · </span></span></template></p>
+        </div>
+      </div>
+    </template>
+  </div>
+
+  <form class="mt-4 flex items-end gap-2" @submit.prevent="enviar()">
+    <label class="sr-only" for="ia-pregunta">Tu pregunta</label>
+    <textarea id="ia-pregunta" class="input flex-1 min-w-0 resize-none" rows="2" maxlength="1500" x-model="texto" placeholder="Por ejemplo: ¿cuánto falta cobrar este año?"
+              @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); enviar(); }"></textarea>
+    <button type="submit" class="btn-primary shrink-0" :disabled="cargando || !texto.trim()"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i><span class="hidden sm:inline">Preguntar</span></button>
+  </form>
+  <div class="mt-3 flex flex-wrap gap-2" x-show="mensajes.length === 0">
+    {% for s in ia.sugerencias %}
+    <button type="button" class="text-left text-[13px] rounded-full border border-slate-200 px-3 py-1.5 text-slate-700 hover:border-brand-300 hover:text-slate-900" data-texto="{{ s }}" @click="texto = $el.dataset.texto; enviar()">{{ s }}</button>
+    {% endfor %}
+  </div>
+  <p class="mt-3 text-xs text-slate-500">La IA puede equivocarse: confirma las cifras importantes en su sección. Solo tú ves tus preguntas.</p>
+</section>
+<script>
+/* Respuesta de la IA → HTML: primero se escapa todo; luego solo párrafos, listas «- » y **negrita**. */
+function textoIa(t) {
+  const seguro = String(t || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong class="font-semibold text-slate-900">$1</strong>');
+  let html = '', lista = false;
+  for (const linea of seguro.split('\n')) {
+    const item = linea.match(/^\s*(?:[-•*]|\d+[.)])\s+(.*)$/);
+    if (item && !lista) { html += '<ul class="list-disc pl-5 space-y-1">'; lista = true; }
+    if (!item && lista && linea.trim()) { html += '</ul>'; lista = false; }
+    if (item) html += `<li>${item[1]}</li>`;
+    else if (linea.trim()) html += `<p>${linea.replace(/^#+\s*/, '')}</p>`;
+  }
+  return html + (lista ? '</ul>' : '');
+}
+function asistenteIa() {
+  return {
+    texto: '', mensajes: [], conversacion: '', cargando: false,
+    async init() {
+      try {
+        const r = await fetch('/api/asistente');
+        const d = await r.json();
+        if (d.ok && !this.mensajes.length) { this.mensajes = d.mensajes; this.conversacion = d.conversacion; this.bajar(); }
+      } catch (e) { /* sin conversación previa se empieza de cero */ }
+    },
+    nueva() { this.mensajes = []; this.conversacion = ''; },
+    bajar() { this.$nextTick(() => { this.$refs.lista.scrollTop = this.$refs.lista.scrollHeight; }); },
+    async enviar() {
+      const pregunta = this.texto.trim();
+      if (!pregunta || this.cargando) return;
+      this.cargando = true;
+      this.texto = '';
+      this.mensajes.push({ pregunta, respuesta: '', error: '', fuentes: [] });
+      const m = this.mensajes[this.mensajes.length - 1];
+      this.bajar();
+      try {
+        const r = await fetch('/api/asistente', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ pregunta, conversacion: this.conversacion }) });
+        const d = await r.json();
+        if (d.ok) { m.respuesta = d.respuesta; m.fuentes = d.fuentes; this.conversacion = d.conversacion; }
+        else { m.error = d.error || 'No pude responder esta vez.'; this.texto = pregunta; }
+      } catch (e) { m.error = 'Se cortó la conexión. Inténtalo de nuevo.'; this.texto = pregunta; }
+      this.cargando = false;
+      this.bajar();
+    },
+  };
+}
+</script>

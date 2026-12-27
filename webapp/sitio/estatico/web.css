@@ -590,3 +590,22 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .boletin__rotulo { display: block; margin-bottom: .5rem; font-weight: 600; }
 .boletin .boletin__permiso { margin-top: 14px; color: rgba(236, 246, 239, .86); }
 .boletin__permiso input { flex: none; }
+
+/* Páginas de registro sencillo (/web/registro) */
+.acceso__beneficios .registro__titulo { color: #fff; margin: .3rem 0 .9rem; font-size: clamp(1.7rem, 3.4vw, 2.6rem); line-height: 1.15; overflow-wrap: anywhere; }
+.registro__texto { color: rgba(236, 246, 239, .9); font-size: 1.08rem; }
+.registro__evento { display: flex; gap: 10px; align-items: center; margin-top: 1rem; color: #fff; font-weight: 600; }
+.registro__evento + .lista-check, .registro__texto + .lista-check { margin-top: 1.3rem; }
+.acceso__formularios .registro__listo { font-size: 1.4rem; }
+.registro__titulo { text-wrap: balance; }
+.registro.seccion { padding-top: clamp(20px, 4vw, 48px); }
+.registro .casilla { flex-wrap: nowrap; font-weight: 400; }
+.registro .casilla.con-error { flex-wrap: wrap; }
+.registro .casilla.con-error > span:not(.error-campo) { flex: 1; min-width: 0; }
+.registro .casilla .error-campo { flex-basis: 100%; }
+@media (max-width: 860px) {   /* en el celular, primero para qué es y enseguida el formulario */
+  .registro .acceso__formularios { order: 0; }
+  .registro .acceso__beneficios { padding: 22px 20px; }
+  .registro .acceso__beneficios .lista-check { gap: 6px; margin-top: .8rem; font-size: .95rem; }
+}
+.registro__boton { width: 100%; justify-content: center; }

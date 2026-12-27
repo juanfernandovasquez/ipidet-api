@@ -294,7 +294,8 @@
       </h2>
       <p class="text-xs text-slate-500 mt-1">Decide qué ve cada cargo. Lo recibe quien ocupe hoy el cargo (según IPIDET y consejo) si tiene
         cuenta del panel con un correo de su ficha de socio. Al terminar su gestión lo pierde solo y su cuenta conserva sus permisos propios.
-        Las plazas con el mismo nombre (por ejemplo, Vocal) comparten los permisos.</p>
+        Las plazas con el mismo nombre (por ejemplo, Vocal) comparten los permisos. Quien tiene un cargo puede además preguntarle a la IA
+        en el Inicio (necesita la sección Inicio): solo le responde de las secciones que su cargo ve.</p>
     </div>
     {% for c in cargos_consejo %}
     <div class="px-6 py-4" x-data="usuarioEditar()" data-niveles='{{ c.niveles | tojson }}' data-acciones='{{ c.acciones | tojson }}'

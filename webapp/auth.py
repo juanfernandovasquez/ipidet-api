@@ -12,6 +12,7 @@ users_col = _db.users
 # En `users.permisos` se guarda "clave" (= editar, como siempre) o "clave:ver".
 SECCIONES = [
     ("dashboard",        "Inicio",              "fa-house",            "General"),
+    ("asistente",        "Preguntar a la IA (Inicio)", "fa-wand-magic-sparkles", "General"),
     ("inbox",            "Cola de emails",      "fa-inbox",            "General"),
     ("members",          "Socios",              "fa-users",            "Personas"),
     ("publico",          "Público",             "fa-address-book",     "Personas"),
@@ -77,6 +78,7 @@ SEPARADAS_DE = {
 SIN_SECCION = "__sin_seccion__"
 _PATH_MAP = [
     ("/",                 None),        # Inicio: cada bloque se muestra según su sección
+    ("/api/asistente",    None),        # preguntas a la IA: la ruta revisa quién puede (asistente.puede_usar) y no guarda datos del panel
     ("/mi-cuenta",        None),        # permisos propios y contraseña
     ("/api/buscar",       None),        # búsqueda global: devuelve solo los grupos de las secciones que tiene
     ("/members",          "members"),
@@ -369,7 +371,10 @@ def acceso(email: str) -> dict | None:
         es_admin = u.get("role") == "admin"
         if not es_admin:
             por_cargo_cfg = get_permisos_cargos()
-            for c in cargos_vigentes(email):
+            cargos = cargos_vigentes(email)
+            if cargos:   # el equipo directivo puede preguntarle a la IA; responde solo de las secciones que ve
+                total.setdefault("asistente", "ver")
+            for c in cargos:
                 pc = por_cargo_cfg.get(_clave_cargo(c["cargo"]))
                 if pc and c["cargo"] not in [x["cargo"] for x in por_cargo]:
                     por_cargo.append({"cargo": c["cargo"]})

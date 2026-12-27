@@ -122,6 +122,8 @@ HERRAMIENTA_FAQ = _h(
 class Consultas:
     """Ejecuta las herramientas para un correo. `equipo`: conversación con el equipo (de confianza)."""
 
+    max_resultado = MAX_RESULTADO
+
     def __init__(self, correo: dict | None = None, equipo: bool = False, usuario: str = ""):
         self.correo = correo or {}
         self.equipo = equipo
@@ -147,8 +149,8 @@ class Consultas:
             logger.exception("Falló la consulta %s", nombre)
             return "La consulta falló; responde sin ese dato y anótalo en datos_faltantes.", True
         texto = json.dumps(_limpio(res), ensure_ascii=False, default=str)
-        if len(texto) > MAX_RESULTADO:
-            texto = texto[:MAX_RESULTADO] + " …(resultado recortado: precisa la búsqueda)"
+        if len(texto) > self.max_resultado:
+            texto = texto[:self.max_resultado] + " …(resultado recortado: precisa la búsqueda)"
         return texto, False
 
     # ── Socios ──

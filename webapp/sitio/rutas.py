@@ -25,7 +25,7 @@ from webapp import fotos, organizacion, tributos
 from webapp import seguridad
 from webapp.sitio import compartir as compartir_img
 from webapp.sitio import (admision, avisos, biblioteca, config, cuentas, empresas, eventos, identidad, imagenes, niubiz, ordenes,
-                          pagos, portadas, vitrina)
+                          pagos, portadas, registro, vitrina)
 from webapp.web_publica import _TEMAS_CONTACTO, _ficha_publico, _ip, dato_persona, email_valido
 
 logger = logging.getLogger(__name__)
@@ -898,6 +898,53 @@ def descargar_comprobante(request: Request, comp_id: str):
     nombre = re.sub(r"[^A-Za-z0-9-]", "-", fila["numero"])
     return Response(bytes(pdf), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{nombre}.pdf"'})
+
+
+# ── Registro sencillo (webapp/sitio/registro.py) ──────────────────────────────
+
+def _registro(slug: str) -> dict:
+    doc = registro.pagina(slug)
+    if not doc:
+        raise HTTPException(404)
+    return doc
+
+
+def _pagina_registro(request: Request, slug: str, listo: bool = False, de: str = "") -> HTMLResponse:
+    doc = _registro(slug)
+    if not listo:
+        registro.contar_visita(doc, request)
+    ev = registro.evento_de(doc)
+    antes, _, despues = registro.CONSENTIMIENTO.partition("Política de privacidad")
+    og = {**(_og_evento(ev) if ev else {}), "tipo": "website", "texto": doc.get("texto") or doc["titulo"]}
+    return _pagina(request, "registro.html", "registro", og=og, pg=doc, listo=listo, de=registro.origen_valido(de),
+                   ev={"_id": ev["_id"], "fecha": ev.get("fecha", ""), "hora": ev.get("hora", ""), "tipo_texto": eventos.tipo(ev)[1]} if ev else None,
+                   proximo=bool(ev) and (ev.get("fecha") or "") >= config.hoy(), consentimiento=(antes, despues))
+
+
+@router.get("/registro")
+def registro_general(request: Request, de: str = ""):
+    return _pagina_registro(request, "", de=de)
+
+
+@router.get("/registro/{slug}")
+def registro_de(request: Request, slug: str, de: str = ""):
+    if slug == registro.GENERAL:
+        return RedirectResponse(f"{BASE}/registro", status_code=303)
+    return _pagina_registro(request, slug, de=de)
+
+
+@router.get("/registro/{slug}/listo")
+def registro_listo(request: Request, slug: str):
+    return _pagina_registro(request, slug, listo=True)
+
+
+@router.post("/api/registro/{slug}")
+def api_registro(request: Request, slug: str, datos: dict = Body(...)):
+    doc = _registro(slug)
+    r = registro.registrar(doc, datos, request)
+    if r.get("errores"):
+        return JSONResponse({"ok": False, "error": "Revisa los campos marcados.", "campos": r["errores"]}, status_code=400)
+    return _bien(ir=f"{BASE}/registro/{doc['slug']}/listo")
 
 
 # ── API: ingreso ──────────────────────────────────────────────────────────────
