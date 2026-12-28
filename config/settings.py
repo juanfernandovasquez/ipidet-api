@@ -50,7 +50,7 @@ PORTAL_API_BASE = os.getenv("PORTAL_API_BASE", "http://localhost:8000")  # URL p
 # WooCommerce REST API (solo lectura)
 WC_API_KEY    = os.getenv("WC_API_KEY", "")
 WC_API_SECRET = os.getenv("WC_API_SECRET", "")
-WC_STORE_URL  = os.getenv("WC_STORE_URL", "https://ipidet.org")
+WC_STORE_URL  = os.getenv("WC_STORE_URL", "https://archivo.ipidet.org")  # WordPress vive ahí desde el 2026-12-27
 
 # Scheduler de cobranzas
 SCHEDULER_ENABLED        = os.getenv("SCHEDULER_ENABLED", "false").lower() == "true"

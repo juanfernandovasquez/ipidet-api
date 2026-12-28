@@ -1067,7 +1067,7 @@ WC_WEBHOOK_SECRET           — secret HMAC-SHA256 del webhook WooCommerce (dist
 PORTAL_API_BASE             — URL pública de FastAPI (para pruebas locales)
 WC_API_KEY                  — Consumer key WooCommerce REST API
 WC_API_SECRET               — Consumer secret WooCommerce REST API
-WC_STORE_URL                — URL tienda (default: https://ipidet.org)
+WC_STORE_URL                — URL de WordPress (default: https://archivo.ipidet.org desde el 2026-12-27; ipidet.org ya es la página propia)
 
 # SUNAT / APISPERU — facturación electrónica (UBL 2.1)
 APISPERU_TOKEN              — Bearer token company-level (no expira)
