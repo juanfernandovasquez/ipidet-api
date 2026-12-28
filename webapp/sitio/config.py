@@ -33,6 +33,7 @@ GRUPOS: list[tuple[str, dict[str, tuple[str, str, int]]]] = [
         "linkedin":    ("LinkedIn (si no está en IPIDET y consejo)", "url", 0),
         "youtube":     ("YouTube (si no está en IPIDET y consejo)", "url", 0),
         "url_base":    ("Dirección de la web (para los enlaces de los correos)", "url", 0),
+        "archivo_url": ("Archivo de documentos (WordPress): a dónde van los enlaces antiguos a sus archivos", "url", 0),
     }),
     ("Portada y beneficios (lo que vende)", {
         "portada_titulo":   ("Título de la portada (la promesa de IPIDET)", "texto", 0),

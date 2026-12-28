@@ -208,7 +208,7 @@ def _correo_recordatorio(socio: dict, pago: dict, cuotas: list[dict]) -> tuple[s
     """Un correo por fraccionamiento con las cuotas que toca recordar. El tono sube con el atraso (hasta 7 días,
     hasta 30, más de 30). `cuotas` trae `dias` (días de atraso; negativo = faltan)."""
     from html import escape
-    from webapp import mailer
+    from webapp import mailer, variables_correo
     nombre = escape(f"{(socio.get('nombres') or '').strip()} {(socio.get('apellidos') or '').strip()}".strip() or "asociado(a)")
     todas = pago.get("cuotas") or []
     n_total = len(todas)
@@ -246,9 +246,9 @@ def _correo_recordatorio(socio: dict, pago: dict, cuotas: list[dict]) -> tuple[s
         filas += (f'<tr><td colspan="2" style="padding:8px 12px 6px 0;border-top:1px solid #e2e8f0">Total</td>'
                   f'<td style="padding:8px 0 6px;border-top:1px solid #e2e8f0;text-align:right"><strong>S/ {total:,.2f}</strong></td></tr>')
     pagadas = sum(1 for c in todas if c.get("estado") == "pagado")
-    base = mailer._url_publica()
-    enlace = (f'<p style="margin:20px 0"><a href="{base}/web/cuenta#cuotas" style="background:#1e3a5f;color:#fff;padding:10px 18px;'
-              f'border-radius:8px;text-decoration:none">Ver y pagar mis cuotas</a></p>') if base else ""
+    url = variables_correo.enlace_pago()
+    enlace = (f'<p style="margin:20px 0"><a href="{escape(url)}" style="background:#1e3a5f;color:#fff;padding:10px 18px;'
+              f'border-radius:8px;text-decoration:none">Ver y pagar mis cuotas</a></p>') if url else ""
     org = catalogos.get_organizacion()
     html = mailer._base_html(f"""
       <h2 style="margin:0 0 16px;color:#1e3a5f;font-size:20px">{escape(asunto)}</h2>

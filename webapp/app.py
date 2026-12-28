@@ -215,6 +215,8 @@ class _AuthMiddleware:
 
 app.add_middleware(_AuthMiddleware)
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, https_only=True, same_site="lax", max_age=86400)
+from webapp import dominio as _dominio  # ipidet.org, enlaces antiguos de WordPress y de Render
+app.add_middleware(_dominio.Dominio)
 app.add_middleware(seguridad.Seguridad,  # va último: envuelve a todos
                    es_publica=lambda ruta: ruta in _PUBLIC_PATHS or ruta.startswith(_PUBLIC_PREFIXES))
 templates = Jinja2Templates(directory="webapp/templates")

@@ -152,10 +152,9 @@ def _detalle_html(c: dict) -> str:
 
 def enlace_pago() -> str:
     """Mi cuenta → Cuotas de la página web, donde el socio ve lo que debe y lo paga ("" si la web no está publicada)."""
-    from webapp import mailer
     from webapp.sitio import config as sitio_config
-    base = mailer._url_publica()
-    return f"{base}/web/cuenta#cuotas" if base and sitio_config.publicada() else ""
+    base = str(sitio_config.cargar().get("url_base") or "").rstrip("/")   # la única dirección de la página web
+    return f"{base}/cuenta#cuotas" if base.startswith("https://") and sitio_config.publicada() else ""
 
 
 def _como_pagar(org: dict, cuentas: list[str]) -> str:

@@ -1,6 +1,7 @@
 {
   "publicada": false,
   "url_base": "https://ipidet-api.onrender.com/web",
+  "archivo_url": "https://archivo.ipidet.org",
   "cifra_socios": 345,
   "mostrar_cifra_socios": true,
   "grabacion_nivel_defecto": "socios",
