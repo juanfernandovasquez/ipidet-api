@@ -288,6 +288,17 @@
                 </div>
               </div>
 
+              <!-- Qué cuota del fraccionamiento cobra: la elige la persona, no se deduce -->
+              <div x-show="ln.cuotas.length > 0" x-cloak>
+                <label class="block text-[10px] font-medium text-slate-500 mb-0.5">¿Qué cuota paga?</label>
+                <select class="input w-full text-sm" @change="elegirCuota(ln, $event.target.value)">
+                  <option value="">Elige la cuota para ligarla a su pago</option>
+                  <template x-for="c in ln.cuotas" :key="c.payment_id + '|' + c.numero">
+                    <option :value="c.payment_id + '|' + c.numero" x-text="c.periodo + ' · cuota ' + c.numero + ' de ' + c.de + ' · S/ ' + Number(c.monto).toFixed(2) + (c.estado === 'pagado' ? ' · pagada sin comprobante' : '')"></option>
+                  </template>
+                </select>
+              </div>
+
               <!-- Producto + precio -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
@@ -771,6 +782,8 @@ function editorComprobante() {
       this.destinatario = { member_id: comp.destinatario_id || '', nombre: comp.destinatario_nombre || '', dni: comp.destinatario_dni || '' };
       const sm = {};
       (comp.socios_info || []).forEach(s => { sm[s.member_id] = s.nombre; });
+      const pm = {};   // admitidos que pagaron su ingreso y aún no son socios
+      (comp.postulantes_info || []).forEach(p => { pm[p.postulante_id] = p.nombre; });
       if (comp.items && comp.items.length) {
         this.lineas = comp.items.map(it => {
           const p = (it.producto_id && this.productos.find(p => p.id === it.producto_id))
@@ -784,9 +797,13 @@ function editorComprobante() {
             pid: p ? p.id : '', pnombre: it.producto_nombre || '', pSearchQ: it.producto_nombre || '',
             pcode: it.codigo_sunat || (p && p.codigo_sunat) || '', monto: it.monto || '', precio: 0,
             payment_id: it.payment_id || null, tipo_pago: it.tipo_pago || 'principal', postulante: it.postulante_id || '',
+            pquien: pm[it.postulante_id] || (it.postulante_id ? snombre : ''),
+            cuota_numero: it.cuota_numero || null,
             cuota: !!(p && ['cuota_anual', 'cuota_provincia'].includes(p.tipo)),
           };
         });
+        // Un fraccionamiento sin su cuota elegida: se ofrecen las del socio
+        this.lineas.forEach(l => { if (l.sid && l.pid && !l.payment_id && !l.cuota) this.resolverPago(l); });
       }
       this.abrir();
     },
@@ -874,7 +891,8 @@ function editorComprobante() {
       return { sid: '', snombre: '', sSearch: '', sResults: [],
                pid: '', pnombre: '', pcode: '', pSearchQ: '', pSearchRes: [],
                monto: '', afect: '', precio: 0, dmotivo: '',
-               payment_id: null, tipo_pago: 'principal', cuota: false, orig: null, postulante: '', pquien: '' };
+               payment_id: null, tipo_pago: 'principal', cuota: false, orig: null, postulante: '', pquien: '',
+               cuotas: [], cuota_numero: null };
     },
     agregarLinea() { this.lineas.push(this.lineaVacia()); },
     async buscarSocio(ln) {
@@ -891,7 +909,7 @@ function editorComprobante() {
       this.precioSocio(ln);
       this.resolverPago(ln);
     },
-    quitarSocio(ln) { ln.sid = ''; ln.snombre = ''; ln.sSearch = ''; ln.payment_id = null; },
+    quitarSocio(ln) { ln.sid = ''; ln.snombre = ''; ln.sSearch = ''; ln.payment_id = null; ln.cuotas = []; ln.cuota_numero = null; },
     async precioSocio(ln) {
       // Precio del producto y descuento ya acordado en el pago del socio (Cobranzas).
       if (!ln.sid || !ln.pid) return;
@@ -907,6 +925,7 @@ function editorComprobante() {
     },
     async resolverPago(ln) {
       // Solo para mostrar si la línea marcará un pago; el servidor lo vuelve a resolver al guardar.
+      ln.cuotas = []; ln.cuota_numero = null;
       if (!ln.sid || !ln.pid) { ln.payment_id = null; return; }
       try {
         const r = await fetch('/api/billing/find-payment?member_id=' + encodeURIComponent(ln.sid) + '&producto_id=' + encodeURIComponent(ln.pid));
@@ -914,8 +933,15 @@ function editorComprobante() {
           const d = await r.json();
           ln.payment_id = d.payment_id || null;
           ln.tipo_pago = d.tipo_pago || 'principal';
+          ln.cuotas = d.cuotas || [];
         }
       } catch (e) { /* el servidor lo resuelve al guardar */ }
+    },
+    elegirCuota(ln, clave) {
+      const c = ln.cuotas.find(x => x.payment_id + '|' + x.numero === clave);
+      ln.payment_id = c ? c.payment_id : null;
+      ln.cuota_numero = c ? c.numero : null;
+      if (c && !ln.monto) ln.monto = c.monto;
     },
     buscarProducto(ln) {
       const q = (ln.pSearchQ || '').toLowerCase().trim();
@@ -1112,7 +1138,7 @@ function editorComprobante() {
           payment_id: l.payment_id || null, tipo_pago: l.tipo_pago || 'principal',
           ...(this.editId && !motivo ? {} : { descuento_motivo: motivo }),
           ...(l.postulante ? { postulante_id: l.postulante } : {}),
-          ...(l.orig && l.orig.cuota_numero ? { cuota_numero: l.orig.cuota_numero } : {}),
+          ...(l.cuota_numero ? { cuota_numero: l.cuota_numero } : {}),
           ...(l.orig && l.orig.evento_id ? { evento_id: l.orig.evento_id, orden_id: l.orig.orden_id } : {}),
         };
       });

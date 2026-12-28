@@ -46,6 +46,7 @@ def _datos(mes: str) -> dict:
         {"_id": {"$in": [ObjectId(d["en_banco"]["movimiento_id"]) for d in lista if d.get("en_banco")]}},
         {"operacion": 1, "fecha": 1})}
     nombres = pdb._NombresSocios() if hasattr(pdb, "_NombresSocios") else None
+    pdb.poner_postulantes(lista)
     from webapp import ingresos
     depositos = ingresos.de_comprobantes(list(docs))
     for f in filas:
@@ -172,6 +173,9 @@ def _hoja_lineas(wb, d: dict) -> None:
             mid = it.get("member_id") or ""
             m = nombres.get(mid) if (mid and nombres is not None) else None
             socio = f"{(m or {}).get('apellidos', '')} {(m or {}).get('nombres', '')}".strip()
+            if not mid and it.get("postulante_id"):   # pagó su ingreso y aún no es socio
+                socio = next((p["nombre"] for p in f["doc"].get("postulantes_info") or []
+                              if p["postulante_id"] == str(it["postulante_id"])), "")
             valores = [_fecha(f["fecha_emision"]), f["numero_completo"], f["tipo"], f["cliente"], mid, socio or "",
                        it.get("producto_nombre") or "", it.get("cuota_numero") or "",
                        round(signo * float(it.get("monto") or 0), 2)]

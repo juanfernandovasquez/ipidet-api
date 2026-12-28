@@ -1057,7 +1057,7 @@ async def emitir_comprobante(
     return RedirectResponse(f"/billing/facturacion?periodo={periodo}&search={search}", status_code=303)
 
 _FILTROS_COBRANZA = ("search", "estado_ant", "estado", "comprobante_ant", "comprobante_emitido",
-                     "empresa", "estado_socio")
+                     "empresa", "estado_socio", "estado_sig", "comprobante_sig")
 
 
 def _filtros_cobranza(request: Request) -> dict:
@@ -1078,9 +1078,13 @@ def billing(request: Request, page: str = "1"):
     f = _filtros_cobranza(request)
     rows, total = pdb.get_payments_grouped(
         f["estado"], f["empresa"], f["search"], f["comprobante_emitido"], page,
-        estado_ant=f["estado_ant"], comprobante_ant=f["comprobante_ant"], estado_socio=f["estado_socio"])
+        estado_ant=f["estado_ant"], comprobante_ant=f["comprobante_ant"], estado_socio=f["estado_socio"],
+        estado_sig=f["estado_sig"], comprobante_sig=f["comprobante_sig"])
     from webapp import ingresos as _ingresos
-    _pagos = [p for r in rows for p in (r.get("pago_anterior"), r.get("pago_actual")) if p]
+    _pagos = [p for r in rows for p in (r.get("pago_anterior"), r.get("pago_actual"), r.get("pago_siguiente")) if p]
+    _borr = pdb.borradores_de_pagos([str(p["_id"]) for p in _pagos])
+    for p in _pagos:
+        p["borrador"] = _borr.get(str(p["_id"]), "")
     _deps = _ingresos.de_comprobantes([str(p.get("comprobante_id")) for p in _pagos if p.get("comprobante_id")])
     for p in _pagos:
         ds = _deps.get(str(p.get("comprobante_id") or ""), [])
@@ -1091,7 +1095,8 @@ def billing(request: Request, page: str = "1"):
         for p in productos_raw
     ]
     periodo_anterior = catalogos.get_periodo_anterior()
-    conteos = pdb.get_conteos_cobranza()
+    periodo_siguiente = pdb.periodo_siguiente_con_cobros()
+    conteos = pdb.get_conteos_cobranza(periodo_siguiente)
     activos = {k: v for k, v in f.items() if v}
     return templates.TemplateResponse(request, "billing.html", _ctx(request,
         payments=rows, total=total, motivos_descuento=catalogos.get_catalogo("motivos_descuento"),
@@ -1103,7 +1108,8 @@ def billing(request: Request, page: str = "1"):
         page=page, per_page=50,
         total_pages=max(1, (total + 49) // 50),
         productos_list=productos_list,
-        periodo_anterior=periodo_anterior,
+        periodo_anterior=periodo_anterior, periodo_siguiente=periodo_siguiente,
+        conteos_sig=conteos.get(periodo_siguiente, {}),
         conteos_ant=conteos.get(periodo_anterior, {}),
         conteos=conteos.get(catalogos.get_periodo_actual(), {}),
         empresas_lista=[c.get("nombre") for c in pdb.get_all_companies() if c.get("nombre")],
@@ -1116,8 +1122,10 @@ def billing_export(request: Request):
     f = _filtros_cobranza(request)
     rows, _ = pdb.get_payments_grouped(
         f["estado"], f["empresa"], f["search"], f["comprobante_emitido"], 1, per_page=100000,
-        estado_ant=f["estado_ant"], comprobante_ant=f["comprobante_ant"], estado_socio=f["estado_socio"])
+        estado_ant=f["estado_ant"], comprobante_ant=f["comprobante_ant"], estado_socio=f["estado_socio"],
+        estado_sig=f["estado_sig"], comprobante_sig=f["comprobante_sig"])
     periodo_actual = catalogos.get_periodo_actual()
+    periodo_siguiente = pdb.periodo_siguiente_con_cobros()
     periodo_anterior = catalogos.get_periodo_anterior(periodo_actual)
     periodo = periodo_actual
 
@@ -1128,7 +1136,8 @@ def billing_export(request: Request):
     por_periodo = ["Estado", "Empresa", "Pagado por", "Fecha pago", "Medio pago", "Comprobante", "Cuotas"]
     headers = (["ID Socio", "Socio", "Estado del socio", "Centro de Trabajo", "Email"]
                + [f"{h} {periodo_anterior}" for h in por_periodo]
-               + [f"{h} {periodo_actual}" for h in por_periodo])
+               + [f"{h} {periodo_actual}" for h in por_periodo]
+               + ([f"{h} {periodo_siguiente}" for h in por_periodo] if periodo_siguiente else []))
     header_fill = PatternFill("solid", fgColor="1E3A5F")
     header_font = Font(bold=True, color="FFFFFF")
     for col, h in enumerate(headers, 1):
@@ -1149,7 +1158,8 @@ def billing_export(request: Request):
     for row, r in enumerate(rows, 2):
         valores = ([r.get("member_id", ""), r.get("nombre_completo", ""), r.get("estado_socio", ""),
                     r.get("centro_trabajo", ""), r.get("email_principal", "")]
-                   + _celdas_pago(r.get("pago_anterior")) + _celdas_pago(r.get("pago_actual")))
+                   + _celdas_pago(r.get("pago_anterior")) + _celdas_pago(r.get("pago_actual"))
+                   + (_celdas_pago(r.get("pago_siguiente")) if periodo_siguiente else []))
         for col, v in enumerate(valores, 1):
             ws.cell(row=row, column=col, value=v)
 
@@ -1298,7 +1308,7 @@ async def api_billing_update(payment_id: str, request: Request):
         empresa                   = data.get("empresa") or None,
         empresa_id                = data.get("empresa_id") or None,
         fecha_pago                = data.get("fecha_pago") or None,
-        medio                     = data.get("medio") or None,
+        medio                     = (data.get("medio") or "") if "medio" in data else None,   # «» = quitarlo
         pagado_por                = None,
         num_comprobante           = data.get("num_comprobante") or None,
         tipo_comprobante          = data.get("tipo_comprobante") or None,
@@ -1464,7 +1474,8 @@ async def api_billing_cuota_update(payment_id: str, numero: int, request: Reques
         comprobante_id   = data.get("comprobante_id"),
         operacion        = data.get("operacion") if "operacion" in data else None,
     )
-    return JSONResponse({"ok": True})
+    pago = pdb.payments_col.find_one({"_id": _oid(payment_id)}, {"estado": 1}) or {}
+    return JSONResponse({"ok": True, "estado": pago.get("estado")})   # al cobrarse la última pasa solo a «pagado»
 
 
 @app.post("/api/billing/{payment_id}/cuotas/{numero}/delete")
@@ -2071,7 +2082,9 @@ def api_comprobantes_search(q: str = "", fecha: str = ""):
             "empresa": d.get("empresa", ""),
             "concepto": d.get("concepto", ""),
             "monto_total": d.get("monto_total"),
-            "socios_info": d.get("socios_info", []),
+            "fecha_pago": d.get("fecha_pago", ""),
+            "medio_pago": d.get("medio_efectivo", ""),
+            "socios_info": d.get("socios_info", []) + [{"member_id": "", "nombre": p["nombre"]} for p in d["postulantes_info"]],
         }
         for d in docs
     ]}
@@ -2563,6 +2576,9 @@ def api_find_payment(member_id: str = "", producto_id: str = ""):
         prod = pdb.productos_col.find_one({"_id": _OId(producto_id)}, {"periodo": 1, "tipo": 1})
     except Exception:
         return JSONResponse({"payment_id": None, "tipo_pago": "principal", "periodo": ""})
+    if prod and prod.get("tipo") == "fraccionamiento":   # cuál cuota cobra lo elige la persona: nunca se deduce (R8)
+        return JSONResponse({"payment_id": None, "tipo_pago": "cuota", "periodo": "",
+                             "cuotas": pdb.cuotas_por_facturar(member_id)})
     if not prod or not prod.get("periodo") or prod.get("tipo") not in tributos.TIPOS_QUE_SALDAN_CUOTA:
         return JSONResponse({"payment_id": None, "tipo_pago": "principal", "periodo": ""})
     periodo = prod["periodo"]
@@ -3163,7 +3179,7 @@ async def comprobante_update(comprobante_id: str, request: Request):
     actual = pdb.comprobantes_col.find_one({"_id": _oid(comprobante_id)},
                                            {"tipo": 1, "numero": 1, "fecha_emision": 1, "monto_total": 1,
                                             "items": 1, "sunat_estado": 1, "origen_emision": 1, "empresa": 1,
-                                            "xml_raw": 1, "estado": 1})
+                                            "xml_raw": 1, "estado": 1, "medio_pago": 1, "fecha_pago": 1})
     if not actual:
         raise HTTPException(404, "Comprobante no encontrado")
     if actual.get("tipo") == "nota_credito":
@@ -3279,7 +3295,10 @@ async def comprobante_update(comprobante_id: str, request: Request):
     pdb.update_comprobante(comprobante_id, fields)
     if not en_sunat:       # se vuelve a poner al emitir, con la empresa que quede
         pdb.comprobantes_col.update_one({"_id": _oid(comprobante_id)}, {"$unset": {"razon_social": ""}})
-    if items:
+    # Un borrador nunca marca pagos: lo hace al emitirse (plataforma) o al ponerle su número (SOL)
+    borrador = not fields["numero"] or (actual.get("estado") == "pre_registrado"
+                                        and (actual.get("sunat_estado") or actual.get("origen_emision") == "plataforma"))
+    if items and not borrador:
         pdb.sync_comprobante_to_payments(
             items=items,
             numero=fields["numero"],
@@ -3289,7 +3308,10 @@ async def comprobante_update(comprobante_id: str, request: Request):
             comprobante_id=comprobante_id,
             medio_pago=fields.get("medio_pago", ""),
             fecha_pago=fields.get("fecha_pago", ""),
+            corregido={k for k in ("medio_pago", "fecha_pago") if (fields.get(k) or "") != (actual.get(k) or "")},
         )
+        if any(c.get("estado") != "pagado" for c in cuotas_credito or []):   # al crédito y sin cobrar: lo debe la empresa
+            pdb.sync_comp_credito_to_payments(comprobante_id, "debe")
     from webapp import consulta_documento
     await _en_hilo(consulta_documento.completar_ficha, comprobante_id)
 

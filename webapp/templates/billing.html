@@ -123,7 +123,8 @@
                   ('exonerado', 'Exonerados', 'gray')] %}
   <div class="space-y-1.5 mb-4">
     {% for per, clave, clave_comp, cont in [(periodo_anterior, 'estado_ant', 'comprobante_ant', conteos_ant),
-                                            (periodo_actual, 'estado', 'comprobante_emitido', conteos)] %}
+                                            (periodo_actual, 'estado', 'comprobante_emitido', conteos),
+                                            (periodo_siguiente, 'estado_sig', 'comprobante_sig', conteos_sig)] if per %}
     <div class="flex flex-wrap items-center gap-2">
       <span class="text-xs font-semibold text-slate-500 w-12">{{ per }}</span>
       {% for val, lbl, color in chips %}
@@ -157,6 +158,7 @@
           <th rowspan="2" class="px-4 py-3 font-semibold text-slate-600 border-b border-slate-200">Email</th>
           <th colspan="3" class="px-3 py-2 font-semibold text-slate-400 text-center border-b border-slate-100 tracking-widest">{{ periodo_anterior }}</th>
           <th colspan="3" class="px-3 py-2 font-semibold text-blue-500 text-center border-b border-blue-100 bg-blue-50/30 border-l-2 border-l-slate-200 tracking-widest">{{ periodo_actual }}</th>
+          {% if periodo_siguiente %}<th rowspan="2" class="px-3 py-2 font-semibold text-slate-500 border-b border-slate-200 border-l-2 border-l-slate-200 tracking-widest" title="Primera cuota de los socios nuevos y pagos adelantados">{{ periodo_siguiente }}</th>{% endif %}
         </tr>
         <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider text-left">
           <th class="px-3 py-2 font-medium text-slate-400">Estado</th>
@@ -208,6 +210,9 @@
         {% endif %}
         {% if p.get('credito_sin_cobrar') %}{% set cs = p.credito_sin_cobrar %}
         <i class="fa-solid fa-file-invoice-dollar text-amber-500 text-[10px] ml-1" title="Figura pagado, pero la factura al crédito {{ cs.numero }} a {{ cs.empresa }} sigue «por cobrar» en Comprobantes: marca la factura como cobrada o revisa el pago."></i>
+        {% endif %}
+        {% if p.get('borrador') %}
+        <a href="/comprobantes?estado=borradores&ver={{ p.borrador }}" onclick="event.stopPropagation()" class="block text-[10px] text-amber-700 hover:underline mt-1" title="Su comprobante está preparado: se liga solo a este pago al emitirlo">Comprobante en borrador</a>
         {% endif %}
         {% if p.get('pago_web') %}
         <i class="fa-solid fa-hourglass-half text-blue-600 text-[10px] ml-1" title="Pago informado en la página web{{ ' el ' ~ (p.pago_web.fecha_pago | format_fecha) if p.pago_web.fecha_pago }}{{ ' (op. ' ~ p.pago_web.operacion ~ ')' if p.pago_web.operacion }}: por verificar en Pagos web."></i>
@@ -308,12 +313,31 @@
           <td colspan="3" class="px-3 py-3 text-center text-slate-200 text-xs border-l-2 border-l-slate-200">—</td>
           {% endif %}
 
+          {# ── Período siguiente: primera cuota de quien recién ingresa o pago adelantado ── #}
+          {% if periodo_siguiente %}
+          {% set p_sig = row.pago_siguiente %}
+          {% if p_sig %}
+          {% set sl_sig = status_labels.get(p_sig.estado, ('—','gray')) %}
+          <td class="px-3 py-3 text-xs text-slate-500 cursor-pointer hover:bg-slate-100/80 transition-colors border-l-2 border-l-slate-200"
+              data-pay='{{ pay_dict(p_sig) }}'
+              onclick="window.dispatchEvent(new CustomEvent('billing-abrir',{detail:JSON.parse(this.dataset.pay)}))">
+            <span class="badge badge-{{ sl_sig[1] }}">{{ sl_sig[0] }}{% if p_sig.cuotas_total %} {{ p_sig.cuotas_pagadas }}/{{ p_sig.cuotas_total }}{% endif %}</span>
+            {% if p_sig.get('comprobante_emitido') %}<i class="fa-solid fa-receipt text-emerald-500 text-[9px] ml-1" title="Comp. emitido"></i>{% endif %}
+            {{ marcas(p_sig) }}
+            {% if p_sig.get('fecha_pago') %}<div class="mt-0.5 whitespace-nowrap">{{ p_sig.fecha_pago | format_fecha }}</div>{% endif %}
+            {% if p_sig.get('empresa_pagadora') %}<div class="truncate max-w-[160px]" title="{{ p_sig.empresa_pagadora }}">{{ p_sig.empresa_pagadora }}</div>{% endif %}
+          </td>
+          {% else %}
+          <td class="px-3 py-3 text-center text-slate-200 text-xs border-l-2 border-l-slate-200">—</td>
+          {% endif %}
+          {% endif %}
+
         </tr>
       </tbody>
       {% else %}
       <tbody>
         <tr>
-          <td colspan="8" class="px-4 py-12 text-center text-slate-400">
+          <td colspan="9" class="px-4 py-12 text-center text-slate-400">
             <i class="fa-solid fa-money-bill-wave text-2xl mb-2 block text-slate-300"></i>
             No se encontraron registros con estos filtros.
           </td>
@@ -435,6 +459,7 @@
               <label class="block text-xs font-medium text-slate-600 mb-1">Medio de pago</label>
               <select x-model="form.medio" class="input text-sm w-full">
                 <option value="">— Medio —</option>
+                <template x-if="form.medio && !MEDIOS.includes(form.medio)"><option :value="form.medio" x-text="form.medio" selected></option></template>
                 {% for m in medios_pago %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
               </select>
             </div>
@@ -678,6 +703,7 @@
                         <label class="block text-xs text-slate-500 mb-0.5">Medio</label>
                         <select x-model="editCuotaData.medio" class="input text-xs py-1 w-full">
                           <option value="">— Medio —</option>
+                <template x-if="editCuotaData.medio && !MEDIOS.includes(editCuotaData.medio)"><option :value="editCuotaData.medio" x-text="editCuotaData.medio" selected></option></template>
                           {% for m in medios_pago %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
                         </select>
                       </div>
@@ -830,6 +856,7 @@
                         <label class="block text-xs text-slate-500 mb-0.5">Medio</label>
                         <select x-model="editParcialData.medio" class="input text-xs py-1 w-full">
                           <option value="">— Medio —</option>
+                <template x-if="editParcialData.medio && !MEDIOS.includes(editParcialData.medio)"><option :value="editParcialData.medio" x-text="editParcialData.medio" selected></option></template>
                           {% for m in medios_pago %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
                         </select>
                       </div>
@@ -991,6 +1018,7 @@ function billingModal() {
     showAddParcial: false,
     nuevoParcial: { monto: '', fecha_pago: '', medio: '', banco_origen: '', operacion: '', tipo_comprobante: '', num_comprobante: '', link_constancia: '' },
     companySuggestions: [], showSuggestions: false,
+    MEDIOS: {{ medios_pago | tojson }},   // un método antiguo fuera del catálogo también se muestra
 
     get sumaCuotas() { return this.cuotas.reduce((s, c) => s + (parseFloat(c.monto) || 0), 0); },
     get cuotasPagadas() { return this.cuotas.filter(c => c.estado === 'pagado').length; },
@@ -1051,16 +1079,26 @@ function billingModal() {
         this.form.tipoComp       = detail.c.tipo || '';
         this.form.fechaComp      = detail.c.fecha_emision || '';
         this.form.comprobante_id = detail.c._id || null;
+        // La fecha y el método de pago también salen del comprobante
+        this.form.fecha_pago     = detail.c.fecha_pago || this.form.fecha_pago || detail.c.fecha_emision || '';
+        this.form.medio          = detail.c.medio_pago || this.form.medio;
+        if (detail.c.numero) this.form.comprobante_emitido = 'true';
       } else if (this.editCuota >= 0 && detail.formKey === 'billing-modal-cuota-' + this.editCuota) {
         this.editCuotaData.num_comprobante  = detail.c.numero || '';
         this.editCuotaData.tipo_comprobante = detail.c.tipo || '';
         this.editCuotaData.comprobante_id   = detail.c._id || null;
+        this.editCuotaData.fecha_pago       = detail.c.fecha_pago || this.editCuotaData.fecha_pago || detail.c.fecha_emision || '';
+        this.editCuotaData.medio            = detail.c.medio_pago || this.editCuotaData.medio;
       }
     },
 
     async guardar() {
+      if (this.guardando) return;
       this.guardando = true;
       try {
+        // Lo escrito en una cuota o un pago parcial aún abierto se guarda primero: antes se perdía al recargar
+        if (this.editCuota >= 0 && !(await this.saveCuota(this.editCuota))) return;
+        if (this.editParcial >= 0 && !(await this.saveParcial(this.editParcial))) return;
         const r = await fetch('/api/billing/' + this.id + '/update', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1071,7 +1109,7 @@ function billingModal() {
             tipo_comprobante:          this.form.tipoComp || null,
             fecha_emision_comprobante: this.form.fechaComp || null,
             link_constancia:           this.form.link_constancia || null,
-            medio:                     this.form.medio || null,
+            medio:                     this.form.medio || '',
             banco_origen:              this.form.banco_origen || null,
             operacion:                 this.form.operacion || '',
             empresa:                   this.form.tipoPagador === 'empresa' ? (this.form.empresa || null) : null,
@@ -1082,6 +1120,9 @@ function billingModal() {
           }),
         });
         if (r.ok) { this.cerrar(); location.reload(); }
+        else avisar((await r.json().catch(() => ({}))).error || 'No se pudo guardar el pago. Vuelve a intentarlo.', 'error');
+      } catch (e) {
+        avisar('No se pudo guardar: revisa tu conexión y vuelve a intentarlo.', 'error');
       } finally { this.guardando = false; }
     },
 
@@ -1177,7 +1218,12 @@ function billingModal() {
           });
         }
         this.editCuota = -1;
+        const e = (await r.json().catch(() => ({}))).estado;
+        if (e) this.form.estado = e;
+        return true;
       }
+      avisar('No se pudo guardar la cuota.', 'error');
+      return false;
     },
     async deleteCuota(numero) {
       if (!await confirmar('¿Eliminar esta cuota?')) return;
@@ -1278,7 +1324,10 @@ function billingModal() {
           });
         }
         this.editParcial = -1;
+        return true;
       }
+      avisar('No se pudo guardar el pago parcial.', 'error');
+      return false;
     },
     async deleteParcial(numero) {
       if (!await confirmar('¿Eliminar este pago?')) return;

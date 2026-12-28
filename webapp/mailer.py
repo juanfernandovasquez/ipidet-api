@@ -433,6 +433,17 @@ def _lista_y(items: list[str]) -> str:
     return items[0] if len(items) <= 1 else ", ".join(items[:-1]) + " y " + items[-1]
 
 
+def _cuotas_pagadas(socios_info: list) -> str:
+    """«la cuota de ingreso y la cuota de asociado 2027», según lo que cobra el comprobante."""
+    periodos = sorted({p for s in socios_info for p in s.get("periodos") or []})
+    if len({bool(s.get("paga_ingreso")) for s in socios_info}) > 1:   # unos pagan ingreso y otros no: lo dice el detalle
+        return "las cuotas detalladas abajo"
+    partes = ["la cuota de ingreso"] if any(s.get("paga_ingreso") for s in socios_info) else []
+    if periodos:
+        partes.append(("las cuotas" if len(periodos) > 1 else "la cuota") + " de asociado " + _lista_y(periodos))
+    return " y ".join(partes) or "la cuota de asociado"
+
+
 def asunto_comprobante(comp: dict, socios_info: list) -> str:
     """«Factura N° F001-00012 — Cuota 2026 de Juan Pérez — IPIDET»: el asunto dice a quién corresponde."""
     tipo_label = {"boleta": "Boleta de Venta", "factura": "Factura", "recibo": "Recibo"}.get(
@@ -440,6 +451,8 @@ def asunto_comprobante(comp: dict, socios_info: list) -> str:
     base = f"{tipo_label} N° {comp.get('numero', '')}"
     periodos = sorted({p for s in socios_info for p in s.get("periodos") or []})
     cuota = (("Cuotas " if len(periodos) > 1 else "Cuota ") + _lista_y(periodos)) if periodos else "Cuota"
+    if socios_info and all(s.get("paga_ingreso") for s in socios_info):
+        cuota = "Ingreso" + (f" y {cuota[0].lower()}{cuota[1:]}" if periodos else "")
     if len(socios_info) == 1:
         return f"{base} — {cuota} de {socios_info[0].get('nombre_corto') or socios_info[0].get('nombre', '')} — IPIDET"
     if len(socios_info) > 1:
@@ -464,10 +477,11 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
     empresa    = _e(comp.get("empresa") or "")
     has_xml    = bool(comp.get("xml_raw"))
     socios     = list(socios_info or [])
-    por_mid    = {s.get("member_id"): s for s in socios}
-    periodos   = sorted({p for s in socios for p in s.get("periodos") or []})
-    cuota_txt  = ((("las cuotas de asociado " if len(periodos) > 1 else "la cuota de asociado ") + _lista_y(periodos))
-                  if periodos else "la cuota de asociado")
+    por_mid    = {s.get("member_id") or s.get("postulante_id"): s for s in socios}
+    cuota_txt  = _cuotas_pagadas(socios)
+
+    def _con_numero(s: dict) -> str:   # quien aún no es socio no tiene N.º
+        return _e(s.get("nombre_completo") or s.get("nombre", "")) + (f' · {_e(s["member_id"])}' if s.get("member_id") else "")
     le = "Les" if len(socios) > 1 else "Le"
     nombres    = _lista_y([f"<strong>{_e(s.get('nombre_completo') or s.get('nombre', ''))}</strong>" for s in socios])
 
@@ -495,7 +509,7 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
             intro = (f"{le} confirmamos que <strong>{empresa}</strong> pagó {cuota_txt} de {nombres}. "
                      f"Adjuntamos {art} {tipo_label.lower()} N° {numero}, emitida a nombre de la empresa.")
     elif socios:
-        cuota_socio = cuota_txt.replace("las cuotas", "sus cuotas", 1).replace("la cuota", "su cuota", 1)
+        cuota_socio = cuota_txt.replace("las cuotas", "sus cuotas").replace("la cuota", "su cuota")
         if al_credito_pendiente:
             intro = f"Le enviamos {art} {tipo_label.lower()} N° {numero} por {cuota_socio}. El detalle de las cuotas por pagar está más abajo."
         elif len(socios) == 1:
@@ -513,11 +527,10 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
         items = [{"producto_nombre": comp.get("producto_nombre") or comp.get("concepto") or "Cuota", "monto": monto}]
     filas = []
     for i, it in enumerate(items):
-        s = por_mid.get(it.get("member_id"))
+        s = por_mid.get(it.get("member_id") or it.get("postulante_id") or "-")
         quien = ""
         if s:
-            quien = (f'<br><span style="color:#475569;font-size:12px">Asociado: {_e(s.get("nombre_completo") or s.get("nombre", ""))}'
-                     f' · {_e(s.get("member_id", ""))}</span>')
+            quien = (f'<br><span style="color:#475569;font-size:12px">Asociado: {_con_numero(s)}</span>')
         elif it.get("member_id"):
             quien = f'<br><span style="color:#94a3b8;font-size:11px">{_e(str(it["member_id"]))}</span>'
         filas.append(
@@ -564,7 +577,7 @@ def tpl_comprobante_pago(comp: dict, socios_info: list) -> str:
         datos.append(("Emitido a", _e(socios[0].get("nombre_completo") or socios[0].get("nombre", ""))))
     if socios:
         datos.append(("Asociado" if len(socios) == 1 else "Asociados",
-                      "<br>".join(f"{_e(s.get('nombre_completo') or s.get('nombre', ''))} · {_e(s.get('member_id', ''))}" for s in socios)))
+                      "<br>".join(_con_numero(s) for s in socios)))
     if comp.get("tipo") in ("factura", "boleta"):
         datos.append(("Forma de pago", "Crédito" if _cuotas else "Contado"))
     if al_credito_pendiente and not fecha_pago_txt:

@@ -356,7 +356,7 @@ def build_comprobante_pdf(
             "member_id": (comp.get("socios") or [""])[0],
         }]
 
-    nombre_map = {s.get("member_id", ""): s.get("nombre", "") for s in socios_info}
+    nombre_map = {s.get("member_id") or s.get("postulante_id", ""): s.get("nombre", "") for s in socios_info}
 
     pdf.set_font("Helvetica", "", 8)
     for i, item in enumerate(items):
@@ -365,7 +365,7 @@ def build_comprobante_pdf(
         pdf.set_text_color(*_COLOR_BODY_TEXT)
         desc   = str(item.get("producto_nombre") or "—")[:50]
         mid    = str(item.get("member_id") or "")
-        ref    = (nombre_map.get(mid, mid) or mid)[:28]
+        ref    = (nombre_map.get(mid or str(item.get("postulante_id") or "-"), mid) or mid)[:28]
         monto  = float(item.get("monto") or 0)
         pdf.set_x(LM)
         _cell(pdf, c_desc,  6, desc,           fill=True)

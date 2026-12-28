@@ -1131,10 +1131,17 @@ def _cumple_comprobante(pago: dict | None, filtro: str) -> bool:
     return _tiene_comprobante(pago)
 
 
-def get_conteos_cobranza() -> dict[str, dict[str, int]]:
-    """Registros por estado en el período anterior y en el de trabajo (sin filtros), con «con_deuda»."""
+def periodo_siguiente_con_cobros() -> str:
+    """El período posterior al de trabajo que ya tiene cobros («» si ninguno): la primera cuota de quien ingresa a fin
+    de año y lo pagado por adelantado. Sin él, un socio nuevo ya pagado no aparecía en Cobranzas."""
+    d = payments_col.find_one({"periodo": {"$gt": catalogos.get_periodo_actual()}}, {"periodo": 1}, sort=[("periodo", 1)])
+    return str((d or {}).get("periodo") or "")
+
+
+def get_conteos_cobranza(periodo_siguiente: str = "") -> dict[str, dict[str, int]]:
+    """Registros por estado en el período anterior, el de trabajo y el siguiente (sin filtros), con «con_deuda»."""
     periodo_actual = catalogos.get_periodo_actual()
-    periodos = [catalogos.get_periodo_anterior(periodo_actual), periodo_actual]
+    periodos = [catalogos.get_periodo_anterior(periodo_actual), periodo_actual] + ([periodo_siguiente] if periodo_siguiente else [])
     out: dict[str, dict[str, int]] = {per: {} for per in periodos}
     for d in payments_col.aggregate([
         {"$match": {"periodo": {"$in": periodos}}},
@@ -1157,8 +1164,10 @@ def get_conteos_cobranza() -> dict[str, dict[str, int]]:
 
 def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
                          comprobante_emitido: str = "", page: int = 1, per_page: int = 50,
-                         estado_ant: str = "", comprobante_ant: str = "", estado_socio: str = ""):
-    """Una fila por socio, con el pago del período de trabajo y el del anterior.
+                         estado_ant: str = "", comprobante_ant: str = "", estado_socio: str = "",
+                         estado_sig: str = "", comprobante_sig: str = ""):
+    """Una fila por socio, con el pago del período de trabajo, el del anterior y, si ya tiene cobros, el del siguiente
+    (`periodo_siguiente_con_cobros`; `estado_sig` / `comprobante_sig`): quien recién ingresa solo tiene ese.
 
     Cada período se filtra por separado y los filtros se combinan (p. ej. debe el anterior y pagó el
     actual). `estado` / `comprobante_emitido` son del período de trabajo; `estado_ant` /
@@ -1166,9 +1175,11 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
     períodos, pero la fila siempre muestra los dos pagos."""
     periodo_actual = catalogos.get_periodo_actual()
     periodo_anterior = catalogos.get_periodo_anterior(periodo_actual)
-    YEARS = [periodo_anterior, periodo_actual]
+    periodo_siguiente = periodo_siguiente_con_cobros()
+    YEARS = [periodo_anterior, periodo_actual] + ([periodo_siguiente] if periodo_siguiente else [])
+    columna = {periodo_anterior: "pago_anterior", periodo_actual: "pago_actual", periodo_siguiente: "pago_siguiente"}
 
-    # 1. Pagos de ambos períodos
+    # 1. Pagos de esos períodos
     all_pays = list(payments_col.find({"periodo": {"$in": YEARS}}))
 
     # 2. Agrupar por socio
@@ -1176,9 +1187,8 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
     for p in all_pays:
         mid = p["member_id"]
         if mid not in by_mid:
-            by_mid[mid] = {"pago_anterior": None, "pago_actual": None}
-        clave = "pago_actual" if p["periodo"] == periodo_actual else "pago_anterior"
-        by_mid[mid][clave] = p
+            by_mid[mid] = {"pago_anterior": None, "pago_actual": None, "pago_siguiente": None}
+        by_mid[mid][columna[p["periodo"]]] = p
 
     # 3. Filtros por período (se combinan). Un año antes de su primera cuota no es «sin registro»: aún no era socio.
     a_cargo = pagos_a_cargo_de_empresa()
@@ -1190,7 +1200,9 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
               if (_cumple_estado(v["pago_actual"], estado, a_cargo) and not (estado == "sin_registro" and _no_socio(mid, periodo_actual)))
               and (_cumple_estado(v["pago_anterior"], estado_ant, a_cargo) and not (estado_ant == "sin_registro" and _no_socio(mid, periodo_anterior)))
               and _cumple_comprobante(v["pago_actual"], comprobante_emitido)
-              and _cumple_comprobante(v["pago_anterior"], comprobante_ant)}
+              and _cumple_comprobante(v["pago_anterior"], comprobante_ant)
+              and _cumple_estado(v["pago_siguiente"], estado_sig, a_cargo)
+              and _cumple_comprobante(v["pago_siguiente"], comprobante_sig)}
 
     # 4. Empresa pagadora en cualquiera de los dos períodos
     if empresa:
@@ -1271,6 +1283,7 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
             "estado_socio":    mi.get("estado", "activo"),
             "pago_anterior": _enrich_pay(pays["pago_anterior"], mi) if pays["pago_anterior"] else None,
             "pago_actual":   _enrich_pay(pays["pago_actual"], mi) if pays["pago_actual"] else None,
+            "pago_siguiente": _enrich_pay(pays["pago_siguiente"], mi) if pays["pago_siguiente"] else None,
             "no_socio_anterior": _no_socio(mid, periodo_anterior),
             "no_socio_actual":   _no_socio(mid, periodo_actual),
             "cuota_desde":       (desde.get(mid) or {}).get("cuota_desde") or "",
@@ -2347,12 +2360,19 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
                                   fecha_emision: str, empresa: str = "",
                                   comprobante_id: str = None,
                                   medio_pago: str = "",
-                                  fecha_pago: str = "") -> list[dict]:
+                                  fecha_pago: str = "", corregido: set | None = None) -> list[dict]:
     """Cruza cada item del comprobante con el payment exacto via FK directa.
     Requiere payment_id + tipo_pago en cada item. Sin ellos el item queda sin sincronizar.
+    Un pago (o cuota) que ya estaba pagado recibe del comprobante el método y la fecha que le falten; lo que ya tiene
+    solo cambia si el equipo acaba de corregirlo en el comprobante (`corregido`: «medio_pago», «fecha_pago»).
     Una nota de crédito nunca marca pagos: su efecto se aplica con registrar_nota_credito."""
     results: list[dict] = []
     seen: set = set()
+    corregido = corregido or set()
+
+    def _dato(clave: str, valor: str, actual) -> str | None:
+        """Lo que se escribe en algo ya pagado; None = se queda como está."""
+        return valor if valor and valor != actual and (not actual or clave in corregido) else None
     if tipo == "nota_credito":
         return results
     if comprobante_id:
@@ -2413,7 +2433,8 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
                 continue
             seen.add(key)
             try:
-                pay = payments_col.find_one({"_id": ObjectId(direct_pid)}, {"estado": 1, "cuotas": 1})
+                pay = payments_col.find_one({"_id": ObjectId(direct_pid)},
+                                            {"estado": 1, "cuotas": 1, "fecha_pago": 1, "medio_pago": 1})
             except Exception:
                 results.append(_res(item, "error", "payment_id inválido (FK directa)"))
                 continue
@@ -2424,13 +2445,13 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
             if direct_tipo == "principal":
                 current_estado = pay.get("estado")
                 if current_estado in _ESTADOS_NO_MODIFICAR:
-                    # Ya finalizado: solo vincular el comprobante, sin cambiar estado.
-                    fp_new = fecha_pago or fecha_emision or None
-                    fp = fp_new if not pay.get("fecha_pago") else None
+                    # Ya finalizado: vincula el comprobante y completa fecha y método, sin cambiar estado.
+                    fp = (_dato("fecha_pago", fecha_pago, pay.get("fecha_pago"))
+                          or (fecha_emision or None if not pay.get("fecha_pago") else None))
                     update_payment(direct_pid, estado=current_estado,
                                    num_comprobante=numero, tipo_comprobante=tipo,
                                    fecha_emision_comprobante=fecha_emision or None,
-                                   fecha_pago=fp,
+                                   fecha_pago=fp, medio=_dato("medio_pago", medio_pago, pay.get("medio_pago")),
                                    empresa=empresa_pago, empresa_id=empresa_id_comp or None,
                                    comprobante_id=comprobante_id)
                     results.append(_res(item, "ok",
@@ -2474,10 +2495,12 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
                         f"Cuota #{direct_cuota} no existe"))
                     continue
                 if target.get("estado") == "pagado":
-                    # Cuota ya pagada: solo vincular el comprobante (conserva su fecha de pago: update_cuota
-                    # siempre la escribe y sin pasarla quedaba vacía)
+                    # Cuota ya pagada: vincula el comprobante y completa lo que falte (update_cuota siempre escribe
+                    # la fecha: sin pasarla quedaba vacía)
                     update_cuota(direct_pid, direct_cuota, estado="pagado",
-                                 fecha_pago=target.get("fecha_pago") or fecha_pago or fecha_emision or None,
+                                 fecha_pago=(_dato("fecha_pago", fecha_pago, target.get("fecha_pago"))
+                                             or target.get("fecha_pago") or fecha_emision or None),
+                                 medio_pago=_dato("medio_pago", medio_pago, target.get("medio_pago")),
                                  num_comprobante=numero, tipo_comprobante=tipo,
                                  comprobante_id=comprobante_id)
                     results.append(_res(item, "ok",
@@ -4049,6 +4072,27 @@ def get_comprobante_stats() -> dict:
 SIN_XML = {"xml_raw": 0, "sunat_xml": 0}
 
 
+def borradores_de_pagos(payment_ids: list[str]) -> dict[str, str]:
+    """{payment_id: comprobante_id} de los pagos (o cuotas) que ya tienen su comprobante preparado y sin emitir (FK)."""
+    if not payment_ids:
+        return {}
+    pedidos, res = set(payment_ids), {}
+    for c in comprobantes_col.find({"estado": "pre_registrado"}, {"items.payment_id": 1}):
+        for it in c.get("items") or []:
+            if it.get("payment_id") in pedidos:
+                res[it["payment_id"]] = str(c["_id"])
+    return res
+
+
+def cuotas_por_facturar(member_id: str) -> list[dict]:
+    """Cuotas de los fraccionamientos de ese socio que aún no tienen comprobante, para elegir cuál cobra una línea."""
+    return [{"payment_id": str(p["_id"]), "periodo": p.get("periodo") or "", "numero": c.get("numero"),
+             "de": len(p["cuotas"]), "monto": c.get("monto") or 0, "estado": c.get("estado") or "pendiente"}
+            for p in payments_col.find({"member_id": member_id, "cuotas.0": {"$exists": True}},
+                                       {"periodo": 1, "cuotas": 1}).sort("periodo", 1)
+            for c in p["cuotas"] if not c.get("comprobante_id")]
+
+
 def medios_por_fk(docs: list) -> None:
     """Pone `medio_efectivo` en cada comprobante: su `medio_pago` o, si no lo tiene, el de los pagos que salda por FK
     (`payment_id`; una cuota o un parcial, por su número). Una sola consulta para toda la lista; nada por nombre."""
@@ -4074,6 +4118,44 @@ def medios_por_fk(docs: list) -> None:
                     medios.append(fila["medio_pago"].strip())
             medio = ", ".join(dict.fromkeys(medios))
         d["medio_efectivo"] = medio
+
+
+def postulantes_de_lineas(docs: list) -> dict[str, dict]:
+    """{postulante_id: {postulante_id, nombre, apellido, titulo, email}} de las líneas de quien pagó su ingreso y aún no
+    es socio (`postulante_id` sin `member_id`): sin esto, el comprobante no dice de quién es el pago hasta su alta.
+    Dos consultas para toda la lista."""
+    ids = {str(it["postulante_id"]) for d in docs for it in d.get("items") or []
+           if not it.get("member_id") and ObjectId.is_valid(str(it.get("postulante_id") or ""))}
+    if not ids:
+        return {}
+    pos = {str(p["_id"]): str(p.get("prospecto_id") or "") for p in postulantes_col.find(
+        {"_id": {"$in": [ObjectId(i) for i in ids]}}, {"prospecto_id": 1})}
+    pubs = {str(p["_id"]): p for p in publico_col.find(
+        {"_id": {"$in": [ObjectId(x) for x in pos.values() if ObjectId.is_valid(x)]}},
+        {"nombre": 1, "apellido": 1, "titulo": 1, "email": 1, "email_estado": 1})}
+    res = {}
+    for pid, pub in pos.items():
+        p = pubs.get(pub) or {}
+        res[pid] = {"postulante_id": pid, "nombre": p.get("nombre") or "", "apellido": p.get("apellido") or "",
+                    "titulo": p.get("titulo") or "",
+                    "email": (p.get("email") or "") if p.get("email_estado") != "rebotado" else ""}
+    return res
+
+
+def poner_postulantes(docs: list) -> None:
+    """`postulantes_info` [{postulante_id, nombre}] de cada comprobante: los admitidos de sus líneas aún sin alta."""
+    pers = postulantes_de_lineas(docs)
+    for d in docs:
+        ids = dict.fromkeys(str(it["postulante_id"]) for it in d.get("items") or []
+                            if it.get("postulante_id") and not it.get("member_id"))
+        d["postulantes_info"] = [{"postulante_id": i, "nombre": f"{pers[i]['apellido']} {pers[i]['nombre']}".strip()}
+                                 for i in ids if i in pers]
+
+
+def _ids_postulantes_por_nombre(rx: str) -> list[str]:
+    pubs = [str(p["_id"]) for p in publico_col.find(
+        {"$or": [{"nombre": {"$regex": rx, "$options": "i"}}, {"apellido": {"$regex": rx, "$options": "i"}}]}, {"_id": 1})]
+    return [str(p["_id"]) for p in postulantes_col.find({"prospecto_id": {"$in": pubs}}, {"_id": 1})] if pubs else []
 
 
 def get_comprobantes_unified(
@@ -4147,6 +4229,10 @@ def get_comprobantes_unified(
             ))
             if mtch:
                 or_c.append({"socios": {"$in": [m["member_id"] for m in mtch]}})
+            or_c.append({"destinatario_nombre": {"$regex": _srx, "$options": "i"}})
+            de_postulantes = _ids_postulantes_por_nombre(_srx)
+            if de_postulantes:
+                or_c.append({"items.postulante_id": {"$in": de_postulantes}})
             if _re.fullmatch(r"(?i)ipidet-\d+", search.strip()):
                 or_c.append({"socios": search.strip().upper()})
             # N.º de operación del banco: los comprobantes de los depósitos con esa operación (últimos 6 dígitos)
@@ -4204,7 +4290,9 @@ def get_comprobantes_unified(
 
     total = len(all_docs)
     start = (page - 1) * per_page
-    return all_docs[start:start + per_page], total
+    pagina = all_docs[start:start + per_page]
+    poner_postulantes(pagina)
+    return pagina, total
 
 
 def get_comprobantes(search: str = "", tipo: str = "", empresa: str = "",
@@ -4263,6 +4351,8 @@ def get_comprobantes(search: str = "", tipo: str = "", empresa: str = "",
                 member_cache[mid] = f"{m.get('nombres','') if m else ''} {m.get('apellidos','') if m else ''}".strip()
             socios_info.append({"member_id": mid, "nombre": member_cache[mid] or mid})
         doc["socios_info"] = socios_info
+    medios_por_fk(docs)
+    poner_postulantes(docs)
     return docs, total
 
 
@@ -5300,6 +5390,26 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
         {"member_id": 1, "nombres": 1, "apellidos": 1, "titulo": 1, "celular": 1, "dni": 1, "emails": 1})}
     pids = [ObjectId(str(it["payment_id"])) for it in items if ObjectId.is_valid(str(it.get("payment_id") or ""))]
     periodos = {str(p["_id"]): str(p.get("periodo") or "") for p in payments_col.find({"_id": {"$in": pids}}, {"periodo": 1})}
+    # Un admitido que paga antes de su alta aún no tiene pago: el período de su cuota lo dice el producto (FK)
+    prods = {str(p["_id"]): str(p.get("periodo") or "") for p in productos_col.find(
+        {"_id": {"$in": [ObjectId(str(it["producto_id"])) for it in items if ObjectId.is_valid(str(it.get("producto_id") or ""))]}},
+        {"periodo": 1})}
+    cache_tipo: dict = {}
+
+    def _conceptos(clave: str, valor: str) -> list[dict]:
+        res = []
+        for it in items:
+            if str(it.get(clave) or "") != valor or (clave == "postulante_id" and it.get("member_id")):
+                continue
+            clase = concepto_de_ingreso(it, cache_tipo)
+            per = periodos.get(str(it.get("payment_id") or "")) or (
+                prods.get(str(it.get("producto_id") or ""), "") if clase == "anual" else "")
+            nombre = str(it.get("producto_nombre") or comp.get("producto_nombre") or "Cuota")
+            if it.get("tipo_pago") == "cuota" and it.get("cuota_numero"):
+                nombre += f" (cuota {it['cuota_numero']})"
+            res.append({"concepto": nombre, "periodo": per, "monto": float(it.get("monto") or 0),
+                        "es_ingreso": clase == "ingreso"})
+        return res
 
     socios_info = []
     for mid in mids:
@@ -5307,15 +5417,7 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
         if not m:
             continue
         email_principal = correo_principal(m)
-        conceptos = []
-        for it in items:
-            if it.get("member_id") != mid:
-                continue
-            per = periodos.get(str(it.get("payment_id") or ""), "")
-            nombre = str(it.get("producto_nombre") or comp.get("producto_nombre") or "Cuota")
-            if it.get("tipo_pago") == "cuota" and it.get("cuota_numero"):
-                nombre += f" (cuota {it['cuota_numero']})"
-            conceptos.append({"concepto": nombre, "periodo": per, "monto": float(it.get("monto") or 0)})
+        conceptos = _conceptos("member_id", mid)
         socios_info.append({
             "member_id": mid,
             "nombre": f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip(),
@@ -5325,6 +5427,18 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
             "dni": m.get("dni") or "",
             "conceptos": conceptos,
             "periodos": sorted({c["periodo"] for c in conceptos if c["periodo"]}),
+            "paga_ingreso": any(c["es_ingreso"] for c in conceptos),
+        })
+    # Quien pagó su ingreso y aún no es socio: su nombre y su correo salen de su postulación (FK de la línea)
+    for pid, p in postulantes_de_lineas([comp]).items():
+        conceptos = _conceptos("postulante_id", pid)
+        socios_info.append({
+            "member_id": "", "postulante_id": pid,
+            "nombre": f"{p['apellido']} {p['nombre']}".strip(),
+            **variables_correo.trato_de({"nombres": p["nombre"], "apellidos": p["apellido"], "titulo": p["titulo"]}),
+            "email": p["email"], "celular": "", "dni": "", "conceptos": conceptos,
+            "periodos": sorted({c["periodo"] for c in conceptos if c["periodo"]}),
+            "paga_ingreso": any(c["es_ingreso"] for c in conceptos),
         })
 
     empresa = comp.get("empresa") or ""
@@ -5337,14 +5451,6 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
         empresa_contacto = emp.get("contacto_nombre") or ""
 
     para = [s_["email"] for s_ in socios_info if s_["email"]]
-    # Pago de ingreso de quien aún no es socio: su correo sale de su postulación (FK de la línea)
-    pos_ids = [ObjectId(str(it["postulante_id"])) for it in items
-               if not it.get("member_id") and ObjectId.is_valid(str(it.get("postulante_id") or ""))]
-    if pos_ids:
-        pub_ids = [ObjectId(p["prospecto_id"]) for p in postulantes_col.find({"_id": {"$in": pos_ids}}, {"prospecto_id": 1})
-                   if ObjectId.is_valid(p.get("prospecto_id") or "")]
-        para += [p["email"] for p in publico_col.find({"_id": {"$in": pub_ids}}, {"email": 1, "email_estado": 1})
-                 if p.get("email") and p.get("email_estado") != "rebotado"]
     cc = []
     if empresa and empresa_email:
         if para:

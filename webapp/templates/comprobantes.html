@@ -262,7 +262,7 @@
 
       {# ── Fila COMPROBANTE (boleta / factura / recibo) ─────────────────────── #}
       {% elif c._tipo_doc == 'comprobante' %}
-      {% set comp_data = {"id": c._id|string, "numero": c.numero or "", "tipo": c.tipo or "boleta", "fecha_emision": c.fecha_emision or "", "fecha_pago": c.fecha_pago or "", "fecha_carga": c.fecha_carga or "", "empresa": c.empresa or "", "concepto": c.concepto or "", "medio_pago": c.medio_pago or "", "fecha_vencimiento": c.fecha_vencimiento or "", "estado_credito": c.estado_credito or "", "cuotas_credito": c.cuotas_vista or [], "items": c.lineas, "socios_info": c.socios_info or [], "empresa_id": c.empresa_id or "", "ruc_empresa": c.ruc_empresa or "", "origen_emision": c.origen_emision or "", "sunat_estado": c.sunat_estado or "", "destinatario_id": c.destinatario_id or "", "destinatario_nombre": c.destinatario_nombre or "", "destinatario_dni": c.destinatario_dni or "", "orden_compra": c.orden_compra or ""} %}
+      {% set comp_data = {"id": c._id|string, "numero": c.numero or "", "tipo": c.tipo or "boleta", "fecha_emision": c.fecha_emision or "", "fecha_pago": c.fecha_pago or "", "fecha_carga": c.fecha_carga or "", "empresa": c.empresa or "", "concepto": c.concepto or "", "medio_pago": c.medio_pago or "", "fecha_vencimiento": c.fecha_vencimiento or "", "estado_credito": c.estado_credito or "", "cuotas_credito": c.cuotas_vista or [], "items": c.lineas, "socios_info": c.socios_info or [], "postulantes_info": c.postulantes_info or [], "empresa_id": c.empresa_id or "", "ruc_empresa": c.ruc_empresa or "", "origen_emision": c.origen_emision or "", "sunat_estado": c.sunat_estado or "", "destinatario_id": c.destinatario_id or "", "destinatario_nombre": c.destinatario_nombre or "", "destinatario_dni": c.destinatario_dni or "", "orden_compra": c.orden_compra or ""} %}
       {% set puede_emitir = puede('billing.emitir') and c.sunat_estado != 'emitido' and c.estado != 'anulado' and c.tipo in ('boleta', 'factura') and c.origen_emision != 'sol'
                             and (c.estado == 'pre_registrado' or c.sunat_estado or (c.numero or '')[:4] in series_plataforma) %}
       {% set credito_pendiente = c.fecha_vencimiento and c.estado_credito != 'cobrado' and c.estado != 'anulado' and not c.anulado_por_nc %}
@@ -346,7 +346,13 @@
         <td class="px-3 py-3 max-w-64">
           <div class="text-slate-800 font-medium truncate" title="{{ c.empresa or c.destinatario_nombre or '' }}">{{ c.empresa or c.destinatario_nombre or '—' }}</div>
           {% set si = c.socios_info %}
-          {% if si %}<div class="text-[11px] text-slate-500 truncate">{% for s in si[:2] %}<a href="/members/{{ s.member_id }}" class="hover:text-blue-600 hover:underline" onclick="event.stopPropagation()">{{ s.nombre }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if si | length > 2 %}, +{{ si | length - 2 }} más{% endif %}</div>
+          {% set pi = c.postulantes_info or [] %}
+          {% macro persona(s) %}<div class="truncate" title="{{ s.nombre }}"><i class="fa-solid fa-user text-[9px] text-slate-300 mr-1"></i>{% if s.member_id %}<a href="/members/{{ s.member_id }}" class="hover:text-blue-600 hover:underline" onclick="event.stopPropagation()">{{ s.nombre }}</a>{% else %}{{ s.nombre }}{% endif %}</div>{% endmacro %}
+          {% if si or pi %}{% set todos = si + pi %}
+          <div class="text-[11px] text-slate-500">
+            {% for s in todos[:3] %}{{ persona(s) }}{% endfor %}
+            {% if todos | length > 3 %}<details onclick="event.stopPropagation()"><summary class="cursor-pointer text-blue-700 hover:underline">y {{ todos | length - 3 }} más</summary>{% for s in todos[3:] %}{{ persona(s) }}{% endfor %}</details>{% endif %}
+          </div>
           {% elif c.destinatario_nombre and not c.empresa and not (c.lineas | selectattr('postulante_id', 'defined') | list) %}<div class="text-[11px] text-slate-400">no socio</div>{% endif %}
           {% set de_ingreso = c.lineas | selectattr('postulante_id', 'defined') | selectattr('postulante_id') | map(attribute='postulante_id') | unique | list %}
           {% if de_ingreso and ve('postulantes') %}<a href="{{ '/postulantes/' ~ de_ingreso[0] if de_ingreso | length == 1 else '/postulantes?etapa=aprobado' }}" class="text-[11px] text-blue-700 hover:underline" onclick="event.stopPropagation()">Pago de ingreso{% if de_ingreso | length > 1 %} de {{ de_ingreso | length }}{% endif %}</a>{% endif %}
@@ -1364,7 +1370,7 @@ async function actualizarListaComprobantes() {
           <div x-show="info.socios_info && info.socios_info.length > 0">
             <label class="block text-xs font-semibold text-slate-600 mb-1.5">Socios en el comprobante</label>
             <div class="flex flex-wrap gap-1.5">
-              <template x-for="s in info.socios_info" :key="s.member_id">
+              <template x-for="s in info.socios_info" :key="s.member_id || s.postulante_id">
                 <span class="inline-flex items-center gap-1.5 text-xs bg-slate-50 border border-slate-200 text-slate-700 px-2.5 py-1 rounded-lg">
                   <i class="fa-solid fa-user text-slate-300 text-[10px]"></i>
                   <span x-text="s.nombre"></span>

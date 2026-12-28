@@ -393,10 +393,10 @@
                   <dd class="text-slate-700">
                     <template x-if="$store.picker.sel.socios_info && $store.picker.sel.socios_info.length > 0">
                       <ul class="space-y-0.5">
-                        <template x-for="s in $store.picker.sel.socios_info" :key="s.member_id">
+                        <template x-for="s in $store.picker.sel.socios_info" :key="s.member_id || s.nombre">
                           <li>
                             <span x-text="s.nombre || s.member_id"></span>
-                            <span class="text-xs text-slate-400 font-mono ml-1" x-text="'(' + s.member_id + ')'"></span>
+                            <span x-show="s.member_id" class="text-xs text-slate-400 font-mono ml-1" x-text="'(' + s.member_id + ')'"></span>
                           </li>
                         </template>
                       </ul>
