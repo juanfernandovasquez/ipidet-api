@@ -314,7 +314,9 @@ def resumen_uso(dias: int = 30) -> dict:
 
 
 def historial_remitente(de_email: str, excluir_id=None, limite: int = 3) -> list[dict]:
-    q = {"de_email": de_email}
+    from webapp import db as pdb
+    ficha = pdb.ficha_publico_de(de_email, {"email": 1, "emails_alternos": 1}) or {}
+    q = {"de_email": {"$in": list({de_email, ficha.get("email") or de_email, *(ficha.get("emails_alternos") or [])})}}
     if excluir_id:
         q["_id"] = {"$ne": excluir_id}
     return list(correos_col.find(q, {"asunto": 1, "fecha": 1, "resumen": 1, "estado": 1, "respuesta_enviada": 1})
@@ -334,13 +336,13 @@ def vincular_prospecto(de_email: str, prospecto_id: str, usuario: str = "") -> i
     return r.modified_count
 
 
-def correos_de_remitente(de_email: str, limite: int = 20) -> list[dict]:
-    """Correos que una persona envió a IPIDET, para su ficha en Público."""
-    de_email = (de_email or "").strip().lower()
-    if not de_email:
+def correos_de_remitente(de_emails: list[str], limite: int = 20) -> list[dict]:
+    """Correos que una persona envió a IPIDET desde cualquiera de sus direcciones."""
+    de_emails = [e.strip().lower() for e in de_emails if (e or "").strip()]
+    if not de_emails:
         return []
-    return list(correos_col.find({"de_email": de_email},
-                                 {"asunto": 1, "fecha": 1, "resumen": 1, "estado": 1, "categoria": 1})
+    return list(correos_col.find({"de_email": {"$in": de_emails}},
+                                 {"de_email": 1, "asunto": 1, "fecha": 1, "resumen": 1, "estado": 1, "categoria": 1})
                 .sort("fecha", DESCENDING).limit(limite))
 
 

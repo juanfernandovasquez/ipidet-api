@@ -169,6 +169,7 @@
             <td class="px-3 py-3 max-w-[18rem]">
               <a href="/postulantes/{{ x._id }}" class="font-medium text-slate-800 hover:text-blue-700">{{ x.persona.nombre_completo or x.persona.email }}</a>
               <div class="text-xs text-slate-500 truncate" title="{{ x.persona.email }}">{{ x.persona.empresa or x.persona.titulo or x.persona.email }}</div>
+              {% if x.persona.emails_alternos %}<div class="text-xs text-slate-500" title="{{ x.persona.email }}, {{ x.persona.emails_alternos | join(', ') }}">{{ x.persona.emails_alternos | length + 1 }} correos</div>{% endif %}
               {% if aprob %}<div class="text-xs text-slate-500">{{ 'Filial' if x.sede == 'provincia' else 'Ordinario' }}</div>{% endif %}
             </td>
             {% if conreq %}
@@ -253,6 +254,13 @@
         <label class="block text-xs font-medium text-slate-600">Email *
           <input type="email" name="email" required class="input w-full mt-1 text-sm font-normal" placeholder="persona@correo.com">
         </label>
+        <div x-data="{ otros: [] }" class="space-y-2">
+          <template x-for="(o, i) in otros" :key="o.k">
+            <div class="flex gap-2"><input type="email" name="otros_correos" required aria-label="Otro correo" placeholder="Otro correo suyo" class="input flex-1 min-w-0 text-sm">
+              <button type="button" class="btn-ghost text-sm" aria-label="Quitar este correo" @click="otros.splice(i, 1)"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>
+          </template>
+          <button type="button" class="text-xs text-blue-700 hover:underline" @click="otros.push({ k: Date.now() })">+ Agregar otro correo</button>
+        </div>
         <div class="grid grid-cols-2 gap-3">
           <label class="text-xs font-medium text-slate-600">Nombre<input type="text" name="nombre" class="input w-full mt-1 text-sm font-normal"></label>
           <label class="text-xs font-medium text-slate-600">Apellido<input type="text" name="apellido" class="input w-full mt-1 text-sm font-normal"></label>

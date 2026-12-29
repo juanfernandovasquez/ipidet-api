@@ -6976,7 +6976,7 @@ def publico_detalle(request: Request, prospecto_id: str):
         prospecto=p, titulos=titulos, all_tags=all_tags, postulaciones=postulaciones,
         etapas_postulante=catalogos.ETAPAS_POSTULANTE,
         abiertas_postulante=catalogos.ETAPAS_POSTULANTE_ABIERTAS,
-        correos_recibidos=agente_db.correos_de_remitente(p.get("email", "")),
+        correos_recibidos=agente_db.correos_de_remitente([p.get("email", ""), *(p.get("emails_alternos") or [])]),
         categorias_correo=catalogos.CATEGORIAS_CORREO, estados_correo=catalogos.ESTADOS_CORREO,
     ))
 
@@ -7219,7 +7219,7 @@ def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: st
     ambar = PatternFill("solid", fgColor="FEF3C7")
     for d in docs:
         pe = d["persona"]
-        fila = [pe["apellido"], pe["nombre"], pe["email"], pe["celular"], pe["titulo"], pe["empresa"], pe["ciudad"],
+        fila = [pe["apellido"], pe["nombre"], "; ".join([pe["email"], *pe["emails_alternos"]]), pe["celular"], pe["titulo"], pe["empresa"], pe["ciudad"],
                 nombre_conv.get(d.get("convocatoria_id") or "", ""),
                 catalogos.ETAPAS_POSTULANTE.get(d.get("etapa"), (d.get("etapa"),))[0], d.get("dias_en_etapa"),
                 f"{d['req_hechos']}/{d['req_total']}" if d["req_total"] else ""]
@@ -7249,7 +7249,7 @@ def postulantes_export(search: str = "", etapa: str = "abiertas", tipo_socio: st
 @app.post("/postulantes/nuevo")
 async def postulantes_nuevo(request: Request, email: str = Form(...), nombre: str = Form(""),
                             apellido: str = Form(""), celular: str = Form(""), tipo_socio: str = Form(""),
-                            nota: str = Form("")):
+                            nota: str = Form(""), otros_correos: list[str] = Form([])):
     """Registra a alguien que quiere asociarse: lo crea en Público si no está y abre su postulación."""
     email = (email or "").strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
@@ -7265,6 +7265,15 @@ async def postulantes_nuevo(request: Request, email: str = Form(...), nombre: st
     except ValueError as e:
         return RedirectResponse("/postulantes?error=" + _quote(str(e)), status_code=303)
     msg = "Postulante registrado" if creada else "Ya tenía una postulación abierta"
+    problemas = []
+    for otro in (e.strip() for e in otros_correos if e.strip()):
+        try:
+            pdb.agregar_correo_alterno(pid, otro, _usuario(request))
+        except ValueError as e:
+            problemas.append(f"{otro}: {e}")
+    if problemas:
+        return RedirectResponse(f"/postulantes/{pid}?error=" + _quote(f"{msg}, pero no se agregó " + "; ".join(problemas)),
+                                status_code=303)
     return RedirectResponse(f"/postulantes/{pid}?ok=" + _quote(msg), status_code=303)
 
 
@@ -7281,9 +7290,9 @@ def _linea_tiempo(d: dict) -> list[dict]:
               "detalle": h.get("detalle", ""), "usuario": h.get("usuario", "")} for h in d.get("historial") or []]
     items += [{"fecha": _fecha(n.get("fecha")), "tipo": "nota", "titulo": "nota", "detalle": n.get("texto", ""),
                "usuario": n.get("usuario", "")} for n in d.get("notas") or []]
-    for c in agente_db.correos_de_remitente(d["persona"]["email"], limite=30):
+    for c in agente_db.correos_de_remitente([d["persona"]["email"], *d["persona"]["emails_alternos"]], limite=30):
         items.append({"fecha": _fecha(c.get("fecha")), "tipo": "correo", "titulo": c.get("asunto") or "(sin asunto)",
-                      "detalle": c.get("resumen") or "", "estado": c.get("estado", ""), "categoria": c.get("categoria", ""),
+                      "detalle": c.get("resumen") or "", "de": c.get("de_email") or "", "estado": c.get("estado", ""), "categoria": c.get("categoria", ""),
                       "id": str(c["_id"])})
     minimo = datetime.min.replace(tzinfo=timezone.utc)
     return sorted(items, key=lambda i: i["fecha"] or minimo, reverse=True)
@@ -7428,9 +7437,10 @@ async def postulante_actualizar(request: Request, postulante_id: str):
 
 
 @app.post("/postulantes/{postulante_id}/correo")
-def postulante_correo(request: Request, postulante_id: str, email: str = Form("")):
+def postulante_correo(request: Request, postulante_id: str, email: str = Form(""), accion: str = Form("agregar")):
     try:
-        msg = pdb.agregar_correo_alterno(postulante_id, email, _usuario(request))
+        msg = (pdb.agregar_correo_alterno(postulante_id, email, _usuario(request)) if accion == "agregar"
+               else pdb.cambiar_correo_alterno(postulante_id, email, accion, _usuario(request)))
     except ValueError as e:
         return RedirectResponse(f"/postulantes/{postulante_id}?error=" + _quote(str(e)), status_code=303)
     return RedirectResponse(f"/postulantes/{postulante_id}?ok=" + _quote(msg), status_code=303)

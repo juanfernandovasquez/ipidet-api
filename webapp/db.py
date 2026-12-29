@@ -5956,7 +5956,8 @@ def _build_prospectos_query(search: str = "", estado: str = "", ciudad: str = ""
 
     asistencias_min: asistió al menos a N eventos. actividad: "30"/"90"/"180" = tuvo un evento en esos
     días; "sin_180" = ninguno en 180 días. interes: caliente / tibio / frio (INTERES_PUBLICO)."""
-    query: dict = {}
+    # Una ficha repetida ya unida a otra no se lista ni recibe envíos: la persona está en la buena
+    query: dict = {"misma_persona_que": {"$exists": False}}
     extra: list[dict] = []
     if asistencias_min and int(asistencias_min) > 0:
         extra.append(_q_asistencias_min(int(asistencias_min)))
@@ -6267,7 +6268,7 @@ def create_prospecto(nombre: str, apellido: str, email: str,
                      ciudad: str = "", notas: str = "", fuente: str = "manual",
                      fuente_detalle: str = "", tags: list | None = None) -> str:
     email = email.strip().lower()
-    existing = publico_col.find_one({"email": email}, {"_id": 1})
+    existing = ficha_publico_de(email, {"_id": 1})
     if existing:
         return str(existing["_id"])
     doc = {
@@ -6430,7 +6431,7 @@ def import_prospectos_bulk(rows: list) -> dict:
             if socio and estado == "postulante":  # un socio no postula
                 estado = ""
             ahora = datetime.now(timezone.utc)
-            existente = publico_col.find_one({"email": email})
+            existente = ficha_publico_de(email)
             if existente:
                 cambios: dict = {k: v for k, v in datos.items()
                                  if v and not str(existente.get(k) or "").strip()}
@@ -6723,10 +6724,60 @@ def agregar_correo_alterno(postulante_id: str, email: str, usuario: str) -> str:
             actualizar_postulante(str(repetida["_id"]), {
                 "etapa": "desistio", "motivo_cierre": "Repetida: es la misma persona, sigue en su otra postulación"}, usuario)
         publico_col.update_one({"_id": otra["_id"]}, {"$set": {"misma_persona_que": str(persona["_id"])}})
+        completar_con_repetida(persona["_id"], otra["_id"])
     publico_col.update_one({"_id": persona["_id"]}, {"$addToSet": {"emails_alternos": email}})
     _db["correos"].update_many({"de_email": email}, {"$set": {"prospecto_id": str(persona["_id"])}})
     postulantes_col.update_one({"_id": d["_id"]}, {"$push": {"historial": _hist("otro correo", usuario, email)}})
     return "Correo agregado" + (" y ficha repetida unida" if otra else "")
+
+
+def completar_con_repetida(buena_id, repetida_id) -> None:
+    """Pasa a la ficha buena lo que solo tenía la repetida: campos vacíos, etiquetas y eventos de Zoom. No pisa nada."""
+    buena, otra = (publico_col.find_one({"_id": ObjectId(i)}) for i in (buena_id, repetida_id))
+    cambios = {k: otra[k] for k in ("nombre", "apellido", "celular", "dni", "titulo", "empresa", "ciudad", "notas")
+               if otra.get(k) and not buena.get(k)}
+    cambios["tags"] = list(dict.fromkeys((buena.get("tags") or []) + (otra.get("tags") or [])))
+    eventos = {str(z.get("evento_id")): z for z in otra.get("zoom_eventos") or []}
+    for z in buena.get("zoom_eventos") or []:
+        previo = eventos.get(str(z.get("evento_id"))) or {}
+        eventos[str(z.get("evento_id"))] = {**z, "asistio": True} if previo.get("asistio") else z
+    if eventos:
+        cambios["zoom_eventos"] = sorted(eventos.values(), key=lambda z: str(z.get("evento_fecha") or ""))
+    publico_col.update_one({"_id": buena["_id"]}, {"$set": {**cambios, "updated_at": datetime.now(timezone.utc)}})
+
+
+def cambiar_correo_alterno(postulante_id: str, email: str, accion: str, usuario: str) -> str:
+    """`principal`: ese correo pasa a ser al que IPIDET le escribe y el anterior queda como otro suyo. `quitar`: no era
+    suyo; deja de dar acceso y su ficha, si la tenía, vuelve a ser aparte."""
+    email = (email or "").strip().lower()
+    d = postulantes_col.find_one({"_id": ObjectId(postulante_id)}) if ObjectId.is_valid(postulante_id) else None
+    persona = publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}) if d else None
+    if not persona or email not in (persona.get("emails_alternos") or []):
+        raise ValueError("Ese correo no está entre los suyos")
+    if persona.get("member_id"):
+        raise ValueError("Ya es socio: sus correos se cambian en su ficha del padrón")
+    repetida = publico_col.find_one({"email": email, "_id": {"$ne": persona["_id"]}}, {"_id": 1})
+    if accion == "principal":
+        anterior = persona["email"]
+        if repetida:      # `email` es único: las dos fichas intercambian el suyo
+            publico_col.update_one({"_id": repetida["_id"]}, {"$set": {"email": f"{repetida['_id']}#en-cambio"}})
+        publico_col.update_one({"_id": persona["_id"]}, {"$set": {
+            "email": email, "emails_alternos": [anterior if e == email else e for e in persona["emails_alternos"]]},
+            "$unset": {k: "" for k in ("email_estado", "bounce_type", "bounce_at", "bounce_reason", "bounce_origen", "bounce_count")}})
+        if repetida:
+            publico_col.update_one({"_id": repetida["_id"]}, {"$set": {"email": anterior}})
+        msg = "Ahora se le escribe a ese correo"
+    elif accion == "quitar":
+        publico_col.update_one({"_id": persona["_id"]}, {"$pull": {"emails_alternos": email}})
+        if repetida:
+            publico_col.update_one({"_id": repetida["_id"]}, {"$unset": {"misma_persona_que": ""}})
+        _db["correos"].update_many({"de_email": email}, {"$set": {"prospecto_id": str(repetida["_id"]) if repetida else None}})
+        msg = "Correo quitado: ya no da acceso a su postulación"
+    else:
+        raise ValueError("Acción no válida")
+    postulantes_col.update_one({"_id": d["_id"]}, {"$push": {"historial": _hist(
+        "correo principal" if accion == "principal" else "correo quitado", usuario, email)}})
+    return msg
 
 
 ETAPAS_ORDEN = ("consulta", "documentos", "evaluacion", "aprobado")
@@ -6853,8 +6904,8 @@ def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str =
     if search:
         rx = {"$regex": _re.escape(search.strip()), "$options": "i"}
         ids = [str(p["_id"]) for p in publico_col.find(
-            {"$or": [{"nombre": rx}, {"apellido": rx}, {"email": rx}, {"empresa": rx}, {"celular": rx}, {"dni": rx}]},
-            {"_id": 1}).limit(2000)]
+            {"$or": [{"nombre": rx}, {"apellido": rx}, {"email": rx}, {"emails_alternos": rx}, {"empresa": rx},
+                     {"celular": rx}, {"dni": rx}], "misma_persona_que": {"$exists": False}}, {"_id": 1}).limit(2000)]
         q["prospecto_id"] = {"$in": ids}
 
     conteo = {k: 0 for k in catalogos.ETAPAS_POSTULANTE}
@@ -7254,9 +7305,6 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
                  "fecha_seguimiento": "", "updated_at": datetime.now(timezone.utc)},
         "$push": {"historial": _hist("alta como socio", usuario, detalle)},
     })
-    for e in (publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}, {"emails_alternos": 1}) or {}).get("emails_alternos") or []:
-        if not _socio_con_email(e):      # sus otros correos también abren su cuenta de socio
-            add_email(mid, e)
     pi = d.get("pago_ingreso") or {}
     anual_web = next((i for i in pi.get("items") or [] if i.get("concepto") == "anual"), None)
     if anual_web:   # pagó en la página web y el equipo (o Niubiz) lo confirmó: su primera cuota nace pagada (R3)
@@ -7382,6 +7430,9 @@ def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = 
     if ciudad and not ubicacion:
         add_comentario(mid, f"En Público figuraba la ciudad «{ciudad}», que no es un departamento: elige su departamento "
                             "(o el país) en «Editar»" + ("." if categoria else " y define su categoría en «Categoría»."))
+    for e in p.get("emails_alternos") or []:
+        if not _socio_con_email(e):      # sus otros correos también abren su cuenta de socio
+            add_email(mid, e)
     update_prospecto(prospecto_id, {"estado": "convertido", "member_id": mid})
     if cerrar_postulacion:
         if abierta:
