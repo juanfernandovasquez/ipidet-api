@@ -281,7 +281,8 @@
           else avisar('Sin pagos que vincular (' + (d.cruce_items||[]).map(i=>i.status).join(', ') + ')', 'error');
         },
         cobrar() {
-          window.dispatchEvent(new CustomEvent('credito-cobrar', {detail: JSON.parse(this.$root.querySelector('tr[data-comp]').dataset.comp)}));
+          const dep = this.$root.querySelector('[data-dep]');
+          window.dispatchEvent(new CustomEvent('credito-cobrar', {detail: {...JSON.parse(this.$root.querySelector('tr[data-comp]').dataset.comp), dep: dep ? JSON.parse(dep.dataset.dep) : null}}));
         },
         editar() {
           window.dispatchEvent(new CustomEvent('comp-editar', {detail: JSON.parse(this.$root.querySelector('tr[data-comp]').dataset.comp)}));
@@ -409,7 +410,7 @@
           </a>
           {% elif be == 'por_cobrar' %}<a href="/bancos/comprobantes#g-por_cobrar" class="inline-flex items-center gap-1 text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full whitespace-nowrap">Por cobrar</a>
           {% elif be == 'fuera' %}<span class="inline-flex items-center gap-1 text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full whitespace-nowrap" title="{{ c.cobro_fuera_banco.motivo }}{% if c.cobro_fuera_banco.nota %} · {{ c.cobro_fuera_banco.nota }}{% endif %}">Fuera del banco</span>
-          {% elif be == 'sin_deposito' %}<a href="/bancos/comprobantes#g-sin_deposito" class="inline-flex items-center gap-1 text-xs font-medium text-slate-500 border border-dashed border-slate-300 px-2 py-0.5 rounded-full hover:border-slate-400 whitespace-nowrap" title="Cobrado según la plataforma, pero no aparece en el banco: ligarlo o explicar por qué"><i class="fa-regular fa-circle text-[9px]"></i> Sin depósito</a>
+          {% elif be == 'sin_deposito' %}<button type="button" onclick="window.dispatchEvent(new CustomEvent('deposito-abrir', {detail: JSON.parse(this.closest('tbody').querySelector('[data-dep]').dataset.dep)}))" class="inline-flex items-center gap-1 text-xs font-medium text-slate-600 border border-dashed border-slate-300 px-2 py-0.5 rounded-full hover:border-brand-500 hover:text-brand-700 whitespace-nowrap" title="Cobrado según la plataforma, pero no aparece en el banco: elige su abono"><i class="fa-solid fa-link text-[9px]"></i> Ligar con el banco</button>
           {% elif be == 'sin_estado' %}<span class="text-[11px] text-slate-300" title="Ese mes aún no tiene estado de cuenta cargado en Bancos">Sin estado de cuenta</span>
           {% else %}<span class="text-xs text-slate-300">—</span>{% endif %}
           {% for dp in c.depositos %}
@@ -453,7 +454,7 @@
             {% if c.tipo in ('boleta', 'factura') and c.estado == 'emitido' and not c.anulado_por_nc %}
             {{ menu_titulo('Banco') }}
             <button type="button" class="{{ item }}" @click="menu = false" data-dep='{{ {"id": c._id | string, "numero": c.numero or "", "monto": ((c.monto_total or 0) - (c.monto_acreditado or 0)) | round(2), "fecha": c.fecha_pago or "", "cuotas": c.cuotas_dep or [], "depositos": c.depositos} | tojson }}'
-                    onclick="window.dispatchEvent(new CustomEvent('deposito-abrir', {detail: JSON.parse(this.dataset.dep)}))"><i class="fa-solid fa-hashtag w-4 text-slate-500"></i>N.º de operación (depósito)</button>
+                    onclick="window.dispatchEvent(new CustomEvent('deposito-abrir', {detail: JSON.parse(this.dataset.dep)}))"><i class="fa-solid fa-hashtag w-4 text-slate-500"></i>Ligar con el banco (N.º de operación)</button>
             <div class="border-t border-slate-100 my-1"></div>
             {% endif %}
             {{ menu_titulo('Corregir') }}
@@ -2318,12 +2319,12 @@ function notaCreditoModal() {
 
 
 <!-- Cobro de cuotas de una factura al crédito -->
-<div x-data="{ abierto: false, comp: null, fecha: '', operacion: '', guardando: false, error: '',
-               abrir(c) { this.comp = c; this.fecha = hoyLocal(); this.operacion = ''; this.error = ''; this.abierto = true; },
+<div x-data="{ abierto: false, comp: null, fecha: '', guardando: false, error: '',
+               abrir(c) { this.comp = c; this.fecha = hoyLocal(); this.error = ''; this.abierto = true; },
                async pagar(numero) {
                  this.guardando = true; this.error = '';
                  const r = await fetch('/comprobantes/' + this.comp.id + '/credito/cobrar', { method: 'POST', headers: {'Content-Type': 'application/json'},
-                                       body: JSON.stringify({ numero, fecha_cobro: this.fecha, operacion: this.operacion }) });
+                                       body: JSON.stringify({ numero, fecha_cobro: this.fecha }) });
                  const d = await r.json().catch(() => ({}));
                  this.guardando = false;
                  if (!r.ok || !d.ok) { this.error = d.error || 'No se pudo registrar el cobro.'; return; }
@@ -2338,12 +2339,13 @@ function notaCreditoModal() {
       <h2 class="font-semibold text-slate-800">Cobro · <span x-text="comp && comp.numero"></span></h2>
       <button type="button" class="text-slate-400 hover:text-slate-700" @click="abierto = false"><i class="fa-solid fa-xmark"></i></button>
     </div>
-    <div class="grid grid-cols-2 gap-3 mb-3">
-      <label class="block"><span class="block text-xs font-medium text-slate-600 mb-1">Fecha en que se recibió el pago</span>
-        <input type="date" x-model="fecha" class="input text-sm w-full"></label>
-      <label class="block"><span class="block text-xs font-medium text-slate-600 mb-1">N.º de operación del banco <span class="text-slate-400 font-normal">(opcional)</span></span>
-        <input type="text" x-model="operacion" maxlength="40" placeholder="Como sale en el estado de cuenta" class="input text-sm w-full font-mono"></label>
+    <div class="rounded-xl border border-brand-200 bg-brand-50/60 p-3 mb-4" x-show="comp && comp.dep">
+      <p class="text-sm text-slate-700">Si el dinero ya está en el banco, elige el abono: la cuota queda cobrada con esa fecha y ligada en Bancos.</p>
+      <button type="button" class="btn-primary text-sm mt-2" @click="abierto = false; window.dispatchEvent(new CustomEvent('deposito-abrir', {detail: comp.dep}))">
+        <i class="fa-solid fa-magnifying-glass mr-1.5" aria-hidden="true"></i>Elegir el abono del banco</button>
     </div>
+    <label class="block mb-2"><span class="block text-xs font-medium text-slate-600 mb-1">O márcala pagada a mano. Fecha en que se recibió el pago</span>
+      <input type="date" x-model="fecha" class="input text-sm w-full sm:w-48"></label>
     <div class="divide-y divide-slate-100 text-sm">
       <template x-for="c in (comp ? comp.cuotas_credito : [])" :key="c.numero">
         <div class="flex items-center justify-between gap-2 py-2">
@@ -2358,8 +2360,7 @@ function notaCreditoModal() {
     <p class="text-xs text-slate-500 mt-3">Cuando todas las cuotas estén pagadas, la factura queda cobrada y sus socios pasan a «Pagado» en Cobranzas.</p>
   </div>
 </div>
-{% include "_deposito_ingreso.html" %}
 {% endblock %}
 
 {# Constructor de comprobantes (crear y editar): reemplaza a «Preparar comprobante» y al antiguo modal #}
-{% block fuera_del_contenido %}{% include "_comprobante_editor.html" %}{% endblock %}
+{% block fuera_del_contenido %}{% include "_comprobante_editor.html" %}{% include "_deposito_ingreso.html" %}{% endblock %}

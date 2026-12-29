@@ -345,32 +345,3 @@ def por_operacion(operacion: str) -> dict | None:
     op_n = bancos_bcp.normal_operacion(operacion)
     d = depositos_col.find_one({"operacion_n": op_n, "estado": "vigente"}) if op_n else None
     return resumen(d) if d else None
-
-
-def abonos_cerca(fecha: str, monto) -> dict:
-    """Abonos del banco cerca de la fecha (±4 días), el monto exacto primero, con su depósito si ya lo es. Solo lista:
-    quien registra elige (nunca se liga solo)."""
-    from datetime import timedelta
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha or ""):
-        return {"ok": True, "cubierto": False, "movimientos": [], "falta_fecha": True}
-    d = date.fromisoformat(fecha)
-    desde, hasta = (d - timedelta(days=4)).isoformat(), (d + timedelta(days=4)).isoformat()
-    cubierto = bool(db.bancos_estados.find_one({"desde": {"$lte": fecha}, "hasta": {"$gte": fecha}}, {"_id": 1}))
-    try:
-        objetivo = round(abs(float(str(monto or "0").replace(",", ""))), 2)
-    except ValueError:
-        objetivo = 0.0
-    movs = list(db.bancos_movimientos.find({"monto": {"$gt": 0}, "fecha": {"$gte": desde, "$lte": hasta}},
-                                           {"fecha": 1, "operacion": 1, "descripcion": 1, "monto": 1, "conciliacion": 1}))
-    ops = {bancos_bcp.normal_operacion(m.get("operacion")) for m in movs if m.get("operacion")}
-    deps = {x["operacion_n"]: x.get("numero") for x in depositos_col.find(
-        {"operacion_n": {"$in": [o for o in ops if o]}, "estado": "vigente"}, {"operacion_n": 1, "numero": 1})}
-    filas = []
-    for m in movs:
-        filas.append({"fecha": m["fecha"], "operacion": m.get("operacion") or "", "descripcion": m.get("descripcion") or "",
-                      "monto": round(m["monto"], 2), "exacto": bool(objetivo) and abs(m["monto"] - objetivo) < TOLERANCIA,
-                      "conciliado": (m.get("conciliacion") or {}).get("estado") == "conciliado",
-                      "deposito": deps.get(bancos_bcp.normal_operacion(m.get("operacion")))})
-    filas.sort(key=lambda x: (not x["exacto"], abs(x["monto"] - objetivo) if objetivo else 0,
-                              abs((date.fromisoformat(x["fecha"]) - d).days)))
-    return {"ok": True, "cubierto": cubierto, "movimientos": filas[:25]}

@@ -3527,15 +3527,34 @@ def comprobantes_api_operacion(op: str = ""):
 
 
 @app.get("/comprobantes/api/abonos")
-def comprobantes_api_abonos(fecha: str = "", monto: str = ""):
-    from webapp import ingresos as _ingresos
-    return _ingresos.abonos_cerca(fecha, monto)
+def comprobantes_api_abonos(comprobante_id: str = "", cuota: str = "", q: str = ""):
+    """Abonos del banco para un comprobante: sin texto, los que pueden ser; con texto, por N.º de operación,
+    descripción, monto o fecha (webapp/cruce.py)."""
+    from webapp import cruce as _cruce
+    return _cruce.abonos_para(comprobante_id, cuota, q[:80])
 
 
 @app.post("/comprobantes/{comprobante_id}/deposito")
 async def comprobante_deposito(comprobante_id: str, request: Request):
-    from webapp import ingresos as _ingresos
+    from webapp import bancos as _bancos, ingresos as _ingresos
     data = await request.json()
+    def _listo(msg):   # la ventana sigue abierta con lo que ya tiene: así se agrega otro depósito sin volver a abrirla
+        return {"ok": True, "mensaje": msg, "depositos": _ingresos.de_comprobantes([comprobante_id]).get(comprobante_id, [])}
+    # Se eligió el abono en la lista del banco y va entero a este comprobante: se ligan en el acto, por el abono mismo
+    mov = _bancos.movimientos_col.find_one({"_id": _bancos._oid(data.get("movimiento_id"))}) if data.get("movimiento_id") else None
+    try:
+        monto = round(float(str(data.get("monto") or 0).replace(",", "")), 2)
+    except ValueError:
+        monto = 0.0
+    if (mov and (mov.get("conciliacion") or {}).get("estado") != "conciliado" and abs(monto - mov["monto"]) < _bancos.TOLERANCIA
+            and str(data.get("operacion") or "").strip() == (mov.get("operacion") or "").strip()
+            and not _ingresos.por_operacion(mov.get("operacion") or "")):
+        try:
+            _bancos.conciliar(str(mov["_id"]), [{"tipo": "comprobante", "id": comprobante_id, "cuota": data.get("cuota"), "monto": monto}],
+                              usuario=_usuario(request))
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+        return _listo(f"Ligado con el abono del {mov['fecha'][8:10]}/{mov['fecha'][5:7]} en Bancos.")
     try:
         dep, soltado = _ingresos.registrar(
             [{"comprobante_id": comprobante_id, "cuota": data.get("cuota"), "monto": data.get("monto")}],
@@ -3544,16 +3563,18 @@ async def comprobante_deposito(comprobante_id: str, request: Request):
             cuenta=data.get("cuenta") or "", medio=data.get("medio") or "")
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
-    from webapp import bancos as _bancos
     n = len({p["comprobante_id"] for p in dep.get("partes") or []})
     msg = f"Depósito N.º {dep['numero']} · operación {dep['operacion']}" + (f" · {n} comprobantes" if n > 1 else "")
     if _bancos.ligar_operacion(dep["operacion"], dep.get("fecha") or ""):
         msg += ". Ligado en Bancos con su abono (misma operación y monto)."
     elif _bancos.abonos_de_operacion(dep["operacion"], dep.get("fecha") or "", conciliados=False):
-        msg += ". En Bancos el abono de esa operación sigue sin ligar: el monto no cuadra."
+        banco = _bancos.abonos_de_operacion(dep["operacion"], dep.get("fecha") or "", conciliados=False)[0]["monto"]
+        queda = round(banco - float(dep.get("abono") or 0), 2)
+        msg += (f". Al abono le quedan S/ {queda:,.2f}: agrega los otros comprobantes que pagó y se ligará solo." if queda > 0 else
+                ". En Bancos el abono de esa operación sigue sin ligar: el monto no cuadra.")
     elif soltado:
         msg += ". Su conciliación en Bancos volvió a pendiente: vuelve a ligarla."
-    return {"ok": True, "mensaje": msg, "deposito": _ingresos.resumen(dep)}
+    return _listo(msg)
 
 
 @app.post("/comprobantes/depositos/{deposito_id}/editar")
@@ -3569,7 +3590,7 @@ async def comprobante_deposito_editar(deposito_id: str, request: Request):
     return {"ok": True, "mensaje": f"Depósito N.º {dep['numero']} corregido."
                                    + (" Ligado en Bancos con su abono." if ligado else
                                       " Su conciliación en Bancos volvió a pendiente." if soltado else ""),
-            "deposito": _ingresos.resumen(dep)}
+            "depositos": next(iter(_ingresos.de_comprobantes([str(p.get("comprobante_id")) for p in (data.get("partes") or [])[:1]]).values()), None)}
 
 
 @app.post("/comprobantes/depositos/{deposito_id}/quitar")

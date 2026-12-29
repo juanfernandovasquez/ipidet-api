@@ -19,6 +19,19 @@
 {% endblock %}
 
 {% block content %}
+{# Un registro sugerido: si es un comprobante, con lo que sirve para reconocerlo (cliente, asociado, concepto, fechas) #}
+{% macro linea_sugerida(v) %}
+<div class="flex items-start gap-2 text-sm text-slate-800">
+  <div class="min-w-0 flex-1">
+    {% if v.numero_doc is defined %}
+    <div class="truncate"><span class="font-mono font-medium">{{ v.numero_doc }}</span> · {{ v.cliente }}{% if v.cuota and v.n_cuotas > 1 %} <span class="text-slate-500">(cuota {{ v.cuota }})</span>{% endif %}</div>
+    <div class="text-xs text-slate-500">{% if v.socios %}{{ v.socios[:3] | join(', ') }}{% if v.socios | length > 3 %} y {{ v.socios | length - 3 }} más{% endif %} · {% endif %}{{ v.conceptos[:2] | join(', ') }} · emitido {{ v.emision | format_fecha }}</div>
+    {% else %}<div class="truncate">{{ v.etiqueta }}</div>{% endif %}
+  </div>
+  <div class="text-right whitespace-nowrap tabular-nums text-xs text-slate-600">{{ v.monto | abs | soles }}
+    {% if v.numero_doc is defined and v.total - v.monto > 0.004 %}<div class="text-[11px] text-slate-400">de {{ v.total | soles }}</div>{% endif %}</div>
+</div>
+{% endmacro %}
 {# Los egresos que forman un pago de egresos (una operación del banco, p. ej. un reembolso de varios gastos) #}
 {% macro egresos_del_pago(v) %}{% if v.egresos %}
 <details class="ml-6 mt-0.5 text-xs text-slate-600" {% if v.egresos | length <= 3 %}open{% endif %}>
@@ -210,7 +223,8 @@
       {% for m in movimientos %}
       {% set c = m.conciliacion or {} %}
       <li class="px-5 py-4 grid grid-cols-1 md:grid-cols-12 gap-3 {{ 'bg-slate-50/50' if m.conciliado and not m.avisos else '' }}"
-          data-id="{{ m._id }}" data-monto="{{ m.monto }}" data-desc="{{ m.descripcion }}" data-fecha="{{ m.fecha | format_fecha }}">
+          data-id="{{ m._id }}" data-monto="{{ m.monto }}" data-desc="{{ m.descripcion }}" data-fecha="{{ m.fecha | format_fecha }}"
+          data-op="{{ m.operacion or '' }}" data-pistas="{{ m.pistas | join(' · ') }}">
         <!-- Fecha -->
         <div class="md:col-span-1 flex md:flex-col items-baseline md:items-start gap-1">
           <span class="text-2xl font-bold text-slate-800 leading-none tabular-nums">{{ m.fecha[8:] }}</span>
@@ -293,24 +307,24 @@
             {% endif %}
           </div>
           {% endif %}
-          {% if sug %}
+          {% if sug and (sug[0].fuerte is not defined or sug[0].fuerte) %}
           {% set s = sug[0] %}
           <div class="rounded-xl border border-brand-200 bg-brand-50/60 p-3">
             <div class="text-[11px] uppercase tracking-wide text-brand-800 font-semibold mb-1"><i class="fa-solid fa-lightbulb mr-1" aria-hidden="true"></i>Sugerencia</div>
             {% for v in s.vinculos %}
-            <div class="flex items-center gap-2 text-sm text-slate-800"><span class="truncate">{{ v.etiqueta }}</span><span class="ml-auto tabular-nums text-xs text-slate-600 whitespace-nowrap">{{ v.monto | abs | soles }}</span></div>
+            {{ linea_sugerida(v) }}
             {{ egresos_del_pago(v) }}
             {% endfor %}
-            <div class="text-xs text-slate-600 mt-1">{{ s.razones | join(' · ') }}{% if s.diferencia %} · diferencia {{ s.diferencia | abs | soles }} como «{{ s.categoria }}»{% endif %}</div>
+            <div class="text-xs text-slate-600 mt-1">Coincide: {{ s.razones | join(' · ') }}{% if s.diferencia and s.categoria %} · diferencia {{ s.diferencia | abs | soles }} como «{{ s.categoria }}»{% endif %}</div>
             <div class="flex flex-wrap gap-2 mt-2">
               <button type="button" class="btn-primary text-xs py-1.5" data-ligar='{{ s.para_ligar | tojson }}' data-categoria="{{ s.categoria }}" @click="ligar($el)">
                 <i class="fa-solid fa-link mr-1" aria-hidden="true"></i>Ligar</button>
               {% if sug | length > 1 %}
-              <details class="text-xs">
-                <summary class="cursor-pointer text-slate-600 py-1.5">{{ sug | length - 1 }} opción(es) más</summary>
+              <details class="text-xs flex-1 min-w-0">
+                <summary class="cursor-pointer text-slate-600 py-1.5">{{ 'Otra opción' if sug | length == 2 else 'Otras %d opciones' | format(sug | length - 1) }}</summary>
                 {% for s2 in sug[1:] %}
-                <div class="mt-1 flex items-center gap-2">
-                  <span class="truncate">{{ s2.vinculos | map(attribute='etiqueta') | join(' + ') }}</span>
+                <div class="mt-2 flex items-start gap-2">
+                  <div class="flex-1 min-w-0">{% for v in s2.vinculos %}{{ linea_sugerida(v) }}{% endfor %}<div class="text-slate-500">{{ s2.razones | join(' · ') }}</div></div>
                   <button type="button" class="btn-ghost text-xs py-1" data-ligar='{{ s2.para_ligar | tojson }}' data-categoria="{{ s2.categoria }}" @click="ligar($el)">Ligar</button>
                 </div>
                 {% endfor %}
@@ -318,11 +332,21 @@
               {% endif %}
             </div>
           </div>
+          {% elif sug %}
+          <details class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+            <summary class="cursor-pointer text-slate-700">El banco no dice quién pagó. Con este monto hay {{ 'un registro' if sug | length == 1 else 'varios registros' }} por cruzar.</summary>
+            {% for s2 in sug %}
+            <div class="mt-2 flex items-start gap-2">
+              <div class="flex-1 min-w-0">{% for v in s2.vinculos %}{{ linea_sugerida(v) }}{% endfor %}<div class="text-xs text-slate-500">{{ s2.razones | join(' · ') }}</div></div>
+              <button type="button" class="btn-ghost text-xs py-1" data-ligar='{{ s2.para_ligar | tojson }}' data-categoria="{{ s2.categoria }}" @click="ligar($el)">Ligar</button>
+            </div>
+            {% endfor %}
+          </details>
           {% else %}
           <p class="text-sm text-amber-700"><i class="fa-regular fa-circle mr-1" aria-hidden="true"></i>Sin coincidencia en la plataforma.</p>
           {% endif %}
           <div class="flex flex-wrap gap-2 mt-2" x-data="{ clas: false, cat: '', nota: '' }">
-            <button type="button" class="btn-ghost text-xs" @click="abrirBuscar($el)"><i class="fa-solid fa-magnifying-glass mr-1" aria-hidden="true"></i>Buscar registro</button>
+            <button type="button" class="btn-ghost text-xs" @click="abrirBuscar($el)"><i class="fa-solid fa-magnifying-glass mr-1" aria-hidden="true"></i>{{ 'Buscar comprobante' if m.monto > 0 else 'Buscar egreso' }}</button>
             {% if m.monto < 0 %}
             <a class="btn-ghost text-xs" title="Abre un egreso nuevo con el monto, la fecha y la operación de este cargo; al registrarlo, «Revisar de nuevo» lo liga"
                href="/egresos/nuevo?monto={{ m.monto | abs }}&amp;fecha={{ m.fecha }}&amp;concepto={{ m.descripcion | urlencode }}&amp;notas={{ ('Pagado en el banco el ' ~ (m.fecha | format_fecha) ~ ', operación ' ~ (m.operacion or '—') ~ ', cuenta ' ~ e.banco ~ ' ' ~ e.cuenta) | urlencode }}">
@@ -371,57 +395,77 @@
   </section>
 
   <!-- Buscar y ligar a mano -->
-  <div x-show="modal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" @keydown.escape.window="modal = false">
-    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col" @click.outside="modal = false" role="dialog" aria-modal="true" aria-labelledby="titulo-buscar">
-      <div class="flex items-center gap-2 px-6 py-4 border-b border-slate-200">
-        <i class="fa-solid fa-link text-slate-500" aria-hidden="true"></i>
+  <div x-show="modal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-2 pb-2 pt-16 sm:px-4" @keydown.escape.window="modal = false">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-full flex flex-col" @click.outside="modal = false" role="dialog" aria-modal="true" aria-labelledby="titulo-buscar">
+      <div class="flex items-start gap-3 px-4 sm:px-6 py-4 border-b border-slate-200">
         <div class="flex-1 min-w-0">
-          <h3 id="titulo-buscar" class="font-semibold text-slate-800">Ligar a registros de la plataforma</h3>
-          <p class="text-xs text-slate-500 truncate"><span x-text="mov.fecha"></span> · <span class="font-mono" x-text="mov.desc"></span> · <b x-text="fmt(Math.abs(mov.monto))"></b></p>
+          <h3 id="titulo-buscar" class="font-semibold text-slate-800" x-text="mov.monto > 0 ? '¿Qué comprobante pagó este abono?' : '¿Qué egreso es este cargo?'"></h3>
+          <p class="text-sm text-slate-600 mt-0.5"><b class="tabular-nums" x-text="fmt(Math.abs(mov.monto))"></b> · <span x-text="mov.fecha"></span> · <span class="font-mono text-xs break-all" x-text="mov.desc"></span></p>
+          <p class="text-xs text-slate-500"><span x-show="mov.op" x-text="'Op. ' + mov.op"></span><span x-show="mov.op && mov.pistas"> · </span><span x-text="mov.pistas"></span></p>
         </div>
         <button type="button" @click="modal = false" class="text-slate-400 hover:text-slate-600 p-1" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
       </div>
-      <div class="px-6 py-4 space-y-3 overflow-y-auto">
-        <label class="block text-xs font-medium text-slate-600" x-text="mov.monto > 0 ? 'Socio, N.º de comprobante, empresa o pedido web' : 'Concepto, proveedor, persona o N.º de egreso'">Buscar</label>
-        <input type="search" x-model="q" @input.debounce.350ms="buscar()" x-ref="q" class="input w-full text-sm" placeholder="Escribe al menos 2 letras…">
-        <p class="text-xs text-slate-500">Puedes marcar varios: un depósito puede pagar varios años o cuotas de un socio, y un cargo, varias facturas. Lo que elijas queda en la suma de abajo, aunque cambies la búsqueda.</p>
+      <div class="px-4 sm:px-6 pt-4 pb-2 flex flex-wrap gap-2">
+        <input type="search" x-model="q" @input.debounce.300ms="buscar()" x-ref="q" class="input flex-1 min-w-0 text-sm" style="min-width: 14rem"
+               :aria-label="mov.monto > 0 ? 'Buscar comprobante' : 'Buscar egreso'"
+               :placeholder="mov.monto > 0 ? 'Asociado, empresa, RUC, DNI, N.º, concepto o monto' : 'Concepto, proveedor, N.º o monto'">
         <button type="button" x-show="mov.monto > 0" class="btn-ghost text-sm" @click="tarjeta()">
-          <i class="fa-regular fa-credit-card mr-1" aria-hidden="true"></i> Ventas con tarjeta cerca de esta fecha</button>
-        <p x-show="vista_tarjeta" class="text-xs text-slate-500">Pagos con tarjeta sin conciliar de los 20 días anteriores. Marca los que forman este abono; la diferencia suele ser la comisión.</p>
-        <ul class="divide-y divide-slate-100 border border-slate-200 rounded-xl max-h-72 overflow-y-auto" x-show="resultados.length">
-          <template x-for="r in resultados" :key="r.tipo + r.id + (r.numero || '')">
+          <i class="fa-regular fa-credit-card mr-1" aria-hidden="true"></i>Ventas con tarjeta</button>
+      </div>
+      <p class="px-4 sm:px-6 pb-2 text-xs text-slate-500" x-text="cargando ? 'Buscando…' : vista_tarjeta ? 'Pagos con tarjeta sin conciliar de los 20 días anteriores. Marca los que forman este abono; la diferencia suele ser la comisión.'
+           : q.trim() ? resultados.length + ' resultado(s)' : (mov.monto > 0 ? 'Por cruzar, los más probables primero' : 'Egresos con este monto')"></p>
+      <div class="flex-1 overflow-y-auto border-y border-slate-100 min-h-32">
+        <ul class="divide-y divide-slate-100">
+          <template x-for="r in resultados" :key="clave(r)">
             <li>
-              <label class="flex items-center gap-3 px-3 py-2 text-sm" :class="r.ya_conciliado || !r.valido ? 'opacity-50' : 'hover:bg-slate-50 cursor-pointer'">
-                <input type="checkbox" class="accent-brand-700" :disabled="r.ya_conciliado || !r.valido"
-                       :checked="elegidos.some(x => x.clave === clave(r))" @change="alternar(r)">
-                <span class="flex-1 min-w-0">
-                  <span class="block truncate text-slate-800" x-text="r.etiqueta"></span>
-                  <span class="block text-xs text-slate-500" x-text="(r.fecha ? fechaPe(r.fecha) + ' · ' : '') + (r.ya_conciliado ? 'ya conciliado con otro movimiento' : (r.motivo || r.detalle || ''))"></span>
+              <label class="flex items-start gap-3 px-4 sm:px-6 py-2.5 text-sm" :class="!ligable(r) ? 'bg-slate-50 text-slate-500' : esta(r) ? 'bg-brand-50 cursor-pointer' : 'hover:bg-slate-50 cursor-pointer'">
+                <input type="checkbox" class="accent-brand-700 mt-1" :disabled="!ligable(r)" :checked="esta(r)" @change="alternar(r)">
+                <span class="flex-1 min-w-0" x-show="r.numero_doc !== undefined">
+                  <span class="block"><span class="font-mono font-medium" x-text="r.numero_doc"></span> · <span class="font-medium" x-text="r.cliente"></span>
+                    <span class="text-xs text-slate-500" x-show="r.n_cuotas > 1" x-text="'(cuota ' + r.cuota + ' de ' + r.n_cuotas + ')'"></span></span>
+                  <span class="block text-xs text-slate-600" x-show="(r.socios || []).length" x-text="'De: ' + lista(r.socios, 3)"></span>
+                  <span class="block text-xs text-slate-500" x-text="detalle(r)"></span>
+                  <span class="block text-xs text-brand-700" x-show="ligable(r) && (r.razones || []).length" x-text="'Coincide: ' + (r.razones || []).join(' · ')"></span>
+                  <span class="block text-xs text-slate-500" x-show="(r.cruzado || []).length" x-text="(ligable(r) ? 'Ya tiene una parte en ' : 'Ya cruzado con ') + (r.cruzado || []).join(', ')"></span>
                 </span>
-                <span class="tabular-nums text-slate-700" x-text="fmt(Math.abs(r.monto))"></span>
+                <span class="flex-1 min-w-0" x-show="r.numero_doc === undefined">
+                  <span class="block text-slate-800" x-text="r.etiqueta"></span>
+                  <span class="block text-xs text-slate-500" x-text="[r.fecha ? fechaPe(r.fecha) : '', r.ya_conciliado ? 'ya conciliado con otro movimiento' : (r.motivo || r.detalle), sinComprobante(r)].filter(Boolean).join(' · ')"></span>
+                </span>
+                <span class="text-right whitespace-nowrap tabular-nums">
+                  <span class="block font-medium" x-text="fmt(Math.abs(r.numero_doc !== undefined ? r.total : r.monto))"></span>
+                  <span class="block text-xs text-amber-700" x-show="r.numero_doc !== undefined && ligable(r) && r.total - r.falta > 0.004" x-text="'falta ' + fmt(r.falta)"></span>
+                </span>
               </label>
             </li>
           </template>
         </ul>
-        <p x-show="q.length >= 2 && !resultados.length && !cargando" class="text-sm text-slate-400">Nada con ese texto.</p>
-        <div class="rounded-xl bg-slate-50 p-3 text-sm space-y-1">
-          <div class="flex justify-between"><span class="text-slate-600">Banco</span><b class="tabular-nums" x-text="fmt(Math.abs(mov.monto))"></b></div>
-          <div class="flex justify-between"><span class="text-slate-600">Elegidos (<span x-text="elegidos.length"></span>)</span><b class="tabular-nums" x-text="fmt(total())"></b></div>
-          <div class="flex justify-between" :class="Math.abs(diferencia()) < 0.005 ? 'text-brand-700' : 'text-amber-700'">
-            <span>Diferencia</span><b class="tabular-nums" x-text="fmt(diferencia())"></b></div>
-        </div>
-        <label x-show="elegidos.length && Math.abs(diferencia()) >= 0.005" class="block text-xs font-medium text-slate-600">La diferencia es…
-          <select x-model="categoria" class="input w-full mt-1 text-sm font-normal">
-            <option value="">Elige una categoría…</option>
+        <p x-show="!resultados.length && !cargando" class="px-6 py-8 text-sm text-center text-slate-500"
+           x-text="q.trim() ? 'Nada con ese texto.' : (mov.monto > 0 ? 'No queda ningún comprobante por cruzar.' : 'Ningún egreso con ese monto: búscalo por concepto o proveedor.')"></p>
+      </div>
+      <div class="px-4 sm:px-6 py-3 space-y-2 max-h-56 overflow-y-auto" x-show="elegidos.length">
+        <template x-for="r in elegidos" :key="r.clave">
+          <div class="flex items-center gap-2 text-sm">
+            <button type="button" class="text-slate-400 hover:text-red-700" @click="alternar(r)" aria-label="Quitar"><i class="fa-solid fa-xmark"></i></button>
+            <span class="flex-1 min-w-0 truncate" x-text="r.numero_doc !== undefined ? r.numero_doc + ' — ' + r.cliente : r.etiqueta"></span>
+            <input type="number" step="0.01" min="0.01" :max="r.falta" x-show="r.numero_doc !== undefined" x-model="r.monto" class="input text-sm text-right font-mono py-1" style="width: 7.5rem" aria-label="Cuánto de este abono es de este comprobante">
+            <span class="tabular-nums" x-show="r.numero_doc === undefined" x-text="fmt(Math.abs(r.monto))"></span>
+          </div>
+        </template>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm pt-1 border-t border-slate-100">
+          <span class="text-slate-600">Elegido <b class="tabular-nums text-slate-800" x-text="fmt(total())"></b> de <span class="tabular-nums" x-text="fmt(Math.abs(mov.monto))"></span></span>
+          <span x-show="Math.abs(diferencia()) < 0.005" class="text-brand-700 font-medium"><i class="fa-solid fa-check mr-1" aria-hidden="true"></i>Cuadra</span>
+          <span x-show="Math.abs(diferencia()) >= 0.005" class="text-amber-700 font-medium" x-text="diferencia() < 0 ? 'Faltan ' + fmt(-diferencia()) : 'Sobran ' + fmt(diferencia())"></span>
+          <select x-model="categoria" x-show="Math.abs(diferencia()) >= 0.005" class="input text-xs py-1" aria-label="Qué es la diferencia">
+            <option value="">La diferencia es…</option>
             {% for k in categorias_mov %}<option value="{{ k }}">{{ k }}</option>{% endfor %}
           </select>
-        </label>
-        <label class="block text-xs font-medium text-slate-600">Nota (opcional)
-          <input type="text" x-model="nota" class="input w-full mt-1 text-sm font-normal"></label>
+        </div>
+        <input type="text" x-model="nota" class="input w-full text-sm" placeholder="Nota (opcional)" aria-label="Nota">
       </div>
-      <div class="flex justify-end gap-2 px-6 py-4 border-t border-slate-200">
+      <div class="flex justify-end gap-2 px-4 sm:px-6 py-3 border-t border-slate-200">
         <button type="button" class="btn-ghost" @click="modal = false">Cancelar</button>
-        <button type="button" class="btn-primary" :disabled="!elegidos.length || (Math.abs(diferencia()) >= 0.005 && !categoria)" @click="guardarModal()">
+        <button type="button" class="btn-primary" :disabled="guardando || !elegidos.length || (Math.abs(diferencia()) >= 0.005 && !categoria)" @click="guardarModal()">
           <i class="fa-solid fa-link mr-1.5" aria-hidden="true"></i>Ligar</button>
       </div>
     </div>
@@ -434,11 +478,20 @@
 function conciliador() {
   const fmtSoles = new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' });
   return {
-    modal: false, mov: { id: '', monto: 0, desc: '', fecha: '' }, q: '', resultados: [], elegidos: [],
+    modal: false, guardando: false, pedido: 0, mov: { id: '', monto: 0, desc: '', fecha: '', op: '', pistas: '' }, q: '', resultados: [], elegidos: [],
     categoria: '', nota: '', cargando: false,
     fmt(v) { return fmtSoles.format(v || 0); },
-    fila(el) { const li = el.closest('li[data-id]'); return { id: li.dataset.id, monto: +li.dataset.monto, desc: li.dataset.desc, fecha: li.dataset.fecha }; },
-    clave(r) { return r.tipo + ':' + r.id + (r.numero != null ? ':' + r.numero : ''); },
+    fila(el) { const li = el.closest('li[data-id]'); return { id: li.dataset.id, monto: +li.dataset.monto, desc: li.dataset.desc, fecha: li.dataset.fecha,
+      op: li.dataset.op, pistas: li.dataset.pistas }; },
+    clave(r) { return r.clave || r.tipo + ':' + r.id + (r.numero != null ? ':' + r.numero : ''); },
+    ligable(r) { return !r.ya_conciliado && r.valido; },
+    esta(r) { return this.elegidos.some(x => x.clave === this.clave(r)); },
+    lista(l, n) { return l.slice(0, n).join(', ') + (l.length > n ? ' y ' + (l.length - n) + ' más' : ''); },
+    detalle(r) {
+      return [r.ruc ? 'RUC ' + r.ruc : r.dni ? 'DNI ' + r.dni : '', this.lista(r.conceptos || [], 2), 'emitido ' + fechaPe(r.emision),
+              r.pago ? 'pagado ' + fechaPe(r.pago) : '', r.vence ? 'vence ' + fechaPe(r.vence) : '', r.medio].filter(Boolean).join(' · ');
+    },
+    sinComprobante(r) { return ['pago', 'cuota', 'parcial', 'orden'].includes(r.tipo) && !this.vista_tarjeta ? 'sin comprobante' : ''; },
     async _post(url, cuerpo) {
       const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo || {}) });
       const d = await r.json().catch(() => ({}));
@@ -463,39 +516,49 @@ function conciliador() {
     },
     abrirBuscar(el) {
       this.mov = this.fila(el); this.q = ''; this.resultados = []; this.elegidos = []; this.categoria = ''; this.nota = ''; this.vista_tarjeta = false;
-      this.modal = true; this.$nextTick(() => this.$refs.q.focus());
+      this.modal = true; this.buscar(); this.$nextTick(() => this.$refs.q.focus());
     },
     vista_tarjeta: false,
     async tarjeta() {
       this.q = ''; this.cargando = true; this.vista_tarjeta = true;
       try {
         const r = await fetch(`/bancos/movimientos/${this.mov.id}/tarjeta`);
-        this.resultados = (await r.json()).registros || [];
+        this.pedido++; this.resultados = (await r.json()).registros || [];
         if (!this.resultados.length) avisar('No hay ventas con tarjeta sin conciliar en esos días.', 'error');
       } finally { this.cargando = false; }
     },
     async buscar() {
-      this.vista_tarjeta = false;
-      if (this.q.trim().length < 2) { this.resultados = []; return; }
-      this.cargando = true;
+      this.vista_tarjeta = false; this.cargando = true;
+      const n = ++this.pedido;   // si se sigue escribiendo, solo vale la última respuesta
       try {
-        const r = await fetch(`/bancos/movimientos/${this.mov.id}/buscar?q=` + encodeURIComponent(this.q));
-        this.resultados = (await r.json()).registros || [];
-      } finally { this.cargando = false; }
+        const r = await fetch(`/bancos/movimientos/${this.mov.id}/buscar?q=` + encodeURIComponent(this.q.trim()));
+        const d = await r.json();
+        if (n === this.pedido) this.resultados = d.registros || [];
+      } catch (e) { if (n === this.pedido) avisar('No se pudo buscar. Intenta de nuevo.', 'error'); }
+      finally { if (n === this.pedido) this.cargando = false; }
     },
     alternar(r) {
       const k = this.clave(r);
       const i = this.elegidos.findIndex(x => x.clave === k);
-      if (i >= 0) this.elegidos.splice(i, 1); else this.elegidos.push({ ...r, clave: k });
+      if (i >= 0) { this.elegidos.splice(i, 1); return; }
+      const nuevo = { ...r, clave: k };
+      if (r.numero_doc !== undefined) {   // de este abono, lo que aún no se repartió (o lo que le falta al comprobante)
+        const queda = Math.round((Math.abs(this.mov.monto) - this.total()) * 100) / 100;
+        nuevo.monto = queda > 0.004 ? Math.min(r.falta, queda) : r.falta;
+      }
+      this.elegidos.push(nuevo);
     },
-    total() { return this.elegidos.reduce((s, r) => s + Math.abs(r.monto), 0); },
+    total() { return this.elegidos.reduce((s, r) => s + Math.abs(Number(r.monto) || 0), 0); },
     diferencia() { return Math.round((this.total() - Math.abs(this.mov.monto)) * 100) / 100; },
     async guardarModal() {
-      const vinculos = this.elegidos.map(r => ({ tipo: r.tipo, id: r.id, numero: r.numero }));
+      const vinculos = this.elegidos.map(r => ({ tipo: r.tipo, id: r.id, numero: r.numero,
+        ...(r.numero_doc !== undefined ? { cuota: r.cuota, monto: Number(r.monto) } : {}) }));
+      this.guardando = true;
       try {
         await this._post(`/bancos/movimientos/${this.mov.id}/conciliar`, { vinculos, categoria: this.categoria, nota: this.nota });
         this.modal = false; avisar('Conciliado'); setTimeout(() => location.reload(), 350);
       } catch (e) { avisar(e.message, 'error'); }
+      finally { this.guardando = false; }
     },
   };
 }
