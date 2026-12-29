@@ -74,10 +74,20 @@ def por_id(orden_id: str) -> dict | None:
     return o
 
 
+def _postulaciones_de(persona: dict) -> list[str]:
+    """Sus postulaciones, entre con el correo que entre (por su ficha de Público, FK)."""
+    ficha = pdb.ficha_publico_de(persona["email"], {"_id": 1})
+    return [str(x["_id"]) for x in pdb.postulantes_col.find({"prospecto_id": str(ficha["_id"])}, {"_id": 1})] if ficha else []
+
+
 def _filtro_de(persona: dict) -> list[dict]:
     cond: list[dict] = [{"cuenta_id": persona["id"]}, {"email": persona["email"]}]
     if persona.get("member_id"):
         cond.append({"member_id": persona["member_id"]})
+    else:
+        suyas = _postulaciones_de(persona)
+        if suyas:
+            cond.append({"postulante_id": {"$in": suyas}})
     return cond
 
 
@@ -93,6 +103,8 @@ def es_de(orden: dict | None, persona: dict | None) -> bool:
         return False
     if orden.get("cuenta_id") == persona["id"] or orden.get("email") == persona["email"]             or (persona.get("member_id") and orden.get("member_id") == persona["member_id"]):
         return True
+    if orden.get("tipo") == "ingreso" and orden.get("postulante_id"):   # la empezó con otro de sus correos
+        return orden["postulante_id"] in _postulaciones_de(persona)
     if orden.get("tipo") == "empresa":   # cualquier usuario de la misma empresa
         from webapp.sitio import empresas
         acc = empresas.acceso(persona["email"])

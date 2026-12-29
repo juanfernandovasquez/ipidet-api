@@ -49,10 +49,16 @@ def leer_documento(datos: dict) -> tuple[str, str]:
 
 def _exigir_libre(p: dict, tipo: str, numero: str, mid: str | None) -> None:
     from bson import ObjectId
+    from webapp import db as pdb
     for otra in cuentas.cuentas_col.find({"documento.numero": numero, "documento.tipo": tipo,
                                           "_id": {"$ne": ObjectId(p["id"])}}, {"email": 1}):
-        # Un socio puede entrar con dos correos de su misma ficha
-        if not mid or (cuentas.socio_de(otra["email"]) or {}).get("member_id") != mid:
+        # Un socio puede entrar con dos correos de su misma ficha; un postulante, con los que el equipo unió en la suya
+        if mid:
+            misma = (cuentas.socio_de(otra["email"]) or {}).get("member_id") == mid
+        else:
+            suya, de_otra = (pdb.ficha_publico_de(e, {"_id": 1}) for e in (p["email"], otra["email"]))
+            misma = bool(suya and de_otra and suya["_id"] == de_otra["_id"])
+        if not misma:
             raise Invalido("numero_documento", "Ya hay una cuenta con este documento. Ingresa con el correo que usaste o escríbenos.")
 
 

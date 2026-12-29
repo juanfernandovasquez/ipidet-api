@@ -197,6 +197,30 @@ class PagoDeIngreso(unittest.TestCase):
             with self.assertRaises(ordenes.Invalido):
                 ordenes.pagar_ingreso(persona)
 
+    def test_entra_con_cualquiera_de_sus_correos(self):
+        """Como un asociado: una cuenta por correo, el mismo DNI, la misma deuda y un solo pago."""
+        from webapp import consulta_documento
+        from webapp.sitio import cuentas
+        db.config.insert_one({"_id": "sitio_config", "publicada": True})
+        pdb.agregar_correo_alterno(self.pos, "ana.trabajo@ejemplo.test", "equipo")
+        of = {"nombres": "ANA", "apellidos": "PRUEBA", "nombre": "PRUEBA ANA"}
+        webs = {}
+        with mock.patch.object(consulta_documento, "persona_de_dni", lambda d: of):
+            for e in ("ana@ejemplo.test", "ana.trabajo@ejemplo.test", "extrana@ejemplo.test"):
+                cid = db.web_cuentas.insert_one({"email": e, "nombre": "", "apellido": "", "perfil_completo": False}).inserted_id
+                webs[e] = TestClient(appmod.app, cookies={"ipidet_web": cuentas.abrir_sesion(cid)})
+                r = webs[e].post("/web/api/perfil", json={"tipo_documento": "dni", "numero_documento": "00000011", "acepta": True})
+                self.assertEqual(r.status_code, 400 if e.startswith("extrana") else 200, e)
+        uno, dos, extrana = webs.values()
+        for w in (uno, dos):
+            self.assertIn("Pagar todo", w.get("/web/cuenta").text)
+        self.assertEqual(db.publico.count_documents({}), 1)
+        ir = uno.post("/web/api/ingreso/pagar", json={}).json()["ir"]
+        self.assertEqual(dos.post("/web/api/ingreso/pagar", json={}).json()["ir"], ir)     # la misma, no otra
+        self.assertEqual(dos.get(ir).status_code, 200)
+        self.assertNotEqual(extrana.get(ir, follow_redirects=False).status_code, 200)
+        self.assertEqual(db.web_ordenes.count_documents({}), 1)
+
     def test_dos_comprobantes_y_alta(self):
         """Ordinario: ingreso y cuota anual valen lo mismo, cada uno con su comprobante, y recién el alta."""
         self.pos = self.postulante("Beto", "ORDINARIO", "lima")
