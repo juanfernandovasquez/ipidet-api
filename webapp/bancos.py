@@ -1207,17 +1207,20 @@ def _par_previo(m: dict, previos: list[dict], del_pdf: list[dict] | tuple = ()) 
     iguales = [p for p in mismos
                if " ".join((p.get("descripcion") or "").split()) == " ".join((m.get("descripcion") or "").split())]
     op = bancos_bcp.normal_operacion(m.get("operacion"))
-    if not iguales:
-        # El PDF puede escribir la descripción distinto que el Excel: entonces la llave es la operación (últimos 6
-        # dígitos, con números) con la misma fecha y monto, y solo si es una sola. Nunca se empareja por monto solo.
-        por_op = [p for p in mismos if re.search(r"\d", op) and bancos_bcp.normal_operacion(p.get("operacion")) == op]
-        if not por_op and len(op) >= _DIGITOS_PROPIOS:   # el banco le cambió la fecha después de descargarlo
-            por_op = [p for p in previos if bancos_bcp.normal_operacion(p.get("operacion")) == op
-                      and abs(p["monto"] - m["monto"]) < TOLERANCIA and _dias(p["fecha"], m["fecha"]) <= DIAS_CORRIDO
-                      and not any(x["fecha"] == p["fecha"] and abs(x["monto"] - p["monto"]) < TOLERANCIA
-                                  and bancos_bcp.normal_operacion(x.get("operacion")) == op for x in del_pdf)]
-        return por_op[0] if len(por_op) == 1 else None
-    return next((p for p in iguales if op and bancos_bcp.normal_operacion(p.get("operacion")) == op), iguales[0])
+    exacto = next((p for p in iguales if op and bancos_bcp.normal_operacion(p.get("operacion")) == op), None)
+    if exacto:
+        return exacto
+    # El PDF puede escribir la descripción distinto que el Excel: entonces la llave es la operación (últimos 6
+    # dígitos, con números) con la misma fecha y monto, y solo si es una sola. Nunca se empareja por monto solo.
+    por_op = [p for p in mismos if re.search(r"\d", op) and bancos_bcp.normal_operacion(p.get("operacion")) == op]
+    if not por_op and len(op) >= _DIGITOS_PROPIOS:   # el banco le cambió la fecha después de descargarlo
+        por_op = [p for p in previos if bancos_bcp.normal_operacion(p.get("operacion")) == op
+                  and abs(p["monto"] - m["monto"]) < TOLERANCIA and _dias(p["fecha"], m["fecha"]) <= DIAS_CORRIDO
+                  and not any(x["fecha"] == p["fecha"] and abs(x["monto"] - p["monto"]) < TOLERANCIA
+                              and bancos_bcp.normal_operacion(x.get("operacion")) == op for x in del_pdf)]
+    if len(por_op) == 1:
+        return por_op[0]
+    return iguales[0] if iguales else None
 
 
 # ── Movimientos previos: las descargas del BCP durante el mes, antes del estado de cuenta ──

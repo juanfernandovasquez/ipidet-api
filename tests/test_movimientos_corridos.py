@@ -62,6 +62,9 @@ class Corridos(unittest.TestCase):
         self.assertIs(bancos._par_previo(pdf, [previo], [pdf]), previo)
         self.assertIsNone(bancos._par_previo(pdf, [previo], [pdf, mov("2026-03-13", 780.0, "914138")]))
         self.assertIsNone(bancos._par_previo({**pdf, "monto": 700.0}, [previo], [pdf]))
+        # Otro depósito igual (misma persona y monto) en la fecha del PDF no le quita su lugar: manda la operación
+        otro = {**mov("2026-03-16", 780.0, "5999999"), "_id": 2}
+        self.assertIs(bancos._par_previo(mov("2026-03-16", 780.0, "914138"), [otro, previo], []), previo)
 
     def test_migracion_une_los_duplicados(self):
         self.bajar([mov("2026-03-13", 780.0, "5914138")], 880.0)
