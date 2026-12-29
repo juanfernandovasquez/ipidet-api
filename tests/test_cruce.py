@@ -63,6 +63,14 @@ class Cruce(unittest.TestCase):
         self.assertTrue(s[0]["fuerte"])
         self.assertIn("mismo depositante", s[0]["razones"][0])
 
+    def test_varios_comprobantes_de_quien_pago(self):
+        """Un abono de alguien con dos comprobantes por cruzar: si suman el abono se proponen juntos; si no, no falla."""
+        otra = self.comp("F001-00031", "factura", 300.0, "2026-12-02", empresa="Zeta Inventada S.A.C.", ruc_empresa=RUC)
+        s = bancos.sugerencias(self.mov(1300.0, f"EFECTIVO000{RUC}"), {})
+        self.assertEqual({v["id"] for v in s[0]["vinculos"]}, {self.fac, otra})
+        self.assertTrue(s[0]["fuerte"])
+        self.assertFalse(any(len(x["vinculos"]) > 1 for x in bancos.sugerencias(self.mov(700.0, f"EFECTIVO000{RUC}"), {})))
+
     def test_buscar_desde_bancos(self):
         m = str(self.mov(500.0, "TRANSF.BCO.INVENTADO")["_id"])
         ver = lambda q: [r["numero_doc"] for r in bancos.buscar_registros(m, q) if "numero_doc" in r]  # noqa: E731

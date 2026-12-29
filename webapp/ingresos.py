@@ -144,12 +144,17 @@ def constancia_repetida(filas: list[dict], comprobante_id: str = "") -> str:
 
 
 def ligar_constancias(comprobante_id: str) -> int:
-    """Al quedar emitido un comprobante: si su abono ya estaba en Bancos, se liga en el acto (solo por llave)."""
+    """Al quedar emitido un comprobante: si su abono ya estaba en Bancos, se liga en el acto (solo por llave). Nunca
+    lanza: el comprobante ya quedó guardado o emitido, y el abono se vuelve a intentar al cargar el banco."""
     from webapp import bancos, db as pdb
     c = pdb.comprobantes_col.find_one({"_id": _oid(comprobante_id)}, {"constancias": 1, "estado": 1}) or {}
     if c.get("estado") != "emitido":
         return 0
-    return sum(bancos.ligar_operacion(x["operacion"], x.get("fecha") or "") for x in c.get("constancias") or [])
+    try:
+        return sum(bancos.ligar_operacion(x["operacion"], x.get("fecha") or "") for x in c.get("constancias") or [])
+    except Exception as e:   # noqa: BLE001
+        print(f"[bancos] constancia de {comprobante_id}: {type(e).__name__}: {e}")
+        return 0
 
 
 # ── Registrar, editar, quitar ────────────────────────────────────────────────

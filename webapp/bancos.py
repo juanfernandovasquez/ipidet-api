@@ -676,7 +676,7 @@ def _sugerencias_de_abono(mov: dict, cands: list, cache: dict | None) -> list[di
             una([f], f["puntos"], f["razones"], f["identidad"] >= cruce.IDENTIDAD or (not identificados and al_dia == [f["clave"]]))
     # Quien pagó tiene varios comprobantes por cruzar que juntos suman el abono
     if len(identificados) > 1 and not any(f["exacto"] for f in identificados):
-        for combo, _ in _subconjuntos([{**f, "monto": f["falta"]} for f in identificados[:12]],
+        for combo, _ in _subconjuntos([{**f, "monto": f["falta"], "claves": [f["clave"]]} for f in identificados[:12]],
                                       lambda t: abs(t - mov["monto"]) < TOLERANCIA, max_tam=6)[:2]:
             una(combo, max(f["puntos"] for f in combo) + 30,
                 [f"{len(combo)} comprobantes de quien pagó suman el abono"] + combo[0]["razones"][:1], True)

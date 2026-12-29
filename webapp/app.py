@@ -3863,10 +3863,7 @@ def _al_quedar_emitido(comp_id: str) -> None:
         pdb.sync_comp_credito_to_payments(comp_id, "debe")
     consulta_documento.completar_ficha(comp_id)
     from webapp import ingresos as _ingresos
-    try:   # el abono de su constancia ya puede estar en Bancos; si algo falla aquí, el comprobante ya está emitido
-        _ingresos.ligar_constancias(comp_id)
-    except Exception as e:   # noqa: BLE001
-        print(f"[bancos] constancia de {comp_id}: {e}")
+    _ingresos.ligar_constancias(comp_id)   # el abono de su constancia ya puede estar en Bancos
 
 
 def _verificar_en_sunat(comp: dict, usuario: str) -> dict:
