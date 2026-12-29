@@ -12,7 +12,7 @@ import re
 import smtplib
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
 from email.message import EmailMessage
 from email.utils import getaddresses, make_msgid, parseaddr, parsedate_to_datetime
@@ -228,6 +228,29 @@ class GmailClient:
                     msg["cuenta"] = self.address.lower()
                     mensajes.append(msg)
         return mensajes
+
+    def enviados(self, desde_uid: int | None, limite: int = 200) -> tuple[list[dict], int]:
+        """Cabeceras (no el texto) de lo enviado con UID > desde_uid; sin él, lo de los últimos 5 días.
+        Devuelve ([{para: [Para, CC y copia oculta], fecha, asunto}], último UID leído)."""
+        desde = datetime.now(timezone.utc) - timedelta(days=5)
+        mes = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[desde.month - 1]
+        criterio = f"UID {desde_uid + 1}:*" if desde_uid else f"SINCE {desde.day}-{mes}-{desde.year}"
+        with self._imap(self.carpeta("\\Sent")) as conn:
+            uids = sorted(int(u) for u in self._buscar_en_todos(conn, criterio) if int(u) > (desde_uid or 0))[:limite]
+            if not uids:
+                return [], desde_uid or 0
+            _, data = conn.uid("fetch", ",".join(map(str, uids)), "(UID BODY.PEEK[HEADER.FIELDS (DATE TO CC BCC SUBJECT)])")
+        res = []
+        for parte in data or []:
+            if isinstance(parte, tuple):
+                m = email_lib.message_from_bytes(parte[1])
+                try:
+                    fecha = parsedate_to_datetime(m.get("Date", "")).astimezone(timezone.utc)
+                except Exception:
+                    continue
+                para = {e.strip().lower() for k in ("To", "Cc", "Bcc") for _, e in getaddresses([_decodificar(m.get(k))]) if e}
+                res.append({"para": sorted(para), "fecha": fecha, "asunto": _decodificar(m.get("Subject"))})
+        return res, uids[-1]
 
     def _buscar_en_todos(self, conn, criterio: str) -> list[bytes]:
         _, data = conn.uid("search", None, criterio)

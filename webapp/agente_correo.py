@@ -167,6 +167,10 @@ def ciclo(forzar: bool = False) -> dict:
 
         for cuenta, gmail in clientes.items():
             _verificar_respondidos_en_gmail(gmail, cuenta == cuenta_principal())
+            try:
+                resumen["postulantes_al_dia"] = resumen.get("postulantes_al_dia", 0) + _anotar_enviados(gmail)
+            except Exception:
+                logger.exception("Agente de correos: no se pudieron leer los enviados de %s", cuenta)
         try:  # lo que el equipo contestó en Gmail: ejemplos y materia prima de las FAQs
             agente_aprendizaje.recuperar_respuestas(clientes, direcciones_propias(), cuenta_de)
             aprendido = agente_aprendizaje.aprender_si_toca(cfg)
@@ -441,6 +445,7 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
     campos["envio_auto_bloqueado_por"] = motivos
     agente_db.guardar_analisis(correo_id, campos, estado, detalle=analisis.get("resumen") or "")
     matricular(correo_id, cfg)
+    _novedad_de_postulante(correo_id, analisis)
 
     if estado == "pendiente" and not motivos:
         ok, _ = enviar_respuesta(correo_id, respuesta, usuario="agente", automatico=True, gmail=gmail)
@@ -527,7 +532,7 @@ def registrar_remitente(correo_id: str, *, usuario: str = "agente", datos: dict 
         postular, estado = True, ""
     existente = (pdb.publico_col.find_one({"_id": pdb.ObjectId(doc["prospecto_id"])}, {"estado": 1})
                  if pdb.ObjectId.is_valid(doc.get("prospecto_id") or "") else None) \
-        or pdb.publico_col.find_one({"email": email}, {"estado": 1})
+        or pdb.ficha_publico_de(email, {"estado": 1})
     if existente and existente.get("estado") == "convertido":
         raise ValueError("Esta persona ya se convirtió en socio")
     if existente and estado and pdb.postulacion_abierta(str(existente["_id"])):
@@ -569,6 +574,31 @@ def matricular(correo_id: str, cfg: dict | None = None) -> dict:
     except Exception as e:  # noqa: BLE001  la ficha es un extra: el correo sigue su curso
         logger.warning("No se pudo pasar a Público el correo %s: %s", correo_id, e)
         return {}
+
+
+def _novedad_de_postulante(correo_id: str, analisis: dict) -> None:
+    """Con el mismo análisis del correo, pone al día la postulación de quien escribe (también si pagó o pide factura).
+    Solo con el remitente verificado por Gmail. No interrumpe el ciclo."""
+    from webapp import db as pdb
+    try:
+        doc = agente_db.get_correo(correo_id) or {}
+        dato = analisis.get("postulacion") or {}
+        if doc.get("remitente_verificado") and not doc.get("member_id"):
+            pdb.anotar_novedad_postulante(doc.get("de_email") or "", correo_id, doc["fecha"], dato.get("novedad") or "",
+                                          dato.get("requisitos_enviados") or [])
+    except Exception:
+        logger.exception("No se pudo anotar en Postulantes el correo %s", correo_id)
+
+
+def _anotar_enviados(gmail: GmailClient) -> int:
+    """Lo que el equipo escribió desde Gmail en este buzón desde la revisión anterior → última comunicación en Postulantes."""
+    from webapp import db as pdb
+    estado = agente_db.get_estado_cuenta(gmail.address)
+    mensajes, ultimo = gmail.enviados(estado.get("enviados_uid"))
+    n = pdb.anotar_enviados_a_postulantes(mensajes)
+    if ultimo:
+        agente_db.set_estado_cuenta(gmail.address, enviados_uid=ultimo)
+    return n
 
 
 def _motivos_para_no_enviar_solo(cfg: dict, doc: dict, fuentes: dict) -> list[str]:

@@ -6317,7 +6317,7 @@ def guardar_prospecto_desde_correo(email: str, datos: dict, estado: str, tags: l
         except Exception:
             existente = None
     if not existente and email:
-        existente = publico_col.find_one({"email": email})
+        existente = ficha_publico_de(email)
 
     if existente:
         cambios: dict = {"updated_at": ahora}
@@ -6582,7 +6582,7 @@ def _persona_publico(p: dict | None) -> dict:
     p = p or {}
     return {k: p.get(k) or "" for k in ("nombre", "apellido", "email", "celular", "dni", "titulo",
                                        "empresa", "ciudad", "fuente", "fuente_detalle")} | \
-           {"tags": p.get("tags") or [], "nombre_completo": f"{p.get('apellido', '')} {p.get('nombre', '')}".strip()}
+           {"tags": p.get("tags") or [], "emails_alternos": p.get("emails_alternos") or [], "nombre_completo": f"{p.get('apellido', '')} {p.get('nombre', '')}".strip()}
 
 
 def _enriquecer_postulante(d: dict, persona: dict | None, requisitos: list, hoy: str) -> dict:
@@ -6638,7 +6638,10 @@ def _ultima_comunicacion(docs: list) -> None:
     por_responder}): la más reciente entre la guardada (revisión de buzones, solo con fecha) y el último correo
     de la persona en la cola, leído por su estado. A igual fecha manda la guardada, salvo que la cola diga que
     ya se respondió: la revisión vio el hilo completo, la cola solo lo que pasó por ella."""
-    emails = [d["persona"]["email"] for d in docs if d["persona"].get("email")]
+    def suyos(d: dict) -> list:
+        return [e for e in (d["persona"].get("email"), *(d["persona"].get("emails_alternos") or [])) if e]
+
+    emails = [e for d in docs for e in suyos(d)]
     vistos: dict = {}
     if emails:
         for row in _db["correos"].aggregate([
@@ -6652,7 +6655,12 @@ def _ultima_comunicacion(docs: list) -> None:
         actual = d.get("ultima_comunicacion") or {}
         mejor = {"fecha": actual.get("fecha") or "", "de": actual.get("de") or ""}
         mejor["por_responder"] = mejor["de"] == "postulante"
-        row = vistos.get(d["persona"].get("email"))
+        filas = [vistos[e] for e in suyos(d) if e in vistos]
+        row = max(filas, key=lambda x: x["fecha"]) if filas else None
+        if row and actual.get("automatica"):
+            # La anotó el ciclo al leer Enviados: sabe que se le escribió, no si se le contestó. Una pregunta
+            # pendiente en la cola sigue pendiente (p. ej. si después solo recibió un correo para todos).
+            mejor["por_responder"] = (row.get("estado") or "") in _CORREO_POR_RESPONDER
         if row:
             recibido = _fecha_lima(row.get("fecha"))
             estado = row.get("estado") or ""
@@ -6669,6 +6677,131 @@ def _ultima_comunicacion(docs: list) -> None:
         d["correo_id"] = str(row["correo_id"]) if row and row.get("correo_id") else ""
         d["dias_sin_comunicacion"] = ((_date.today() - _date.fromisoformat(mejor["fecha"])).days
                                       if mejor["fecha"] else None)
+
+
+# ── Una persona, varios correos ───────────────────────────────────────────────
+def ficha_publico_de(email: str, campos: dict | None = None) -> dict | None:
+    """La ficha de Público de quien usa ese correo, sea el principal, uno alterno (`emails_alternos`) o el de una ficha
+    repetida que el equipo ya unió (`misma_persona_que`, FK a la buena). Nunca por parecido de nombre."""
+    email = (email or "").strip().lower()
+    if not email:
+        return None
+    campos = {**campos, "misma_persona_que": 1} if campos else None
+    ficha = publico_col.find_one({"email": email}, campos)
+    if ficha and ObjectId.is_valid(ficha.get("misma_persona_que") or ""):
+        ficha = publico_col.find_one({"_id": ObjectId(ficha["misma_persona_que"])}, campos) or ficha
+    return ficha or publico_col.find_one({"emails_alternos": email}, campos)
+
+
+def agregar_correo_alterno(postulante_id: str, email: str, usuario: str) -> str:
+    """El equipo dice que esta persona también usa ese correo. Si ese correo tenía su propia ficha, queda unida a esta y su
+    postulación repetida se cierra. No borra nada. Desde ahí, lo que escriba y su cuenta de la página web van a esta."""
+    email = (email or "").strip().lower()
+    if not _re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise ValueError("Escribe un correo válido")
+    d = postulantes_col.find_one({"_id": ObjectId(postulante_id)}) if ObjectId.is_valid(postulante_id) else None
+    persona = publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}) if d else None
+    if not persona:
+        raise ValueError("Postulación no encontrada")
+    if d.get("etapa") not in catalogos.ETAPAS_POSTULANTE_ABIERTAS:
+        raise ValueError("La postulación está cerrada")
+    if email == (persona.get("email") or "").lower() or email in (persona.get("emails_alternos") or []):
+        return "Ese correo ya es suyo"
+    socio = _socio_con_email(email)
+    if socio:
+        raise ValueError(f"Ese correo es del socio {socio.get('member_id')}")
+    otra = ficha_publico_de(email)
+    if otra and otra["_id"] != persona["_id"]:
+        if (otra.get("email") or "").lower() != email or otra.get("emails_alternos") or otra.get("member_id"):
+            raise ValueError("Ese correo ya es de otra persona que tiene más datos: revísalo en Público")
+        repetida = postulacion_abierta(str(otra["_id"]))
+        if repetida:
+            if ETAPAS_ORDEN.index(repetida["etapa"]) > ETAPAS_ORDEN.index(d["etapa"]):
+                raise ValueError("Su otra postulación va más avanzada: únelas desde esa ficha")
+            if any(pagos_de_ingreso([repetida])[str(repetida["_id"])].values()):
+                raise ValueError("Su otra postulación ya tiene un pago: únelas desde esa ficha")
+            actualizar_postulante(str(repetida["_id"]), {
+                "etapa": "desistio", "motivo_cierre": "Repetida: es la misma persona, sigue en su otra postulación"}, usuario)
+        publico_col.update_one({"_id": otra["_id"]}, {"$set": {"misma_persona_que": str(persona["_id"])}})
+    publico_col.update_one({"_id": persona["_id"]}, {"$addToSet": {"emails_alternos": email}})
+    _db["correos"].update_many({"de_email": email}, {"$set": {"prospecto_id": str(persona["_id"])}})
+    postulantes_col.update_one({"_id": d["_id"]}, {"$push": {"historial": _hist("otro correo", usuario, email)}})
+    return "Correo agregado" + (" y ficha repetida unida" if otra else "")
+
+
+ETAPAS_ORDEN = ("consulta", "documentos", "evaluacion", "aprobado")
+
+
+def posibles_repetidas(d: dict) -> list[dict]:
+    """Otras postulaciones abiertas con un nombre que coincide. Solo se muestran: las une una persona del equipo."""
+    def partes(p: dict) -> set:
+        t = _unicodedata.normalize("NFD", f"{p.get('nombre') or ''} {p.get('apellido') or ''}".lower())
+        return {x for x in _re.findall(r"[a-z]+", "".join(c for c in t if _unicodedata.category(c) != "Mn")) if len(x) > 2}
+    mio = partes(d["persona"])
+    if len(mio) < 2 or d.get("etapa") not in ETAPAS_ORDEN:
+        return []
+    otras = {o["prospecto_id"]: o for o in postulantes_col.find(
+        {"etapa": {"$in": list(ETAPAS_ORDEN)}, "prospecto_id": {"$ne": d["prospecto_id"]}}, {"prospecto_id": 1, "etapa": 1})}
+    res = []
+    for p in publico_col.find({"_id": {"$in": [ObjectId(i) for i in otras if ObjectId.is_valid(i)]}},
+                              {"nombre": 1, "apellido": 1, "email": 1}):
+        suyo = partes(p)
+        o = otras[str(p["_id"])]
+        if len(suyo) >= 2 and (suyo <= mio or mio <= suyo) and ETAPAS_ORDEN.index(o["etapa"]) <= ETAPAS_ORDEN.index(d["etapa"]):
+            res.append({"postulante_id": str(o["_id"]), "email": p.get("email") or "", "etapa": o["etapa"],
+                        "nombre": f"{p.get('nombre') or ''} {p.get('apellido') or ''}".strip()})
+    return res
+
+
+# ── Lo que el ciclo de correos anota en una postulación ───────────────────────
+def anotar_novedad_postulante(email: str, correo_id: str, fecha: datetime, novedad: str, requisitos: list) -> str:
+    """Deja en la postulación abierta de quien escribió la novedad de su correo y, «a medias», lo que adjuntó (lo confirma
+    el equipo). Nunca marca un requisito como cumplido, ni cambia la etapa, ni toca pagos. Devuelve el id o ""."""
+    ficha = ficha_publico_de(email, {"_id": 1})
+    d = postulacion_abierta(str(ficha["_id"])) if ficha else None
+    novedad = " ".join((novedad or "").split())[:200]
+    if not d or not (novedad or requisitos):
+        return ""
+    cambios: dict = {"updated_at": datetime.now(timezone.utc)}
+    dia = _fecha_lima(fecha)
+    for r in catalogos.get_catalogo("requisitos_admision"):
+        previo = (d.get("requisitos") or {}).get(r.get("id")) or {}
+        if r.get("id") in requisitos and not previo.get("hecho") and not previo.get("nota"):
+            cambios[f"requisitos.{r['id']}"] = {"hecho": False, "fecha": datetime.now(timezone.utc), "usuario": "agente",
+                                               "nota": f"Llegó por correo el {dia[8:10]}/{dia[5:7]}: falta revisarlo"}
+    if novedad:
+        previas = [n for n in d.get("novedades") or [] if n.get("correo_id") != correo_id]
+        cambios["novedades"] = sorted([*previas, {"fecha": dia, "correo_id": correo_id, "texto": novedad}],
+                                      key=lambda n: n["fecha"])[-20:]
+    postulantes_col.update_one({"_id": d["_id"]}, {"$set": cambios})
+    return str(d["_id"])
+
+
+def anotar_enviados_a_postulantes(enviados: list[dict]) -> int:
+    """Última comunicación de cada postulante con lo que el equipo le escribió desde Gmail (`enviados`: {para, fecha,
+    asunto}), también si lo inició IPIDET o fue en copia oculta."""
+    ultimo: dict = {}
+    for m in enviados:
+        for e in m["para"]:
+            if e not in ultimo or m["fecha"] > ultimo[e]["fecha"]:
+                ultimo[e] = m
+    if not ultimo:
+        return 0
+    lista = list(ultimo)
+    fichas = list(publico_col.find({"$or": [{"email": {"$in": lista}}, {"emails_alternos": {"$in": lista}}],
+                                    "misma_persona_que": {"$exists": False}}, {"email": 1, "emails_alternos": 1}))
+    por_ficha = {str(p["_id"]): max((ultimo[e] for e in (p.get("email"), *(p.get("emails_alternos") or [])) if e in ultimo),
+                                    key=lambda m: m["fecha"]) for p in fichas}
+    n = 0
+    for d in postulantes_col.find({"prospecto_id": {"$in": list(por_ficha)},
+                                   "etapa": {"$in": list(catalogos.ETAPAS_POSTULANTE_ABIERTAS)}},
+                                  {"prospecto_id": 1, "ultima_comunicacion": 1}):
+        m = por_ficha[d["prospecto_id"]]
+        dia = _fecha_lima(m["fecha"])
+        if dia > ((d.get("ultima_comunicacion") or {}).get("fecha") or ""):
+            n += postulantes_col.update_one({"_id": d["_id"]}, {"$set": {"ultima_comunicacion": {
+                "fecha": dia, "de": "ipidet", "asunto": (m.get("asunto") or "")[:200], "automatica": True}}}).modified_count
+    return n
 
 
 def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str = "",
@@ -7121,6 +7254,9 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
                  "fecha_seguimiento": "", "updated_at": datetime.now(timezone.utc)},
         "$push": {"historial": _hist("alta como socio", usuario, detalle)},
     })
+    for e in (publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}, {"emails_alternos": 1}) or {}).get("emails_alternos") or []:
+        if not _socio_con_email(e):      # sus otros correos también abren su cuenta de socio
+            add_email(mid, e)
     pi = d.get("pago_ingreso") or {}
     anual_web = next((i for i in pi.get("items") or [] if i.get("concepto") == "anual"), None)
     if anual_web:   # pagó en la página web y el equipo (o Niubiz) lo confirmó: su primera cuota nace pagada (R3)
@@ -7491,6 +7627,7 @@ def _ensure_indexes() -> None:
         (comprobantes_col, [("estado", A), ("tipo", A)], {}),          # borradores (pre_registrado)
         (publico_col, [("email", A)], {"unique": True}),
         (publico_col, [("estado", A)], {}),
+        (publico_col, [("emails_alternos", A)], {"sparse": True}),
         (publico_col, [("created_at", D)], {}),
         (publico_col, [("tags", A)], {}),
         (publico_col, [("zoom_eventos.evento_id", A)], {}),            # segmentos por evento

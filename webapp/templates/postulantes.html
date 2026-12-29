@@ -208,6 +208,7 @@
             <td class="px-3 py-3 max-w-64 text-slate-700">
               {% if x.entrevista_fecha and g.etapa == 'evaluacion' %}<div class="text-xs text-slate-600">Entrevista {{ x.entrevista_fecha | format_fecha }}{% if x.entrevista_hora %}, {{ x.entrevista_hora }}{% endif %}</div>{% endif %}
               {{ x.proxima_accion or '' }}
+              {% set nv = (x.novedades or []) | last %}{% if nv %}<div class="text-xs text-slate-500{{ ' mt-1' if x.proxima_accion }}">Correo del {{ nv.fecha | format_fecha }}: {% if nv.correo_id and ve('inbox') %}<a href="/inbox?ver={{ nv.correo_id }}" class="hover:underline">{{ nv.texto }}</a>{% else %}{{ nv.texto }}{% endif %}</div>{% endif %}
               {% if x.fecha_seguimiento %}<div class="text-xs {{ 'text-red-700 font-medium' if x.seguimiento_estado == 'vencido' else 'text-slate-500' }}">{{ 'Venció el ' if x.seguimiento_estado == 'vencido' else 'Para el ' }}{{ x.fecha_seguimiento | format_fecha }}</div>{% endif %}
             </td>
             {% endif %}

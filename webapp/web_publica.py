@@ -159,7 +159,7 @@ def _ficha_publico(email: str, datos: dict, etiqueta: str, fuente_detalle: str) 
     from webapp import db as pdb
     ahora = datetime.now(timezone.utc)
     socio = pdb.socios_por_email([email]).get(email)
-    existente = pdb.publico_col.find_one({"email": email})
+    existente = pdb.ficha_publico_de(email)
     if existente:
         cambios = {k: v for k, v in datos.items() if v and not existente.get(k)}
         if socio and not existente.get("es_socio"):

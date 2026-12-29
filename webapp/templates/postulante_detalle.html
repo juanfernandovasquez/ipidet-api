@@ -45,6 +45,12 @@
   </ol>
   {% endif %}
 
+  {% for o in repetidas %}
+  <div class="mx-5 mt-4 rounded-lg bg-amber-50 text-amber-900 px-4 py-3 text-sm flex flex-wrap items-center gap-3">
+    <span class="flex-1 min-w-48">También hay una postulación de <a class="underline" href="/postulantes/{{ o.postulante_id }}">{{ o.nombre }}</a> con {{ o.email }}. ¿Es la misma persona?</span>
+    <form method="post" action="/postulantes/{{ pos._id }}/correo" data-escribe data-confirm="¿{{ o.email }} también es de {{ quien }}? Su postulación repetida se cierra y podrá ver esta desde ese correo en la página web."><input type="hidden" name="email" value="{{ o.email }}"><button class="btn-ghost text-sm">Sí, unirlas</button></form>
+  </div>
+  {% endfor %}
   <div id="siguiente" class="px-5 py-5">
     {% if pos.etapa == 'consulta' %}
     <h2 class="text-lg font-semibold text-slate-800">¿Quiere postular?</h2>
@@ -283,10 +289,13 @@
       <h2 class="font-semibold text-slate-800 mb-3">Datos</h2>
       <dl class="space-y-2">
         <div><dt class="text-xs text-slate-500">Categoría al ingresar</dt><dd class="text-slate-800 font-medium">{{ 'Filial' if filial else 'Ordinario' }}</dd></div>
-        <div><dt class="text-xs text-slate-500">Correo</dt><dd class="break-all"><a href="mailto:{{ pe.email }}" class="text-blue-700 hover:underline">{{ pe.email }}</a></dd></div>
+        <div><dt class="text-xs text-slate-500">Correo</dt><dd class="break-all"><a href="mailto:{{ pe.email }}" class="text-blue-700 hover:underline">{{ pe.email }}</a>{% for e in pe.emails_alternos %}<br><a href="mailto:{{ e }}" class="text-blue-700 hover:underline">{{ e }}</a>{% endfor %}</dd>
+          {% if pos.abierta %}<details class="mt-1" data-escribe><summary class="cursor-pointer text-xs text-slate-500">Usa otro correo</summary>
+          <form method="post" action="/postulantes/{{ pos._id }}/correo" class="flex flex-wrap gap-2 mt-1" data-confirm="Con ese correo podrá entrar a la página web y ver su postulación y sus pagos. ¿Seguro que es suyo?"><input type="email" name="email" required aria-label="Otro correo" class="input text-sm flex-1 min-w-0"><button class="btn-ghost text-xs">Agregar</button></form></details>{% endif %}</div>
         {% for etiqueta, valor in [("Celular", pe.celular), ("DNI", pe.dni), ("Profesión", pe.titulo), ("Empresa", pe.empresa), ("Ciudad", pe.ciudad), ("Responsable", pos.responsable), ("Convocatoria", conv_estado and (convocatorias | selectattr('_id', 'equalto', pos.convocatoria_id) | map(attribute='nombre') | first))] if valor %}
         <div><dt class="text-xs text-slate-500">{{ etiqueta }}</dt><dd class="text-slate-700">{{ valor }}</dd></div>
         {% endfor %}
+        {% if pos.novedades %}<div><dt class="text-xs text-slate-500">Lo que dijo en sus correos</dt>{% for n in pos.novedades | reverse %}{% if loop.index <= 4 %}<dd class="text-slate-700">{{ n.fecha | format_fecha }}: {% if n.correo_id and ve('inbox') %}<a class="hover:underline" href="/inbox?ver={{ n.correo_id }}">{{ n.texto }}</a>{% else %}{{ n.texto }}{% endif %}</dd>{% endif %}{% endfor %}</div>{% endif %}
         {% if pos.ultima_comunicacion %}<div><dt class="text-xs text-slate-500">Última comunicación</dt><dd class="text-slate-700">{{ pos.ultima_comunicacion.fecha | format_fecha }}, escribió {{ 'la persona' if pos.ultima_comunicacion.de == 'postulante' else 'IPIDET' }}</dd></div>{% endif %}
         <div><dt class="text-xs text-slate-500">Llegó por</dt><dd class="text-slate-700">{{ origenes.get(pos.origen, pos.origen) }}, {{ pos.created_at | format_fecha }}</dd></div>
       </dl>

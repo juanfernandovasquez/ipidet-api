@@ -282,7 +282,7 @@ def postulacion_aprobada(persona: dict) -> dict | None:
     """La postulación «Aprobado» de quien tiene esta cuenta (por su ficha de Público), o None."""
     if not persona or persona.get("socio"):
         return None
-    ficha = pdb.publico_col.find_one({"email": persona["email"]}, {"_id": 1})
+    ficha = pdb.ficha_publico_de(persona["email"], {"_id": 1})
     if not ficha:
         return None
     return pdb.postulantes_col.find_one({"prospecto_id": str(ficha["_id"]), "etapa": "aprobado"})

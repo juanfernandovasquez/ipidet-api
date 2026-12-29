@@ -311,7 +311,8 @@ def guardar_cv(titular: str, datos: dict, email: str) -> dict:
 
 def postulacion_de(persona: dict) -> dict | None:
     """La postulación abierta de quien entra (por su ficha de Público), o None."""
-    ficha = db.publico.find_one({"email": persona["email"]}, {"_id": 1})
+    from webapp import db as pdb
+    ficha = pdb.ficha_publico_de(persona["email"], {"_id": 1})
     if not ficha:
         return None
     return postulantes_col.find_one({"prospecto_id": str(ficha["_id"]),
@@ -329,7 +330,8 @@ def enviada(pos: dict) -> bool:
 def propuesta(pos: dict | None, persona: dict) -> dict:
     """Lo guardado y, en lo vacío, lo que ya sabemos de su cuenta (Mis datos) y de su ficha en Público."""
     sol = dict((_web(pos).get("solicitud") or {}) if pos else {})
-    ficha = db.publico.find_one({"email": persona["email"]}, {"dni": 1, "celular": 1, "ciudad": 1}) or {}
+    from webapp import db as pdb
+    ficha = pdb.ficha_publico_de(persona["email"], {"dni": 1, "celular": 1, "ciudad": 1}) or {}
     if not (pos and enviada(pos)):
         sol.update(_de_la_cuenta(persona))
     for clave, valor in (("nombres", persona.get("nombre")), ("apellidos", persona.get("apellido")),

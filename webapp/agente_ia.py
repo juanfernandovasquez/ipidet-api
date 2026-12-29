@@ -77,11 +77,18 @@ ESQUEMA_ANALISIS = {
             "properties": {k: {"type": "string"} for k in CAMPOS_CONTACTO},
             "required": list(CAMPOS_CONTACTO),
         },
+        "postulacion": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"novedad": {"type": "string"},
+                           "requisitos_enviados": {"type": "array", "items": {"type": "string"}}},
+            "required": ["novedad", "requisitos_enviados"],
+        },
     },
     "required": ["categoria", "prioridad", "requiere_respuesta", "accion", "fuentes_usadas",
                  "solo_fuentes_autorizadas", "datos_sensibles", "uso_cuenta_del_remitente",
                  "puede_enviarse_sin_revision", "confianza", "resumen", "motivo", "respuesta",
-                 "datos_faltantes", "evento_id", "contacto"],
+                 "datos_faltantes", "evento_id", "contacto", "postulacion"],
 }
 
 ESQUEMA_REDACCION = {
@@ -142,6 +149,8 @@ ESQUEMA_VERIFICACION = {
 
 def _reglas(cfg: dict, cuenta: str) -> str:
     categorias = "\n".join(f"- {k}: {v[2]}" for k, v in catalogos.CATEGORIAS_CORREO.items())
+    requisitos = "; ".join(f"{r['id']}: {r.get('label') or r['id']}"
+                           for r in catalogos.get_catalogo("requisitos_admision") if r.get("id"))
     return f"""Atiendes el correo institucional de IPIDET ({cuenta}). Para cada correo recibido decides qué es, si necesita respuesta y redactas el borrador. Una persona del equipo revisa los borradores; la plataforma solo envía sin revisión las respuestas basadas exclusivamente en FUENTES AUTORIZADAS, así que sé exacto al declarar qué usaste.
 
 Fuentes:
@@ -175,6 +184,7 @@ Reglas:
 11. resumen: una o dos frases para el equipo (qué pide y qué le respondes). motivo: por qué elegiste la acción y, si debe revisarse, qué revisar.
 12. evento_id: el id (sin el prefijo «evento:») del evento al que se refiere el correo, si aplica; si no, null.
 13. contacto: lo que el remitente dice de sí mismo en este correo, su firma o su nombre visible (nombre, apellido, celular, empresa donde trabaja, cargo, profesión —por ejemplo Contador o Abogado— y ciudad). Copia solo lo que aparece escrito; deja "" lo que no esté. No uses datos de terceros mencionados en el correo. Es solo para el registro del equipo: no lo menciones en la respuesta.
+14. postulacion: solo para el seguimiento interno de quien quiere asociarse o ya fue admitido. novedad: una frase corta (máximo 160 caracteres) con lo que ESTE correo cambia en su trámite y lo que espera de IPIDET, por ejemplo «Envió la constancia de su cuota de ingreso y pide factura»; "" si no trata de su admisión ni de sus cuotas de ingreso. Di «envió» o «dice», nunca que algo está pagado, cumplido o aprobado. Sin DNI, teléfonos ni números de cuenta. requisitos_enviados: ids de lo que viene ADJUNTO en este correo, solo de esta lista ({requisitos}); lista vacía si no adjunta ninguno.
 
 Categorías:
 {categorias}"""

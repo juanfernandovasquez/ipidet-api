@@ -474,7 +474,8 @@ def de_la_persona(email: str, hoy: str | None = None) -> dict | None:
     """La postulación más reciente de quien tiene ese correo (por su ficha de Público), para Mi cuenta:
     etapa explicada, entrevista y cronograma de su convocatoria. Solo lectura."""
     email = (email or "").strip().lower()
-    ficha = db.publico.find_one({"email": email}, {"_id": 1}) if email else None
+    from webapp import db as pdb
+    ficha = pdb.ficha_publico_de(email, {"_id": 1})
     if not ficha:
         return None
     p = db.postulantes.find_one({"prospecto_id": str(ficha["_id"])}, sort=[("created_at", -1)])

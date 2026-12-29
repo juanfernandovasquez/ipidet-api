@@ -407,7 +407,8 @@ def buscar_socio_por_nombre(nombre: str) -> dict | None:
 def buscar_prospecto(email: str) -> dict | None:
     if not email:
         return None
-    p = db.publico.find_one({"email": {"$regex": f"^{re.escape(email.strip())}$", "$options": "i"}})
+    from webapp import db as pdb
+    p = pdb.ficha_publico_de(email)
     if not p:
         return None
     return {

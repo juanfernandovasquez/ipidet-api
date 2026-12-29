@@ -7307,6 +7307,7 @@ def postulante_detalle(request: Request, postulante_id: str):
         fecha_ingreso=(_convocatorias.por_id(d.get("convocatoria_id") or "") or {}).get("fecha_ingreso") or "",
         socio_ingreso=(pdb.members_col.find_one({"member_id": d["member_id"]}, {"fecha_ingreso": 1}) or {}).get("fecha_ingreso")
                       if d.get("member_id") else None,
+        repetidas=pdb.posibles_repetidas(d),
         tiene_doc=bool(pdb._dni_de_postulante(d, d["persona"]) or pdb._otro_documento_de_postulante(d)),
     ))
 
@@ -7424,6 +7425,15 @@ async def postulante_actualizar(request: Request, postulante_id: str):
     except ValueError as e:
         return RedirectResponse(f"/postulantes/{postulante_id}?error=" + _quote(str(e)), status_code=303)
     return RedirectResponse(f"/postulantes/{postulante_id}", status_code=303)
+
+
+@app.post("/postulantes/{postulante_id}/correo")
+def postulante_correo(request: Request, postulante_id: str, email: str = Form("")):
+    try:
+        msg = pdb.agregar_correo_alterno(postulante_id, email, _usuario(request))
+    except ValueError as e:
+        return RedirectResponse(f"/postulantes/{postulante_id}?error=" + _quote(str(e)), status_code=303)
+    return RedirectResponse(f"/postulantes/{postulante_id}?ok=" + _quote(msg), status_code=303)
 
 
 @app.post("/postulantes/{postulante_id}/requisito")
