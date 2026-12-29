@@ -1166,7 +1166,7 @@ def cargar(raw: bytes, nombre_archivo: str, usuario: str) -> tuple[str, dict]:
     previos = list(movimientos_col.find({"estado_id": eid, "previo": True})) if prev else []
     for i, m in enumerate(datos["movimientos"]):
         clave = f"{m['fecha']}|{m['operacion']}|{m['monto']:.2f}|{m['saldo']:.2f}"
-        par = _par_previo(m, previos)
+        par = _par_previo(m, previos, datos["movimientos"])
         if par:
             previos.remove(par)
             op = m["operacion"]
@@ -1200,7 +1200,7 @@ def cargar(raw: bytes, nombre_archivo: str, usuario: str) -> tuple[str, dict]:
     return str(eid), {"nuevos": nuevos, "repetidos": repetidos, "confirmados": confirmados, "aviso": aviso, **hechos}
 
 
-def _par_previo(m: dict, previos: list[dict]) -> dict | None:
+def _par_previo(m: dict, previos: list[dict], del_pdf: list[dict] | tuple = ()) -> dict | None:
     """El movimiento previo que es este del estado de cuenta: misma fecha, monto y descripción; si hay varios iguales,
     el de la misma operación (últimos 6 dígitos) y si no, el primero (p. ej. dos ITF iguales el mismo día)."""
     mismos = [p for p in previos if p["fecha"] == m["fecha"] and abs(p["monto"] - m["monto"]) < TOLERANCIA]
@@ -1211,11 +1211,44 @@ def _par_previo(m: dict, previos: list[dict]) -> dict | None:
         # El PDF puede escribir la descripción distinto que el Excel: entonces la llave es la operación (últimos 6
         # dígitos, con números) con la misma fecha y monto, y solo si es una sola. Nunca se empareja por monto solo.
         por_op = [p for p in mismos if re.search(r"\d", op) and bancos_bcp.normal_operacion(p.get("operacion")) == op]
+        if not por_op and len(op) >= _DIGITOS_PROPIOS:   # el banco le cambió la fecha después de descargarlo
+            por_op = [p for p in previos if bancos_bcp.normal_operacion(p.get("operacion")) == op
+                      and abs(p["monto"] - m["monto"]) < TOLERANCIA and _dias(p["fecha"], m["fecha"]) <= DIAS_CORRIDO
+                      and not any(x["fecha"] == p["fecha"] and abs(x["monto"] - p["monto"]) < TOLERANCIA
+                                  and bancos_bcp.normal_operacion(x.get("operacion")) == op for x in del_pdf)]
         return por_op[0] if len(por_op) == 1 else None
     return next((p for p in iguales if op and bancos_bcp.normal_operacion(p.get("operacion")) == op), iguales[0])
 
 
 # ── Movimientos previos: las descargas del BCP durante el mes, antes del estado de cuenta ──
+
+# El BCP a veces corre la fecha de un movimiento ya mostrado (lo del 24 por la noche o de un feriado pasa al siguiente día
+# hábil, 2026-12-29): es el mismo si coinciden operación completa, monto y descripción a pocos días de distancia.
+DIAS_CORRIDO = 5
+_DIGITOS_PROPIOS = 5   # un número corto («104», «280») se repite entre operaciones distintas
+
+
+def _dias(a: str, b: str) -> int:
+    return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
+
+
+def _base_previo(m: dict) -> str:
+    return f"{m['fecha']}|{m['descripcion']}|{m['monto']:.2f}|{bancos_bcp.normal_operacion(m['operacion'])}"
+
+
+def _con_otra_fecha(m: dict, cuenta: str, archivo: set, desde: str, hasta: str) -> dict | None:
+    """El previo que es este mismo movimiento con la fecha que el banco le puso antes. Solo si la descarga ya no lo trae en
+    su fecha anterior; con un número corto, además esa fecha tiene que estar dentro de lo descargado (el primer día puede
+    venir a medias)."""
+    op = str(m["operacion"] or "").lstrip("0")
+    if not re.search(r"\d", op):
+        return None
+    hallados = [p for p in movimientos_col.find({"cuenta": cuenta, "previo": True, "descripcion": m["descripcion"], "monto": m["monto"],
+                                                 "fecha": {"$ne": m["fecha"]}})
+                if str(p.get("operacion") or "").lstrip("0") == op and _dias(p["fecha"], m["fecha"]) <= DIAS_CORRIDO
+                and _base_previo(p) not in archivo and (len(op) >= _DIGITOS_PROPIOS or desde < p["fecha"] <= hasta)]
+    return hallados[0] if len(hallados) == 1 else None
+
 
 def _recalcular_previo(eid) -> None:
     """Saldo de cada movimiento previo (desde el saldo final del mes anterior), totales y cuadre con el saldo que
@@ -1246,12 +1279,14 @@ def _recalcular_previo(eid) -> None:
 def cargar_movimientos(raw: bytes, nombre_archivo: str, usuario: str) -> dict:
     """Agrega los movimientos de una descarga del BCP (Excel) a su mes como «previos». Lo repetido de otra descarga
     (fechas que se cruzan) no se vuelve a registrar: la llave es fecha + descripción + monto + N.º de operación + cuántas
-    veces aparece ese día (dos ITF iguales el mismo día son dos). Un mes que ya tiene su estado de cuenta no cambia."""
+    veces aparece ese día (dos ITF iguales el mismo día son dos). Un mes que ya tiene su estado de cuenta no cambia.
+    Si el banco le cambió la fecha a un movimiento, se le cambia al que ya estaba y conserva su conciliación."""
     datos = bancos_bcp.leer_movimientos(raw)
     por_mes: dict[str, list] = {}
     for m in datos["movimientos"]:
         por_mes.setdefault(m["fecha"][:7], []).append(m)
-    res = {"nuevos": 0, "repetidos": 0, "cerrados": 0, "meses": [], "reglas": 0, "ligados": 0,
+    archivo = {_base_previo(m) for m in datos["movimientos"]}
+    res = {"nuevos": 0, "repetidos": 0, "corridos": 0, "cerrados": 0, "meses": [], "reglas": 0, "ligados": 0,
            "desde": datos["movimientos"][0]["fecha"], "hasta": datos["movimientos"][-1]["fecha"], "cuenta": datos["cuenta"]}
     for periodo, movs in sorted(por_mes.items()):
         oficial = estados_col.find_one({"cuenta": datos["cuenta"], "previo": {"$ne": True},
@@ -1270,14 +1305,25 @@ def cargar_movimientos(raw: bytes, nombre_archivo: str, usuario: str) -> dict:
             e = doc
         ultimo_orden = (movimientos_col.find_one({"estado_id": e["_id"]}, sort=[("orden", -1)]) or {}).get("orden", -1)
         vistos: dict = {}
-        nuevos = repetidos = 0
+        nuevos = repetidos = corridos = 0
         for m in movs:
-            base = f"{m['fecha']}|{m['descripcion']}|{m['monto']:.2f}|{bancos_bcp.normal_operacion(m['operacion'])}"
+            base = _base_previo(m)
             vistos[base] = vistos.get(base, 0) + 1
+            clave = f"previo|{base}|{vistos[base]}"
+            if not movimientos_col.find_one({"cuenta": datos["cuenta"], "clave": clave}, {"_id": 1}):
+                antes = _con_otra_fecha(m, datos["cuenta"], archivo, res["desde"], res["hasta"])
+                if antes:
+                    movimientos_col.update_one({"_id": antes["_id"]}, {
+                        "$set": {"fecha": m["fecha"], "clave": clave, "estado_id": e["_id"], "orden": ultimo_orden + 1 + nuevos + corridos},
+                        "$push": {"fechas_anteriores": antes["fecha"]}})
+                    if antes["estado_id"] != e["_id"]:
+                        _recalcular_previo(antes["estado_id"])
+                    corridos += 1
+                    continue
             fila = {**m, "estado_id": e["_id"], "banco": datos["banco"], "cuenta": datos["cuenta"], "moneda": datos["moneda"],
                     "fecha_valor": "", "medio": "", "hora": "", "origen": "excel", "tipo_op": "", "referencia": "",
-                    "saldo": None, "previo": True, "orden": ultimo_orden + 1 + nuevos,
-                    "clave": f"previo|{base}|{vistos[base]}", "conciliacion": {"estado": "pendiente"}, "created_at": _ahora()}
+                    "saldo": None, "previo": True, "orden": ultimo_orden + 1 + nuevos + corridos,
+                    "clave": clave, "conciliacion": {"estado": "pendiente"}, "created_at": _ahora()}
             try:
                 movimientos_col.insert_one(fila)
                 nuevos += 1
@@ -1285,12 +1331,17 @@ def cargar_movimientos(raw: bytes, nombre_archivo: str, usuario: str) -> dict:
                 repetidos += 1
         carga = {"fecha": _ahora(), "archivo": (nombre_archivo or "")[:160], "usuario": usuario or "equipo",
                  "desde": movs[0]["fecha"], "hasta": movs[-1]["fecha"], "nuevos": nuevos, "repetidos": repetidos,
-                 "saldo_contable": datos["saldo_contable"] if periodo == max(por_mes) else None}
+                 "saldo_contable": datos["saldo_contable"] if periodo == max(por_mes) else None, "corridos": corridos,
+                 # Estaba en una descarga anterior y esta, que cubre su fecha, ya no lo trae: se avisa, nunca se borra solo
+                 "ya_no_estan": [{k: p.get(k) for k in ("fecha", "descripcion", "monto", "operacion")} for p in movimientos_col.find(
+                     {"estado_id": e["_id"], "previo": True, "fecha": {"$gt": res["desde"], "$lte": res["hasta"]}})
+                     if _base_previo(p) not in archivo]}
         estados_col.update_one({"_id": e["_id"]}, {"$push": {"cargas_previas": carga}})
         _recalcular_previo(e["_id"])
         h = auto_conciliar(e["_id"])
         res["nuevos"] += nuevos
         res["repetidos"] += repetidos
+        res["corridos"] += corridos
         res["reglas"] += h["reglas"]
         res["ligados"] += h["ligados"]
         res["meses"].append(str(e["_id"]))
@@ -1724,6 +1775,8 @@ async def subir_movimientos(request: Request, archivo: UploadFile = File(...)):
     partes = [f"{h['nuevos']} movimiento(s) nuevo(s) del {h['desde'][8:10]}/{h['desde'][5:7]} al {h['hasta'][8:10]}/{h['hasta'][5:7]}"]
     if h["repetidos"]:
         partes.append(f"{h['repetidos']} ya estaban de otra descarga")
+    if h["corridos"]:
+        partes.append(f"a {h['corridos']} el banco le cambió la fecha (se corrigió, sin duplicar)")
     if h["cerrados"]:
         partes.append(f"{h['cerrados']} son de un mes que ya tiene estado de cuenta (no se tocan)")
     if h["ligados"]:

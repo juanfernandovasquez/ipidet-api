@@ -46,6 +46,8 @@
         {% if e.resumen.diferencia_con_banco | abs < 0.01 %}<span class="text-emerald-700 font-medium"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> El saldo calculado cuadra con el que mostraba el banco al descargar ({{ ult.saldo_contable | soles }}).</span>
         {% else %}El banco mostraba {{ ult.saldo_contable | soles }} al descargar; con estos movimientos da {{ e.resumen.saldo_final | soles }}: diferencia {{ e.resumen.diferencia_con_banco | soles }} (movimientos posteriores a la descarga o días sin descargar).{% endif %}
       {% endif %}</p>
+    {% if ult.ya_no_estan %}<div class="text-xs mt-2 text-amber-800"><strong>Estaban en una descarga anterior y la última ya no los trae.</strong> Revisa en el BCP si se anularon:
+      <ul class="list-disc pl-5">{% for x in ult.ya_no_estan %}<li>{{ x.fecha | format_fecha }} · {{ x.descripcion }} · {{ x.monto | soles }}{% if x.operacion %} · Op. {{ x.operacion }}{% endif %}</li>{% endfor %}</ul></div>{% endif %}
   </div>
   {% endif %}
 
