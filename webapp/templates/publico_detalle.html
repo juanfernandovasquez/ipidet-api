@@ -137,12 +137,8 @@
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-medium text-slate-600 mb-1">Título</label>
-                <select name="titulo" class="input w-full text-sm">
-                  <option value="">Sin especificar</option>
-                  {% for t in titulos %}
-                  <option value="{{ t }}" {% if prospecto.titulo == t %}selected{% endif %}>{{ t }}</option>
-                  {% endfor %}
-                </select>
+                <input name="titulo" value="{{ prospecto.titulo or '' }}" list="titulos-prospecto" class="input w-full text-sm" placeholder="Contador, Abogado…">
+                <datalist id="titulos-prospecto">{% for t in titulos %}<option value="{{ t }}"></option>{% endfor %}</datalist>
               </div>
               <div>
                 <label class="block text-xs font-medium text-slate-600 mb-1">Ciudad</label>
@@ -157,6 +153,7 @@
               <div>
                 <label class="block text-xs font-medium text-slate-600 mb-1">Fuente</label>
                 <select name="fuente" class="input w-full text-sm">
+                  {% if prospecto.fuente not in fuentes_publico %}<option value="{{ prospecto.fuente or '' }}" selected>{{ prospecto.fuente or 'Sin especificar' }}</option>{% endif %}
                   {% for v, l in fuentes_publico.items() %}
                   <option value="{{ v }}" {% if prospecto.fuente == v %}selected{% endif %}>{{ l }}</option>
                   {% endfor %}

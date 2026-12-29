@@ -7,7 +7,7 @@
   <input type="hidden" name="id" value="{{ x._id or '' }}">
   <div class="md:col-span-4"><label class="block text-xs text-slate-600 mb-1">Título</label><input name="titulo" value="{{ x.titulo or '' }}" required maxlength="250" class="input w-full text-sm"></div>
   <div><label class="block text-xs text-slate-600 mb-1">Tipo</label>
-    <select name="tipo" class="input w-full text-sm"><option value="">—</option>{% for t in tipos %}<option {% if x.tipo == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+    <select name="tipo" class="input w-full text-sm"><option value="">—</option>{% if x.tipo and x.tipo not in tipos %}<option selected>{{ x.tipo }}</option>{% endif %}{% for t in tipos %}<option {% if x.tipo == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
   <div><label class="block text-xs text-slate-600 mb-1">Fecha</label><input name="fecha" value="{{ x.fecha or '' }}" placeholder="AAAA-MM" class="input w-full text-sm"></div>
   <div class="md:col-span-3"><label class="block text-xs text-slate-600 mb-1">Autores</label><input name="autores" value="{{ x.autores or '' }}" class="input w-full text-sm"></div>
   <div class="md:col-span-3"><label class="block text-xs text-slate-600 mb-1">Cargo o institución del autor (sale junto a su nombre)</label><input name="autor_cargo" value="{{ x.autor_cargo or '' }}" maxlength="200" class="input w-full text-sm"></div>

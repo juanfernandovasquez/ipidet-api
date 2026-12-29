@@ -1271,7 +1271,7 @@ async def update_cuota(
     redirect_to: str = Form("/billing"),
 ):
     monto_f = _safe_float(monto) if monto.strip() else None
-    pdb.update_cuota(payment_id, numero, estado, fecha_pago or None,
+    pdb.update_cuota(payment_id, numero, estado, fecha_pago,
                      medio or None, num_comprobante or None,
                      tipo_comprobante or None, link_constancia or None,
                      banco_origen or None, monto_f, fecha_venc or None,
@@ -1285,15 +1285,48 @@ async def delete_cuota(
     numero: int,
     redirect_to: str = Form("/billing"),
 ):
-    pdb.delete_cuota(payment_id, numero)
-    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
+    destino = seguridad.ruta_interna(redirect_to)
+    try:
+        pdb.delete_cuota(payment_id, numero)
+    except ValueError as e:
+        return RedirectResponse(f"{destino}{'&' if '?' in destino else '?'}{urlencode({'error': str(e)})}", status_code=303)
+    return RedirectResponse(destino, status_code=303)
 
 
 # ── Billing — JSON API para modal ────────────────────────────────────────────
 
+def _enviado(data: dict, clave: str):
+    """Valor de un campo que la pantalla SÍ mandó ("" = vaciarlo) o None si no lo mandó (no se toca)."""
+    return (data.get(clave) or "") if clave in data else None
+
+
+def _soltar_numero(data: dict, tipo: str, payment_id: str, numero: int | None, antes: dict) -> str:
+    """Al borrar o cambiar a mano el N.º de comprobante: si su comprobante salda este pago (FK), se corrige allá y aquí
+    se rechaza; si no, el vínculo se va con el número. Devuelve el error o ""."""
+    if "num_comprobante" not in data or (data.get("num_comprobante") or "") == (antes.get("num_comprobante") or ""):
+        return ""
+    if data.get("comprobante_id"):      # eligió otro comprobante con el buscador
+        return ""
+    c = pdb.comprobante_vigente_de(payment_id, tipo, numero, antes.get("comprobante_id") or "")
+    if c and c.get("numero") and c["numero"] == antes.get("num_comprobante"):
+        return (f"Este pago está en el comprobante {c['numero']}. Para quitarlo o cambiarlo, edita o anula ese comprobante "
+                "en Comprobantes: aquí se actualiza solo.")
+    data["comprobante_id"] = ""
+    return ""
+
+
 @app.post("/api/billing/{payment_id}/update")
 async def api_billing_update(payment_id: str, request: Request):
+    """La pantalla manda solo lo que la persona cambió: lo demás queda como esté ahora en la base (R17)."""
     data = await request.json()
+    actual = pdb.payments_col.find_one({"_id": _oid(payment_id)},
+                                       {"estado": 1, "num_comprobante": 1, "comprobante_id": 1, "member_id": 1})
+    if not actual:
+        return JSONResponse({"ok": False, "error": "Ese pago ya no existe."}, status_code=404)
+    data["estado"] = data.get("estado") or actual.get("estado") or "debe"
+    error = _soltar_numero(data, "principal", payment_id, None, actual)
+    if error:
+        return JSONResponse({"ok": False, "error": error}, status_code=409)
     comp_emit = data.get("comprobante_emitido")
     if isinstance(comp_emit, str):
         comp_emit = comp_emit == "true"
@@ -1305,19 +1338,19 @@ async def api_billing_update(payment_id: str, request: Request):
     pdb.update_payment(
         payment_id,
         estado                    = data.get("estado", "debe"),
-        empresa                   = data.get("empresa") or None,
+        empresa                   = _enviado(data, "empresa"),
         empresa_id                = data.get("empresa_id") or None,
-        fecha_pago                = data.get("fecha_pago") or None,
-        medio                     = (data.get("medio") or "") if "medio" in data else None,   # «» = quitarlo
+        fecha_pago                = _enviado(data, "fecha_pago"),
+        medio                     = _enviado(data, "medio"),
         pagado_por                = None,
-        num_comprobante           = data.get("num_comprobante") or None,
-        tipo_comprobante          = data.get("tipo_comprobante") or None,
-        link_constancia           = data.get("link_constancia") or None,
-        banco_origen              = data.get("banco_origen") or None,
+        num_comprobante           = _enviado(data, "num_comprobante"),
+        tipo_comprobante          = _enviado(data, "tipo_comprobante"),
+        link_constancia           = _enviado(data, "link_constancia"),
+        banco_origen              = _enviado(data, "banco_origen"),
         comprobante_emitido       = comp_emit,
-        fecha_emision_comprobante = data.get("fecha_emision_comprobante") or None,
-        comprobante_id            = data.get("comprobante_id"),
-        operacion                 = data.get("operacion") if "operacion" in data else None,
+        fecha_emision_comprobante = _enviado(data, "fecha_emision_comprobante"),
+        comprobante_id            = _enviado(data, "comprobante_id"),
+        operacion                 = _enviado(data, "operacion"),
     )
     estado_socio = data.get("estado_socio")
     if estado_socio:
@@ -1460,19 +1493,26 @@ async def api_billing_cuota_update(payment_id: str, numero: int, request: Reques
     data = await request.json()
     monto_raw = data.get("monto")
     monto_f = _safe_float(monto_raw) if monto_raw is not None else None
+    pago = pdb.payments_col.find_one({"_id": _oid(payment_id)}, {"cuotas": 1}) or {}
+    antes = next((c for c in pago.get("cuotas") or [] if c.get("numero") == numero), None)
+    if not antes:
+        return JSONResponse({"ok": False, "error": "Esa cuota ya no existe: recarga la página."}, status_code=404)
+    error = _soltar_numero(data, "cuota", payment_id, numero, antes)
+    if error:
+        return JSONResponse({"ok": False, "error": error}, status_code=409)
     pdb.update_cuota(
         payment_id, numero,
-        estado           = data.get("estado", "pendiente"),
-        fecha_pago       = data.get("fecha_pago") or None,
-        medio_pago       = data.get("medio") or None,
-        num_comprobante  = data.get("num_comprobante"),
-        tipo_comprobante = data.get("tipo_comprobante"),
-        link_constancia  = data.get("link_constancia"),
-        banco_origen     = data.get("banco_origen"),
+        estado           = data.get("estado") or antes.get("estado") or "pendiente",
+        fecha_pago       = _enviado(data, "fecha_pago"),
+        medio_pago       = _enviado(data, "medio"),
+        num_comprobante  = _enviado(data, "num_comprobante"),
+        tipo_comprobante = _enviado(data, "tipo_comprobante"),
+        link_constancia  = _enviado(data, "link_constancia"),
+        banco_origen     = _enviado(data, "banco_origen"),
         monto            = monto_f,
-        fecha_venc       = data.get("fecha_venc"),
-        comprobante_id   = data.get("comprobante_id"),
-        operacion        = data.get("operacion") if "operacion" in data else None,
+        fecha_venc       = _enviado(data, "fecha_venc"),
+        comprobante_id   = _enviado(data, "comprobante_id"),
+        operacion        = _enviado(data, "operacion"),
     )
     pago = pdb.payments_col.find_one({"_id": _oid(payment_id)}, {"estado": 1}) or {}
     return JSONResponse({"ok": True, "estado": pago.get("estado")})   # al cobrarse la última pasa solo a «pagado»
@@ -1480,8 +1520,16 @@ async def api_billing_cuota_update(payment_id: str, numero: int, request: Reques
 
 @app.post("/api/billing/{payment_id}/cuotas/{numero}/delete")
 async def api_billing_cuota_delete(payment_id: str, numero: int):
-    pdb.delete_cuota(payment_id, numero)
-    return JSONResponse({"ok": True})
+    try:
+        pdb.delete_cuota(payment_id, numero)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+    pago = pdb.payments_col.find_one({"_id": _oid(payment_id)}, {"estado": 1, "cuotas": 1}) or {}
+    return JSONResponse({"ok": True, "estado": pago.get("estado"), "cuotas": pago.get("cuotas") or []})   # pueden renumerarse
+
+
+def _estado_de_pago(payment_id: str) -> str:
+    return (pdb.payments_col.find_one({"_id": _oid(payment_id)}, {"estado": 1}) or {}).get("estado") or ""
 
 
 @app.post("/api/billing/{payment_id}/parciales/init")
@@ -1491,7 +1539,7 @@ async def api_billing_parciales_init(payment_id: str, request: Request):
     if not monto_total or monto_total <= 0:
         return JSONResponse({"error": "monto_total inválido"}, status_code=422)
     pdb.set_monto_total(payment_id, monto_total)
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, "estado": _estado_de_pago(payment_id)})
 
 
 @app.post("/api/billing/{payment_id}/parciales/add")
@@ -1511,32 +1559,42 @@ async def api_billing_parciales_add(payment_id: str, request: Request):
         comprobante_id   = data.get("comprobante_id") or None,
         operacion        = data.get("operacion") or None,
     )
-    return JSONResponse({"ok": True, "parcial": parcial})
+    return JSONResponse({"ok": True, "parcial": parcial, "estado": _estado_de_pago(payment_id)})
 
 
 @app.post("/api/billing/{payment_id}/parciales/{numero}/update")
 async def api_billing_parcial_update(payment_id: str, numero: int, request: Request):
     data = await request.json()
     monto_raw = data.get("monto")
+    pago = pdb.payments_col.find_one({"_id": _oid(payment_id)}, {"pagos_parciales": 1}) or {}
+    antes = next((x for x in pago.get("pagos_parciales") or [] if x.get("numero") == numero), None)
+    if not antes:
+        return JSONResponse({"ok": False, "error": "Ese pago parcial ya no existe: recarga la página."}, status_code=404)
+    error = _soltar_numero(data, "parcial", payment_id, numero, antes)
+    if error:
+        return JSONResponse({"ok": False, "error": error}, status_code=409)
     pdb.update_pago_parcial(
         payment_id, numero,
         monto            = _safe_float(monto_raw) if monto_raw is not None else None,
-        fecha_pago       = data.get("fecha_pago") or None,
-        medio            = data.get("medio") or None,
-        num_comprobante  = data.get("num_comprobante"),
-        tipo_comprobante = data.get("tipo_comprobante"),
-        link_constancia  = data.get("link_constancia"),
-        banco_origen     = data.get("banco_origen"),
-        comprobante_id   = data.get("comprobante_id"),
-        operacion        = data.get("operacion") if "operacion" in data else None,
+        fecha_pago       = _enviado(data, "fecha_pago"),
+        medio            = _enviado(data, "medio"),
+        num_comprobante  = _enviado(data, "num_comprobante"),
+        tipo_comprobante = _enviado(data, "tipo_comprobante"),
+        link_constancia  = _enviado(data, "link_constancia"),
+        banco_origen     = _enviado(data, "banco_origen"),
+        comprobante_id   = _enviado(data, "comprobante_id"),
+        operacion        = _enviado(data, "operacion"),
     )
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, "estado": _estado_de_pago(payment_id)})
 
 
 @app.post("/api/billing/{payment_id}/parciales/{numero}/delete")
 async def api_billing_parcial_delete(payment_id: str, numero: int):
-    pdb.delete_pago_parcial(payment_id, numero)
-    return JSONResponse({"ok": True})
+    try:
+        pdb.delete_pago_parcial(payment_id, numero)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+    return JSONResponse({"ok": True, "estado": _estado_de_pago(payment_id)})
 
 
 # ── Marketing ─────────────────────────────────────────────────────────────────
@@ -1942,8 +2000,11 @@ async def empresas_update(
     contacto_email:    str = Form(""),
     contacto_telefono: str = Form(""),
 ):
-    pdb.update_company(company_id, nombre, ruc, razon_social, tipo,
-                       contacto_nombre, contacto_email, contacto_telefono)
+    try:
+        pdb.update_company(company_id, nombre, ruc, razon_social, tipo,
+                           contacto_nombre, contacto_email, contacto_telefono)
+    except ValueError as e:
+        return RedirectResponse(f"/empresas?error={_quote(str(e))}", status_code=303)
     return RedirectResponse("/empresas", status_code=303)
 
 
@@ -3222,11 +3283,12 @@ async def comprobante_update(comprobante_id: str, request: Request):
                             status_code=409)
     if len(items) == len(previos):
         for nuevo, viejo in zip(items, previos):
-            if nuevo.get("producto_nombre") != viejo.get("producto_nombre") and not emitido:
-                continue
+            if (nuevo.get("producto_nombre") != viejo.get("producto_nombre")
+                    or (nuevo.get("member_id") or "") != (viejo.get("member_id") or "")) and not emitido:
+                continue     # es otra línea (otro producto u otra persona): no hereda los vínculos de la anterior
             # El formulario no manda todo: estas FK y la foto tributaria no se pierden al editar.
             for clave in ("evento_id", "orden_id", "postulante_id", "tipo_producto", "cuota_numero", "codigo_sunat",
-                          "tipo_afectacion", "tasa_igv") + (("nc_id",) if viejo.get("postulante_id") else ()):
+                          "producto_id", "descuento_motivo", "tipo_afectacion", "tasa_igv") + (("nc_id",) if viejo.get("postulante_id") else ()):
                 if clave in viejo and not nuevo.get(clave):
                     nuevo[clave] = viejo[clave]
             if emitido:     # lo que vio SUNAT, tal cual
@@ -5180,13 +5242,13 @@ async def evento_sync_zoom(request: Request, evento_id: str):
             info = zoom_client.get_webinar(webinar_id)
             zoom_titulo = info.get("topic", webinar_id)
         except Exception:
-            zoom_titulo = webinar_id
+            zoom_titulo = ""      # se conserva el que ya tenía
 
         registrants = zoom_client.get_webinar_registrants(webinar_id)
         try:
             participants = zoom_client.get_webinar_participants(webinar_id)
         except Exception:
-            participants = []  # webinar aún en vivo o report no disponible
+            participants = None  # en vivo o reporte no disponible: se conserva la asistencia ya guardada
 
         stats = pdb.sync_zoom_data(evento_id, webinar_id, zoom_titulo, registrants, participants)
         zoom_list = stats.pop("_zoom_list", [])
@@ -5195,7 +5257,7 @@ async def evento_sync_zoom(request: Request, evento_id: str):
         evento_doc   = pdb.get_evento(evento_id)
         evento_fecha = evento_doc.get("fecha", "") if evento_doc else ""
         publico_stats = pdb.upsert_prospectos_from_zoom(
-            evento_id, zoom_titulo, evento_fecha, webinar_id, zoom_list
+            evento_id, (evento_doc or {}).get("zoom_titulo") or zoom_titulo, evento_fecha, webinar_id, zoom_list
         )
         stats["publico_insertados"] = publico_stats["insertados"]
         stats["publico_actualizados"] = publico_stats["actualizados"]
@@ -7033,12 +7095,15 @@ async def publico_update(
     fuente_detalle: str = Form(""),
 ):
     # Tags gestionados via /tags/add y /tags/remove — no se tocan desde este form
-    pdb.update_prospecto(prospecto_id, {
-        "nombre": nombre, "apellido": apellido, "email": email.lower().strip(),
-        "celular": celular, "dni": dni, "titulo": titulo, "empresa": empresa,
-        "ciudad": ciudad, "notas": notas, "fuente": fuente,
-        "fuente_detalle": fuente_detalle,
-    })
+    try:
+        pdb.update_prospecto(prospecto_id, {
+            "nombre": nombre, "apellido": apellido, "email": email.lower().strip(),
+            "celular": celular, "dni": dni, "titulo": titulo.strip(), "empresa": empresa,
+            "ciudad": ciudad, "notas": notas, "fuente": fuente,
+            "fuente_detalle": fuente_detalle,
+        })
+    except ValueError as e:
+        return RedirectResponse(f"/publico/{prospecto_id}?error={_quote(str(e))}", status_code=303)
     return RedirectResponse(f"/publico/{prospecto_id}?ok=actualizado", status_code=303)
 
 

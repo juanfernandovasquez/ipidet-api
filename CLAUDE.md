@@ -424,6 +424,24 @@ mediante conexiones de campos clave». Un dato que pasa de un módulo a otro via
   Los `migrate_*.py` de 2026-12-23 (`empresas_ruc`, `pagos_empresa`, `lineas_producto`, `medios_web`,
   `borradores_lineas`, `borradores_web`) son el modelo: completan solo por llave y cuentan lo que dejan.
 
+### R17 — Guardar nunca borra lo que la persona no tocó
+
+Pedido del usuario (2026-12-29: «ese error donde los cambios guardados se borran»). Abrir una ficha y guardarla sin
+cambios no puede alterar nada, y guardar una cosa no puede pisar lo que otra sección actualizó mientras tanto:
+
+- **Solo viaja lo que cambió:** `soloCambios(antes, ahora)` (`ipidet.js`), como en la ventana de Cobranzas y la ficha
+  del socio. En el servidor: campo ausente = no se toca; "" = se vacía de verdad (`app._enviado`). Nunca `x or None`,
+  que deja el valor anterior y dice «guardado».
+- **Lista desplegable con un valor que ya no está en sus opciones:** se agrega ese valor como opción elegida, o se usa
+  `input` + `datalist`. Si no, el navegador manda otra opción y lo borra (en Público pasaba con la profesión).
+- **Un estado calculado** (cuotas, parciales, banco) vuelve en la respuesta y la pantalla lo toma (`ponerEstado`).
+- **Reescribir una lista** (cuotas, líneas, inscritos) conserva el estado y las llaves de cada elemento. Una cuota o
+  parcial que usan un comprobante, Bancos o un pago web no se elimina, y las demás no se renumeran
+  (`db._usos_de_parte`): su número es su llave.
+- **Un N.º de comprobante ligado por llave** se quita o cambia en Comprobantes, no escribiendo encima en Cobranzas.
+- **Un servicio externo que no responde no es un dato vacío:** si Zoom no da el reporte, se conserva la asistencia.
+- **Si no se pudo guardar, se dice.** Todo `fetch` de guardado avisa el error. Pruebas: `tests/test_guardar_no_borra.py`.
+
 ---
 
 ## 3. Archivos más frecuentemente modificados {#frecuentes}

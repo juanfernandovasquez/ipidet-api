@@ -1601,7 +1601,7 @@ function eventoComms() {
         if (r.ok) {
           this.guardadoOk = true;
           setTimeout(() => { this.guardadoOk = false; }, 3000);
-        }
+        } else avisar('No se pudo guardar el correo del evento. Vuelve a intentarlo.', 'error');
       } catch(e) {
         alert('Error al guardar: ' + e.message);
       } finally {

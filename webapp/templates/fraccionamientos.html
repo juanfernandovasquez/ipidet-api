@@ -665,6 +665,7 @@
                     <label class="block text-[11px] font-medium text-blue-600 mb-1">Medio de pago</label>
                     <select name="medio" class="input text-xs py-1.5 w-full">
                       <option value="">— Seleccionar —</option>
+                      {% if cuota.get('medio_pago') and cuota.get('medio_pago') not in medios_pago %}<option selected>{{ cuota.get('medio_pago') }}</option>{% endif %}
                       {% for mp in medios_pago %}<option value="{{ mp }}" {% if cuota.get('medio_pago')==mp %}selected{% endif %}>{{ mp }}</option>{% endfor %}
                     </select>
                   </div>
@@ -672,6 +673,7 @@
                     <label class="block text-[11px] font-medium text-blue-600 mb-1">Banco origen</label>
                     <select name="banco_origen" class="input text-xs py-1.5 w-full">
                       <option value="">— Seleccionar —</option>
+                      {% if cuota.get('banco_origen') and cuota.get('banco_origen') not in bancos %}<option selected>{{ cuota.get('banco_origen') }}</option>{% endif %}
                       {% for b in bancos %}<option value="{{ b }}" {% if cuota.get('banco_origen')==b %}selected{% endif %}>{{ b }}</option>{% endfor %}
                     </select>
                   </div>

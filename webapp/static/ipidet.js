@@ -295,3 +295,9 @@ function plegarMenu() {
     d.input.dispatchEvent(new Event('change', { bubbles: true }));
   });
 })();
+
+// Lo que una persona cambió en un formulario (R17): {campo: valor nuevo}. Un campo vaciado viaja como "".
+function soloCambios(antes, ahora) {
+  const v = x => (x === null || x === undefined ? '' : x);
+  return Object.fromEntries(Object.keys(ahora).filter(k => String(v(antes[k])) !== String(v(ahora[k]))).map(k => [k, v(ahora[k])]));
+}

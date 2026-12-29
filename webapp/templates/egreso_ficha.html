@@ -308,7 +308,7 @@
       <label class="text-xs text-slate-600">N.º de operación del banco<input name="operacion" value="{{ pago.operacion }}" maxlength="40" required class="input text-sm block font-mono"></label>
       <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" value="{{ pago.comision or '' }}" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28"></label>
       <label class="text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input text-sm block"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}" {% if c.id == pago.cuenta_origen %}selected{% endif %}>{{ c.nombre }}</option>{% endfor %}</select></label>
-      <label class="text-xs text-slate-600">Medio<select name="medio_pago" class="input text-sm block"><option value="">—</option>{% for m in medios %}<option {% if m == pago.medio_pago %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+      <label class="text-xs text-slate-600">Medio<select name="medio_pago" class="input text-sm block"><option value="">—</option>{% if pago.medio_pago and pago.medio_pago not in medios %}<option selected>{{ pago.medio_pago }}</option>{% endif %}{% for m in medios %}<option {% if m == pago.medio_pago %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
       {{ campo_reembolso(personas, '') }}
       <button class="btn-primary text-sm">Guardar cambios del pago</button>
       <p class="w-full text-[11px] text-slate-500">Cambia el pago para todos sus egresos{% if pago.egresos | length > 1 %} ({{ pago.egresos | length }}){% endif %}.{% if pago.en_banco %} Está conciliado con el banco: si cambias la operación o la comisión, esa conciliación vuelve a pendiente.{% endif %}</p>

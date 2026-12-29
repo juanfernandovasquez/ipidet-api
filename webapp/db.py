@@ -1716,10 +1716,10 @@ def update_cuota(payment_id: str, numero: int, estado: str, fecha_pago: str = No
                  tipo_comprobante: str = None, link_constancia: str = None,
                  banco_origen: str = None, monto: float = None,
                  fecha_venc: str = None, comprobante_id: str = None, operacion: str = None):
-    set_fields = {
-        "cuotas.$[el].estado":    estado,
-        "cuotas.$[el].fecha_pago": fecha_pago or None,
-    }
+    """Solo escribe lo que recibe (None = no se toca, "" = se vacía). Una cuota que queda pendiente no tiene fecha."""
+    set_fields = {"cuotas.$[el].estado": estado}
+    if fecha_pago is not None or estado != "pagado":
+        set_fields["cuotas.$[el].fecha_pago"] = (fecha_pago or None) if estado == "pagado" else None
     if monto is not None:
         set_fields["cuotas.$[el].monto"] = monto
     if fecha_venc is not None:
@@ -1746,7 +1746,39 @@ def update_cuota(payment_id: str, numero: int, estado: str, fecha_pago: str = No
     _sync_estado_from_cuotas(payment_id)
 
 
+def comprobante_vigente_de(payment_id: str, tipo: str = "principal", numero: int | None = None,
+                           parcial_comprobante_id: str = "") -> dict | None:
+    """El comprobante vigente (o borrador) cuya línea salda este pago, cuota o parcial, solo por FK (R8)."""
+    linea = {"payment_id": str(payment_id), "tipo_pago": tipo, "nc_id": {"$in": [None, ""]}}
+    if tipo == "cuota":
+        linea["cuota_numero"] = numero
+    q = {"items": {"$elemMatch": linea}, "estado": {"$ne": "anulado"}, "tipo": {"$ne": "nota_credito"}}
+    if tipo == "parcial":     # la línea no dice cuál parcial: lo dice el parcial con su comprobante_id
+        if not ObjectId.is_valid(str(parcial_comprobante_id or "")):
+            return None
+        q["_id"] = ObjectId(str(parcial_comprobante_id))
+    return comprobantes_col.find_one(q, {"numero": 1, "estado": 1})
+
+
+def _usos_de_parte(payment_id: str, tipo: str, numero: int, comprobante_id: str = "") -> str:
+    """Qué registro de otra sección apunta a esta cuota o pago parcial por su número ("" = ninguno)."""
+    c = comprobante_vigente_de(payment_id, tipo, numero, comprobante_id)
+    if c:
+        return f"el comprobante {c['numero']}" if c.get("numero") else "un borrador de comprobante"
+    clave = f"{tipo}:{payment_id}:{int(numero)}"
+    if _db.bancos_movimientos.find_one({"claves": clave}, {"_id": 1}):
+        return "un movimiento conciliado en Bancos"
+    if _db.web_ordenes.find_one({"estado": {"$ne": "anulada"}, "$or": [{"clave": clave}, {"items.clave": clave}]}, {"_id": 1}):
+        return "un pago de la página web"
+    return ""
+
+
 def delete_cuota(payment_id: str, numero: int):
+    """Elimina una cuota. Los comprobantes, Bancos y los pagos web la señalan por su número: si alguno la usa no se
+    elimina (ValueError), y las demás solo se renumeran si nadie apunta a ellas."""
+    uso = _usos_de_parte(payment_id, "cuota", numero)
+    if uso:
+        raise ValueError(f"La cuota {numero} no se puede eliminar: la usa {uso}. Corrígelo primero ahí.")
     payments_col.update_one(
         {"_id": ObjectId(payment_id)},
         {"$pull": {"cuotas": {"numero": numero}}},
@@ -1763,12 +1795,15 @@ def delete_cuota(payment_id: str, numero: int):
         else:
             # Renumber remaining cuotas consecutively starting at 1
             cuotas_sorted = sorted(cuotas, key=lambda c: c.get("numero", 0))
-            for i, c in enumerate(cuotas_sorted, 1):
-                c["numero"] = i
-            payments_col.update_one(
-                {"_id": ObjectId(payment_id)},
-                {"$set": {"cuotas": cuotas_sorted}},
-            )
+            if not any(_usos_de_parte(payment_id, "cuota", c["numero"]) for c in cuotas_sorted if c["numero"] > numero):
+                for i, c in enumerate(cuotas_sorted, 1):
+                    c["numero"] = i
+                    if c.get("codigo_cuota"):     # el código lleva el número al final
+                        c["codigo_cuota"] = f"{c['codigo_cuota'].rsplit('-C', 1)[0]}-C{i:02d}"
+                payments_col.update_one(
+                    {"_id": ObjectId(payment_id)},
+                    {"$set": {"cuotas": cuotas_sorted}},
+                )
             _sync_estado_from_cuotas(payment_id)
 
 
@@ -1843,6 +1878,11 @@ def update_pago_parcial(payment_id: str, numero: int, monto: float = None,
 
 
 def delete_pago_parcial(payment_id: str, numero: int):
+    doc = payments_col.find_one({"_id": ObjectId(payment_id)}, {"pagos_parciales": 1}) or {}
+    parte = next((x for x in doc.get("pagos_parciales") or [] if x.get("numero") == numero), {})
+    uso = _usos_de_parte(payment_id, "parcial", numero, parte.get("comprobante_id") or "")
+    if uso:
+        raise ValueError(f"Este pago parcial no se puede eliminar: lo usa {uso}. Corrígelo primero ahí.")
     payments_col.update_one(
         {"_id": ObjectId(payment_id)},
         {"$pull": {"pagos_parciales": {"numero": numero}}},
@@ -2136,6 +2176,9 @@ def update_company(company_id: str, nombre: str, ruc: str = "",
                    razon_social: str = "", tipo: str = "empresa",
                    contacto_nombre: str = "", contacto_email: str = "",
                    contacto_telefono: str = ""):
+    otra = companies_col.find_one({"ruc": ruc.strip(), "_id": {"$ne": ObjectId(company_id)}}, {"nombre": 1}) if ruc.strip() else None
+    if otra:
+        raise ValueError(f"El RUC {ruc.strip()} ya es de «{otra.get('nombre', '')}»: no se guardó el cambio.")
     companies_col.update_one(
         {"_id": ObjectId(company_id)},
         {"$set": {
@@ -3401,9 +3444,12 @@ def update_evento(evento_id: str, titulo: str, descripcion: str, fecha: str,
     """`link_grabacion` None = no se toca (las grabaciones se editan en su propia sección de la ficha).
     `tipo_evento`: uno del catálogo «tipos_evento» o "" (sin tipo); None = no se toca."""
     extra = {} if link_grabacion is None else {"link_grabacion": link_grabacion.strip()}
-    if tipo_evento is not None:
+    actual = eventos_col.find_one({"_id": ObjectId(evento_id)}, {"tipo_evento": 1, "cobro": 1}) or {}
+    if tipo_evento is not None and tipo_evento != actual.get("tipo_evento"):   # el guardado se respeta aunque ya no esté en la lista
         from config import catalogos
         extra["tipo_evento"] = tipo_evento if tipo_evento in catalogos.get_catalogo("tipos_evento") else ""
+    if not actual.get("cobro"):     # con cobro, el precio sale de los montos de la sección Web
+        extra["precio"] = precio.strip()
     eventos_col.update_one(
         {"_id": ObjectId(evento_id)},
         {"$set": {**extra,
@@ -3417,7 +3463,6 @@ def update_evento(evento_id: str, titulo: str, descripcion: str, fecha: str,
             "modalidad":      modalidad or "",
             "link_registro":  link_registro.strip(),
             "link_zoom":      link_zoom.strip(),
-            "precio":         precio.strip(),
             "fecha_limite_inscripcion": fecha_limite_inscripcion.strip(),
         }},
     )
@@ -3711,10 +3756,12 @@ def sync_zoom_data(
     zoom_webinar_id: str,
     zoom_titulo: str,
     registrants: list[dict],
-    participants: list[dict],
+    participants: list[dict] | None,
 ) -> dict:
     """
-    Reemplaza completamente los datos de Zoom en el evento.
+    Pone al día los datos de Zoom en el evento. Si Zoom no entrega el reporte de asistencia (None o vacío: aún en vivo,
+    vencido o sin respuesta), se conserva la asistencia ya guardada del mismo webinar; y si no entrega inscritos, no se
+    borra la lista que había (ValueError).
     registrants: lista de inscritos de Zoom (del endpoint /registrants).
     participants: lista de asistentes reales (del endpoint /report/participants).
     Los participantes de Zoom son público general, NO socios de IPIDET.
@@ -3722,12 +3769,22 @@ def sync_zoom_data(
     """
     from datetime import datetime, timezone as _tz
 
-    attended_emails = {
+    antes = eventos_col.find_one({"_id": ObjectId(evento_id)}, {"zoom_webinar_id": 1, "zoom_titulo": 1, "zoom_registrants": 1}) or {}
+    previos = (antes.get("zoom_registrants") or []) if str(antes.get("zoom_webinar_id") or "") == str(zoom_webinar_id) else []
+    if previos and not registrants:
+        raise ValueError(f"Zoom no devolvió inscritos: se conservan los {len(previos)} que ya estaban.")
+    if previos and not zoom_titulo:
+        zoom_titulo = antes.get("zoom_titulo") or ""
+    zoom_titulo = zoom_titulo or str(zoom_webinar_id)
+    asistencia_previa = {} if participants else {r["email"]: r.get("duracion_min") for r in previos
+                                                 if r.get("asistio") and r.get("email")}
+    participants = participants or []
+    attended_emails = set(asistencia_previa) | {
         p["user_email"].lower()
         for p in participants
         if p.get("user_email")
     }
-    duration_by_email: dict[str, int] = {}
+    duration_by_email: dict[str, int] = dict(asistencia_previa)
     for p in participants:
         em = (p.get("user_email") or "").lower()
         if em:
@@ -3852,8 +3909,9 @@ def update_pendiente(pendiente_id: str, titulo: str, descripcion: str,
         "nombre_miembro": nombre_miembro.strip() or None,
         "updated_at": datetime.now(timezone.utc),
     }
-    if estado == "resuelto":
-        fields["resuelto_at"] = datetime.now(timezone.utc)
+    if estado == "resuelto":     # editar uno ya resuelto conserva la fecha en que se resolvió
+        antes = pendientes_col.find_one({"_id": ObjectId(pendiente_id)}, {"resuelto_at": 1}) or {}
+        fields["resuelto_at"] = antes.get("resuelto_at") or datetime.now(timezone.utc)
     else:
         fields["resuelto_at"] = None
     pendientes_col.update_one({"_id": ObjectId(pendiente_id)}, {"$set": fields})
@@ -6238,7 +6296,9 @@ def upsert_prospectos_from_zoom(
         if existing:
             existing_zoom = existing.get("zoom_eventos") or []
             has_this_event = any(ze.get("evento_id") == evento_id for ze in existing_zoom)
-            set_fields: dict = {"es_socio": es_socio, "updated_at": now}
+            set_fields: dict = {"updated_at": now}
+            if es_socio:     # quien ya figura como socio (alta o vínculo del equipo) no deja de serlo por un registro de Zoom
+                set_fields["es_socio"] = True
             if member_id_val:
                 set_fields["member_id"] = member_id_val
             # Solo completar campos vacíos — no pisar datos que ya existían
@@ -6387,7 +6447,10 @@ def update_prospecto(prospecto_id: str, fields: dict) -> None:
                "postulacion", "member_id"}
     update = {k: v for k, v in fields.items() if k in allowed}
     update["updated_at"] = datetime.now(timezone.utc)
-    publico_col.update_one({"_id": ObjectId(prospecto_id)}, {"$set": update})
+    try:
+        publico_col.update_one({"_id": ObjectId(prospecto_id)}, {"$set": update})
+    except DuplicateKeyError:
+        raise ValueError(f"El correo {update.get('email')} ya está en otra ficha de Público: no se guardó el cambio.")
 
 
 def delete_prospecto(prospecto_id: str) -> None:

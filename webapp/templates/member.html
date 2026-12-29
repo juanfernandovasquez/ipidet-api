@@ -945,8 +945,10 @@ function memberPage() {
       linkedin:         raw.linkedin || '',
       sexo:             raw.sexo || '',
     },
+    inicial: '',
     openEdit() {
       this.error     = '';
+      if (!this.inicial) this.inicial = JSON.stringify(this.form);
       this.editOpen  = true;
     },
     dniAviso: '', dniAlerta: false,
@@ -991,14 +993,20 @@ function memberPage() {
         this.error = 'Escribe el país donde vive.';
         return;
       }
+      // Solo se manda lo que cambió: lo que el socio actualizó en la página web mientras tanto no se pisa (R17)
+      const cambios = soloCambios(JSON.parse(this.inicial), this.form);
+      if ('lugar' in cambios || 'pais' in cambios) {
+        delete cambios.lugar; delete cambios.pais;
+        Object.assign(cambios, { ubicacion: extranjero ? this.form.pais.trim() : this.form.lugar, extranjero });
+      }
+      if (!Object.keys(cambios).length) { this.editOpen = false; return; }
       this.guardando = true;
       this.error     = '';
       try {
         const r = await fetch('/members/{{ member.member_id }}/update', {
           method:  'POST',
           headers: { 'Content-Type': 'application/json' },
-          body:    JSON.stringify({ ...this.form, lugar: undefined, pais: undefined,
-                                    ubicacion: extranjero ? this.form.pais.trim() : this.form.lugar, extranjero }),
+          body:    JSON.stringify(cambios),
         });
         if (r.ok) {
           location.reload();

@@ -1007,7 +1007,7 @@ function billingModal() {
     },
     cuotas: [], monto_objetivo: null,
     editCuota: -1,
-    editCuotaData: {},
+    editCuotaData: {}, cuotaInicial: {}, parcialInicial: {},
     showAddCuota: false,
     nuevaCuota: { monto: '', fecha_venc: '', producto_nombre: '' },
     emitirCuota: -1, emitirCuotaTipo: 'boleta', emitirCuotaNum: '', emitirCuotaFecha: '',
@@ -1069,8 +1069,25 @@ function billingModal() {
       this.resetNuevoParcial();
       this.companySuggestions = [];
       this.showSuggestions    = false;
+      this.inicial = this.datosPago();
       document.getElementById('modal-billing').classList.remove('hidden');
     },
+    // Lo que se guarda del pago. Solo viaja lo que cambió desde que se abrió la ventana: así no se pisa lo que
+    // Bancos, Comprobantes o la página web actualizaron mientras tanto (R17). Vacío = borrar ese dato.
+    inicial: {},
+    datosPago() {
+      const f = this.form, emp = f.tipoPagador === 'empresa';
+      return {
+        estado: f.estado, fecha_pago: f.fecha_pago || '', num_comprobante: f.nc || '', tipo_comprobante: f.tipoComp || '',
+        fecha_emision_comprobante: f.fechaComp || '', link_constancia: f.link_constancia || '', medio: f.medio || '',
+        banco_origen: f.banco_origen || '', operacion: f.operacion || '',
+        empresa: emp ? (f.empresa || '') : '', empresa_id: emp ? (f.empresa_id || '') : '',
+        comprobante_emitido: f.comprobante_emitido === 'true', estado_socio: this.estado_socio,
+        comprobante_id: f.comprobante_id || '',
+      };
+    },
+    // Estado que calculó el servidor (cuotas y parciales): no es un cambio de la persona
+    ponerEstado(e) { if (e) { this.form.estado = e; this.inicial.estado = e; } },
     cerrar() { document.getElementById('modal-billing').classList.add('hidden'); },
 
     onPickerResult(detail) {
@@ -1099,25 +1116,15 @@ function billingModal() {
         // Lo escrito en una cuota o un pago parcial aún abierto se guarda primero: antes se perdía al recargar
         if (this.editCuota >= 0 && !(await this.saveCuota(this.editCuota))) return;
         if (this.editParcial >= 0 && !(await this.saveParcial(this.editParcial))) return;
+        const cambios = soloCambios(this.inicial, this.datosPago());
+        if (!Object.keys(cambios).length) { this.cerrar(); location.reload(); return; }
+        if ('empresa' in cambios || 'empresa_id' in cambios) {   // el nombre y su llave van juntos
+          cambios.empresa = this.datosPago().empresa; cambios.empresa_id = this.datosPago().empresa_id;
+        }
         const r = await fetch('/api/billing/' + this.id + '/update', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            estado:                    this.form.estado,
-            fecha_pago:                this.form.fecha_pago || null,
-            num_comprobante:           this.form.nc || null,
-            tipo_comprobante:          this.form.tipoComp || null,
-            fecha_emision_comprobante: this.form.fechaComp || null,
-            link_constancia:           this.form.link_constancia || null,
-            medio:                     this.form.medio || '',
-            banco_origen:              this.form.banco_origen || null,
-            operacion:                 this.form.operacion || '',
-            empresa:                   this.form.tipoPagador === 'empresa' ? (this.form.empresa || null) : null,
-            empresa_id:                this.form.tipoPagador === 'empresa' ? (this.form.empresa_id || null) : null,
-            comprobante_emitido:       this.form.comprobante_emitido === 'true',
-            estado_socio:              this.estado_socio,
-            comprobante_id:            this.form.comprobante_id || null,
-          }),
+          body: JSON.stringify(cambios),
         });
         if (r.ok) { this.cerrar(); location.reload(); }
         else avisar((await r.json().catch(() => ({}))).error || 'No se pudo guardar el pago. Vuelve a intentarlo.', 'error');
@@ -1151,6 +1158,7 @@ function billingModal() {
         const d = await r.json();
         if (r.ok && d.comprobante_id) {
           this.form.comprobante_id = d.comprobante_id;
+          this.inicial.comprobante_id = d.comprobante_id;
         } else {
           alert(d.error || 'Error al crear el borrador');
         }
@@ -1180,26 +1188,17 @@ function billingModal() {
         banco_origen:    q.banco_origen || '',
         operacion:       q.operacion || '',
         link_constancia: q.link_constancia || '',
-        comprobante_id:  q.comprobante_id || null,
+        comprobante_id:  q.comprobante_id || '',
       };
+      this.cuotaInicial = { ...this.editCuotaData };
     },
     async saveCuota(numero) {
       const d = this.editCuotaData;
+      const cambios = soloCambios(this.cuotaInicial, d);
+      if (!Object.keys(cambios).length) { this.editCuota = -1; return true; }
       const r = await fetch('/api/billing/' + this.id + '/cuotas/' + numero + '/update', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          monto:           parseFloat(d.monto) || null,
-          fecha_venc:      d.fecha_venc || null,
-          fecha_pago:      d.fecha_pago || null,
-          estado:          d.estado,
-          tipo_comprobante: d.tipo_comprobante || null,
-          num_comprobante:  d.num_comprobante || null,
-          medio:           d.medio || null,
-          banco_origen:    d.banco_origen || null,
-          operacion:       d.operacion || '',
-          link_constancia: d.link_constancia || null,
-          comprobante_id:  d.comprobante_id || null,
-        }),
+        body: JSON.stringify(cambios),
       });
       if (r.ok) {
         const idx = this.cuotas.findIndex(c => c.numero === numero);
@@ -1215,20 +1214,22 @@ function billingModal() {
             banco_origen:    d.banco_origen || null,
             operacion:       d.operacion || null,
             link_constancia: d.link_constancia || null,
+            comprobante_id:  d.comprobante_id || null,
           });
         }
         this.editCuota = -1;
-        const e = (await r.json().catch(() => ({}))).estado;
-        if (e) this.form.estado = e;
+        this.ponerEstado((await r.json().catch(() => ({}))).estado);
         return true;
       }
-      avisar('No se pudo guardar la cuota.', 'error');
+      avisar((await r.json().catch(() => ({}))).error || 'No se pudo guardar la cuota.', 'error');
       return false;
     },
     async deleteCuota(numero) {
       if (!await confirmar('¿Eliminar esta cuota?')) return;
       const r = await fetch('/api/billing/' + this.id + '/cuotas/' + numero + '/delete', { method: 'POST' });
-      if (r.ok) this.cuotas = this.cuotas.filter(c => c.numero !== numero);
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) { this.cuotas = d.cuotas; this.ponerEstado(d.estado); }   // las demás pueden renumerarse
+      else avisar(d.error || 'No se pudo eliminar la cuota.', 'error');
     },
     async addCuota() {
       const monto = parseFloat(this.nuevaCuota.monto);
@@ -1244,10 +1245,10 @@ function billingModal() {
       const d = await r.json();
       if (d.cuota) {
         this.cuotas.push(Object.assign({}, d.cuota));
-        this.form.estado  = 'fraccionamiento';
+        this.ponerEstado('fraccionamiento');
         this.nuevaCuota   = { monto: '', fecha_venc: '', producto_nombre: '' };
         this.showAddCuota = false;
-      }
+      } else avisar(d.error || 'No se pudo agregar la cuota.', 'error');
     },
     async doEmitirCuota() {
       const num = this.emitirCuotaNum.trim();
@@ -1290,24 +1291,17 @@ function billingModal() {
         tipo_comprobante: pp.tipo_comprobante || '',
         num_comprobante:  pp.num_comprobante || '',
         link_constancia:  pp.link_constancia || '',
-        comprobante_id:  pp.comprobante_id || null,
+        comprobante_id:  pp.comprobante_id || '',
       };
+      this.parcialInicial = { ...this.editParcialData };
     },
     async saveParcial(numero) {
       const d = this.editParcialData;
+      const cambios = soloCambios(this.parcialInicial, d);
+      if (!Object.keys(cambios).length) { this.editParcial = -1; return true; }
       const r = await fetch('/api/billing/' + this.id + '/parciales/' + numero + '/update', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          monto:           parseFloat(d.monto) || null,
-          fecha_pago:      d.fecha_pago || null,
-          medio:           d.medio || null,
-          banco_origen:    d.banco_origen || null,
-          operacion:       d.operacion || '',
-          tipo_comprobante: d.tipo_comprobante || null,
-          num_comprobante:  d.num_comprobante || null,
-          link_constancia:  d.link_constancia || null,
-          comprobante_id:  d.comprobante_id || null,
-        }),
+        body: JSON.stringify(cambios),
       });
       if (r.ok) {
         const idx = this.pagos_parciales.findIndex(p => p.numero === numero);
@@ -1324,15 +1318,18 @@ function billingModal() {
           });
         }
         this.editParcial = -1;
+        this.ponerEstado((await r.json().catch(() => ({}))).estado);
         return true;
       }
-      avisar('No se pudo guardar el pago parcial.', 'error');
+      avisar((await r.json().catch(() => ({}))).error || 'No se pudo guardar el pago parcial.', 'error');
       return false;
     },
     async deleteParcial(numero) {
       if (!await confirmar('¿Eliminar este pago?')) return;
       const r = await fetch('/api/billing/' + this.id + '/parciales/' + numero + '/delete', { method: 'POST' });
-      if (r.ok) this.pagos_parciales = this.pagos_parciales.filter(p => p.numero !== numero);
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) { this.pagos_parciales = this.pagos_parciales.filter(p => p.numero !== numero); this.ponerEstado(d.estado); }
+      else avisar(d.error || 'No se pudo eliminar el pago.', 'error');
     },
     async addParcial() {
       const monto = parseFloat(this.nuevoParcial.monto);
@@ -1354,17 +1351,20 @@ function billingModal() {
       const d = await r.json();
       if (d.parcial) {
         this.pagos_parciales.push(Object.assign({}, d.parcial));
+        this.ponerEstado(d.estado);     // sin esto, «Guardar» devolvía el pago a su estado anterior
         this.resetNuevoParcial();
         this.showAddParcial = false;
-      }
+      } else avisar(d.error || 'No se pudo registrar el pago.', 'error');
     },
     async initParcial() {
       const monto = parseFloat(this.monto_total);
       if (!monto || monto <= 0) return;
-      await fetch('/api/billing/' + this.id + '/parciales/init', {
+      const r = await fetch('/api/billing/' + this.id + '/parciales/init', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ monto_total: monto }),
       });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) this.ponerEstado(d.estado); else avisar(d.error || 'No se pudo guardar el monto.', 'error');
     },
   };
 }
