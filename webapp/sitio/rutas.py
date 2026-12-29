@@ -804,6 +804,7 @@ def pagar(request: Request, orden_id: str):
                    and fraccionamiento.medio_permitido_web(o, tarjeta=True))
     resp = _pagina(request, "pagar.html", "cuenta", orden=o, igv=igv, estados=ordenes.ESTADOS, con_tarjeta=con_tarjeta,
                    aviso_ok=request.query_params.get("ok", "")[:200], aviso_error=request.query_params.get("error", "")[:300],
+                   fiscal=catalogos.get_datos_fiscales(),
                    metodos=[m for m in pagos.disponibles("eventos" if o["tipo"] == "evento" else "cuotas")
                             if fraccionamiento.medio_permitido_web(o, m)],
                    boleta_fija=(p.get("documento") or {}).get("tipo") == "dni",

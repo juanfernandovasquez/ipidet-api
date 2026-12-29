@@ -47,7 +47,15 @@
           <span>
             <strong>{{ m.nombre }}</strong>
             {% if m.banco %}<small>{{ m.banco }}</small>{% endif %}
-            {% if m.titular %}<small>Titular: {{ m.titular }}</small>{% endif %}
+            {% if m.titular %}<small>Titular: {{ m.titular }}{% if fiscal.ruc and m.tipo == 'deposito' and m.titular == fiscal.razon_social %} · RUC {{ fiscal.ruc }}{% endif %}</small>{% endif %}
+            {% if m.tipo == 'recaudacion' %}
+            <small>En la app, la web, un agente o una ventanilla del {{ m.banco }}:</small>
+            <small>1. Pagar servicios → Empresas varias → busca <b>{{ m.convenio }}</b>.</small>
+            <small>2. Elige la cuenta <b>{{ m.servicio }}</b>.</small>
+            <small data-solo="boleta" {% if fact.tipo == 'factura' %}hidden{% endif %}>3. Código de usuario: tu DNI{% if fact.dni %} <b class="num">{{ fact.dni }}</b> <button class="copiar" type="button" data-copiar="{{ fact.dni }}">Copiar</button>{% endif %}. Si necesitas factura, elígela abajo y usa el RUC.</small>
+            <small data-solo="factura" {% if fact.tipo != 'factura' %}hidden{% endif %}>3. Código de usuario: el RUC para tu factura{% if fact.ruc %} <b class="num">{{ fact.ruc }}</b> <button class="copiar" type="button" data-copiar="{{ fact.ruc }}">Copiar</button>{% endif %}.</small>
+            <small>4. Paga <b>{{ orden.monto | soles }}</b> y guarda la constancia para informarla aquí.</small>
+            {% endif %}
             {% if m.numero %}<small>{{ 'Celular' if m.tipo in ('yape', 'plin', 'billetera') else 'Número de cuenta' }}: <b class="num">{{ m.numero }}</b> <button class="copiar" type="button" data-copiar="{{ m.numero | replace(' ', '') }}">Copiar</button></small>{% endif %}
             {% if m.cci %}<small>CCI: <b class="num">{{ m.cci }}</b> <button class="copiar" type="button" data-copiar="{{ m.cci }}">Copiar</button></small>{% endif %}
             {% if m.instrucciones %}<small class="parrafo">{{ m.instrucciones }}</small>{% endif %}
@@ -62,7 +70,7 @@
       <div class="formulario">
         <div><label for="o-fecha">Fecha del pago</label><input class="campo" id="o-fecha" type="date" name="fecha_pago" max="{{ hoy }}" value="{{ orden.fecha_pago or hoy }}" required></div>
         <div><label for="o-op">Número de operación</label><input class="campo" id="o-op" name="operacion" maxlength="40" value="{{ orden.operacion or '' }}"></div>
-        <div class="ancho"><label for="o-archivo">Constancia <span class="ayuda">(captura del Yape o Plin, o voucher de la transferencia: JPG, PNG o PDF, hasta 4 MB)</span></label><input class="campo" id="o-archivo" type="file" name="archivo" accept=".jpg,.jpeg,.png,.pdf">{% if orden.voucher_id %}<span class="ayuda">Ya tenemos una constancia: adjunta otra solo para reemplazarla.</span>{% endif %}</div>
+        <div class="ancho"><label for="o-archivo">Constancia <span class="ayuda">(captura o voucher de tu pago: JPG, PNG o PDF, hasta 4 MB)</span></label><input class="campo" id="o-archivo" type="file" name="archivo" accept=".jpg,.jpeg,.png,.pdf">{% if orden.voucher_id %}<span class="ayuda">Ya tenemos una constancia: adjunta otra solo para reemplazarla.</span>{% endif %}</div>
       </div>
       </div>
 

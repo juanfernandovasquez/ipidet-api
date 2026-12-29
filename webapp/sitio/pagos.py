@@ -18,6 +18,7 @@ from config.mongo_client import db
 
 TIPOS = {
     "deposito":   "Transferencia o depósito bancario",
+    "recaudacion": "Cuenta recaudadora (pago con DNI o RUC)",
     "yape":       "Yape",
     "plin":       "Plin",
     "billetera":  "Otra billetera digital",
@@ -30,8 +31,10 @@ PASARELAS = {
 BILLETERAS = ("yape", "plin", "billetera")   # se pagan a un celular, con QR opcional
 
 # Palabra con que se reconoce cada forma de pago de la página web en el catálogo `medios_pago` (Configuración)
-_PALABRA_MEDIO = {"tarjeta": "niubiz", "deposito": "transferencia", "yape": "yape", "plin": "plin"}
-_MEDIO_POR_DEFECTO = {"tarjeta": "Niubiz", "deposito": "Transferencia bancaria", "yape": "Yape", "plin": "Plin",
+_PALABRA_MEDIO = {"tarjeta": "niubiz", "deposito": "transferencia", "recaudacion": "recaudaci",
+                  "yape": "yape", "plin": "plin"}
+_MEDIO_POR_DEFECTO = {"tarjeta": "Niubiz", "deposito": "Transferencia bancaria",
+                      "recaudacion": "Recaudación - BCP", "yape": "Yape", "plin": "Plin",
                       "billetera": "Billetera digital"}
 
 
@@ -75,6 +78,8 @@ def validar(datos: dict) -> dict:
         "instrucciones": str(datos.get("instrucciones") or "").strip()[:600],
         "para": [p for p in datos.get("para") or [] if p in PARA],
         "activo": bool(datos.get("activo")),
+        # Solo cuenta recaudadora: con qué nombres se busca en el banco. Quien paga se identifica con su DNI o RUC.
+        "convenio": t("convenio", 80), "servicio": t("servicio", 80),
         "qr_id": str(datos.get("qr_id") or "") if re.fullmatch(r"[0-9a-f]{24}", str(datos.get("qr_id") or "")) else "",
     }
     if m["tipo"] not in TIPOS:
@@ -89,6 +94,8 @@ def validar(datos: dict) -> dict:
         raise ValueError("El CCI debe tener 20 dígitos.")
     if m["tipo"] == "deposito" and not ((m["numero"] or m["cci"]) and m["banco"] and m["titular"]):
         raise ValueError("Un depósito necesita banco, titular y número de cuenta o CCI.")
+    if m["tipo"] == "recaudacion" and not (m["banco"] and m["convenio"] and m["servicio"]):
+        raise ValueError("La cuenta recaudadora necesita el banco, la empresa que se busca en «Empresas varias» y el nombre de la cuenta.")
     if m["tipo"] in BILLETERAS and not (m["numero"] and m["titular"]):
         raise ValueError(f"{TIPOS[m['tipo']]} necesita el celular y el nombre del titular que verá quien paga.")
     if not m["para"]:
@@ -121,6 +128,9 @@ def texto_cuentas(solo_activas: bool = True) -> list[str]:
         partes = [m.get("nombre") or TIPOS.get(m.get("tipo"), "")]
         if m.get("banco") and m["banco"].lower() not in partes[0].lower():
             partes.append(m["banco"])
+        if m.get("tipo") == "recaudacion":
+            partes += [f"Empresas varias: {m.get('convenio', '')}", f"Cuenta: {m.get('servicio', '')}",
+                       "Código de usuario: DNI (para boleta) o RUC (para factura)"]
         if m.get("numero"):
             partes.append(("Celular " if m.get("tipo") in BILLETERAS else "N.º ") + m["numero"])
         if m.get("cci"):

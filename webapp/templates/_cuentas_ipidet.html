@@ -7,6 +7,8 @@
 <div><label class="block text-xs text-slate-600 mb-1">Titular</label><input name="titular" maxlength="160" value="{{ m.titular or titular }}" class="input w-full text-sm"></div>
 <div><label class="block text-xs text-slate-600 mb-1">Número de cuenta o celular</label><input name="numero" maxlength="40" value="{{ m.numero or '' }}" class="input w-full text-sm font-mono" autocomplete="off"></div>
 <div><label class="block text-xs text-slate-600 mb-1">CCI (20 dígitos)</label><input name="cci" maxlength="30" value="{{ m.cci or '' }}" class="input w-full text-sm font-mono" autocomplete="off"></div>
+<div><label class="block text-xs text-slate-600 mb-1">Empresas varias <span class="text-slate-400">(solo cuenta recaudadora)</span></label><input name="convenio" maxlength="80" value="{{ m.convenio or '' }}" class="input w-full text-sm" placeholder="Nombre con que se busca en el banco"></div>
+<div><label class="block text-xs text-slate-600 mb-1">Nombre de la cuenta <span class="text-slate-400">(solo cuenta recaudadora)</span></label><input name="servicio" maxlength="80" value="{{ m.servicio or '' }}" class="input w-full text-sm"></div>
 <div><label class="block text-xs text-slate-600 mb-1">Moneda</label><select name="moneda" class="input w-full text-sm">{% for k, v in monedas.items() %}<option value="{{ k }}" {% if m.moneda == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
 <div class="md:col-span-2"><label class="block text-xs text-slate-600 mb-1">Instrucciones</label><textarea name="instrucciones" rows="2" maxlength="600" class="input w-full text-sm" placeholder="Ej.: escribe tu nombre en el mensaje del Yape.">{{ m.instrucciones or '' }}</textarea></div>
 <div><label class="block text-xs text-slate-600 mb-1">QR (Yape o Plin)</label>

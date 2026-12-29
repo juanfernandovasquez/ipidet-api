@@ -151,7 +151,7 @@ def medio_permitido_web(orden: dict, metodo: dict | None = None, tarjeta: bool =
     """Una cuota de fraccionamiento se paga con tarjeta, depósito o transferencia (cuenta bancaria o recaudadora)."""
     if tarjeta or not es_cuota_de_fraccionamiento(orden):
         return True
-    return (metodo or {}).get("tipo") == "deposito"
+    return (metodo or {}).get("tipo") in ("deposito", "recaudacion")
 
 
 def guardar_reglas(cambios: dict) -> dict:
