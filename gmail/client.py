@@ -248,6 +248,8 @@ class GmailClient:
                     fecha = parsedate_to_datetime(m.get("Date", "")).astimezone(timezone.utc)
                 except Exception:
                     continue
+                if fecha > datetime.now(timezone.utc) + timedelta(hours=1):
+                    continue      # programado para después: aún no sale
                 para = {e.strip().lower() for k in ("To", "Cc", "Bcc") for _, e in getaddresses([_decodificar(m.get(k))]) if e}
                 res.append({"para": sorted(para), "fecha": fecha, "asunto": _decodificar(m.get("Subject"))})
         return res, uids[-1]
@@ -297,11 +299,12 @@ class GmailClient:
 
     @staticmethod
     def _nuestro_despues(conn, uids: list[bytes], desde: datetime, propias: set[str]) -> bytes | None:
-        """UID del primer mensaje escrito por una dirección nuestra después de `desde` (None si no hay)."""
+        """UID del primer mensaje escrito por una dirección nuestra después de `desde` (None si no hay).
+        Un reenvío entre nuestras cuentas no cuenta: nadie de fuera lo recibió."""
         if desde.tzinfo is None:          # MongoDB devuelve las fechas en UTC sin zona
             desde = desde.replace(tzinfo=timezone.utc)
         for uid in uids[-8:]:
-            _, data = conn.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (FROM DATE)])")
+            _, data = conn.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (FROM TO CC BCC DATE)])")
             for parte in data or []:
                 if not isinstance(parte, tuple):
                     continue
@@ -310,6 +313,9 @@ class GmailClient:
                     fecha = parsedate_to_datetime(cab.get("Date", ""))
                     fecha = (fecha if fecha.tzinfo else fecha.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
                 except Exception:
+                    continue
+                para = {e.strip().lower() for k in ("To", "Cc", "Bcc") for _, e in getaddresses([_decodificar(cab.get(k))]) if e}
+                if para and para <= propias:
                     continue
                 if email_de(cab.get("From", "")) in propias and fecha > desde:
                     return uid

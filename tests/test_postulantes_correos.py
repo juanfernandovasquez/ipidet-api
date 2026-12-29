@@ -7,6 +7,7 @@ from unittest import mock
 from bson import ObjectId
 
 from config import catalogos
+from gmail.client import GmailClient
 from webapp import agente_correo as ac, agente_db, agente_ia, convocatorias, db as pdb
 from webapp.sitio import ordenes
 
@@ -82,6 +83,18 @@ class TestEnviados(Base):
         self.assertEqual(ac._anotar_enviados(gmail), 1)
         ac._anotar_enviados(gmail)
         self.assertEqual([c.args[0] for c in gmail.enviados.call_args_list], [None, 77])
+
+
+class TestReenvioInterno(unittest.TestCase):
+    def test_solo_cuenta_lo_que_sale_de_ipidet(self):
+        propias = {"uno@ipidet.test", "dos@ipidet.test"}
+
+        def leer(para):
+            conn = mock.Mock()
+            conn.uid.return_value = ("OK", [(b"1", f"From: uno@ipidet.test\r\nTo: {para}\r\nDate: Tue, 29 Dec 2026 10:00:00 -0500\r\n\r\n".encode())])
+            return GmailClient._nuestro_despues(conn, [b"1"], datetime(2026, 12, 28), propias)
+        self.assertIsNone(leer("Dos <dos@ipidet.test>"))
+        self.assertEqual(leer("dos@ipidet.test, ana@ejemplo.com"), b"1")
 
 
 class TestOtroCorreo(Base):
