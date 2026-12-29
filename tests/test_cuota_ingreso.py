@@ -120,7 +120,9 @@ class PagoDeIngreso(unittest.TestCase):
         self.registrar([self.linea("cuota_ingreso_filial")])
         d = ordenes.detalle_ingreso(db.postulantes.find_one({}))
         self.assertEqual(([i["concepto"] for i in d["por_pagar"]], d["total_por_pagar"]), (["anual"], 350.0))
-        mid = self.alta()
+        with self.assertRaises(ValueError):                           # falta la anual: solo si el equipo lo decide
+            self.alta()
+        mid = self.alta(sin_pago=True)
         self.assertEqual(self.pago_anual(mid), [("2027", "debe", None)])
         # La cuota llega después: se registra igual y marca su pago
         r = self.registrar([self.linea("cuota_provincia")], numero="E001-11")
@@ -130,12 +132,14 @@ class PagoDeIngreso(unittest.TestCase):
     def test_alta_sin_pago_decidida_por_el_equipo(self):
         mid = self.alta(sin_pago=True)
         self.assertEqual(self.pago_anual(mid)[0][1], "debe")
-        self.assertIn("sin su cuota", db.postulantes.find_one({})["historial"][-1]["detalle"])
+        self.assertIn("sin completar: su cuota", db.postulantes.find_one({})["historial"][-1]["detalle"])
 
     def test_borrador_no_marca_pagada_la_cuota(self):
         self.registrar([self.linea("cuota_ingreso_filial"), self.linea("cuota_provincia")], numero="")
         self.assertEqual(self.pagos()["anual"]["estado"], "borrador")
-        mid = self.alta()
+        with self.assertRaises(ValueError):                           # primero se emite
+            self.alta()
+        mid = self.alta(sin_pago=True)
         self.assertEqual(self.pago_anual(mid)[0][1], "debe")
         self.assertTrue(db.comprobantes.find_one({})["items"][1]["payment_id"])   # al emitirse marcará su pago
 
@@ -193,6 +197,53 @@ class PagoDeIngreso(unittest.TestCase):
             with self.assertRaises(ordenes.Invalido):
                 ordenes.pagar_ingreso(persona)
 
+    def test_dos_comprobantes_y_alta(self):
+        """Ordinario: ingreso y cuota anual valen lo mismo, cada uno con su comprobante, y recién el alta."""
+        self.pos = self.postulante("Beto", "ORDINARIO", "lima")
+        def lineas(pago):
+            import re
+            t = self.c.get(f"/comprobantes?nuevo=1&postulante={self.pos}&pago={pago}").text
+            pre = json.loads(re.search(r'id="editor-ingreso"[^>]*>(.*?)</script>', t, re.S).group(1))
+            return [x["producto_id"] for p in pre["personas"] for x in p["lineas"]], pre["avisos"]
+        self.assertEqual(lineas("ingreso")[0], [self.prod["cuota_ingreso"]])
+        self.registrar([self.linea("cuota_ingreso")], numero="")
+        self.assertEqual(pdb.falta_para_alta(self.pagos())[0], "emitir el comprobante de su cuota de ingreso")
+        r = self.registrar([self.linea("cuota_anual")], numero="E001-20")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(pdb.borradores_ya_emitidos(), [])            # mismo monto y persona, pero es otro pago
+        db.comprobantes.update_one({"estado": "pre_registrado"}, {"$set": {"estado": "emitido", "numero": "B001-1"}})
+        self.assertEqual(pdb.falta_para_alta(self.pagos()), [])
+        self.assertEqual(lineas("anual")[0], [])
+        mid = self.alta()
+        anual = db.comprobantes.find_one({"numero": "E001-20"})
+        self.assertEqual(self.pago_anual(mid), [("2027", "pagado", str(anual["_id"]))])
+        self.assertTrue(all(c["socios"] == [mid] for c in db.comprobantes.find({})))
+
+    def test_web_paga_en_dos_partes(self):
+        persona = {"id": "1", "email": "ana@ejemplo.test", "nombre_completo": "Ana PRUEBA"}
+        with mock.patch.object(ordenes, "postulacion_aprobada", lambda p: db.postulantes.find_one({"_id": ObjectId(self.pos)})):
+            todo, _ = ordenes.pagar_ingreso(persona)
+            self.assertEqual(todo["monto"], 400.0)
+            o, _ = ordenes.pagar_ingreso(persona, "ingreso")          # cambia de idea: la anterior se anula
+            self.assertEqual((o["monto"], db.web_ordenes.find_one({"_id": ObjectId(todo["_id"])})["estado"]), (50.0, "anulada"))
+            self.assertEqual(ordenes.pagar_ingreso(persona, "ingreso")[0]["_id"], o["_id"])
+            ordenes.confirmar(o["_id"], "prueba", fecha_pago="2026-12-20", medio="Niubiz")
+            with self.assertRaises(ordenes.Invalido):
+                ordenes.pagar_ingreso(persona, "ingreso")
+            o2, _ = ordenes.pagar_ingreso(persona)
+            self.assertEqual((o2["monto"], [i["concepto"] for i in o2["items"]]), (350.0, ["anual"]))
+            ordenes.confirmar(o2["_id"], "prueba", fecha_pago="2026-12-28", medio="Transferencia bancaria")
+            with self.assertRaises(ordenes.Invalido):
+                ordenes.pagar_ingreso(persona)
+        self.assertEqual(db.comprobantes.count_documents({"estado": "pre_registrado"}), 2)      # un borrador por pago
+        self.assertEqual(db.postulantes.find_one({"_id": ObjectId(self.pos)})["pago_ingreso"]["monto"], 400.0)
+        self.assertEqual({k: self.pagos()[k]["fecha_pago"] for k in ("ingreso", "anual")},
+                         {"ingreso": "2026-12-20", "anual": "2026-12-28"})
+        db.comprobantes.update_many({}, {"$set": {"estado": "emitido"}})
+        mid = self.alta()
+        p = db.payments.find_one({"member_id": mid})
+        self.assertEqual((p["estado"], p["fecha_pago"], p["medio_pago"]), ("pagado", "2026-12-28", "Transferencia bancaria"))
+
     def test_correo_del_comprobante_va_al_postulante(self):
         cid = self.registrar([self.linea("cuota_ingreso_filial")]).json()["id"]
         self.assertEqual(pdb.get_comprobante_email_info(cid)["para_sugeridos"], ["ana@ejemplo.test"])
@@ -235,7 +286,7 @@ class PagoDeIngreso(unittest.TestCase):
             r = self.c.post(f"/comprobantes/{cid}/sunat/emitir").json()
             self.assertTrue(r["ok"], r)
             self.assertEqual((enviados, db.comprobantes.find_one({})["destinatario_nombre"]), ([of["nombre"]], of["nombre"]))
-            self.c.post(f"/postulantes/{self.pos}/alta")
+            self.c.post(f"/postulantes/{self.pos}/alta", data={"sin_pago": "1"})
         socio = db.members.find_one({})
         self.assertEqual((socio["apellidos"].upper(), socio["nombres"]), ("PRUEBA FICTICIA", "Ana Maria"))
 
@@ -261,11 +312,16 @@ class PagoDeIngreso(unittest.TestCase):
 
     def test_pantallas(self):
         t = self.c.get(f"/postulantes/{self.pos}").text
-        self.assertIn("Registra su pago de ingreso", t)
+        self.assertIn("Factura su pago", t)
         self.assertIn(f"/comprobantes?nuevo=1&postulante={self.pos}", t.replace("&amp;", "&"))
         t = self.c.get(f"/comprobantes?nuevo=1&postulante={self.pos}").text
         self.assertIn('"categoria": "filial"', t)
         self.registrar([self.linea("cuota_ingreso_filial")])
+        t = self.c.get(f"/postulantes/{self.pos}").text
+        self.assertIn("&pago=anual", t.replace("&amp;", "&"))
+        self.assertNotIn("Dar de alta como socio", t)
+        self.assertIn("Pago en curso", self.c.get("/postulantes").text)
+        self.registrar([self.linea("cuota_provincia")], numero="E001-11")
         self.assertIn("Dar de alta como socio", self.c.get(f"/postulantes/{self.pos}").text)
         self.assertIn("Listos para dar de alta", self.c.get("/postulantes").text)
         for et in ("consulta", "documentos", "evaluacion", "socio", "desistio"):

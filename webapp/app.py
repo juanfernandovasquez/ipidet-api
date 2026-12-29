@@ -2311,6 +2311,7 @@ def comprobantes_list(
     sort_dir: str = "desc",
     page:     int = 1,
     postulante: str = "",
+    pago:     str = "",
 ):
     estado = estado if estado in ("vigentes", "anulados", "borradores") else ""
     medio = medio.strip()[:80]
@@ -2348,7 +2349,7 @@ def comprobantes_list(
     return templates.TemplateResponse(request, "comprobantes.html", _ctx(
         request,
         borradores_duplicados = pdb.borradores_ya_emitidos(),
-        ingreso_precarga = _precarga_ingreso(postulante) if postulante else None,
+        ingreso_precarga = _precarga_ingreso(postulante, pago) if postulante else None,
         comprobantes   = docs,
         total          = total,
         stats          = stats,
@@ -2708,9 +2709,9 @@ async def comprobante_add(request: Request):
             "cruce_ok": cruce_ok, "cruce_alerts": cruce_alerts, "cruce_items": cruce}
 
 
-def _precarga_ingreso(ids: str) -> dict:
+def _precarga_ingreso(ids: str, solo: str = "") -> dict:
     """/comprobantes?nuevo=1&postulante=<id>,<id>: lo que el constructor llena para registrar el pago de ingreso de uno o
-    varios admitidos: sus datos y una línea por cada concepto que aún no pagan."""
+    varios admitidos: sus datos y una línea por cada concepto que aún no pagan. `solo` = «ingreso» o «anual»: solo ese (los pagan por separado)."""
     from webapp.sitio import ordenes as _ord
     oids = [ObjectId(x) for x in dict.fromkeys(ids.split(",")) if ObjectId.is_valid(x)][:40]
     docs = list(pdb.postulantes_col.find({"_id": {"$in": oids}}))
@@ -2727,13 +2728,17 @@ def _precarga_ingreso(ids: str) -> dict:
         if det["web_por_verificar"]:
             avisos.append(f"{quien} informó su pago en la página web: confírmalo en Pagos web.")
             continue
-        if not det["por_pagar"]:
+        cobrar = [i for i in det["por_pagar"] if solo not in pdb.CONCEPTOS_INGRESO or i["concepto"] == solo]
+        if det["por_pagar"] and not cobrar:
+            avisos.append(f"{quien} ya tiene registrada su {pdb.CONCEPTOS_INGRESO[solo].lower()}.")
+            continue
+        if not cobrar:
             avisos.append(f"{quien} ya tiene registrados todos sus pagos de ingreso.")
             continue
         persona = pdb.publico_col.find_one({"_id": ObjectId(d["prospecto_id"])}, {"dni": 1}) or {}
         personas.append({"id": pid, "nombre": quien, "dni": pdb._dni_de_postulante(d, persona), "member_id": d.get("member_id") or "",
                          "categoria": det["categoria"],
-                         "lineas": [{"producto_id": i["producto_id"], "monto": i["monto"]} for i in det["por_pagar"]]})
+                         "lineas": [{"producto_id": i["producto_id"], "monto": i["monto"]} for i in cobrar]})
     return {"personas": personas, "avisos": list(dict.fromkeys(avisos)), "volver": personas[0]["id"] if len(personas) == 1 else ""}
 
 
@@ -7101,16 +7106,23 @@ def _ordenar_postulantes(filas: list) -> list:
     return sorted(filas, key=lambda d: ("responder" not in d["acciones"], -d["req_hechos"]))
 
 
+def _con_pago(d: dict) -> bool:
+    ing = d.get("ingreso") or {}
+    return bool(ing.get("ingreso") or ing.get("anual") or ing.get("web_por_verificar"))
+
+
 def _grupos_postulantes(docs: list) -> list[dict]:
-    """[{etapa, titulo, filas}] en el orden del proceso, con lo más avanzado primero. Los aprobados se parten en dos:
-    quienes ya pagaron su cuota de ingreso (dar de alta) y quienes no (falta su pago)."""
+    """[{etapa, titulo, filas}] en el orden del proceso, con lo más avanzado primero. Los aprobados se parten en
+    tres: con sus dos pagos completos (dar de alta), con algo ya pagado o en borrador, y sin ningún pago."""
     grupos = []
     for et in ("aprobado", "evaluacion", "documentos", "consulta", "socio", *catalogos.ETAPAS_POSTULANTE_CIERRE):
         filas = _ordenar_postulantes([d for d in docs if d.get("etapa") == et])
         if et == "aprobado":
             listos = [d for d in filas if "alta" in d["acciones"]]
             grupos += [{"etapa": et, "titulo": "Listos para dar de alta", "filas": listos},
-                       {"etapa": et, "titulo": "Aprobados: falta registrar su pago", "filas": [d for d in filas if d not in listos]}]
+                       {"etapa": et, "titulo": "Pago en curso: falta completarlo antes del alta",
+                        "filas": [d for d in filas if d not in listos and _con_pago(d)]},
+                       {"etapa": et, "titulo": "Aprobados: aún no pagan", "filas": [d for d in filas if not _con_pago(d)]}]
         else:
             grupos.append({"etapa": et, "titulo": catalogos.ETAPAS_POSTULANTE[et][0], "filas": filas})
     return [g for g in grupos if g["filas"]]
@@ -7291,7 +7303,7 @@ def postulante_detalle(request: Request, postulante_id: str):
         convocatorias=_convocatorias.listar(),
         conv_estado=(lambda c: _convocatorias.estado(c) if c else None)(_convocatorias.por_id(d.get("convocatoria_id") or "")),
         web=_expediente_web(postulante_id),
-        ingreso=_ingreso_de_postulante(d),
+        ingreso=_ingreso_de_postulante(d), falta_alta=pdb.falta_para_alta(d.get("ingreso")),
         fecha_ingreso=(_convocatorias.por_id(d.get("convocatoria_id") or "") or {}).get("fecha_ingreso") or "",
         socio_ingreso=(pdb.members_col.find_one({"member_id": d["member_id"]}, {"fecha_ingreso": 1}) or {}).get("fecha_ingreso")
                       if d.get("member_id") else None,

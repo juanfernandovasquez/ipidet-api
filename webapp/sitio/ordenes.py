@@ -317,25 +317,30 @@ def detalle_ingreso(postulacion: dict) -> dict:
         i["pago"] = ya.get(i["concepto"])
     por_pagar = [i for i in items if not i["pago"]]
     return {"items": items, "total": round(sum(i["monto"] for i in items), 2), "faltan": faltan, "periodo": periodo,
-            "categoria": categoria, "por_pagar": por_pagar, "total_por_pagar": round(sum(i["monto"] for i in por_pagar), 2),
+            "categoria": categoria, "completo": bool(ya.get("ingreso") and ya.get("anual")), "por_pagar": por_pagar, "total_por_pagar": round(sum(i["monto"] for i in por_pagar), 2),
             "web_por_verificar": ya.get("web_por_verificar") or ""}
 
 
-def pagar_ingreso(persona: dict) -> tuple[dict, bool]:
+def pagar_ingreso(persona: dict, solo: str = "") -> tuple[dict, bool]:
     """Solo quien fue admitido (postulación «Aprobado») paga su ingreso desde la web. Los socios nunca lo ven.
-    No toca Cobranzas: todavía no es socio. Al confirmarse queda en su postulación y se aplica en el alta."""
+    Paga todo junto o, con `solo="ingreso"`, primero la cuota de ingreso y la anual después (decisión del usuario,
+    2026-12-29). No toca Cobranzas: todavía no es socio. Al confirmarse queda en su postulación y se aplica en el alta."""
     pos = postulacion_aprobada(persona)
     if not pos:
         raise Invalido("El pago de ingreso es solo para postulantes admitidos.")
-    if pos.get("pago_ingreso"):
-        raise Invalido("Tu pago de ingreso ya está registrado.")
     d = detalle_ingreso(pos)
     if not d["faltan"] and not d["por_pagar"]:
         raise Invalido("Tu pago de ingreso ya está registrado.")
-    pagar = [{k: v for k, v in i.items() if k != "pago"} for i in d["por_pagar"]]
+    pagar = [{k: v for k, v in i.items() if k != "pago"} for i in d["por_pagar"]
+             if solo != "ingreso" or i["concepto"] == "ingreso"]
+    if solo == "ingreso" and d["por_pagar"] and not pagar:
+        raise Invalido("Tu cuota de ingreso ya está registrada.")
+    total = round(sum(i["monto"] for i in pagar), 2)
     ya = ordenes_col.find_one({"clave": f"ingreso:{pos['_id']}", "activa": True})
-    if ya and ya.get("estado") == "por_pagar" and abs(float(ya.get("monto") or 0) - d["total_por_pagar"]) > 0.009:
-        anular(str(ya["_id"]), "sistema", "Cambió lo que falta pagar de su ingreso: se genera de nuevo.")
+    distinta = ya and ([i.get("concepto") for i in ya.get("items") or []] != [i["concepto"] for i in pagar]
+                       or abs(float(ya.get("monto") or 0) - total) > 0.009)
+    if distinta and ya.get("estado") == "por_pagar" and (ya.get("pasarela") or {}).get("estado") != "autorizando":
+        anular(str(ya["_id"]), "sistema", "Cambió lo que va a pagar de su ingreso: se genera de nuevo.")
         ya = None
     if ya:
         ya["_id"] = str(ya["_id"])
@@ -347,7 +352,7 @@ def pagar_ingreso(persona: dict) -> tuple[dict, bool]:
         "items": pagar, "periodo": d["periodo"],
         "descripcion": "Ingreso a IPIDET: " + " + ".join(i["descripcion"] for i in pagar),
         "cuenta_id": persona["id"], "email": persona["email"], "nombre": persona["nombre_completo"],
-        "member_id": None, "monto": d["total_por_pagar"], "estado": "por_pagar",
+        "member_id": None, "monto": total, "estado": "por_pagar",
     }, persona["email"])
 
 
@@ -520,15 +525,24 @@ def confirmar(orden_id: str, usuario: str, monto=None, fecha_pago: str = "", med
             # No toca Cobranzas (aún no es socio): queda en su postulación y se aplica al darle de alta.
             if abs(recibido - orden["monto"]) > 0.009:
                 raise Invalido(f"El ingreso es por {config.soles(orden['monto'])}: confírmalo completo o pide que corrija el pago.")
+            # Puede pagar en dos partes: cada concepto entra una sola vez, con su propia fecha, medio y solicitud.
+            conceptos = [{**i, "orden_id": orden["_id"], "fecha_pago": fecha, "medio": medio} for i in orden["items"]]
+            pos = {"_id": ObjectId(orden["postulante_id"]), "etapa": "aprobado"}
+            hist = _hist("pago de ingreso confirmado", usuario, config.soles(recibido))
             r = pdb.postulantes_col.update_one(
-                {"_id": ObjectId(orden["postulante_id"]), "etapa": "aprobado", "pago_ingreso": {"$exists": False}},
+                {**pos, "pago_ingreso": {"$exists": False}},
                 {"$set": {"pago_ingreso": {"orden_id": orden["_id"], "monto": recibido, "fecha_pago": fecha, "medio": medio,
-                                           "periodo": orden.get("periodo"), "items": orden["items"],
+                                           "periodo": orden.get("periodo"), "items": conceptos,
                                            "confirmado_por": usuario, "fecha": config.ahora()},
-                          "updated_at": config.ahora()},
-                 "$push": {"historial": _hist("pago de ingreso confirmado", usuario, config.soles(recibido))}})
+                          "updated_at": config.ahora()}, "$push": {"historial": hist}})
             if not r.matched_count:
-                raise Invalido("La postulación ya no está «Aprobado» o ya tiene su pago de ingreso: revísala antes de confirmar.")
+                r = pdb.postulantes_col.update_one(
+                    {**pos, "pago_ingreso": {"$exists": True},
+                     "pago_ingreso.items.concepto": {"$nin": [i["concepto"] for i in conceptos]}},
+                    {"$push": {"pago_ingreso.items": {"$each": conceptos}, "historial": hist},
+                     "$inc": {"pago_ingreso.monto": recibido}, "$set": {"updated_at": config.ahora()}})
+            if not r.matched_count:
+                raise Invalido("La postulación ya no está «Aprobado» o ya tiene pagado ese concepto: revísala antes de confirmar.")
             cambios["activa"] = False
         elif orden["tipo"] == "empresa":
             if abs(recibido - orden["monto"]) > 0.009:

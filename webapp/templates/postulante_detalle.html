@@ -69,23 +69,27 @@
     <h2 class="text-lg font-semibold text-slate-800">Informó su pago en la página web</h2>
     <p class="text-sm text-slate-600 mt-1">Confírmalo en Pagos web cuando veas el abono. Su comprobante se prepara solo.</p>
     {% if ve('sitio') %}<div class="mt-4"><a class="btn-primary text-sm" href="/sitio/pagos">Ir a Pagos web</a></div>{% endif %}
-    {% elif pagos.ingreso %}
+    {% elif not falta_alta %}
     <h2 class="text-lg font-semibold text-slate-800">Dale de alta como socio</h2>
     <p class="text-sm text-slate-600 mt-1">Se crea su ficha en el padrón como <b>{{ 'filial' if filial else 'ordinario' }}</b>.
-      {% if not pagos.anual %}Su cuota {{ ing.periodo }} queda por pagar y se cobra como a cualquier socio.
-      {% elif pagos.anual.estado == 'borrador' %}Su cuota {{ pagos.anual.periodo }} quedará pagada al emitir su comprobante.
-      {% elif pagos.anual.estado == 'credito' %}Su cuota {{ pagos.anual.periodo }} queda a cargo de {{ pagos.anual.empresa or 'su empresa' }}.
+      {% if pagos.anual.estado == 'credito' %}Su cuota {{ pagos.anual.periodo }} queda a cargo de {{ pagos.anual.empresa or 'su empresa' }}.
       {% else %}Su cuota {{ pagos.anual.periodo }} queda pagada.{% endif %}</p>
     <form method="post" action="/postulantes/{{ pos._id }}/alta" class="mt-4" data-confirm="¿Dar de alta a {{ quien }} como socio {{ 'filial' if filial else 'ordinario' }}? No se puede deshacer.">
       <label class="block text-sm text-slate-600 mb-3">Fecha de ingreso <input type="date" name="fecha_ingreso" required value="{{ fecha_ingreso }}" class="input text-sm w-44 ml-2">{% if not fecha_ingreso %} <span class="text-xs text-slate-500">Su convocatoria no la tiene: ponla en el Cronograma y saldrá sola.</span>{% endif %}</label>
       {% if not tiene_doc %}<label class="block text-sm text-slate-600 mb-3">DNI <input name="dni" required maxlength="12" class="input text-sm font-mono w-40 ml-2"> <span class="text-xs text-slate-500">Falta en su ficha y es obligatorio para el padrón.</span></label>{% endif %}
       <button class="btn-primary text-sm">Dar de alta como socio</button></form>
     {% else %}
-    <h2 class="text-lg font-semibold text-slate-800">Registra su pago de ingreso</h2>
-    <p class="text-sm text-slate-600 mt-1">Se registra en Comprobantes: el comprobante se abre con sus datos y montos. Con la cuota de ingreso pagada ya puedes darle de alta.</p>
+    {% set comp = '/comprobantes?nuevo=1&postulante=' ~ pos._id %}{% set nada = not pagos.ingreso and not pagos.anual %}
+    <h2 class="text-lg font-semibold text-slate-800">{{ 'Factura su pago' if nada else 'Antes del alta falta ' ~ falta_alta | join(' y ') }}</h2>
+    <p class="text-sm text-slate-600 mt-1">Puede pagar junto o en dos partes, cada una con su comprobante: primero la cuota de ingreso y después la cuota {{ ing.periodo }}. Con las dos emitidas le das de alta.</p>
     {% for x in ing.faltan or [] %}<p class="text-sm text-red-700 mt-1">Falta cargar en <a class="underline" href="/productos">Productos</a>: {{ x }}.</p>{% endfor %}
     <div class="flex flex-wrap items-center gap-2 mt-4">
-      {% if ve('billing') %}<a class="btn-primary text-sm" href="/comprobantes?nuevo=1&postulante={{ pos._id }}">Registrar pago</a>
+      {% if ve('billing') %}
+      {% set borradores = [pagos.ingreso, pagos.anual] | select | selectattr('estado', 'equalto', 'borrador') | map(attribute='comprobante_id') | unique | list %}
+      {% if puede('billing.emitir') %}{% for cid in borradores %}<a class="btn-primary text-sm" href="/comprobantes?estado=borradores&emitir={{ cid }}">Emitir su comprobante</a>{% endfor %}{% endif %}
+      {% if not pagos.ingreso %}<a class="btn-primary text-sm" href="{{ comp }}&pago=ingreso">Facturar cuota de ingreso</a>{% endif %}
+      {% if nada %}<a class="btn-ghost text-sm" href="{{ comp }}">Facturar ingreso y cuota {{ ing.periodo }} juntas</a>
+      {% elif not pagos.anual %}<a class="{{ 'btn-ghost' if borradores else 'btn-primary' }} text-sm" href="{{ comp }}&pago=anual">Facturar cuota {{ ing.periodo }}</a>{% endif %}
       {% else %}<span class="text-sm text-slate-500">Lo registra quien tiene acceso a Cobranzas.</span>{% endif %}
     </div>
     {% endif %}
@@ -126,8 +130,6 @@
         </li>
         {% endfor %}
       </ul>
-      {% if ing.por_pagar and pos.etapa == 'aprobado' and pagos.ingreso and ve('billing') and not pagos.web_por_verificar %}
-      <p class="px-5 py-3 border-t border-slate-100"><a class="btn-ghost text-sm" href="/comprobantes?nuevo=1&postulante={{ pos._id }}">Registrar lo que falta</a></p>{% endif %}
       {% if ing.por_vincular and ve('billing') %}
       <details class="px-5 py-3 border-t border-slate-100 text-sm">
         <summary class="cursor-pointer text-blue-700">¿Su comprobante ya está registrado?</summary>
@@ -140,15 +142,15 @@
         </ul>
       </details>
       {% endif %}
-      {% if pos.etapa == 'aprobado' and not pagos.ingreso %}
+      {% if pos.etapa == 'aprobado' and falta_alta %}
       <details class="px-5 py-3 border-t border-slate-100 text-sm" data-escribe>
-        <summary class="cursor-pointer text-slate-500">Dar de alta sin su pago</summary>
-        <form method="post" action="/postulantes/{{ pos._id }}/alta" class="mt-2" data-confirm="{{ quien }} no tiene registrada su cuota de ingreso. ¿Darle de alta como socio igual?">
+        <summary class="cursor-pointer text-slate-500">Dar de alta antes de completar sus pagos</summary>
+        <form method="post" action="/postulantes/{{ pos._id }}/alta" class="mt-2" data-confirm="A {{ quien }} le falta {{ falta_alta | join(' y ') }}. ¿Darle de alta como socio igual?">
           <input type="hidden" name="sin_pago" value="1">
-          <p class="text-slate-600 mb-2">Solo si IPIDET lo decidió así. Queda anotado, y su cuota {{ ing.periodo }} queda por pagar.</p>
+          <p class="text-slate-600 mb-2">Solo si IPIDET lo decidió así. Queda anotado lo que falta{% if not pagos.anual %}, y su cuota {{ ing.periodo }} queda por pagar en Cobranzas{% endif %}.</p>
           <label class="block text-sm text-slate-600 mb-3">Fecha de ingreso <input type="date" name="fecha_ingreso" required value="{{ fecha_ingreso }}" class="input text-sm w-44 ml-2">{% if not fecha_ingreso %} <span class="text-xs text-slate-500">Su convocatoria no la tiene: ponla en el Cronograma y saldrá sola.</span>{% endif %}</label>
           {% if not tiene_doc %}<label class="block text-sm text-slate-600 mb-3">DNI <input name="dni" required maxlength="12" class="input text-sm font-mono w-40 ml-2"> <span class="text-xs text-slate-500">Falta en su ficha y es obligatorio para el padrón.</span></label>{% endif %}
-          <button class="btn-ghost text-sm">Dar de alta sin pago</button></form>
+          <button class="btn-ghost text-sm">Dar de alta igual</button></form>
       </details>
       {% endif %}
     </section>

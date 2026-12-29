@@ -645,8 +645,8 @@ def _ingreso_de(p: dict, mias: list[dict]) -> dict | None:
     if not pos:
         return None
     d = ordenes.detalle_ingreso(pos)
-    pedido = next((o for o in mias if o.get("tipo") == "ingreso" and o.get("estado") != "anulada"), None)
-    return {**d, "pagado": bool(pos.get("pago_ingreso")) or not (d["faltan"] or d["por_pagar"]), "pedido": pedido}
+    pedido = next((o for o in mias if o.get("tipo") == "ingreso" and o.get("estado") in ("en_revision", "observada", "confirmando")), None)
+    return {**d, "pagado": d["completo"], "pedido": pedido}
 
 
 @router.get("/cuenta")
@@ -1138,7 +1138,7 @@ def api_pagar_ingreso(request: Request, datos: dict = Body(default={})):
     """Solo un postulante admitido: crea (o retoma) su pedido de ingreso. Un socio nunca llega aquí."""
     p = _con_cuenta(request)
     _limite(f"ingreso:{p['id']}", 10)
-    o, _ = ordenes.pagar_ingreso(p)
+    o, _ = ordenes.pagar_ingreso(p, "ingreso" if datos.get("solo") == "ingreso" else "")
     return _bien(ir=f"{BASE}/pagar/{o['_id']}")
 
 

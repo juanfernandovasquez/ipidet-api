@@ -137,7 +137,11 @@
         {% elif g.etapa == 'documentos' %}<button type="button" class="btn-primary text-sm" @click="pasar('evaluacion', 'En evaluación')">Pasar a evaluación</button>
         {% elif g.etapa == 'evaluacion' %}<button type="button" class="btn-primary text-sm" @click="pasar('aprobado', 'Aprobado')">Aprobar</button>
         <button type="button" class="btn-ghost text-sm" @click="cerrar('rechazado', 'No admitido')">No admitir</button>
-        {% elif ve('billing') %}<a class="btn-primary text-sm" :href="'/comprobantes?nuevo=1&postulante=' + ids.join(',')" x-text="ids.length > 1 ? 'Un solo comprobante para todos' : 'Registrar su pago'"></a>{% endif %}
+        {% elif ve('billing') and g.filas[0].acciones is defined and 'alta' not in g.filas[0].acciones %}
+        <span class="text-slate-600" x-show="ids.length > 1">En un solo comprobante:</span>
+        <a class="btn-primary text-sm" :href="'/comprobantes?nuevo=1&pago=ingreso&postulante=' + ids.join(',')">Facturar ingreso</a>
+        <a class="btn-ghost text-sm" :href="'/comprobantes?nuevo=1&pago=anual&postulante=' + ids.join(',')">Facturar cuota anual</a>
+        <a class="btn-ghost text-sm" :href="'/comprobantes?nuevo=1&postulante=' + ids.join(',')">Ambas</a>{% endif %}
         <button type="button" class="btn-ghost text-sm" @click="cerrar('desistio', 'Desistió')">Cerrar: desistió</button>
       </div>
       {% endif %}
@@ -209,10 +213,12 @@
             {% endif %}
             <td class="px-4 py-3 text-right whitespace-nowrap">
               {% if 'alta' in x.acciones %}
-              <form method="post" action="/postulantes/{{ x._id }}/alta" class="inline" data-confirm="¿Dar de alta a {{ x.persona.nombre_completo or x.persona.email }} como socio {{ 'filial' if x.sede == 'provincia' else 'ordinario' }}? Se crea su ficha en el padrón{% for cv in convocatorias if cv._id == x.convocatoria_id and cv.fecha_ingreso %} con fecha de ingreso {{ cv.fecha_ingreso | format_fecha }}{% endfor %}{% if not ing.anual %} y su primera cuota anual queda por pagar{% endif %}.">
+              <form method="post" action="/postulantes/{{ x._id }}/alta" class="inline" data-confirm="¿Dar de alta a {{ x.persona.nombre_completo or x.persona.email }} como socio {{ 'filial' if x.sede == 'provincia' else 'ordinario' }}? Se crea su ficha en el padrón{% for cv in convocatorias if cv._id == x.convocatoria_id and cv.fecha_ingreso %} con fecha de ingreso {{ cv.fecha_ingreso | format_fecha }}{% endfor %}.">
                 <input type="hidden" name="volver" value="lista"><button class="btn-primary text-sm">Dar de alta</button></form>
               {% elif aprob and ing.web_por_verificar and ve('sitio') %}<a class="btn-primary text-sm" href="/sitio/pagos">Verificar pago web</a>
-              {% elif aprob and ve('billing') %}<a class="btn-primary text-sm" href="/comprobantes?nuevo=1&postulante={{ x._id }}">Registrar pago</a>
+              {% elif 'emitir' in x.acciones and aprob and puede('billing.emitir') %}<a class="btn-primary text-sm" href="/comprobantes?estado=borradores&emitir={{ (ing.ingreso if ing.ingreso and ing.ingreso.estado == 'borrador' else ing.anual).comprobante_id }}">Emitir</a>
+              {% elif aprob and ve('billing') and not ing.ingreso %}<a class="btn-primary text-sm" href="/comprobantes?nuevo=1&pago=ingreso&postulante={{ x._id }}">Facturar ingreso</a>
+              {% elif aprob and ve('billing') and not ing.anual %}<a class="btn-primary text-sm" href="/comprobantes?nuevo=1&pago=anual&postulante={{ x._id }}">Facturar cuota anual</a>
               {% elif g.etapa == 'socio' and x.member_id %}<a class="btn-ghost text-sm" href="/members/{{ x.member_id }}">{{ x.member_id }}</a>
               {% elif 'responder' in x.acciones and x.correo_id and ve('inbox') %}<a class="btn-primary text-sm" href="/inbox?ver={{ x.correo_id }}">Responder</a>
               {% else %}<a class="btn-ghost text-sm" href="/postulantes/{{ x._id }}">Abrir</a>{% endif %}

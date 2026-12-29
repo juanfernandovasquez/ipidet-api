@@ -36,7 +36,7 @@
   <template x-if="ingreso">
     <div class="mx-3 sm:mx-5 mt-3 sm:mt-5 rounded-xl border border-green-200 bg-green-50 text-green-900 px-4 py-3 text-sm">
       <p class="font-semibold" x-text="ingreso.length === 1 ? 'Pago de ingreso de ' + ingreso[0].nombre : 'Pago de ingreso de ' + ingreso.length + ' nuevos asociados'"></p>
-      <p class="mt-0.5">Están las cuotas que aún no paga: quita con ✕ la que no corresponda a este pago. Completa la fecha y el medio de pago; al guardar, el pago queda en su postulación.<span x-show="ingreso.length === 1"> Si lo paga su empresa, cambia a «Factura».</span></p>
+      <p class="mt-0.5">Revisa que esté solo lo que cubre este pago (quita con ✕ lo que no corresponda). Completa la fecha y el medio de pago; al guardar, el pago queda en su postulación.<span x-show="ingreso.length === 1"> Si lo paga su empresa, cambia a «Factura».</span></p>
     </div>
   </template>
 
@@ -716,7 +716,7 @@ function editorComprobante() {
         this.resetForm();
         const pre = JSON.parse(document.getElementById('editor-ingreso').textContent);
         if (pre) {
-          u.searchParams.delete('postulante');
+          u.searchParams.delete('postulante'); u.searchParams.delete('pago');
           history.replaceState(null, '', u);
           this.$nextTick(() => pre.avisos.forEach(a => avisar(a, 'error')));
           if (!pre.personas.length) return;

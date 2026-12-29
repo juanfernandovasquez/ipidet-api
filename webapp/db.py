@@ -4571,6 +4571,16 @@ def borradores_ya_emitidos() -> list[dict]:
         # Primero por FK: el pago de este borrador ya tiene un comprobante emitido (dato exacto).
         ya = [c for c in pagos_ya_facturados(b.get("items") or [], excluir_id=str(b["_id"])) if not c["borrador"]]
         otro = {"_id": ya[0]["comprobante_id"], "numero": ya[0]["numero"]} if ya else None
+        # Un pago de ingreso se reconoce solo por su postulación y su producto: el ingreso y la cuota anual pueden valer
+        # lo mismo, y una empresa paga por varios admitidos. Solo se compara con lo que no dice de quién es.
+        de_ingreso = [i for i in b.get("items") or [] if i.get("postulante_id")]
+        if de_ingreso:
+            if not otro:
+                otro = comprobantes_col.find_one({"estado": base["estado"], "tipo": {"$ne": "nota_credito"},
+                    "anulado_por_nc": {"$ne": True}, "$or": [{"items": {"$elemMatch": {
+                        "postulante_id": i["postulante_id"], "producto_id": i.get("producto_id")}}} for i in de_ingreso]}, {"numero": 1})
+            base["items"] = {"$not": {"$elemMatch": {"$or": [{"postulante_id": {"$nin": [None, ""]}},
+                                                             {"payment_id": {"$nin": [None, ""]}}]}}}
         if not otro and ors:
             otro = comprobantes_col.find_one({**base, "$or": ors}, {"numero": 1})
         if not otro and b.get("destinatario_nombre"):
@@ -6895,7 +6905,7 @@ def pagos_de_ingreso(postulaciones: list[dict], excluir_comprobante: str = "") -
             if it.get("concepto") in CONCEPTOS_INGRESO:
                 res[str(d["_id"])][it["concepto"]] = {
                     "estado": "sin_comprobante", "web": True, "comprobante_id": "", "numero": "", "tipo": "",
-                    "fecha_pago": pi.get("fecha_pago") or "", "medio": pi.get("medio") or "",
+                    "fecha_pago": it.get("fecha_pago") or pi.get("fecha_pago") or "", "medio": it.get("medio") or pi.get("medio") or "",
                     "monto": float(it.get("monto") or 0), "empresa": "", "periodo": it.get("periodo") or pi.get("periodo") or ""}
     q: dict = {"items.postulante_id": {"$in": list(res)}, "estado": {"$ne": "anulado"}, "anulado_por_nc": {"$ne": True},
                "tipo": {"$ne": "nota_credito"}}
@@ -7061,11 +7071,23 @@ def _unir_comprobantes_de_ingreso(postulante_id: str, member_id: str) -> None:
                 sync_comp_credito_to_payments(cid, "debe")
 
 
+def falta_para_alta(pagos: dict | None) -> list[str]:
+    """Lo que falta para darle de alta (decisión del usuario, 2026-12-29): su cuota de ingreso y su primera cuota anual,
+    cada una con su comprobante emitido, juntas o por separado. Una factura al crédito ya emitida cuenta. Vacío = listo."""
+    faltan = []
+    for k, nombre in (("ingreso", "su cuota de ingreso"), ("anual", "su primera cuota anual")):
+        x = (pagos or {}).get(k)
+        if not x:
+            faltan.append(nombre)
+        elif x["estado"] == "borrador":
+            faltan.append(f"emitir el comprobante de {nombre}")
+    return faltan
+
+
 def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, usuario: str, sin_pago: bool = False,
                                fecha_ingreso: str = "") -> str:
-    """Único paso que crea al socio: solo desde «Aprobado» y con su cuota de ingreso pagada (`sin_pago` = el equipo decide
-    darle de alta igual; queda anotado). Su primera cuota anual nace pagada si ya la pagó; si no, «debe», y sigue el
-    camino de cualquier socio. Su fecha de ingreso es la de su convocatoria, salvo que se indique otra. Devuelve el member_id."""
+    """Único paso que crea al socio: solo desde «Aprobado» y con sus dos pagos completos (`falta_para_alta`; `sin_pago` = el
+    equipo decide darle de alta igual y queda anotado). Su primera cuota anual nace pagada si ya la pagó; si no, «debe». Su fecha de ingreso es la de su convocatoria, salvo que se indique otra. Devuelve el member_id."""
     d = postulantes_col.find_one({"_id": ObjectId(postulante_id)})
     if not d:
         raise ValueError("Postulación no encontrada")
@@ -7076,8 +7098,9 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
     if socio:
         raise ValueError(f"Su correo ya pertenece al socio {socio.get('member_id')}")
     pagos = pagos_de_ingreso([d])[str(d["_id"])]
-    if not pagos["ingreso"] and not sin_pago:
-        raise ValueError("Falta su cuota de ingreso: registra primero su comprobante")
+    faltan = falta_para_alta(pagos)
+    if faltan and not sin_pago:
+        raise ValueError("Antes del alta falta " + " y ".join(faltan))
     # Su categoría se fija aquí, al inscribirse, con la que decidió el equipo en la postulación (sede lima → ordinario,
     # provincia → filial): de ella sale la cuota de cada año, aunque después se mude.
     categoria = "filial" if d.get("sede") == "provincia" else "ordinario"
@@ -7092,7 +7115,7 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
                                       ubicacion=departamento_de(persona.get("ciudad")), categoria=categoria, cuota_desde=primera,
                                       fecha_ingreso=fecha_ingreso, dni=_dni_de_postulante(d, persona) or _otro_documento_de_postulante(d))
     # Desde aquí ya es socio: primero se cierra la postulación, así un error al unir pagos no permite otra alta
-    detalle = mid + ("" if pagos["ingreso"] else " · sin su cuota de ingreso registrada")
+    detalle = mid + (" · sin completar: " + " y ".join(faltan) if faltan else "")
     postulantes_col.update_one({"_id": d["_id"]}, {
         "$set": {"etapa": "socio", "etapa_desde": datetime.now(timezone.utc), "member_id": mid, "proxima_accion": "",
                  "fecha_seguimiento": "", "updated_at": datetime.now(timezone.utc)},
@@ -7102,7 +7125,8 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
     anual_web = next((i for i in pi.get("items") or [] if i.get("concepto") == "anual"), None)
     if anual_web:   # pagó en la página web y el equipo (o Niubiz) lo confirmó: su primera cuota nace pagada (R3)
         update_payment(get_or_create_payment(mid, anual_web["periodo"]), estado="pagado",
-                       fecha_pago=pi.get("fecha_pago") or None, medio=pi.get("medio") or None,
+                       fecha_pago=anual_web.get("fecha_pago") or pi.get("fecha_pago") or None,
+                       medio=anual_web.get("medio") or pi.get("medio") or None,
                        pagado_por="Pago de ingreso (web)")
     _unir_comprobantes_de_ingreso(postulante_id, mid)
     return mid
@@ -7126,7 +7150,8 @@ def _dni_de_postulante(d: dict, persona: dict) -> str:
 # sirve también de filtro (`accion=`). Las etapas son lógica (catalogos.ETAPAS_POSTULANTE).
 ACCIONES_POSTULANTE = {
     "responder":  ("Esperan respuesta", "La persona escribió último y nadie le respondió", "red"),
-    "alta":       ("Listos para dar de alta", "Aprobados que ya pagaron su cuota de ingreso", "green"),
+    "alta":       ("Listos para dar de alta", "Aprobados con su cuota de ingreso y su primera cuota anual ya facturadas", "green"),
+    "cuota_anual": ("Falta su primera cuota anual", "Ya pagaron su cuota de ingreso: cuando paguen la anual, factúrala y dales de alta", "amber"),
     "emitir":     ("Comprobante por emitir", "Su pago está en un borrador de Comprobantes", "amber"),
     "entrevista": ("Programar entrevista", "En evaluación y sin fecha de entrevista", "green"),
     "vencido":    ("Seguimiento vencido", "La fecha de seguimiento ya pasó", "red"),
@@ -7146,8 +7171,11 @@ def acciones_de_postulante(d: dict) -> set:
     elif d.get("etapa") != "consulta" and uc.get("de") == "ipidet" and (d.get("dias_sin_comunicacion") or 0) > DIAS_SIN_CONTACTO:
         a.add("sin_contacto")
     ing = d.get("ingreso") or {}
-    if d.get("etapa") == "aprobado" and ing.get("ingreso"):
-        a.add("alta")
+    if d.get("etapa") == "aprobado":
+        if not falta_para_alta(ing):
+            a.add("alta")
+        elif ing.get("ingreso") and not ing.get("anual"):
+            a.add("cuota_anual")
     if any((ing.get(k) or {}).get("estado") == "borrador" for k in CONCEPTOS_INGRESO):
         a.add("emitir")
     if d.get("etapa") == "evaluacion" and not d.get("entrevista_fecha") \

@@ -76,7 +76,10 @@
             <a class="btn btn--primario btn--chico" href="{{ B }}/pagar/{{ ingreso.pedido._id }}">{{ 'Ver mi pago' if ingreso.pedido.estado == 'en_revision' else 'Continuar con el pago' }}</a>
             <span class="estado estado--pendiente">{{ estados[ingreso.pedido.estado][0] }}</span>
           {% else %}
-            <button class="btn btn--primario btn--chico" type="button" data-post="{{ B }}/api/ingreso/pagar">Pagar mi ingreso {{ i('flecha') }}</button>
+            {% if ingreso.por_pagar | length > 1 %}<p class="suave">Puedes pagar todo junto o empezar por la cuota de ingreso y pagar la anual después. Tu alta como asociado se completa con las dos.</p>
+            <button class="btn btn--primario btn--chico" type="button" data-post="{{ B }}/api/ingreso/pagar">Pagar todo · {{ ingreso.total_por_pagar | soles }}</button>
+            {% for it in ingreso.por_pagar if it.concepto == 'ingreso' %}<button class="btn btn--borde btn--chico" type="button" data-post="{{ B }}/api/ingreso/pagar" data-cuerpo='{"solo": "ingreso"}'>Pagar solo la cuota de ingreso · {{ it.monto | soles }}</button>{% endfor %}
+            {% else %}<button class="btn btn--primario btn--chico" type="button" data-post="{{ B }}/api/ingreso/pagar">Pagar {{ ingreso.por_pagar[0].descripcion }} {{ i('flecha') }}</button>{% endif %}
             <p class="estado-form" role="status"></p>
           {% endif %}
         {% endif %}

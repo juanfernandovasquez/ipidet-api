@@ -80,8 +80,9 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
 - **DNI primero** (2026-12-25): toda cuenta nueva de la página web y todo socio nuevo se registran con su documento; con
   el DNI, los nombres y apellidos son los oficiales, no los que alguien escribe. Las cuentas y socios anteriores pueden
   no tenerlo y siguen igual: se comprueba cuando actualicen sus datos.
-- El **alta** pide la cuota de ingreso pagada. Recién ahí aparece en el padrón; su primera cuota anual queda pagada si ya
-  la pagó y, si no, queda por cobrar como la de cualquier socio.
+- El **alta** pide las dos: cuota de ingreso y primera cuota anual, cada una con su comprobante emitido (2026-12-29). Si
+  las paga por separado, se factura primero el ingreso, después la cuota anual y recién se le da de alta y aparece en el
+  padrón. Solo si IPIDET lo decide entra antes; queda anotado y su cuota anual queda por cobrar.
 
 ## 4. Cuota anual y cobranza
 
