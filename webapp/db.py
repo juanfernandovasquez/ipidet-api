@@ -5002,7 +5002,7 @@ def sync_comp_credito_to_payments(comprobante_id: str, nuevo_estado: str, fecha_
     empresa = comp.get("empresa") or None
     for item in (comp.get("items") or []):
         pid = item.get("payment_id")
-        if not pid or item.get("tipo_pago") != "principal":
+        if not pid or item.get("tipo_pago") != "principal" or item.get("nc_id"):   # lo de una nota de crédito lo decidió ella
             continue
         try:
             update_payment(pid, estado=nuevo_estado,
@@ -5033,6 +5033,44 @@ def cobrar_cuota_credito(comprobante_id: str, numero: int | None, fecha: str) ->
     if todas:
         sync_comp_credito_to_payments(comprobante_id, "pagado", cambios["fecha_cobro"])
     return {"cuotas": cuotas, "cobrado": todas}
+
+
+def cobrar_segun_banco(comprobante_id: str, cubiertas: dict[int, str]) -> bool:
+    """Una factura al crédito dice lo mismo que el banco (decisión del usuario, 2026-12-29): la cuota cuyo abono está
+    conciliado queda cobrada con la fecha del banco, y si se quita esa conciliación vuelve a pendiente. `cubiertas` =
+    {n.º de cuota: fecha del abono} (bancos.cobrar_creditos). Lo cobrado a mano no se toca. True si algo cambió."""
+    comp = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)}, SIN_XML)
+    if (not comp or comp.get("estado") in ("anulado", "pre_registrado") or comp.get("anulado_por_nc")
+            or comp.get("tipo") == "nota_credito" or not forma_pago.es_credito(comp)):
+        return False
+    cuotas = forma_pago.cuotas_de(comp)
+    antes = [dict(c) for c in cuotas]
+    for c in cuotas:
+        fecha = cubiertas.get(int(c["numero"]))
+        if fecha and (c["estado"] != "pagado" or c.get("por_banco")):
+            c.update(estado="pagado", fecha_pago=fecha, por_banco=True)
+        elif not fecha and c.pop("por_banco", None):
+            c.update(estado="pendiente", fecha_pago="")
+    if cuotas == antes:
+        return False
+    cambios: dict = {"cuotas_credito": cuotas}
+    todas = all(c["estado"] == "pagado" for c in cuotas)
+    if todas:
+        cobro = max(c["fecha_pago"] for c in cuotas)
+        cambios.update(estado_credito="cobrado", fecha_cobro=cobro)
+        # Sin fecha de pago, con la que puso el banco antes o con una posterior al abono (la del vencimiento): manda el banco
+        if comp.get("fecha_pago_por_banco") or not comp.get("fecha_pago") or comp["fecha_pago"] > cobro:
+            cambios.update(fecha_pago=cobro, fecha_pago_por_banco=True)
+    else:
+        cambios.update(estado_credito="pendiente", fecha_cobro="")
+        if comp.get("fecha_pago_por_banco"):
+            cambios.update(fecha_pago="", fecha_pago_por_banco=False)
+    comprobantes_col.update_one({"_id": comp["_id"]}, {"$set": cambios})
+    if todas:
+        sync_comp_credito_to_payments(comprobante_id, "pagado", cambios["fecha_cobro"])
+    elif all(c["estado"] == "pagado" for c in antes):
+        sync_comp_credito_to_payments(comprobante_id, "debe")
+    return True
 
 
 def numero_ocupado(tipo: str, numero: str, excluir_id: str | None = None) -> dict | None:

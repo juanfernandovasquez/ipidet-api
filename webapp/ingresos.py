@@ -12,7 +12,8 @@ Colección `ingresos_depositos`: numero, fecha, operacion (+ operacion_n, única
 [{comprobante_id, cuota, monto}], total, comision, abono, cuenta, medio, origen (comprobantes | banco), estado
 (vigente | anulado), movimiento_id, historial. El N.º de operación de un ingreso se escribe solo aquí (Comprobantes);
 Cobranzas lo lee del comprobante de cada pago (FK). Nada se deduce: todo va por FK y por el N.º de operación (R8).
-Nunca cambia el estado de comprobantes ni de pagos (R3): registrar un cobro sigue siendo de Comprobantes/Cobranzas.
+Nunca escribe estados de pagos (R3). Una cuota al crédito queda cobrada sola cuando su abono está conciliado en Bancos
+(`bancos.cobrar_creditos` → `db.cobrar_segun_banco`).
 """
 import re
 from datetime import date, datetime, timezone
@@ -256,7 +257,10 @@ def editar(deposito_id: str, datos: dict, usuario: str) -> tuple[dict, bool]:
     soltar = op_n != dep.get("operacion_n") or abs(cambios["abono"] - float(dep.get("abono") or 0)) >= TOLERANCIA
     depositos_col.update_one({"_id": dep["_id"]}, {"$set": cambios, "$push": {"historial": _hist("Corregido", usuario)}})
     dep = depositos_col.find_one({"_id": dep["_id"]})
-    return dep, (_soltar_del_banco(dep, f"se corrigió el depósito N.º {dep['numero']}") if soltar else False)
+    soltado = _soltar_del_banco(dep, f"se corrigió el depósito N.º {dep['numero']}") if soltar else False
+    from webapp import bancos
+    bancos.cobrar_creditos({p["comprobante_id"] for p in partes})   # cambió cuánto va a cada cuota
+    return dep, soltado
 
 
 def quitar(deposito_id: str, comprobante_id: str, cuota, usuario: str) -> tuple[dict, bool]:

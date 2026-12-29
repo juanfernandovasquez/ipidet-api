@@ -164,9 +164,9 @@
     <p class="text-xs text-slate-500 mb-4">El Excel «Últimos movimientos» del BCP, del rango que quieras (una semana, lo que va del mes). Si se cruza con otra
       descarga, lo repetido no se vuelve a registrar. Quedan como <b>previos</b> hasta que subas el estado de cuenta del mes, que los confirma.</p>
     <form method="post" action="/bancos/movimientos" enctype="multipart/form-data" class="flex flex-wrap items-center gap-3">
-      <label for="archivo-movs" class="flex-1 min-w-[240px] flex items-center gap-3 rounded-xl border-2 border-dashed border-slate-200 hover:border-brand-300 hover:bg-slate-50 px-4 py-3 cursor-pointer">
+      <label for="archivo-movs" class="flex-1 min-w-[240px] flex items-center gap-3 rounded-xl border-2 border-dashed border-slate-200 hover:border-brand-300 hover:bg-slate-50 px-4 py-5 cursor-pointer">
         <i class="fa-solid fa-file-excel text-xl text-emerald-700" aria-hidden="true"></i>
-        <span class="text-sm text-slate-700" x-show="!nombre">Elige el Excel de movimientos</span>
+        <span class="text-sm text-slate-700" x-show="!nombre">Arrastra aquí el Excel de movimientos o <span class="text-blue-700 underline">elígelo</span></span>
         <span class="text-sm font-medium text-slate-800" x-show="nombre" x-cloak x-text="nombre"></span>
         <input id="archivo-movs" type="file" name="archivo" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required class="sr-only"
                @change="nombre = $event.target.files[0]?.name || ''">
@@ -177,20 +177,17 @@
 
   <!-- Subir -->
   <section id="subir-eecc" class="bg-white rounded-2xl border border-slate-200 p-5 scroll-mt-20"
-           x-data="{ nombre: '', arrastrando: false }">
+           x-data="{ nombre: '' }">
     <h2 class="font-semibold text-slate-800 mb-1">Subir el estado de cuenta del mes</h2>
     <p class="text-xs text-slate-500 mb-4">PDF del BCP tal como lo descargas (cuenta corriente). Se valida que el resumen, los movimientos y los saldos cuadren; si no, no se carga nada.
       Si el mes ya tenía movimientos previos, cada uno se confirma con su línea del estado de cuenta y conserva lo conciliado.</p>
     <form method="post" action="/bancos/subir" enctype="multipart/form-data" x-ref="form">
       <label for="archivo-eecc"
-             class="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-6 py-10 text-center cursor-pointer transition-colors"
-             :class="arrastrando ? 'border-brand-500 bg-brand-50' : 'border-slate-200 hover:border-brand-300 hover:bg-slate-50'"
-             @dragover.prevent="arrastrando = true" @dragleave.prevent="arrastrando = false"
-             @drop.prevent="arrastrando = false; $refs.archivo.files = $event.dataTransfer.files; nombre = $event.dataTransfer.files[0]?.name || ''">
+             class="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 hover:border-brand-300 hover:bg-slate-50 px-6 py-10 text-center cursor-pointer transition-colors">
         <i class="fa-solid fa-file-pdf text-3xl text-slate-300" aria-hidden="true"></i>
         <span class="text-sm text-slate-700" x-show="!nombre">Arrastra aquí el PDF o <span class="text-blue-700 underline">elígelo</span></span>
         <span class="text-sm font-medium text-slate-800" x-show="nombre" x-cloak x-text="nombre"></span>
-        <input id="archivo-eecc" x-ref="archivo" type="file" name="archivo" accept="application/pdf,.pdf" required class="sr-only"
+        <input id="archivo-eecc" type="file" name="archivo" accept="application/pdf,.pdf" required class="sr-only"
                @change="nombre = $event.target.files[0]?.name || ''">
       </label>
       <div class="mt-3 flex justify-end">

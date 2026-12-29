@@ -25,9 +25,10 @@
           → fechas → Buscar → Descargar reportes → Descargar detalle → Excel.</p>
         {% if ultimo_reporte %}<p class="text-xs text-slate-500 mt-1">Cargado hasta el {{ ultimo_reporte | format_fecha }}. Las fechas repetidas no se duplican.</p>{% endif %}</div>
     </div>
-    <form method="post" action="/bancos/niubiz/subir" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2 mt-3">
+    <form method="post" action="/bancos/niubiz/subir" enctype="multipart/form-data" data-soltar
+          class="flex flex-wrap items-center gap-2 mt-3 rounded-xl border-2 border-dashed border-slate-200 p-3">
       <label class="btn-ghost cursor-pointer relative"><i class="fa-solid fa-paperclip mr-1" aria-hidden="true"></i>
-        <span x-text="nombres.length ? nombres.join(' + ') : 'Elegir archivos'">Elegir archivos</span>
+        <span x-text="nombres.length ? nombres.join(' + ') : 'Arrastra aquí los archivos o elígelos'">Arrastra aquí los archivos o elígelos</span>
         <input type="file" name="archivo" accept=".xlsx,.csv,.txt" multiple class="sr-only" required @change="nombres = [...$event.target.files].map(a => a.name)"></label>
       <button type="submit" class="btn-primary" :disabled="nombres.length === 0"><i class="fa-solid fa-upload mr-1" aria-hidden="true"></i>Subir</button>
     </form>

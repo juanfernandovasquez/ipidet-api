@@ -23,7 +23,8 @@ def cuotas_de(comp: dict) -> list[dict]:
     if comp.get("cuotas_credito"):
         return [{"numero": c.get("numero") or n, "monto": float(tributos.dinero(c.get("monto"))),
                  "fecha_venc": c.get("fecha_venc") or "", "estado": c.get("estado") or "pendiente",
-                 "fecha_pago": c.get("fecha_pago") or ""}
+                 "fecha_pago": c.get("fecha_pago") or "",
+                 **({"por_banco": True} if c.get("por_banco") else {})}   # la cobró su abono conciliado en Bancos
                 for n, c in enumerate(comp["cuotas_credito"], 1)]
     if comp.get("fecha_vencimiento"):
         cobrado = comp.get("estado_credito") == "cobrado"

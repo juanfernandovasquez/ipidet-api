@@ -915,7 +915,56 @@ def _guardar_conciliacion(mov: dict, vinculos: list[dict], categoria: str, nota:
     # Sin vínculos no se guarda `claves` (el índice único es disperso: una lista vacía chocaría entre movimientos)
     cambios = ({"$set": {"conciliacion": conc, "claves": claves}} if claves
                else {"$set": {"conciliacion": conc}, "$unset": {"claves": ""}})
-    movimientos_col.update_one({"_id": mov["_id"]}, cambios)
+    antes = movimientos_col.find_one_and_update({"_id": mov["_id"]}, cambios) or {}
+    if mov["monto"] > 0:
+        cobrar_creditos(_comprobantes_de_vinculos(vinculos + ((antes.get("conciliacion") or {}).get("vinculos") or [])))
+
+
+def _comprobantes_de_vinculos(vinculos: list[dict]) -> set[str]:
+    """Los comprobantes detrás de lo ligado a un movimiento, solo por FK."""
+    from webapp import db as pdb, ingresos
+    ids: set = set()
+    for v in vinculos or []:
+        if v["tipo"] == "comprobante":
+            ids.add(str(v["id"]))
+        elif v["tipo"] == "deposito":
+            ids |= {p["comprobante_id"] for p in (ingresos.depositos_col.find_one({"_id": _oid(v["id"])}) or {}).get("partes") or []}
+        elif v["tipo"] == "pago":
+            ids.add(str((pdb.payments_col.find_one({"_id": _oid(v["id"])}, {"comprobante_id": 1}) or {}).get("comprobante_id") or ""))
+    return {i for i in ids if _oid(i)}
+
+
+def cobrar_creditos(ids) -> int:
+    """Pone al día las cuotas de esas facturas al crédito con lo conciliado en el banco: una cuota está cobrada cuando
+    sus depósitos conciliados la cubren completa, o cuando la factura entera (o todos sus pagos) está ligada a abonos.
+    Se llama al ligar, al quitar y al corregir un depósito. Devuelve cuántas cambiaron."""
+    from webapp import db as pdb, ingresos
+    n = 0
+    for c in pdb.comprobantes_col.find({"_id": {"$in": [_oid(i) for i in ids if _oid(i)]}, "tipo": "factura"}, pdb.SIN_XML):
+        cuotas = forma_pago.cuotas_de(c)
+        if not cuotas:
+            continue
+        cid = str(c["_id"])
+        deps = list(ingresos.depositos_col.find({"estado": "vigente", "partes.comprobante_id": cid}))
+        pagos = {clave_vinculo("pago", it["payment_id"]) for it in c.get("items") or []
+                 if it.get("payment_id") and it.get("tipo_pago") == "principal" and not it.get("nc_id")}
+        hallados = estado_de_registros([clave_vinculo("deposito", str(d["_id"])) for d in deps]
+                                       + [clave_vinculo("comprobante", cid)] + list(pagos))
+        cubiertas: dict = {}
+        if deps:
+            for q in cuotas:
+                partes = [(hallados[k]["fecha"], float(p["monto"])) for d in deps
+                          if (k := clave_vinculo("deposito", str(d["_id"]))) in hallados
+                          for p in d["partes"] if p["comprobante_id"] == cid and str(p.get("cuota")) == str(q["numero"])]
+                if partes and sum(m for _, m in partes) >= q["monto"] - TOLERANCIA:
+                    cubiertas[int(q["numero"])] = max(f for f, _ in partes)
+        else:
+            directo = hallados.get(clave_vinculo("comprobante", cid))
+            fecha = directo["fecha"] if directo else (max(hallados[k]["fecha"] for k in pagos)
+                                                      if pagos and pagos <= set(hallados) else "")
+            cubiertas = {int(q["numero"]): fecha for q in cuotas} if fecha else {}
+        n += pdb.cobrar_segun_banco(cid, cubiertas)
+    return n
 
 
 def conciliar(mov_id: str, vinculos: list[dict], categoria: str = "", nota: str = "", usuario: str = "",
@@ -1056,9 +1105,11 @@ def deposito_desde_banco(mov: dict, regs: list[dict], categoria: str, usuario: s
 
 def desconciliar(mov_id: str, usuario: str = "") -> None:
     bancos_niubiz.liberar(str(_oid(mov_id)))
-    movimientos_col.update_one({"_id": _oid(mov_id)},
-                               {"$set": {"conciliacion": {"estado": "pendiente", "usuario": usuario, "fecha": _ahora()}},
-                                "$unset": {"claves": ""}})
+    antes = movimientos_col.find_one_and_update(
+        {"_id": _oid(mov_id)}, {"$set": {"conciliacion": {"estado": "pendiente", "usuario": usuario, "fecha": _ahora()}},
+                                "$unset": {"claves": ""}}) or {}
+    if (antes.get("monto") or 0) > 0:
+        cobrar_creditos(_comprobantes_de_vinculos((antes.get("conciliacion") or {}).get("vinculos")))
 
 
 def auto_conciliar(estado_id) -> dict:

@@ -3255,6 +3255,10 @@ async def comprobante_update(comprobante_id: str, request: Request):
             return JSONResponse({"ok": False, "error": "La forma de pago y las cuotas de un comprobante en SUNAT no se "
                                                        "editan aquí."}, status_code=409)
         cuotas_credito = antes
+    else:   # portal SOL: si las cuotas son las mismas, conservan lo ya cobrado (el formulario no lo trae)
+        antes = forma_pago.cuotas_de(actual_completo)
+        if [(c["monto"], c["fecha_venc"]) for c in antes] == [(c["monto"], c["fecha_venc"]) for c in cuotas_credito]:
+            cuotas_credito = antes
     fecha_vencimiento = cuotas_credito[-1]["fecha_venc"] if cuotas_credito else ""
 
     fields = {
@@ -3445,6 +3449,8 @@ async def comprobante_cobrar(comprobante_id: str, request: Request):
         try:
             _ingresos.registrar([{"comprobante_id": comprobante_id, "cuota": numero}], fecha_cobro, operacion,
                                 _usuario(request))
+            from webapp import bancos as _bancos
+            _bancos.ligar_operacion(operacion, fecha_cobro)
         except ValueError as e:
             aviso = f"La cuota quedó cobrada, pero no se registró el depósito: {e}"
     return {"ok": True, **r, "aviso": aviso}

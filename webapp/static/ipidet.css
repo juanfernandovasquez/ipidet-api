@@ -175,3 +175,6 @@ select.input, select { max-width: 100%; }
 form.flex-wrap > div, .flex-wrap > label { max-width: 100%; min-width: 0; }
 .flex-wrap > form { max-width: 100%; min-width: 0; }
 @media (max-width: 640px) { input.w-64, input.w-72, input.w-80 { width: 100%; } }
+
+/* Zona de arrastrar archivos con uno encima (ipidet.js) */
+.soltar-encima { border-color: #33703b !important; background: #f0f7f1 !important; box-shadow: 0 0 0 3px rgba(51, 112, 59, .15); }

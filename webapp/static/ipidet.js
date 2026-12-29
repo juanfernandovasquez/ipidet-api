@@ -242,3 +242,56 @@ function plegarMenu() {
     return fetchOriginal(recurso, opciones);
   };
 })();
+
+
+/* Arrastrar archivos: funciona en todo <label> (o elemento con data-soltar) que tenga dentro un <input type="file">, sin
+   código en cada pantalla. Respeta `accept` y `multiple` y avisa con el mismo «change» que al elegirlo con un clic. Soltar
+   fuera de una zona no hace nada (antes el navegador abría el archivo y se perdía la página). */
+(function () {
+  const conArchivos = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  const zonaDe = el => {
+    for (let z = el instanceof Element ? el : null; z; z = z.parentElement) {
+      if (!z.matches('label, [data-soltar]')) continue;
+      const input = z.querySelector('input[type=file]:not([disabled])');
+      if (input) return { z, input };
+    }
+    return null;
+  };
+  const sirve = (archivo, accept) => {
+    const reglas = (accept || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+    const nombre = archivo.name.toLowerCase(), tipo = (archivo.type || '').toLowerCase();
+    return !reglas.length || reglas.some(r => r.startsWith('.') ? nombre.endsWith(r)
+      : r.endsWith('/*') ? tipo.startsWith(r.slice(0, -1)) : tipo === r);
+  };
+  let marcada = null;
+  const marcar = z => {
+    if (z === marcada) return;
+    if (marcada) marcada.classList.remove('soltar-encima');
+    if (z) z.classList.add('soltar-encima');
+    marcada = z;
+  };
+  const propio = e => e.target instanceof Element && e.target.matches('input[type=file]');   // el navegador ya lo hace
+  document.addEventListener('dragover', e => {
+    if (!conArchivos(e) || propio(e) || e.defaultPrevented) return marcar(null);
+    e.preventDefault();
+    const d = zonaDe(e.target);
+    e.dataTransfer.dropEffect = d ? 'copy' : 'none';
+    marcar(d && d.z);
+  });
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) marcar(null); });
+  document.addEventListener('drop', e => {
+    marcar(null);
+    if (!conArchivos(e) || propio(e) || e.defaultPrevented) return;
+    e.preventDefault();
+    const d = zonaDe(e.target);
+    if (!d) return;
+    const todos = [...e.dataTransfer.files], buenos = todos.filter(a => sirve(a, d.input.accept));
+    if (buenos.length < todos.length) window.avisar('Ese archivo no es del tipo que se pide aquí: ' + todos.filter(a => !buenos.includes(a)).map(a => a.name).join(', '), 'error');
+    if (!buenos.length) return;
+    if (!d.input.multiple && buenos.length > 1) window.avisar('Aquí va un solo archivo: se tomó ' + buenos[0].name, 'error');
+    const lista = new DataTransfer();
+    (d.input.multiple ? buenos : buenos.slice(0, 1)).forEach(a => lista.items.add(a));
+    d.input.files = lista.files;
+    d.input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+})();
