@@ -47,6 +47,11 @@ def _hoy() -> str:
     return hoy_lima().strftime("%Y-%m-%d")
 
 
+def fecha_iso(v) -> str:
+    """«AAAA-MM-DD», o vacío. ValueError si no es una fecha."""
+    return _fecha(v)
+
+
 def _fecha(v) -> str:
     v = str(v or "").strip()[:10]
     if not v:
@@ -137,7 +142,8 @@ def validar(datos: dict) -> dict:
     periodo_cuota = re.sub(r"\D", "", str(datos.get("periodo_cuota") or ""))[:4]
     if periodo_cuota and len(periodo_cuota) != 4:
         raise ValueError("El período de la cuota anual de los admitidos es un año (por ejemplo 2027).")
-    return {"nombre": nombre, "anio": anio, "hitos": hitos, "periodo_cuota": periodo_cuota, "publicada": bool(datos.get("publicada")),
+    return {"nombre": nombre, "anio": anio, "hitos": hitos, "periodo_cuota": periodo_cuota,
+            "fecha_ingreso": _fecha(datos.get("fecha_ingreso")), "publicada": bool(datos.get("publicada")),
             "correos_envio": _correos(datos),
             "nota_web": str(datos.get("nota_web") or "").strip()[:600]}
 
@@ -197,6 +203,7 @@ def copiar_siguiente(cid: str, usuario: str = "") -> str:
     datos = {"nombre": c["nombre"].replace(c["anio"], anio) if c["anio"] in c["nombre"] else f"Convocatoria {anio}",
              "anio": anio, "publicada": False, "correos_envio": correos_envio(c), "nota_web": c.get("nota_web", ""),
              "periodo_cuota": str(int(c["periodo_cuota"]) + 1) if (c.get("periodo_cuota") or "").isdigit() else "",
+             "fecha_ingreso": _mas_un_anio(c.get("fecha_ingreso", "")),
              "hitos": [{**h, "desde": _mas_un_anio(h["desde"]), "hasta": _mas_un_anio(h.get("hasta", ""))} for h in c["hitos"]]}
     return guardar(datos, usuario=usuario)
 
@@ -408,7 +415,7 @@ def _datos_form(form) -> dict:
         raise ValueError("El cronograma llegó incompleto. Vuelve a cargar la página.")
     return {"nombre": form.get("nombre"), "anio": form.get("anio"), "publicada": form.get("publicada") == "1",
             "correos_envio": [str(x) for x in form.getlist("correo_envio")], "nota_web": form.get("nota_web"),
-            "periodo_cuota": form.get("periodo_cuota"),
+            "periodo_cuota": form.get("periodo_cuota"), "fecha_ingreso": form.get("fecha_ingreso"),
             "hitos": [{"tipo": t, "nombre": n, "desde": a, "hasta": b, "nota": o}
                       for t, n, a, b, o in zip(tipos, nombres, desdes, hastas, notas)]}
 

@@ -209,7 +209,7 @@
             {% endif %}
             <td class="px-4 py-3 text-right whitespace-nowrap">
               {% if 'alta' in x.acciones %}
-              <form method="post" action="/postulantes/{{ x._id }}/alta" class="inline" data-confirm="¿Dar de alta a {{ x.persona.nombre_completo or x.persona.email }} como socio {{ 'filial' if x.sede == 'provincia' else 'ordinario' }}? Se crea su ficha en el padrón{% if not ing.anual %} y su primera cuota anual queda por pagar{% endif %}.">
+              <form method="post" action="/postulantes/{{ x._id }}/alta" class="inline" data-confirm="¿Dar de alta a {{ x.persona.nombre_completo or x.persona.email }} como socio {{ 'filial' if x.sede == 'provincia' else 'ordinario' }}? Se crea su ficha en el padrón{% for cv in convocatorias if cv._id == x.convocatoria_id and cv.fecha_ingreso %} con fecha de ingreso {{ cv.fecha_ingreso | format_fecha }}{% endfor %}{% if not ing.anual %} y su primera cuota anual queda por pagar{% endif %}.">
                 <input type="hidden" name="volver" value="lista"><button class="btn-primary text-sm">Dar de alta</button></form>
               {% elif aprob and ing.web_por_verificar and ve('sitio') %}<a class="btn-primary text-sm" href="/sitio/pagos">Verificar pago web</a>
               {% elif aprob and ve('billing') %}<a class="btn-primary text-sm" href="/comprobantes?nuevo=1&postulante={{ x._id }}">Registrar pago</a>

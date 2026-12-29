@@ -51,9 +51,14 @@
   </div>
   <button type="button" class="btn-ghost text-sm" @click="agregar()"><i class="fa-solid fa-plus mr-1" aria-hidden="true"></i> Agregar fecha</button>
 
+  <div class="flex flex-wrap gap-4">
+  <label class="block text-xs font-medium text-slate-600 max-w-xs">Fecha de ingreso de los admitidos
+    <input name="fecha_ingreso" type="date" value="{{ c.fecha_ingreso if c and c.fecha_ingreso else (anio_sugerido ~ '-12-31' if nuevo else '') }}" class="input w-full mt-1 text-sm font-normal">
+    <span class="block font-normal text-slate-400 mt-0.5">Con ella entran al padrón al darles de alta.</span></label>
   <label class="block text-xs font-medium text-slate-600 max-w-xs">Cuota anual que pagan los admitidos (período)
     <input name="periodo_cuota" inputmode="numeric" maxlength="4" value="{{ c.periodo_cuota or '' }}" placeholder="{{ (c.anio | int + 1) if c.anio else '' }}" class="input w-full mt-1 text-sm font-normal">
     <span class="block font-normal text-slate-400 mt-0.5">Con la cuota de ingreso, en Mi cuenta. Vacío = el período de trabajo.</span></label>
+  </div>
   <label class="block text-xs font-medium text-slate-600">Nota para la página web <span class="font-normal text-slate-400">(opcional)</span>
     <textarea name="nota_web" rows="2" maxlength="600" class="input w-full mt-1 text-sm font-normal" placeholder="Ej.: las cuotas se pagan solo si eres admitido.">{{ c.nota_web or '' }}</textarea></label>
   <div class="flex flex-wrap items-center gap-4">

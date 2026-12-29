@@ -33,7 +33,8 @@ class PagoDeIngreso(unittest.TestCase):
             self.prod[tipo] = str(db.productos.insert_one(
                 {"nombre": nombre, "tipo": tipo, "precio": precio, "periodo": periodo, "activo": True,
                  "tipo_afectacion": "20"}).inserted_id)
-        self.conv = str(db.convocatorias.insert_one({"nombre": "Convocatoria", "anio": "2026", "periodo_cuota": "2027"}).inserted_id)
+        self.conv = str(db.convocatorias.insert_one({"nombre": "Convocatoria", "anio": "2026", "periodo_cuota": "2027",
+                                                         "fecha_ingreso": "2026-12-31"}).inserted_id)
         self.pos = self.postulante("Ana", "PRUEBA", "provincia")
         p = mock.patch.object(auth, "acceso", lambda email: ADMIN if email else None)
         p.start()
@@ -69,6 +70,24 @@ class PagoDeIngreso(unittest.TestCase):
 
     def pago_anual(self, mid):
         return [(p["periodo"], p["estado"], p.get("comprobante_id")) for p in db.payments.find({"member_id": mid})]
+
+    def test_fecha_de_ingreso(self):
+        fecha = lambda mid: str(db.members.find_one({"member_id": mid})["fecha_ingreso"])[:10]
+        self.assertEqual(fecha(self.alta(sin_pago=True)), "2026-12-31")                     # la de su convocatoria
+        self.pos = self.postulante("Beto", "OTRO", "lima")
+        self.assertEqual(self.c.get(f"/postulantes/{self.pos}").text.count('value="2026-12-31"'), 1)
+        self.assertEqual(fecha(self.alta(sin_pago=True, fecha_ingreso="2026-12-30")), "2026-12-30")   # la elegida
+        db.convocatorias.update_one({}, {"$unset": {"fecha_ingreso": ""}})
+        self.pos = self.postulante("Caro", "SIN", "lima")
+        with self.assertRaises(ValueError):
+            self.alta(sin_pago=True)
+        r = self.c.post("/postulantes/convocatorias/guardar", data={
+            "id": self.conv, "nombre": "Convocatoria", "anio": "2026", "periodo_cuota": "2027", "fecha_ingreso": "2026-12-31",
+            "h_tipo": "recepcion", "h_nombre": "", "h_desde": "2026-11-05", "h_hasta": "", "h_nota": ""}, follow_redirects=False)
+        self.assertIn("ok=", r.headers["location"])
+        self.assertIn('value="2026-12-31"', self.c.get("/postulantes/convocatorias").text)
+        self.assertEqual(self.c.get("/postulantes?etapa=aprobado").status_code, 200)
+        self.assertEqual(fecha(self.alta(sin_pago=True)), "2026-12-31")
 
     def test_detalle_por_categoria(self):
         d = ordenes.detalle_ingreso(db.postulantes.find_one({"_id": ObjectId(self.pos)}))

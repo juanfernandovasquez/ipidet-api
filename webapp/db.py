@@ -7061,10 +7061,11 @@ def _unir_comprobantes_de_ingreso(postulante_id: str, member_id: str) -> None:
                 sync_comp_credito_to_payments(cid, "debe")
 
 
-def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, usuario: str, sin_pago: bool = False) -> str:
+def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, usuario: str, sin_pago: bool = False,
+                               fecha_ingreso: str = "") -> str:
     """Único paso que crea al socio: solo desde «Aprobado» y con su cuota de ingreso pagada (`sin_pago` = el equipo decide
     darle de alta igual; queda anotado). Su primera cuota anual nace pagada si ya la pagó; si no, «debe», y sigue el
-    camino de cualquier socio. Devuelve el member_id."""
+    camino de cualquier socio. Su fecha de ingreso es la de su convocatoria, salvo que se indique otra. Devuelve el member_id."""
     d = postulantes_col.find_one({"_id": ObjectId(postulante_id)})
     if not d:
         raise ValueError("Postulación no encontrada")
@@ -7084,9 +7085,12 @@ def alta_postulante_como_socio(postulante_id: str, periodo_actual: str | None, u
     from webapp import convocatorias
     conv = convocatorias.por_id(d.get("convocatoria_id") or "") or {}
     primera = (pagos["anual"] or {}).get("periodo") or periodo_actual or conv.get("periodo_cuota") or None
+    fecha_ingreso = convocatorias.fecha_iso(fecha_ingreso) or conv.get("fecha_ingreso") or ""
+    if not fecha_ingreso:
+        raise ValueError("Falta su fecha de ingreso: ponla en su ficha de postulante o en el Cronograma de su convocatoria")
     mid = convert_prospecto_to_member(d["prospecto_id"], primera, cerrar_postulacion=False,
                                       ubicacion=departamento_de(persona.get("ciudad")), categoria=categoria, cuota_desde=primera,
-                                      dni=_dni_de_postulante(d, persona) or _otro_documento_de_postulante(d))
+                                      fecha_ingreso=fecha_ingreso, dni=_dni_de_postulante(d, persona) or _otro_documento_de_postulante(d))
     # Desde aquí ya es socio: primero se cierra la postulación, así un error al unir pagos no permite otra alta
     detalle = mid + ("" if pagos["ingreso"] else " · sin su cuota de ingreso registrada")
     postulantes_col.update_one({"_id": d["_id"]}, {
@@ -7173,7 +7177,8 @@ def tablero_postulantes(docs: list | None = None) -> dict:
 
 def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = None,
                                 cerrar_postulacion: bool = True, ubicacion: str | None = None,
-                                categoria: str = "", cuota_desde: str | None = None, dni: str = "") -> str:
+                                categoria: str = "", cuota_desde: str | None = None, dni: str = "",
+                                fecha_ingreso: str = "") -> str:
     """Crea un socio desde el prospecto y lo marca como convertido. Devuelve el member_id.
     Si tiene una postulación abierta, queda cerrada como «Ya es socio»."""
     p = publico_col.find_one({"_id": ObjectId(prospecto_id)})
@@ -7192,6 +7197,9 @@ def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = 
     abierta = postulacion_abierta(prospecto_id) if cerrar_postulacion else None
     if not categoria and abierta:
         categoria = "filial" if abierta.get("sede") == "provincia" else "ordinario"   # la sede que decidió el equipo
+    if not fecha_ingreso and abierta:
+        from webapp import convocatorias
+        fecha_ingreso = (convocatorias.por_id(abierta.get("convocatoria_id") or "") or {}).get("fecha_ingreso") or ""
     mid = create_member(
         apellidos      = p.get("apellido") or "",
         nombres        = p.get("nombre") or "",
@@ -7204,6 +7212,7 @@ def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = 
         periodo_actual = periodo_actual,
         categoria      = categoria,
         cuota_desde    = cuota_desde,
+        fecha_ingreso  = fecha_ingreso,
         dni            = dni or p.get("dni") or "",
     )
     if ciudad and not ubicacion:

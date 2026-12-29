@@ -7292,6 +7292,9 @@ def postulante_detalle(request: Request, postulante_id: str):
         conv_estado=(lambda c: _convocatorias.estado(c) if c else None)(_convocatorias.por_id(d.get("convocatoria_id") or "")),
         web=_expediente_web(postulante_id),
         ingreso=_ingreso_de_postulante(d),
+        fecha_ingreso=(_convocatorias.por_id(d.get("convocatoria_id") or "") or {}).get("fecha_ingreso") or "",
+        socio_ingreso=(pdb.members_col.find_one({"member_id": d["member_id"]}, {"fecha_ingreso": 1}) or {}).get("fecha_ingreso")
+                      if d.get("member_id") else None,
         tiene_doc=bool(pdb._dni_de_postulante(d, d["persona"]) or pdb._otro_documento_de_postulante(d)),
     ))
 
@@ -7454,10 +7457,11 @@ def _prospecto_con_su_dni(pub: dict, dni: str, guardar_dni: bool = False) -> Non
 
 @app.post("/postulantes/{postulante_id}/alta")
 async def postulante_alta(request: Request, postulante_id: str, periodo_actual: str = Form(""), sin_pago: str = Form(""),
-                          volver: str = Form(""), dni: str = Form("")):
+                          volver: str = Form(""), dni: str = Form(""), fecha_ingreso: str = Form("")):
     try:
         await _en_hilo(_nombre_oficial_de_postulante, postulante_id, dni.strip())
-        mid = pdb.alta_postulante_como_socio(postulante_id, periodo_actual or None, _usuario(request), sin_pago=sin_pago == "1")
+        mid = pdb.alta_postulante_como_socio(postulante_id, periodo_actual or None, _usuario(request), sin_pago=sin_pago == "1",
+                                             fecha_ingreso=fecha_ingreso)
     except ValueError as e:
         return RedirectResponse(f"/postulantes/{postulante_id}?error=" + _quote(str(e)), status_code=303)
     if volver == "lista":
