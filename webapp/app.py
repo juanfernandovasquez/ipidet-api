@@ -7316,7 +7316,7 @@ def postulante_detalle(request: Request, postulante_id: str):
         fecha_ingreso=(_convocatorias.por_id(d.get("convocatoria_id") or "") or {}).get("fecha_ingreso") or "",
         socio_ingreso=(pdb.members_col.find_one({"member_id": d["member_id"]}, {"fecha_ingreso": 1}) or {}).get("fecha_ingreso")
                       if d.get("member_id") else None,
-        repetidas=pdb.posibles_repetidas(d),
+        repetidas=pdb.posibles_repetidas(d), titulos=pdb.get_member_titulos(),
         tiene_doc=bool(pdb._dni_de_postulante(d, d["persona"]) or pdb._otro_documento_de_postulante(d)),
     ))
 
@@ -7444,6 +7444,50 @@ def postulante_correo(request: Request, postulante_id: str, email: str = Form(""
     except ValueError as e:
         return RedirectResponse(f"/postulantes/{postulante_id}?error=" + _quote(str(e)), status_code=303)
     return RedirectResponse(f"/postulantes/{postulante_id}?ok=" + _quote(msg), status_code=303)
+
+
+@app.post("/postulantes/consulta-dni")
+def postulante_consulta_dni(request: Request, datos: dict = Body(...)):
+    """Nombre oficial de un DNI mientras se escribe en la ficha del postulante. No guarda nada."""
+    return member_consulta_dni(request, datos)
+
+
+@app.post("/postulantes/{postulante_id}/datos")
+def postulante_datos(request: Request, postulante_id: str, datos: dict = Body(...)):
+    """Datos personales del postulante: se guardan en su ficha de Público, la única que los tiene. Con DNI, el nombre
+    queda como en su DNI (así sale en la boleta); si el DNI es de otra persona o de un socio, no se guarda."""
+    from webapp import consulta_documento
+    d = pdb.get_postulante(postulante_id)
+    if not d or d.get("member_id"):
+        return JSONResponse({"error": "Ya es socio: sus datos se cambian en su ficha del padrón" if d else "Postulación no encontrada"},
+                            status_code=409 if d else 404)
+    v = {k: " ".join(str(datos.get(k) or "").split())[:120]
+         for k in ("nombre", "apellido", "dni", "celular", "titulo", "empresa", "ciudad")}
+    errores = {} if v["nombre"] else {"nombre": "Escribe sus nombres"}
+    if v["dni"]:
+        try:
+            v["dni"] = pdb.documento_de_socio(v["dni"])
+        except ValueError as e:
+            errores["dni"] = str(e)
+        else:
+            ya = pdb.members_col.find_one({"dni": v["dni"]}, {"member_id": 1})
+            if ya:
+                errores["dni"] = f"Ese documento ya es del socio {ya['member_id']}"
+            elif re.fullmatch(r"\d{8}", v["dni"]):
+                of = consulta_documento.persona_de_dni(v["dni"])
+                if not of.get("error"):
+                    if consulta_documento.comparar(f"{v['nombre']} {v['apellido']}", of) == "otro":
+                        errores["dni"] = f"Ese DNI es de {of['nombre'].title()}. Revisa el número o corrige el nombre"
+                    else:
+                        v["nombre"], v["apellido"] = of["nombres"].title(), of["apellidos"].title()
+    if errores:
+        return JSONResponse({"errores": errores}, status_code=422)
+    cambios = [k for k, x in v.items() if x != str(d["persona"].get(k) or "")]
+    if cambios:
+        pdb.update_prospecto(d["prospecto_id"], v)
+        pdb.postulantes_col.update_one({"_id": ObjectId(postulante_id)}, {"$push": {"historial": pdb._hist(
+            "datos actualizados", _usuario(request), ", ".join({"dni": "DNI", "titulo": "profesión"}.get(k, k) for k in cambios))}})
+    return {"ok": True}
 
 
 @app.post("/postulantes/{postulante_id}/requisito")

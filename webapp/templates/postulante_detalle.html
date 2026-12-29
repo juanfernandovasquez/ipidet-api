@@ -286,7 +286,30 @@
   <!-- ── Columna lateral ── -->
   <div class="space-y-5 min-w-0">
     <section class="bg-white rounded-2xl border border-slate-200 p-5 text-sm">
-      <h2 class="font-semibold text-slate-800 mb-3">Datos</h2>
+      {% set editable = pos.abierta and not pos.member_id %}
+      <div x-data="datosPostulante()" @editar-datos.window="abrir()" id="datos" class="scroll-mt-20">
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <h2 class="font-semibold text-slate-800">Datos</h2>
+        {% if editable %}<button type="button" class="btn-ghost text-xs" data-escribe x-show="!editando" @click="abrir()"><i class="fa-solid fa-pen mr-1" aria-hidden="true"></i>Editar</button>{% endif %}
+      </div>
+      {% if editable %}
+      <form x-show="editando" x-cloak @submit.prevent="guardar()" class="space-y-3 mb-4 pb-4 border-b border-slate-100"
+            x-ref="f" data-datos='{{ {"dni": pe.dni, "nombre": pe.nombre, "apellido": pe.apellido, "celular": pe.celular, "titulo": pe.titulo, "empresa": pe.empresa, "ciudad": pe.ciudad} | tojson }}'>
+        {% for campo, etiqueta in [("dni", "DNI"), ("nombre", "Nombres"), ("apellido", "Apellidos"), ("celular", "Celular"), ("titulo", "Profesión"), ("empresa", "Empresa"), ("ciudad", "Ciudad")] %}
+        <label class="block text-xs font-medium text-slate-600">{{ etiqueta }}
+          <input type="text" x-model="d.{{ campo }}" class="input w-full mt-1 text-sm font-normal" :class="errores.{{ campo }} ? 'border-red-400' : ''"
+                 {% if campo == 'dni' %}x-ref="dni" inputmode="numeric" maxlength="12" @input="consultar()"{% elif campo == 'titulo' %}list="titulos-postulante"{% endif %}>
+          <span x-show="errores.{{ campo }}" x-text="errores.{{ campo }}" class="block mt-1 text-red-600 font-normal"></span>
+          {% if campo == 'dni' %}<span x-show="aviso && !errores.dni" x-text="aviso" class="block mt-1 font-normal" :class="alerta ? 'text-amber-700' : 'text-slate-500'"></span>
+          <button type="button" x-show="oficial && alerta" @click="usarNombre()" class="mt-1 text-blue-700 hover:underline font-normal">Usar ese nombre</button>{% endif %}
+        </label>
+        {% endfor %}
+        <datalist id="titulos-postulante">{% for t in titulos %}<option value="{{ t }}"></option>{% endfor %}</datalist>
+        <div class="flex justify-end gap-2"><button type="button" class="btn-ghost text-sm" @click="editando = false">Cancelar</button>
+          <button class="btn-primary text-sm" :disabled="guardando">Guardar</button></div>
+      </form>
+      {% endif %}
+      </div>
       <dl class="space-y-2">
         <div><dt class="text-xs text-slate-500">Categoría al ingresar</dt><dd class="text-slate-800 font-medium">{{ 'Filial' if filial else 'Ordinario' }}</dd></div>
         <div><dt class="text-xs text-slate-500">{{ 'Correos' if pe.emails_alternos else 'Correo' }}</dt>
@@ -300,7 +323,8 @@
           {% endfor %}
           {% if pos.abierta %}<dd><details class="mt-1" data-escribe><summary class="cursor-pointer text-xs text-slate-500">Agregar otro correo</summary>
           <form method="post" action="/postulantes/{{ pos._id }}/correo" class="flex flex-wrap gap-2 mt-1" data-confirm="Con ese correo podrá entrar a la página web y ver su postulación y sus pagos. ¿Seguro que es suyo?"><input type="email" name="email" required aria-label="Otro correo" class="input text-sm flex-1 min-w-0"><button class="btn-ghost text-xs">Agregar</button></form></details></dd>{% endif %}</div>
-        {% for etiqueta, valor in [("Celular", pe.celular), ("DNI", pe.dni), ("Profesión", pe.titulo), ("Empresa", pe.empresa), ("Ciudad", pe.ciudad), ("Responsable", pos.responsable), ("Convocatoria", conv_estado and (convocatorias | selectattr('_id', 'equalto', pos.convocatoria_id) | map(attribute='nombre') | first))] if valor %}
+        <div><dt class="text-xs text-slate-500">DNI</dt><dd class="text-slate-700">{% if pe.dni %}{{ pe.dni }}{% elif editable %}<button type="button" class="text-amber-700 hover:underline" data-escribe onclick="window.dispatchEvent(new CustomEvent('editar-datos'))">Falta: agregarlo</button>{% else %}—{% endif %}</dd></div>
+        {% for etiqueta, valor in [("Celular", pe.celular), ("Profesión", pe.titulo), ("Empresa", pe.empresa), ("Ciudad", pe.ciudad), ("Responsable", pos.responsable), ("Convocatoria", conv_estado and (convocatorias | selectattr('_id', 'equalto', pos.convocatoria_id) | map(attribute='nombre') | first))] if valor %}
         <div><dt class="text-xs text-slate-500">{{ etiqueta }}</dt><dd class="text-slate-700">{{ valor }}</dd></div>
         {% endfor %}
         {% if pos.novedades %}<div><dt class="text-xs text-slate-500">Lo que dijo en sus correos</dt>{% for n in pos.novedades | reverse %}{% if loop.index <= 4 %}<dd class="text-slate-700">{{ n.fecha | format_fecha }}: {% if n.correo_id and ve('inbox') %}<a class="hover:underline" href="/inbox?ver={{ n.correo_id }}">{{ n.texto }}</a>{% else %}{{ n.texto }}{% endif %}</dd>{% endif %}{% endfor %}</div>{% endif %}
@@ -372,6 +396,45 @@
 {% block scripts %}
 {% include "_aviso_query.html" %}
 <script>
+function datosPostulante() {
+  return {
+    editando: false, guardando: false, d: {}, errores: {}, aviso: '', alerta: false, oficial: null,
+    abrir() {
+      this.d = JSON.parse(this.$refs.f.dataset.datos); this.errores = {}; this.aviso = ''; this.oficial = null;
+      this.editando = true;
+      this.$nextTick(() => { this.$refs.f.scrollIntoView({ block: 'nearest' }); this.$refs.dni.focus(); });
+    },
+    async consultar() {
+      delete this.errores.dni; this.aviso = ''; this.oficial = null; this.alerta = false;
+      const n = this.d.dni.trim();
+      if (!/^[0-9]{8}$/.test(n)) return;
+      let r = {};
+      try {
+        r = await (await fetch('/postulantes/consulta-dni', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dni: n, nombre: this.d.nombre + ' ' + this.d.apellido }) })).json();
+      } catch (e) { return; }
+      if (n !== this.d.dni.trim()) return;
+      if (!r.ok) { this.aviso = r.error || ''; this.alerta = true; return; }
+      if (r.socio) { this.errores.dni = 'Ese DNI ya es del socio ' + r.socio; return; }
+      this.oficial = r; this.alerta = r.comparacion === 'otro';
+      this.aviso = this.alerta ? 'Ese DNI es de ' + r.nombres + ' ' + r.apellidos + '. Revisa el número.' : 'Según su DNI: ' + r.nombres + ' ' + r.apellidos;
+      if (!this.alerta) this.usarNombre();
+    },
+    usarNombre() { this.d.nombre = this.oficial.nombres; this.d.apellido = this.oficial.apellidos; this.alerta = false; },
+    async guardar() {
+      if (this.guardando) return;
+      this.guardando = true;
+      try {
+        const res = await fetch('/postulantes/{{ pos._id }}/datos', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(this.d) });
+        const r = await res.json();
+        if (res.ok) { location.href = location.pathname + '?ok=' + encodeURIComponent('Datos guardados'); return; }
+        this.errores = r.errores || {};
+        if (r.error) avisar(r.error, 'error');
+      } catch (e) { avisar('No se pudo guardar. Intenta de nuevo.', 'error'); }
+      this.guardando = false;
+    },
+  };
+}
 function requisitosPostulante() {
   return {
     hechos: {},

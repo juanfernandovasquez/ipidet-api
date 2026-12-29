@@ -197,6 +197,27 @@ class PagoDeIngreso(unittest.TestCase):
             with self.assertRaises(ordenes.Invalido):
                 ordenes.pagar_ingreso(persona)
 
+    def test_editar_datos_y_dni_en_la_boleta(self):
+        from webapp import consulta_documento
+        gente = {"00000011": ("ANA MARÍA", "PRUEBA FICTICIA"), "00000012": ("BETO", "OTRO DISTINTO")}
+        def oficial(dni):
+            n, a = gente[dni]
+            return {"nombres": n, "apellidos": a, "nombre": f"{a} {n}"}
+        def guardar(**k):
+            return self.c.post(f"/postulantes/{self.pos}/datos", json={"nombre": "Ana", "apellido": "Prueba", "ciudad": "Piura", **k})
+        with mock.patch.object(consulta_documento, "persona_de_dni", oficial):
+            self.assertIn("dni", guardar(dni="123").json()["errores"])
+            self.assertIn("Beto", guardar(dni="00000012").json()["errores"]["dni"])
+            self.assertIn("nombre", guardar(nombre="").json()["errores"])
+            self.assertEqual(guardar(dni="00000011", celular="999").status_code, 200)
+        pe = pdb.get_postulante(self.pos)["persona"]
+        self.assertEqual((pe["dni"], pe["nombre"], pe["apellido"], pe["celular"]), ("00000011", "Ana María", "Prueba Ficticia", "999"))
+        p = appmod._precarga_ingreso(self.pos)["personas"][0]
+        self.assertEqual((p["dni"], p["nombre"]), ("00000011", p["nombre"]))
+        self.assertIn("Ana María", p["nombre"])
+        db.members.insert_one({"member_id": "IPIDET-9001", "dni": "00000013"})
+        self.assertIn("IPIDET-9001", guardar(dni="00000013").json()["errores"]["dni"])
+
     def test_entra_con_cualquiera_de_sus_correos(self):
         """Como un asociado: una cuenta por correo, el mismo DNI, la misma deuda y un solo pago."""
         from webapp import consulta_documento

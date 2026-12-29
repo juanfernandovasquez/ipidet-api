@@ -248,12 +248,12 @@ def _tramites_del_remitente(email: str, prospecto_id: str) -> dict:
     datos: dict = {}
     mia = convocatorias.de_la_persona(email)
     if mia:
-        p = db.postulantes.find_one({"prospecto_id": prospecto_id}, {"requisitos": 1}, sort=[("created_at", -1)]) or {}
+        p = db.postulantes.find_one({"prospecto_id": prospecto_id}, {"requisitos": 1, "etapa": 1}, sort=[("created_at", -1)]) or {}
         hechos = p.get("requisitos") or {}
         datos["postulacion"] = _sin_vacios({
             "situacion": mia["texto"], "sigue_abierta": mia["abierta"], "entrevista": _sin_vacios(mia["entrevista"]),
             "requisitos_que_faltan": [r.get("corto") or r.get("label") for r in catalogos.get_catalogo("requisitos_admision")
-                                      if not (hechos.get(r["id"]) or {}).get("hecho")] if mia["abierta"] else []})
+                                      if not (hechos.get(r["id"]) or {}).get("hecho")] if mia["abierta"] and p.get("etapa") != "aprobado" else []})
     ordenes = list(db.web_ordenes.find({"email": email}, {"descripcion": 1, "estado": 1, "evento_fecha": 1, "created_at": 1})
                    .sort("created_at", -1).limit(5))
     if ordenes:
