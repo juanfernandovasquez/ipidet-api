@@ -129,6 +129,61 @@ class Cruce(unittest.TestCase):
         self.assertTrue(cruce.abonos_para(self.bol, "", "555000")["movimientos"][0]["conciliado"])
         self.assertEqual(ingresos.por_depositar(db.comprobantes.find_one({"_id": ObjectId(self.bol)})), 500.0)
 
+    def anotar(self, cid, filas, total):
+        k = ingresos.limpiar_constancias(filas, total, "2026-12-20")
+        db.comprobantes.update_one({"_id": ObjectId(cid)}, {"$set": {"constancias": k}})
+        return k
+
+    def ligado(self, m):
+        return db.bancos_movimientos.find_one({"_id": m["_id"]})["conciliacion"]["estado"] == "conciliado"
+
+    def test_constancia_se_liga_sola(self):
+        self.anotar(self.bol, [{"operacion": "07123456"}], 500.0)
+        otro_monto = self.mov(480.0, "TRANSF", "7123456")
+        self.assertEqual(ingresos.ligar_constancias(self.bol), 0)   # la operación sin el mismo monto no basta
+        self.assertFalse(self.ligado(otro_monto))
+        m = self.mov(500.0, "TRANSF", "123456")                     # el estado de cuenta trae 6 dígitos
+        self.assertTrue(bancos.sugerencias(m, {})[0]["por_llave"])
+        self.assertEqual(ingresos.ligar_constancias(self.bol), 1)
+        self.assertTrue(self.ligado(m))
+        self.assertEqual(db.ingresos_depositos.find_one({"estado": "vigente"})["partes"][0]["comprobante_id"], self.bol)
+
+    def test_constancia_al_cargar_el_banco(self):
+        self.anotar(self.bol, [{"operacion": "7000031"}], 500.0)
+        m = self.mov(500.0, "TRANSF", "7000031")
+        self.assertEqual(bancos.auto_conciliar("x")["ligados"], 1)
+        self.assertTrue(self.ligado(m))
+
+    def test_constancias_partidas_y_compartidas(self):
+        self.anotar(self.fac, [{"operacion": "7000041", "monto": 600}, {"operacion": "7000042", "monto": 400}], 1000.0)
+        a, b = self.mov(600.0, "TRANSF", "7000041"), self.mov(400.0, "TRANSF", "7000042")
+        self.assertEqual(ingresos.ligar_constancias(self.fac), 2)   # una factura en dos depósitos
+        self.assertTrue(self.ligado(a) and self.ligado(b))
+        self.anotar(self.bol, [{"operacion": "7000051"}], 500.0)
+        m = self.mov(1000.0, "TRANSF", "7000051")
+        self.assertEqual(ingresos.ligar_constancias(self.bol), 0)   # falta el otro comprobante de ese depósito
+        k = self.anotar(self.otra, [{"operacion": "7000051"}], 500.0)
+        self.assertIn("B001-00001", ingresos.constancia_repetida(k, self.otra))
+        self.assertEqual(ingresos.ligar_constancias(self.otra), 1)
+        self.assertTrue(self.ligado(m))
+
+    def test_constancia_dudosa_o_borrador_no_se_liga(self):
+        self.anotar(self.bol, [{"operacion": "7000061"}], 500.0)
+        self.mov(500.0, "TRANSF", "7000061"), self.mov(500.0, "TRANSF", "9000061", "2026-12-24")
+        self.assertEqual(ingresos.ligar_constancias(self.bol), 0)   # dos abonos con los mismos 6 dígitos y monto
+        self.anotar(self.fac, [{"operacion": "7000071"}], 1000.0)
+        db.comprobantes.update_one({"_id": ObjectId(self.fac)}, {"$set": {"estado": "pre_registrado"}})
+        self.mov(1000.0, "TRANSF", "7000071")
+        self.assertEqual(ingresos.ligar_constancias(self.fac), 0)
+
+    def test_constancia_mal_escrita(self):
+        for filas in ([{"operacion": "SUC"}], [{"operacion": "701", "monto": 600}, {"operacion": "702", "monto": 600}],
+                      [{"operacion": "701", "monto": 1}, {"operacion": "701", "monto": 2}],
+                      [{"operacion": "701", "monto": ""}, {"operacion": "702", "monto": 2}]):
+            with self.subTest(filas), self.assertRaises(ValueError):
+                ingresos.limpiar_constancias(filas, 1000.0)
+        self.assertEqual(ingresos.limpiar_constancias([{"operacion": " "}], 1000.0), [])
+
 
 if __name__ == "__main__":
     unittest.main()

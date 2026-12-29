@@ -188,6 +188,8 @@ def fichas(cache: dict) -> list[dict]:
                                                       *conceptos, medio] if x) + " " + _pegado(base["numero_doc"])
         acreditado = float(c.get("monto_acreditado") or 0)
         cuotas = forma_pago.cuotas_de(c) if c.get("tipo") == "factura" else []
+        base["constancias"] = [] if cuotas else c.get("constancias") or []
+        base["_texto"] += "".join(" " + normal(x["operacion"]) for x in base["constancias"])
         partes = [(d, p) for d in lote.depositos_vigentes_de(cid) for p in d.get("partes") or [] if p["comprobante_id"] == cid]
         # Ligado sin depósito: el comprobante, uno de los pagos que salda o el pedido web que lo cobró
         r = bancos.registro("comprobante", cid, cache=cache) or {}
@@ -201,6 +203,7 @@ def fichas(cache: dict) -> list[dict]:
             if directo:
                 en = [f"abono del {_dia(directo['fecha'])}"]
             pendiente = next((d for d, _ in suyas if f"deposito:{d['_id']}" not in movs_de), None)
+            base["_ops"] = {d.get("operacion_n") for d, _ in partes}
             out.append({**base, "clave": f"comprobante:{cid}" + (f":c{q['numero']}" if q else ""),
                         "cuota": int(q["numero"]) if q else None, "n_cuotas": len(cuotas), "vence": (q or {}).get("fecha_venc") or "",
                         "total": total, "falta": max(falta, 0.0), "cruzado": en, "libre": falta >= TOLERANCIA,
@@ -211,10 +214,25 @@ def fichas(cache: dict) -> list[dict]:
 
 # ── Cuánto se parecen un abono y un comprobante ──────────────────────────────
 
+def por_constancia(mov: dict, f: dict) -> dict | None:
+    """La constancia de ese comprobante con el N.º de operación de este abono (a lo más 45 días), si aún no se usó."""
+    op = bancos_bcp.normal_operacion(mov.get("operacion"))
+    if not re.search(r"\d", op) or op in f["_ops"]:
+        return None
+    for x in f["constancias"]:
+        d = _distancia(mov["fecha"], x.get("fecha") or f["pago"] or f["emision"])
+        if x["operacion_n"] == op and d is not None and abs(d) <= 45:
+            return x
+    return None
+
+
 def comparar(mov: dict, f: dict, previos: dict | None = None) -> dict:
     """{puntos, identidad, exacto, al_dia (fecha de pago registrada ese día o a uno), razones} entre un abono y la ficha de un comprobante."""
     puntos, identidad, razones = 0, 0, []
     q = quien_paga(mov.get("descripcion"))
+    if por_constancia(mov, f):
+        identidad += 80
+        razones.append(f"la operación {mov.get('operacion')} de su constancia")
     serie, _, num = (f["numero_doc"] or "").partition("-")
     if serie and num.isdigit() and re.search(rf"{re.escape(serie.upper())}0*{int(num)}(?!\d)", _pegado(mov.get("descripcion"))):
         identidad += 70

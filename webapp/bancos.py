@@ -606,6 +606,9 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
     if llave:
         return [llave]
     if mov["monto"] > 0 and not neto:
+        llave = _por_constancia(mov, cache)
+        if llave:
+            return [llave]
         return _sugerencias_de_abono(mov, cands, cache)[:maximo]
     res = []
     if grupo and all(v["ligable"] for v in grupo):
@@ -629,6 +632,28 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
             vistas.add(firma)
             unicas.append(s)
     return unicas[:maximo]
+
+
+def _por_constancia(mov: dict, cache: dict | None) -> dict | None:
+    """Llave: los comprobantes por cruzar que tienen anotada, de la constancia de quien pagó, la operación de este abono.
+    Vale solo si lo anotado suma el abono al céntimo y no hay otro abono pendiente con esa operación y ese monto."""
+    cx = cruce.con_lote(cache)
+    filas = []
+    for f in cruce.fichas(cx):
+        x = cruce.por_constancia(mov, f) if f["libre"] and f["constancias"] else None
+        if x:
+            filas.append({**cruce._fila(f, cruce.comparar(mov, f), mov), "monto": round(min(float(x["monto"]), f["falta"]), 2), "numero": None,
+                          "etiqueta": f"{f['numero_doc']} — {f['cliente']}".strip(" —")})
+    if not filas or abs(round(sum(f["monto"] for f in filas), 2) - mov["monto"]) >= TOLERANCIA:
+        return None
+    op = bancos_bcp.normal_operacion(mov.get("operacion"))
+    iguales = [m for m in cx["lote"].todos("bancos_movimientos") if abs((m.get("monto") or 0) - mov["monto"]) < TOLERANCIA
+               and bancos_bcp.normal_operacion(m.get("operacion")) == op and _dias(m["fecha"], mov["fecha"]) <= 45
+               and (m.get("conciliacion") or {}).get("estado") != "conciliado" and str(m["_id"]) != str(mov.get("_id"))]
+    if iguales:
+        return None
+    return {"vinculos": filas, "puntaje": 100, "por_llave": True, "fuerte": True, "diferencia": 0.0, "categoria": "",
+            "razones": [f"operación {mov.get('operacion')} anotada de su constancia, mismo monto"]}
 
 
 def _sugerencias_de_abono(mov: dict, cands: list, cache: dict | None) -> list[dict]:
@@ -1236,6 +1261,12 @@ def auto_conciliar(estado_id) -> dict:
     return hechos
 
 
+def _para_ligar(v: dict) -> dict:
+    """Lo que `conciliar` necesita de un registro sugerido (un comprobante dice cuánto del abono es suyo)."""
+    return {"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")} | (
+        {"cuota": v.get("cuota"), "monto": v["monto"]} if "numero_doc" in v else {})
+
+
 def _ligar_por_llave(m: dict, cache: dict) -> bool:
     """Liga el movimiento solo si tiene UNA sugerencia por llave exacta (N.º de operación, o el depósito de Niubiz con
     todas sus ventas por su ID de operación). Nada por monto, fecha, DNI ni «monto único»: eso lo decide una persona."""
@@ -1247,7 +1278,7 @@ def _ligar_por_llave(m: dict, cache: dict) -> bool:
     if abs(s["diferencia"]) >= TOLERANCIA and categoria not in catalogos.get_catalogo("categorias_movimiento_banco"):
         return False
     try:
-        conciliar(str(m["_id"]), [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")} for v in s["vinculos"]],
+        conciliar(str(m["_id"]), [_para_ligar(v) for v in s["vinculos"]],
                   categoria=categoria if abs(s["diferencia"]) >= TOLERANCIA else "",
                   nota="Por llave: " + ", ".join(s["razones"]), usuario="automático", origen="llave")
         return True
@@ -1626,8 +1657,7 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
         if not m["conciliado"] and m["monto"]:
             m["sugerencias"] = sugerencias({**m, "_id": _oid(m["_id"])}, cache)
             for s in m["sugerencias"]:
-                s["para_ligar"] = [{"tipo": v["tipo"], "id": v["id"], "numero": v.get("numero")}
-                                   | ({"cuota": v.get("cuota"), "monto": v["monto"]} if "numero_doc" in v else {}) for v in s["vinculos"]]
+                s["para_ligar"] = [_para_ligar(v) for v in s["vinculos"]]
                 for v in s["vinculos"]:
                     if v["tipo"] == "pago_egreso":
                         v["egresos"] = _egresos_del_pago(v["id"], cache)
@@ -2248,7 +2278,7 @@ def api_tarjeta(mov_id: str):
 def api_buscar(mov_id: str, q: str = ""):
     campos = ("tipo", "id", "numero", "monto", "fecha", "etiqueta", "detalle", "valido", "motivo", "ya_conciliado", "clave", "url",
               "numero_doc", "clase", "cliente", "ruc", "dni", "socios", "conceptos", "medio", "emision", "pago", "vence", "cuota",
-              "n_cuotas", "total", "falta", "cruzado", "razones", "exacto", "identidad")
+              "n_cuotas", "constancias", "total", "falta", "cruzado", "razones", "exacto", "identidad")
     return {"registros": [{k: r[k] for k in campos if k in r} for r in buscar_registros(mov_id, q)]}
 
 

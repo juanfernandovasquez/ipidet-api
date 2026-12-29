@@ -4297,6 +4297,7 @@ def get_comprobantes_unified(
             from webapp import ingresos as _ing
             _op = _ing.operacion_valida(search)
             if _op:
+                or_c.append({"constancias.operacion_n": _op})   # la de la constancia, aunque aún no esté en el banco
                 ids = [ObjectId(p["comprobante_id"]) for d in _ing.depositos_col.find(
                            {"estado": "vigente", "operacion_n": _op}, {"partes.comprobante_id": 1})
                        for p in d.get("partes") or [] if ObjectId.is_valid(p["comprobante_id"])]
@@ -4659,7 +4660,7 @@ def update_comprobante(comprobante_id: str, fields: dict) -> None:
                "estado_credito", "fecha_cobro", "cuotas_credito",
                "sunat_estado", "sunat_xml", "sunat_hash", "sunat_cdr_code",
                "sunat_cdr_desc", "sunat_accepted", "sunat_error", "sunat_emitido_at",
-               "origen_emision", "sunat_baja", "sunat_verificacion", "orden_compra"}
+               "origen_emision", "sunat_baja", "sunat_verificacion", "orden_compra", "constancias"}
     update = {k: v for k, v in fields.items() if k in allowed}
     if update.get("items"):
         completar_lineas(update["items"])
@@ -6750,7 +6751,7 @@ def _ultima_comunicacion(docs: list) -> None:
             {"$match": {"de_email": {"$in": emails}}},
             {"$sort": {"fecha": 1}},
             {"$group": {"_id": "$de_email", "fecha": {"$last": "$fecha"}, "estado": {"$last": "$estado"},
-                        "enviado": {"$max": "$enviado_at"}, "correo_id": {"$last": "$_id"}}},
+                        "enviado": {"$max": "$enviado_at"}, "correo_id": {"$last": "$_id"}, "resumen": {"$last": "$resumen"}}},
         ]):
             vistos[row["_id"]] = row
     for d in docs:
@@ -6777,6 +6778,8 @@ def _ultima_comunicacion(docs: list) -> None:
                 mejor = cola
         d["ultima_comunicacion"] = mejor if mejor["fecha"] else None
         d["correo_id"] = str(row["correo_id"]) if row and row.get("correo_id") else ""
+        d["correo_resumen"] = ((row or {}).get("resumen") or "").strip()
+        d["correo_fecha"] = _fecha_lima((row or {}).get("fecha"))
         d["dias_sin_comunicacion"] = ((_date.today() - _date.fromisoformat(mejor["fecha"])).days
                                       if mejor["fecha"] else None)
 
@@ -6960,7 +6963,8 @@ def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str =
                     responsable: str = "", seguimiento: str = "", origen: str = "",
                     page: int = 1, per_page: int = 50, convocatoria: str = "", entrevista: str = "",
                     falta: str = "") -> tuple[list, int, dict]:
-    """Lista paginada. etapa: «abiertas» (por defecto), «todas» o una clave de ETAPAS_POSTULANTE.
+    """Lista paginada. etapa: «abiertas» (por defecto), «reuniendo» (consulta y documentos: aún no se presentan),
+    «cerradas», «todas» o una clave de ETAPAS_POSTULANTE.
     falta: id de un requisito que aún no cumplen, o «alguno» (les falta al menos uno).
     Devuelve (docs, total, conteo por etapa)."""
     hoy = _date.today().isoformat()
@@ -6972,6 +6976,8 @@ def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str =
         q[f"requisitos.{falta}.hecho"] = {"$ne": True}
     if etapa == "abiertas" or not etapa:
         q["etapa"] = {"$in": list(catalogos.ETAPAS_POSTULANTE_ABIERTAS)}
+    elif etapa == "reuniendo":
+        q["etapa"] = {"$in": ["consulta", "documentos"]}
     elif etapa == "cerradas":
         q["etapa"] = {"$in": list(catalogos.ETAPAS_POSTULANTE_CIERRE)}
     elif etapa in catalogos.ETAPAS_POSTULANTE:
@@ -7438,6 +7444,8 @@ ACCIONES_POSTULANTE = {
     "alta":       ("Listos para dar de alta", "Aprobados con su cuota de ingreso y su primera cuota anual ya facturadas", "green"),
     "cuota_anual": ("Falta su primera cuota anual", "Ya pagaron su cuota de ingreso: cuando paguen la anual, factúrala y dales de alta", "amber"),
     "emitir":     ("Comprobante por emitir", "Su pago está en un borrador de Comprobantes", "amber"),
+    "sin_dni":    ("Falta su DNI", "Aprobados: su boleta y su alta lo necesitan", "amber"),
+    "sin_convocatoria": ("Aprobado sin convocatoria", "De ella salen su fecha de ingreso y su primera cuota", "amber"),
     "entrevista": ("Programar entrevista", "En evaluación y sin fecha de entrevista", "green"),
     "vencido":    ("Seguimiento vencido", "La fecha de seguimiento ya pasó", "red"),
     "sin_contacto": ("Sin respuesta hace más de 7 días", "Están postulando e IPIDET escribió último", "amber"),
@@ -7461,6 +7469,10 @@ def acciones_de_postulante(d: dict) -> set:
             a.add("alta")
         elif ing.get("ingreso") and not ing.get("anual"):
             a.add("cuota_anual")
+        if not (_dni_de_postulante(d, d.get("persona") or {}) or _otro_documento_de_postulante(d)):
+            a.add("sin_dni")
+        if not d.get("convocatoria_id"):
+            a.add("sin_convocatoria")
     if any((ing.get(k) or {}).get("estado") == "borrador" for k in CONCEPTOS_INGRESO):
         a.add("emitir")
     if d.get("etapa") == "evaluacion" and not d.get("entrevista_fecha") \

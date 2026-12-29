@@ -406,6 +406,23 @@
           </div>
         </div>
 
+        <!-- Constancia de pago: con su N.º de operación, el abono se liga solo cuando se carga el banco -->
+        <div x-show="!es_credito" class="mt-4">
+          <span class="block text-xs font-medium text-slate-600 mb-1">N.º de operación de la constancia <span class="text-slate-400 font-normal">(opcional)</span></span>
+          <div class="space-y-2">
+            <template x-for="(k, i) in form.constancias" :key="i">
+              <div class="flex flex-wrap items-center gap-2">
+                <input type="text" x-model="k.operacion" maxlength="40" placeholder="p. ej. 1234567" aria-label="N.º de operación" class="input text-sm font-mono w-full sm:w-48">
+                <input type="number" step="0.01" min="0.01" x-model="k.monto" x-show="form.constancias.length > 1" placeholder="Monto" aria-label="Monto de esa operación" class="input text-sm font-mono text-right w-32">
+                <input type="date" x-model="k.fecha" x-show="form.constancias.length > 1" aria-label="Fecha de esa operación" class="input text-sm w-40">
+                <button type="button" class="text-slate-400 hover:text-red-600 p-1" x-show="form.constancias.length > 1" @click="form.constancias.splice(i, 1)" aria-label="Quitar esta operación"><i class="fa-solid fa-xmark text-xs"></i></button>
+              </div>
+            </template>
+          </div>
+          <button type="button" class="text-xs text-blue-600 hover:underline mt-1.5" @click="form.constancias.push({ operacion: '', monto: '', fecha: '' })">Pagó en más de un depósito</button>
+          <p class="text-[11px] text-slate-500 mt-1">Cuando cargues el banco, el abono con ese N.º y ese monto se liga solo.</p>
+        </div>
+
         <!-- Crédito: cuotas que se informan a SUNAT -->
         <div x-show="es_credito" x-cloak class="mt-4 pt-4 border-t border-slate-200 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -670,6 +687,7 @@ function editorComprobante() {
     tipo: 'boleta', fecha: hoyLocal(), fecha_pago: '', fecha_carga: '',
     empresa: '', empresa_id: '', ruc: '', numero: '', medio_pago: '', concepto: '', orden_compra: '',
     origen: 'plataforma', modalidad: 'contado', cuotas: [], fecha_vencimiento: '',
+    constancias: [{ operacion: '', monto: '', fecha: '' }],
   });
   return {
     productos: [],
@@ -778,6 +796,8 @@ function editorComprobante() {
         modalidad: (comp.cuotas_credito || []).length || comp.fecha_vencimiento ? 'credito' : 'contado',
         cuotas: (comp.cuotas_credito || []).map(c => ({ monto: Number(c.monto).toFixed(2), fecha_venc: c.fecha_venc })),
         origen: comp.origen_emision || (comp.numero ? 'sol' : 'plataforma'),
+        constancias: (comp.constancias || []).length ? comp.constancias.map(k => ({ operacion: k.operacion, monto: Number(k.monto).toFixed(2), fecha: k.fecha || '' }))
+                                                    : [{ operacion: '', monto: '', fecha: '' }],
       });
       this.destinatario = { member_id: comp.destinatario_id || '', nombre: comp.destinatario_nombre || '', dni: comp.destinatario_dni || '' };
       const sm = {};
@@ -1146,13 +1166,17 @@ function editorComprobante() {
     cuerpo() {
       const items = this.itemsParaGuardar();
       const credito = { es_credito: this.es_credito, cuotas_credito: this.es_credito ? this.form.cuotas : [] };
+      // Una sola operación = todo el comprobante, en la fecha de pago
+      const ks = this.form.constancias.filter(k => k.operacion.trim());
+      const constancias = this.es_credito ? [] : ks.length === 1 && this.form.constancias.length === 1 && !this.constanciaParcial(ks[0])
+        ? [{ operacion: ks[0].operacion }] : ks.map(k => ({ operacion: k.operacion, monto: k.monto, fecha: k.fecha }));
       if (this.editId) {
         // Mismos campos que el antiguo modal de edición (POST /comprobantes/{id}/update)
         return { numero: this.form.numero.trim(), tipo: this.form.tipo, fecha_emision: this.form.fecha,
                  fecha_pago: this.form.fecha_pago, empresa: this.form.empresa, empresa_ruc: this.form.ruc || '',
                  concepto: this.form.concepto,
                  medio_pago: this.form.medio_pago, fecha_vencimiento: this.es_credito ? this.form.fecha_vencimiento : '',
-                 items, monto_total: this.total, orden_compra: this.form.tipo === 'factura' ? this.form.orden_compra : '', ...credito };
+                 constancias, items, monto_total: this.total, orden_compra: this.form.tipo === 'factura' ? this.form.orden_compra : '', ...credito };
       }
       const conDestinatario = this.form.tipo !== 'factura' && !this.form.empresa;
       return {
@@ -1170,10 +1194,15 @@ function editorComprobante() {
         destinatario_dni: conDestinatario ? (this.destinatario.dni || '') : '',
         concepto: this.form.concepto || '',
         orden_compra: this.form.tipo === 'factura' ? (this.form.orden_compra || '').trim() : '',
+        constancias,
         items,
         monto_total: this.total,
         ...credito,
       };
+    },
+    constanciaParcial(k) {   // la única constancia guardada cubría solo una parte: se conserva su monto
+      const antes = (this.edit && this.edit.constancias) || [];
+      return antes.length === 1 && Number(k.monto) > 0 && Math.abs(Number(k.monto) - Number(this.edit.monto_total || 0)) > 0.004;
     },
     async guardar() {
       if (!this.canGuardar || this.guardando) return;
@@ -1197,6 +1226,7 @@ function editorComprobante() {
       } finally {
         this.guardando = false;
       }
+      if (d.aviso) avisar(d.aviso, 'error');
       const emitir = !editando && this.form.tipo !== 'recibo' && this.form.origen === 'plataforma' && d.id;
       if (editando || emitir) {
         this.cerrar();

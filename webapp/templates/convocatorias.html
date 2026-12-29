@@ -75,7 +75,7 @@
   Asamblea General, comunicación de resultados y pago de cuotas, y ceremonia de incorporación. Aquí van sus fechas.
   Con ellas, Postulantes avisa qué toca resolver en cada momento y cada postulación queda en su convocatoria.
 </p>
-{% if sin_conv %}<p class="mb-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5"><a class="underline" href="/postulantes?convocatoria=sin">{{ sin_conv }} postulación(es) abiertas sin convocatoria</a>: asígnalas desde su ficha.</p>{% endif %}
+{% if sin_conv %}<p class="mb-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5"><a class="underline" href="/postulantes?etapa=abiertas&convocatoria=sin">{{ sin_conv }} personas en proceso sin convocatoria</a>: elígelas en la lista y pásalas juntas a la que corresponda.</p>{% endif %}
 
 <div class="space-y-4">
 {% for fila in filas %}{% set c = fila.c %}
@@ -85,9 +85,9 @@
     {% if c.publicada %}<span class="badge badge-green">Publicada</span>{% else %}<span class="badge badge-gray">Sin publicar</span>{% endif %}
     <span class="text-sm text-slate-500">{{ fila.estado.fase }}</span>
     <span class="ml-auto text-sm text-slate-500">
-      <a class="text-blue-700 hover:underline" href="/postulantes?convocatoria={{ c._id }}">{{ fila.n.abiertas }} en proceso</a> ·
+      <a class="text-blue-700 hover:underline" href="/postulantes?convocatoria={{ c._id }}&etapa=abiertas">{{ fila.n.abiertas }} en proceso</a> ·
       <a class="text-blue-700 hover:underline" href="/postulantes?convocatoria={{ c._id }}&etapa=socio">{{ fila.n.socios }} socios nuevos</a> ·
-      <a class="text-blue-700 hover:underline" href="/postulantes?convocatoria={{ c._id }}&etapa=todas">{{ fila.n.cerradas }} cerradas</a>
+      <a class="text-blue-700 hover:underline" href="/postulantes?convocatoria={{ c._id }}&etapa=cerradas">{{ fila.n.cerradas }} cerradas</a>
     </span>
   </div>
   {{ crono.linea(fila.estado) }}

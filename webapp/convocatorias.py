@@ -218,10 +218,10 @@ def _fin(c: dict) -> str:
     return max(((h.get("hasta") or h["desde"]) for h in c.get("hitos") or []), default="")
 
 
-def actual(hoy: str | None = None, solo_publicadas: bool = False) -> dict | None:
+def actual(hoy: str | None = None, solo_publicadas: bool = False, lista: list | None = None) -> dict | None:
     """La que está en curso; si no hay, la próxima; si tampoco, la última que terminó."""
     hoy = hoy or _hoy()
-    todas = [c for c in listar() if c.get("hitos") and (c.get("publicada") or not solo_publicadas)]
+    todas = [c for c in (listar() if lista is None else lista) if c.get("hitos") and (c.get("publicada") or not solo_publicadas)]
     en_curso = [c for c in todas if _inicio(c) <= hoy <= _fin(c)]
     if en_curso:
         return min(en_curso, key=_inicio)
@@ -231,15 +231,28 @@ def actual(hoy: str | None = None, solo_publicadas: bool = False) -> dict | None
     return max(todas, key=_fin) if todas else None
 
 
-def para_nueva_postulacion(hoy: str | None = None) -> dict | None:
+def para_nueva_postulacion(hoy: str | None = None, lista: list | None = None) -> dict | None:
     """A qué convocatoria entra quien postula hoy: la que recibe postulaciones o, fuera de plazo, la siguiente."""
     hoy = hoy or _hoy()
     candidatas = []
-    for c in listar():
+    for c in (listar() if lista is None else lista):
         r = hito(c, "recepcion")
         if r and (r.get("hasta") or r["desde"]) >= hoy:
             candidatas.append((r["desde"], c))
     return min(candidatas, key=lambda x: x[0])[1] if candidatas else None
+
+
+def en_dias(n: int) -> str:
+    return "hoy" if n == 0 else "mañana" if n == 1 else f"en {n} días"
+
+
+def fecha_corta(h: dict) -> str:
+    """Para la línea de tiempo: «17 dic» o «5 nov – 14 dic»."""
+    def una(iso):
+        d = date.fromisoformat(iso)
+        return f"{d.day} {_MESES[d.month - 1][:3]}"
+    a, b = h["desde"], h.get("hasta") or h["desde"]
+    return una(a) if a == b else f"{una(a)} – {una(b)}"
 
 
 def estado(c: dict, hoy: str | None = None) -> dict:
@@ -250,7 +263,7 @@ def estado(c: dict, hoy: str | None = None) -> dict:
         fin = h.get("hasta") or h["desde"]
         sit = "pasada" if fin < hoy else "en_curso" if h["desde"] <= hoy else "proxima"
         dias = (date.fromisoformat(h["desde"]) - date.fromisoformat(hoy)).days
-        fila = {**h, "situacion": sit, "dias": dias, "texto": rango_texto(h)}
+        fila = {**h, "situacion": sit, "dias": dias, "texto": rango_texto(h), "corta": fecha_corta(h)}
         hitos.append(fila)
         if sit == "en_curso" and not en_curso:
             en_curso = fila
@@ -262,9 +275,9 @@ def estado(c: dict, hoy: str | None = None) -> dict:
     if en_curso:
         fase = f"En curso: {en_curso['nombre']}"
     elif siguiente and hitos and hitos[0]["situacion"] == "proxima":
-        fase = f"Empieza en {siguiente['dias']} día(s): {siguiente['nombre']}"
+        fase = f"Empieza {en_dias(siguiente['dias'])}: {siguiente['nombre']}"
     elif siguiente:
-        fase = f"Próximo: {siguiente['nombre']}, en {siguiente['dias']} día(s)"
+        fase = f"Próximo: {siguiente['nombre']}, {en_dias(siguiente['dias'])}"
     else:
         fase = "Terminó"
     return {"hitos": hitos, "abierta": abierta, "fecha_limite": limite, "limite_texto": fecha_larga(limite),
@@ -273,7 +286,7 @@ def estado(c: dict, hoy: str | None = None) -> dict:
             "dias_al_limite": (date.fromisoformat(limite) - date.fromisoformat(hoy)).days if limite else None}
 
 
-def alertas(c: dict, hoy: str | None = None) -> list[dict]:
+def alertas(c: dict, hoy: str | None = None, hay_siguiente: bool = True) -> list[dict]:
     """Lo que el equipo debe resolver ahora, según las fechas: [{nivel, texto, enlace}]."""
     hoy = hoy or _hoy()
     pc = db.postulantes
@@ -290,11 +303,11 @@ def alertas(c: dict, hoy: str | None = None) -> list[dict]:
     if r and r["desde"] <= hoy <= limite:
         dias = (date.fromisoformat(limite) - date.fromisoformat(hoy)).days
         if reuniendo and dias <= 7:
-            salida.append({"nivel": "amber", "enlace": enlace("abiertas"),
-                           "texto": f"Faltan {dias} día(s) para la fecha límite ({fecha_larga(limite, False)}): "
+            salida.append({"nivel": "amber", "enlace": enlace("reuniendo"),
+                           "texto": f"{'Hoy vence' if not dias else 'Falta 1 día para' if dias == 1 else f'Faltan {dias} días para'} la fecha límite ({fecha_larga(limite, False)}): "
                                     f"{reuniendo} postulación(es) aún reúnen requisitos."})
     elif r and limite < hoy and reuniendo and not (asa and asa["desde"] < hoy):
-        salida.append({"nivel": "red", "enlace": enlace("documentos"),
+        salida.append({"nivel": "red", "enlace": enlace("reuniendo"),
                        "texto": f"Pasó la fecha límite ({fecha_larga(limite, False)}) y {reuniendo} postulación(es) siguen "
                                 "reuniendo requisitos: pásalas a «En evaluación» si están completas, o ciérralas."})
     if ent:
@@ -313,13 +326,13 @@ def alertas(c: dict, hoy: str | None = None) -> list[dict]:
                                     "sin decisión. Márcalas «Aprobado» o «No admitido»."})
         pendientes = cuenta(("consulta", "documentos"))
         if pendientes:
-            salida.append({"nivel": "amber", "enlace": enlace("abiertas"),
-                           "texto": f"{pendientes} postulación(es) quedaron sin completar en esta convocatoria: "
-                                    "ciérralas o pásalas a la siguiente."})
+            salida.append({"nivel": "amber", "enlace": enlace("reuniendo"),
+                           "texto": f"{pendientes} persona(s) no llegaron a postular en esta convocatoria: "
+                                    + ("pásalas a la siguiente o ciérralas" if hay_siguiente else "pásalas a la próxima o ciérralas")})
     fin_res = (res.get("hasta") or res["desde"]) if res else ""
     aprobados = cuenta(("aprobado",))
     if aprobados and ((cer and cer["desde"] <= hoy) or (fin_res and fin_res < hoy)):
-        salida.append({"nivel": "amber", "enlace": enlace("aprobado"),
+        salida.append({"nivel": "amber", "enlace": enlace("aprobado"), "clave": "admitidos",
                        "texto": f"{aprobados} admitido(s) aún sin alta como socio: registra su pago en Comprobantes y dales de alta."})
     return salida
 
@@ -329,12 +342,18 @@ def sin_convocatoria() -> int:
                                            "convocatoria_id": {"$in": [None, ""]}})
 
 
-def resumen(hoy: str | None = None) -> dict | None:
-    """Para la cabecera de /postulantes: la convocatoria actual, su estado y sus alertas."""
-    c = actual(hoy)
+def resumen(hoy: str | None = None, lista: list | None = None) -> dict | None:
+    """Para la cabecera de /postulantes: la convocatoria actual, su estado y sus alertas. `lista`: listar() ya leída."""
+    lista = listar() if lista is None else lista
+    c = actual(hoy, lista=lista)
     if not c:
         return None
-    return {"conv": c, "estado": estado(c, hoy), "alertas": alertas(c, hoy)}
+    siguiente = para_nueva_postulacion(hoy, lista)
+    avisos = alertas(c, hoy, hay_siguiente=bool(siguiente))
+    if not siguiente:
+        avisos.append({"nivel": "amber", "enlace": "/postulantes/convocatorias", "clave": "crear",
+                       "texto": "Crea la próxima convocatoria: quien consulta ahora queda sin fechas"})
+    return {"conv": c, "estado": estado(c, hoy), "alertas": avisos, "siguiente": siguiente}
 
 
 def para_la_web(hoy: str | None = None) -> dict | None:

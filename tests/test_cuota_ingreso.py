@@ -357,7 +357,7 @@ class PagoDeIngreso(unittest.TestCase):
 
     def test_pantallas(self):
         t = self.c.get(f"/postulantes/{self.pos}").text
-        self.assertIn("Factura su pago", t)
+        self.assertIn("Espera su pago de", t)
         self.assertIn(f"/comprobantes?nuevo=1&postulante={self.pos}", t.replace("&amp;", "&"))
         t = self.c.get(f"/comprobantes?nuevo=1&postulante={self.pos}").text
         self.assertIn('"categoria": "filial"', t)
@@ -374,6 +374,34 @@ class PagoDeIngreso(unittest.TestCase):
             self.assertEqual(self.c.get(f"/postulantes/{self.pos}").status_code, 200, et)
             for u in ("/postulantes", "/postulantes?etapa=todas", "/postulantes?accion=entrevista", "/postulantes/export"):
                 self.assertEqual(self.c.get(u).status_code, 200, (et, u))
+
+    def test_resumen_y_que_toca_hoy(self):
+        """Arriba de Postulantes: cuánto se cobró a los admitidos, y cada aviso abre justo a las personas que cuenta."""
+        db.convocatorias.update_one({}, {"$set": {"hitos": [
+            {"tipo": "recepcion", "nombre": "Recepción", "desde": "2025-01-01", "hasta": "2025-01-31"},
+            {"tipo": "asamblea", "nombre": "Asamblea", "desde": "2025-02-10", "hasta": ""}]}})
+        self.registrar([self.linea("cuota_ingreso_filial")])                 # Ana, filial: pagó 50 de 400
+        beto = self.postulante("Beto", "EJEMPLO", "lima")                    # ordinario: debe 1560
+        db.publico.update_one({"nombre": "Beto"}, {"$set": {"dni": ""}})
+        carla = self.postulante("Carla", "EJEMPLO", "lima", "consulta")
+        docs = pdb.get_postulantes(etapa="todas")[0]
+        r = appmod._resumen_admision(appmod._convocatorias.por_id(self.conv), docs)
+        self.assertEqual((r["admitidos"], r["socios"], r["parte"], r["sin_pago"]), (2, 0, 1, 1))
+        self.assertEqual((r["cobrado"], r["esperado"]), (50.0, 1960.0))
+        self.assertEqual([d["_id"] for d in docs if "sin_dni" in d["acciones"]], [beto])
+        avisos = appmod._convocatorias.resumen()["alertas"]
+        enlace = next(a["enlace"] for a in avisos if "no llegaron a postular" in a["texto"])
+        t = self.c.get(enlace).text
+        self.assertIn(f'href="/postulantes/{carla}"', t)
+        self.assertNotIn(f'href="/postulantes/{beto}"', t)                   # los aprobados no son «sin completar»
+        self.assertTrue(any(a.get("clave") == "crear" for a in avisos))      # ninguna recibe postulaciones
+        otra = str(db.convocatorias.insert_one({"nombre": "Convocatoria siguiente", "anio": "2099", "hitos": [
+            {"tipo": "recepcion", "nombre": "Recepción", "desde": "2099-01-01", "hasta": "2099-01-31"}]}).inserted_id)
+        self.assertFalse(any(a.get("clave") == "crear" for a in appmod._convocatorias.resumen()["alertas"]))
+        self.assertEqual(self.c.post("/postulantes/etapa", json={"ids": [carla], "convocatoria_id": otra}).json()["hechos"], 1)
+        c = db.postulantes.find_one({"_id": ObjectId(carla)})
+        self.assertEqual((c["convocatoria_id"], c["etapa"]), (otra, "consulta"))
+        self.assertEqual(self.c.post("/postulantes/etapa", json={"ids": [carla], "convocatoria_id": "x"}).status_code, 400)
 
     def test_varios_a_la_vez(self):
         db.postulantes.update_one({}, {"$set": {"etapa": "evaluacion"}})

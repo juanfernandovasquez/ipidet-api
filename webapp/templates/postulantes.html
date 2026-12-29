@@ -7,7 +7,7 @@
   <i class="fa-solid fa-calendar-days" aria-hidden="true"></i> Cronograma
 </a>
 {# La cabecera está fuera de todo x-data: los botones usan onclick, no @click. #}
-<a href="/postulantes/export{{ '?' ~ request.url.query if request.url.query else '' }}" download class="btn-ghost flex items-center gap-2 text-sm" title="Excel con los filtros actuales">
+<a href="/postulantes/export?{% for k, v in f.items() if v %}{{ k }}={{ v | urlencode }}&{% endfor %}" download class="btn-ghost flex items-center gap-2 text-sm" title="Excel con las personas que ves en la lista">
   <i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> Exportar
 </a>
 <button type="button" class="btn-primary flex items-center gap-2" data-escribe
@@ -18,7 +18,6 @@
 
 
 {% block content %}
-{% import "_cronograma.html" as crono %}
 {% import "_postulante_pago.html" as pago %}
 {% macro qs(cambios) -%}
 {%- set base = {"etapa": f.etapa, "tipo_socio": f.tipo_socio, "responsable": f.responsable, "seguimiento": f.seguimiento,
@@ -28,65 +27,117 @@
 ?{% for k, v in base.items() if v %}{{ k }}={{ v | urlencode }}&{% endfor %}
 {%- endmacro %}
 {% set extra = [f.falta, f.tipo_socio, f.responsable, f.seguimiento, f.entrevista, f.origen] | select | list %}
+{% set filtrado = extra or f.search or f.convocatoria %}
+{% set nombre_paso = {'consulta': 'Consultaron', 'documentos': 'Reúnen requisitos', 'evaluacion': 'En evaluación', 'aprobado': 'Aprobados', 'socio': 'Ya son socios', 'cerradas': 'Cerradas'} %}
+{% set que_paso = {'consulta': 'Pidieron información', 'documentos': 'Entregan su expediente', 'evaluacion': 'Entrevista y Asamblea', 'aprobado': 'Pagan su ingreso', 'socio': 'Con ficha en el padrón'} %}
 <div x-data="{ nuevo: false }" @pos-nuevo.window="nuevo = true">
 
-  <!-- Pasos del proceso -->
-  <nav class="bg-white rounded-2xl border border-slate-200 p-2 mb-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5" aria-label="Pasos de la admisión">
-    {% for k in pestanas %}
-    {% set activo = f.etapa == k %}
+  <div class="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-5">
+    <!-- Cómo va la convocatoria: lo que mira la dirección -->
+    {% if cronograma %}
+    {% set r = resumen %}{% set e = cronograma.estado %}
+    <section class="xl:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 min-w-0" aria-labelledby="titulo-conv">
+      <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p class="text-[13px] font-medium text-slate-600">{{ cronograma.conv.nombre }} · {{ e.fase }}{% if not cronograma.conv.publicada %} <span class="badge badge-amber ml-1">Sin publicar en la página web</span>{% endif %}</p>
+        <a href="/postulantes/convocatorias?editar={{ cronograma.conv._id }}" class="text-[13px] text-blue-700 hover:underline">Editar fechas</a>
+      </div>
+      <h2 id="titulo-conv" class="font-display text-[28px] sm:text-[32px] leading-tight font-semibold text-slate-900 mt-1">
+        {%- if r.admitidos %}{{ r.admitidos }} admitido{{ '' if r.admitidos == 1 else 's' }}{% if r.socios %}, {{ r.socios }} ya {{ 'es socio' if r.socios == 1 else 'son socios' }}{% endif %}
+        {%- else %}{{ r.reuniendo + r.evaluacion }} postulante{{ '' if r.reuniendo + r.evaluacion == 1 else 's' }} en carrera{% endif -%}
+      </h2>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-5 mt-6">
+        {% if r.admitidos %}
+        <div>
+          <p class="text-[13px] font-medium text-slate-600">Ingreso de los admitidos</p>
+          <div class="barra-cobranza mt-2" role="img" aria-label="{{ r.socios }} ya son socios, {{ r.parte }} pagaron una parte y {{ r.sin_pago }} aún no pagan">
+            {% for n, c in [(r.socios, '#33703b'), (r.parte, '#8fbe90'), (r.sin_pago, '#e3c483')] if n %}<span style="width:{{ 100 * n / r.admitidos }}%;background:{{ c }}"></span>{% endfor %}
+          </div>
+          <ul class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[13px] text-slate-700">
+            {% for n, c, t in [(r.socios, '#33703b', 'ya son socios'), (r.parte, '#8fbe90', 'pagaron una parte'), (r.sin_pago, '#e3c483', 'aún no pagan')] if n %}
+            <li class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm" style="background:{{ c }}" aria-hidden="true"></span><b class="font-semibold tabular-nums">{{ n }}</b> {{ t }}</li>{% endfor %}
+          </ul>
+        </div>
+        <div>
+          <p class="text-[13px] font-medium text-slate-600">Cobrado a los admitidos</p>
+          <p class="mt-1 tabular-nums text-slate-900"><span class="text-xl font-semibold">{{ r.cobrado | soles(0) }}</span> <span class="text-[13px] text-slate-600">de {{ r.esperado | soles(0) }} ({{ r.avance }}%)</span></p>
+          <p class="text-[13px] text-slate-600 mt-1">Falta cobrar <b class="font-semibold tabular-nums">{{ (r.esperado - r.cobrado) | soles(0) }}</b></p>
+        </div>
+        {% else %}
+        <div><p class="text-[13px] font-medium text-slate-600">Reúnen requisitos</p><p class="text-xl font-semibold tabular-nums mt-1">{{ r.reuniendo }}</p></div>
+        <div><p class="text-[13px] font-medium text-slate-600">En evaluación</p><p class="text-xl font-semibold tabular-nums mt-1">{{ r.evaluacion }}</p></div>
+        {% endif %}
+        <div>
+          <p class="text-[13px] font-medium text-slate-600">Interesados que aún no postulan</p>
+          <p class="mt-1 tabular-nums text-slate-900"><span class="text-xl font-semibold">{{ r.consultas }}</span> <span class="text-[13px] text-slate-600">consultaron</span></p>
+          <p class="text-[13px] text-slate-600 mt-1">{% if r.admitidos %}{% if r.reuniendo %}y {{ r.reuniendo }} reúne{{ '' if r.reuniendo == 1 else 'n' }} requisitos{% endif %}{% else %}Pueden postular{% if not e.abierta %} en la próxima convocatoria{% endif %}{% endif %}</p>
+        </div>
+      </div>
+
+      <!-- Cronograma en una línea -->
+      <ol class="mt-6 pt-5 border-t border-slate-100 grid gap-x-3 gap-y-3 sm:grid-flow-col sm:auto-cols-fr" aria-label="Cronograma">
+        {% for h in e.hitos %}
+        {% set pasada, curso = h.situacion == 'pasada', h.situacion == 'en_curso' %}{% set sigue = e.siguiente and h.nombre == e.siguiente.nombre and h.desde == e.siguiente.desde %}
+        <li class="flex sm:block items-baseline gap-3 min-w-0" title="{{ h.nombre }}: {{ h.texto }}">
+          <span class="hidden sm:block h-1 rounded-full mb-2 {{ 'bg-brand-600' if pasada or curso else 'bg-slate-200' }}" aria-hidden="true"></span>
+          <span class="block w-28 sm:w-auto shrink-0 text-[13px] font-semibold tabular-nums {{ 'text-slate-900' if curso or sigue else 'text-slate-600' }}">{{ h.corta }}</span>
+          <span class="block text-xs leading-snug {{ 'text-slate-800' if curso or sigue else 'text-slate-500' }}">{{ {'recepcion': 'Recepción', 'entrevistas': 'Entrevistas', 'asamblea': 'Asamblea', 'resultados': 'Resultados y pago', 'ceremonia': 'Ceremonia'}.get(h.tipo, h.nombre) }}
+            {%- if curso %} <b class="text-brand-700">· en curso</b>{% elif pasada %}<span class="sr-only"> (ya pasó)</span>{% endif %}</span>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+    {% else %}
+    <section class="xl:col-span-2 bg-amber-50 border border-amber-200 rounded-2xl p-6 text-sm text-amber-900">
+      <h2 class="font-semibold text-base">Aún no hay una convocatoria con fechas</h2>
+      <p class="mt-1">Con el cronograma, cada postulante queda en su convocatoria y aquí verás cómo va.</p>
+      <a href="/postulantes/convocatorias" class="btn-primary text-sm mt-4">Cargar el cronograma</a>
+    </section>
+    {% endif %}
+
+    <!-- Qué toca hoy: un solo lugar para lo pendiente; cada línea abre a esas personas -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-5 min-w-0" aria-labelledby="titulo-hoy">
+      <h2 id="titulo-hoy" class="font-semibold text-slate-800">Qué toca hoy</h2>
+      {% set avisos = (cronograma.alertas if cronograma else []) | rejectattr('clave', 'equalto', 'admitidos') | list %}
+      {% if tablero.acciones.values() | sum or avisos %}
+      <ul class="mt-2 -mx-2">
+        {% for k, def in acciones_def.items() if tablero.acciones[k] %}
+        {% set activo = f.accion == k %}
+        <li><a href="/postulantes{{ '' if activo else '?accion=' ~ k }}" {% if activo %}aria-current="true"{% endif %}
+               title="{{ def[1] }}" class="flex items-center gap-3 rounded-lg px-2 py-1.5 {{ 'bg-brand-50' if activo else 'hover:bg-slate-50' }}">
+          <span class="badge badge-{{ def[2] }} min-w-[2.25rem] justify-center tabular-nums">{{ tablero.acciones[k] }}</span>
+          <span class="flex-1 min-w-0 text-sm text-slate-800">{{ def[0] }}</span>
+          <i class="fa-solid {{ 'fa-xmark' if activo else 'fa-chevron-right' }} text-xs text-slate-400" aria-hidden="true"></i></a></li>
+        {% endfor %}
+        {% for a in avisos %}
+        <li><a href="{{ a.enlace }}" class="flex items-start gap-3 rounded-lg px-2 py-1.5 hover:bg-slate-50">
+          <span class="badge badge-{{ a.nivel }} min-w-[2.25rem] justify-center self-start"><i class="fa-solid fa-calendar-days leading-4" aria-hidden="true"></i></span>
+          <span class="flex-1 min-w-0 text-[13px] leading-snug text-slate-700">{{ a.texto }}</span>
+          <i class="fa-solid fa-chevron-right text-xs text-slate-400 mt-1.5" aria-hidden="true"></i></a></li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="text-sm text-slate-600 mt-2">Nada pendiente: todos tienen respuesta y sus pagos al día.</p>{% endif %}
+    </section>
+  </div>
+
+  <!-- Pasos del proceso: en cada uno, cuántas personas hay hoy -->
+  <nav class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mb-3" aria-label="Pasos de la admisión">
+    {% for k in pestanas if k != 'cerradas' %}
+    {% set activo = f.etapa == k and not f.accion %}
     <a href="/postulantes{{ qs({'etapa': k, 'accion': '', 'search': ''}) }}" {% if activo %}aria-current="page"{% endif %}
-       class="rounded-xl px-3 py-2.5 border transition-colors {{ 'bg-brand-700 border-brand-700 text-white' if activo else 'border-transparent text-slate-700 hover:bg-slate-50' }}">
-      <span class="block text-xl font-bold leading-tight tabular-nums">{{ conteo.get(k, 0) }}</span>
-      <span class="block text-xs {{ 'text-white/90' if activo else 'text-slate-500' }}">{{ {'consulta': 'Consultaron', 'documentos': 'Reúnen requisitos', 'evaluacion': 'En evaluación', 'aprobado': 'Aprobados', 'socio': 'Ya son socios', 'cerradas': 'Cerradas'}[k] }}</span>
+       class="rounded-xl px-4 py-3 border transition-colors min-w-0 {{ 'bg-brand-700 border-brand-700 text-white' if activo else 'bg-white border-slate-200 text-slate-800 hover:border-brand-300' }}">
+      <span class="flex items-baseline justify-between gap-2"><span class="text-sm font-semibold">{{ nombre_paso[k] }}</span><span class="text-xl font-bold leading-none tabular-nums">{{ conteo.get(k, 0) }}</span></span>
+      <span class="block text-xs mt-1 {{ 'text-white/90' if activo else 'text-slate-500' }}">{{ que_paso[k] }}</span>
     </a>
     {% endfor %}
   </nav>
-
-  <!-- Qué toca hoy: solo lo que tiene a alguien -->
-  {% set hay = tablero.acciones.values() | sum %}
-  {% if hay %}
-  <div class="flex flex-wrap items-center gap-2 mb-4 text-sm">
-    <span class="text-slate-500">Qué toca hoy:</span>
-    {% for k, def in acciones_def.items() if tablero.acciones[k] %}
-    {% set activo = f.accion == k %}
-    <a href="/postulantes{{ qs({'accion': '' if activo else k, 'etapa': '' if activo else 'abiertas', 'search': ''}) }}" title="{{ def[1] }}"
-       aria-pressed="{{ 'true' if activo else 'false' }}"
-       class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 {{ 'bg-slate-800 text-white border-slate-800' if activo else {'red': 'bg-red-50 text-red-800 border-red-200', 'green': 'bg-green-50 text-green-800 border-green-200', 'amber': 'bg-amber-50 text-amber-800 border-amber-200'}[def[2]] }}">
-      <b class="tabular-nums">{{ tablero.acciones[k] }}</b> {{ def[0] }}{% if activo %} <i class="fa-solid fa-xmark text-xs" aria-hidden="true"></i>{% endif %}
-    </a>
-    {% endfor %}
-  </div>
-  {% endif %}
-
-  <!-- Cronograma: una línea; las fechas al abrirlo -->
-  {% if cronograma %}
-  <details class="bg-white rounded-xl border border-slate-200 px-4 py-2.5 mb-4 text-sm">
-    <summary class="cursor-pointer text-slate-700"><b class="font-semibold">{{ cronograma.conv.nombre }}</b>
-      <span class="text-slate-500">· {{ cronograma.estado.fase }}</span>
-      {% if cronograma.alertas %}<span class="badge badge-amber ml-1">{{ cronograma.alertas | length }} aviso{{ '' if cronograma.alertas | length == 1 else 's' }}</span>{% endif %}
-      {% if not cronograma.conv.publicada %}<span class="badge badge-amber ml-1">Sin publicar en la página web</span>{% endif %}
-    </summary>
-    <div class="pt-3 pb-1">
-      {{ crono.linea(cronograma.estado) }}
-      {{ crono.alertas(cronograma.alertas) }}
-      <p class="mt-3 flex flex-wrap gap-x-4 gap-y-1">
-        <a href="/postulantes/convocatorias?editar={{ cronograma.conv._id }}" class="text-blue-700 hover:underline">Editar fechas</a>
-        {% if sin_conv %}<a href="/postulantes?etapa=abiertas&convocatoria=sin" class="text-blue-700 hover:underline">{{ sin_conv }} en proceso sin convocatoria</a>{% endif %}
-      </p>
-    </div>
-  </details>
-  {% else %}
-  <p class="mb-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
-    No hay ninguna convocatoria con fechas. <a href="/postulantes/convocatorias" class="underline font-medium">Carga el cronograma</a>.
-  </p>
-  {% endif %}
 
   <!-- Buscar y filtrar -->
   <form method="get" action="/postulantes" x-ref="filtros" class="mb-4 space-y-2" x-data="{ mas: {{ 'true' if extra else 'false' }} }">
     <input type="hidden" name="etapa" value="{{ f.etapa }}">
     {% if f.accion %}<input type="hidden" name="accion" value="{{ f.accion }}">{% endif %}
     <div class="flex flex-wrap items-center gap-2">
-      <input type="search" name="search" value="{{ f.search }}" placeholder="Buscar a una persona en todo el proceso…" aria-label="Buscar" class="input flex-1 min-w-56 text-sm"
+      <input type="search" name="search" value="{{ f.search }}" placeholder="Buscar en todo el proceso: nombre, correo, empresa, DNI…" aria-label="Buscar" class="input flex-1 min-w-56 text-sm"
              @input="clearTimeout(window._t); window._t = setTimeout(() => $refs.filtros.submit(), 450)"
              x-init="if ($el.value) { $el.focus(); $el.setSelectionRange($el.value.length, $el.value.length) }">
       <select name="convocatoria" aria-label="Convocatoria" class="input text-sm" @change="$refs.filtros.submit()">
@@ -95,7 +146,8 @@
         <option value="sin" {% if f.convocatoria == 'sin' %}selected{% endif %}>Sin convocatoria</option>
       </select>
       <button type="button" class="btn-ghost text-sm" @click="mas = !mas" :aria-expanded="mas ? 'true' : 'false'">Más filtros{% if extra %} ({{ extra | length }}){% endif %}</button>
-      {% if extra or f.search or f.convocatoria %}<a href="/postulantes" class="text-sm text-blue-700 hover:underline">Limpiar</a>{% endif %}
+      <a href="/postulantes{{ qs({'etapa': 'cerradas', 'accion': '', 'search': ''}) }}" class="btn-ghost text-sm {{ 'border-brand-700 text-brand-700' if f.etapa == 'cerradas' }}" {% if f.etapa == 'cerradas' %}aria-current="page"{% endif %} title="Desistieron o no fueron admitidas">Cerradas ({{ conteo.get('cerradas', 0) }})</a>
+      {% if filtrado or f.accion %}<a href="/postulantes" class="text-sm text-blue-700 hover:underline">Quitar filtros</a>{% endif %}
     </div>
     <div x-show="mas" {% if not extra %}x-cloak{% endif %} class="flex flex-wrap items-center gap-2">
       <select name="falta" aria-label="Requisito que le falta" class="input text-sm" @change="$refs.filtros.submit()">
@@ -127,115 +179,110 @@
   <!-- Personas -->
   {% for g in grupos %}
   {% set aprob = g.etapa == 'aprobado' %}{% set conreq = g.etapa in ('documentos', 'evaluacion') and requisitos %}{% set cerrada = g.etapa in cierre or g.etapa == 'socio' %}
+  {% set corte = 12 %}
   <section class="bg-white rounded-2xl border border-slate-200 mb-4" x-data="grupoPostulantes()">
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 border-b border-slate-200">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-5 py-3 border-b border-slate-200">
+      {% if not cerrada %}<input type="checkbox" aria-label="Elegir a todos los de «{{ g.titulo }}»" title="Elegir a todos" @change="todos($event.target.checked)" class="w-4 h-4" data-escribe>{% endif %}
       <h2 class="font-semibold text-slate-800">{{ g.titulo }}</h2><span class="text-sm text-slate-500 tabular-nums">{{ g.filas | length }}</span>
       {% if not cerrada %}
-      <div x-show="ids.length > 0" x-cloak class="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-auto text-sm" data-escribe>
+      <div x-show="ids.length > 0" x-cloak class="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:ml-auto text-sm" data-escribe>
         <span class="text-slate-600" x-text="ids.length + (ids.length === 1 ? ' elegido' : ' elegidos')"></span>
-        {% if g.etapa == 'consulta' %}<button type="button" class="btn-primary text-sm" @click="pasar('documentos', 'Reuniendo requisitos')">Reúnen requisitos</button>
+        {% if g.etapa == 'consulta' %}<button type="button" class="btn-primary text-sm" @click="pasar('documentos', 'Reuniendo requisitos')">Pasar a requisitos</button>
         {% elif g.etapa == 'documentos' %}<button type="button" class="btn-primary text-sm" @click="pasar('evaluacion', 'En evaluación')">Pasar a evaluación</button>
         {% elif g.etapa == 'evaluacion' %}<button type="button" class="btn-primary text-sm" @click="pasar('aprobado', 'Aprobado')">Aprobar</button>
         <button type="button" class="btn-ghost text-sm" @click="cerrar('rechazado', 'No admitido')">No admitir</button>
-        {% elif ve('billing') and g.filas[0].acciones is defined and 'alta' not in g.filas[0].acciones %}
+        {% elif ve('billing') and 'alta' not in g.filas[0].acciones %}
         <span class="text-slate-600" x-show="ids.length > 1">En un solo comprobante:</span>
         <a class="btn-primary text-sm" :href="'/comprobantes?nuevo=1&pago=ingreso&postulante=' + ids.join(',')">Facturar ingreso</a>
-        <a class="btn-ghost text-sm" :href="'/comprobantes?nuevo=1&pago=anual&postulante=' + ids.join(',')">Facturar cuota anual</a>
+        <a class="btn-ghost text-sm" :href="'/comprobantes?nuevo=1&pago=anual&postulante=' + ids.join(',')">Cuota anual</a>
         <a class="btn-ghost text-sm" :href="'/comprobantes?nuevo=1&postulante=' + ids.join(',')">Ambas</a>{% endif %}
+        {% if convocatorias %}<select class="input text-sm max-w-[13rem]" aria-label="Pasar a otra convocatoria" @change="convocar($event.target)">
+          <option value="">Pasar a convocatoria…</option>{% for c in convocatorias %}<option value="{{ c._id }}">{{ c.nombre }}</option>{% endfor %}</select>{% endif %}
         <button type="button" class="btn-ghost text-sm" @click="cerrar('desistio', 'Desistió')">Cerrar: desistió</button>
       </div>
       {% endif %}
     </div>
-    <div class="overflow-x-auto">
-      <table class="w-full text-sm {{ 'min-w-[980px]' if conreq else 'min-w-[720px]' }}">
-        <thead class="text-xs text-slate-500">
-          <tr class="border-b border-slate-100">
-            {% if not cerrada %}<th class="w-10 pl-4 py-2 text-left"><input type="checkbox" aria-label="Elegir a todos" @change="todos($event.target.checked)" class="w-4 h-4"></th>{% endif %}
-            <th class="text-left px-3 py-2 font-medium">Persona</th>
-            {% if conreq %}{% for r in requisitos %}<th class="text-center px-1 py-2 font-medium" title="{{ r.label }}">{{ r.corto or r.label }}</th>{% endfor %}{% endif %}
-            {% if aprob %}<th class="text-left px-3 py-2 font-medium">Cuota de ingreso</th><th class="text-left px-3 py-2 font-medium">Primera cuota anual</th>{% endif %}
-            {% if g.etapa in cierre %}<th class="text-left px-3 py-2 font-medium">Motivo</th>
-            {% elif g.etapa == 'socio' %}<th class="text-left px-3 py-2 font-medium">Socio desde</th>
-            {% else %}<th class="text-left px-3 py-2 font-medium">Última comunicación</th>{% endif %}
-            {% if not cerrada %}<th class="text-left px-3 py-2 font-medium">Próximo paso</th>{% endif %}
-            <th class="px-4 py-2"><span class="sr-only">Acción</span></th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-slate-100">
-          {% for x in g.filas %}
-          {% set uc = x.ultima_comunicacion %}{% set ing = x.ingreso or {} %}
-          <tr class="align-top hover:bg-slate-50/60">
-            {% if not cerrada %}<td class="pl-4 py-3"><input type="checkbox" value="{{ x._id }}" x-model="ids" aria-label="Elegir a {{ x.persona.nombre_completo or x.persona.email }}" class="w-4 h-4"></td>{% endif %}
-            <td class="px-3 py-3 max-w-[18rem]">
-              <a href="/postulantes/{{ x._id }}" class="font-medium text-slate-800 hover:text-blue-700">{{ x.persona.nombre_completo or x.persona.email }}</a>
-              <div class="text-xs text-slate-500 truncate" title="{{ x.persona.email }}">{{ x.persona.empresa or x.persona.titulo or x.persona.email }}</div>
-              {% if x.persona.emails_alternos %}<div class="text-xs text-slate-500" title="{{ x.persona.email }}, {{ x.persona.emails_alternos | join(', ') }}">{{ x.persona.emails_alternos | length + 1 }} correos</div>{% endif %}
-              {% if aprob %}<div class="text-xs text-slate-500">{{ 'Filial' if x.sede == 'provincia' else 'Ordinario' }}</div>{% endif %}
-            </td>
-            {% if conreq %}
-            {% for r in x.req_detalle %}
-            <td class="px-1 py-3 text-center">
-              <button type="button" x-data="reqCelda()" @click="alternar()"
-                      data-url="/postulantes/{{ x._id }}/requisito" data-req="{{ r.id }}"
-                      data-h="{{ '1' if r.hecho else '' }}" data-parcial="{{ '1' if r.parcial else '' }}"
-                      {% if not x.abierta %}disabled{% endif %}
-                      :aria-pressed="h ? 'true' : 'false'"
-                      aria-label="{{ r.corto }}{% if r.nota %}: {{ r.nota }}{% endif %}"
-                      title="{{ r.label }}{% if r.nota %} — {{ r.nota }}{% endif %}{% if x.abierta %} · Clic para marcarlo o desmarcarlo{% endif %}"
-                      class="inline-flex flex-col items-center gap-0.5 min-w-[3.75rem] rounded-lg px-1 py-1.5 hover:bg-slate-100 disabled:hover:bg-transparent disabled:cursor-default {{ 'text-brand-700' if r.hecho else 'text-amber-600' if r.parcial else 'text-slate-300' }}"
-                      :class="h ? 'text-brand-700' : (parcial ? 'text-amber-600' : 'text-slate-300')">
-                <span x-show="h" {% if not r.hecho %}x-cloak{% endif %}><i class="fa-solid fa-circle-check text-base" aria-hidden="true"></i></span>
-                <span x-show="!h &amp;&amp; parcial" {% if r.hecho or not r.parcial %}x-cloak{% endif %}><i class="fa-solid fa-circle-half-stroke text-base" aria-hidden="true"></i></span>
-                <span x-show="!h &amp;&amp; !parcial" {% if r.hecho or r.parcial %}x-cloak{% endif %}><i class="fa-regular fa-circle text-base" aria-hidden="true"></i></span>
-                {% if r.fecha %}<span class="text-[10px] leading-tight tabular-nums">{{ r.fecha }}</span>{% endif %}
-              </button>
-            </td>
+    <ul class="divide-y divide-slate-100">
+      {% for x in g.filas %}
+      {% set uc = x.ultima_comunicacion %}{% set ing = x.ingreso or {} %}{% set quien = x.persona.nombre_completo or x.persona.email %}{% set nv = (x.novedades or []) | last %}
+      <li {% if loop.index > corte %}x-show="ver" x-cloak{% endif %} class="px-4 sm:px-5 py-4 flex gap-3 hover:bg-slate-50/60">
+        {% if not cerrada %}<input type="checkbox" value="{{ x._id }}" x-model="ids" aria-label="Elegir a {{ quien }}" class="w-4 h-4 mt-1 shrink-0" data-escribe>{% endif %}
+        <div class="flex-1 min-w-0 grid gap-x-6 gap-y-3 lg:items-start {{ 'lg:grid-cols-[minmax(0,13rem)_minmax(0,1.25fr)_minmax(0,1fr)_10.5rem]' if aprob or conreq else 'lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)_10.5rem]' }}">
+
+          <!-- Quién -->
+          <div class="min-w-0">
+            <a href="/postulantes/{{ x._id }}" class="font-medium text-slate-900 hover:text-blue-700 break-words">{{ quien }}</a>
+            <div class="text-xs text-slate-500 truncate" title="{{ x.persona.email }}{% if x.persona.emails_alternos %}, {{ x.persona.emails_alternos | join(', ') }}{% endif %}">{{ x.persona.empresa or x.persona.titulo or x.persona.email }}{% if x.persona.emails_alternos %} · {{ x.persona.emails_alternos | length + 1 }} correos{% endif %}</div>
+            {% if x.sede == 'provincia' and not cerrada %}<div class="text-xs text-slate-600 mt-0.5">Ingresa como filial</div>{% endif %}
+            {% if 'sin_dni' in x.acciones %}<a href="/postulantes/{{ x._id }}#dni" class="inline-block mt-0.5 text-xs text-amber-700 hover:underline">Falta su DNI</a>{% endif %}
+            {% if 'sin_convocatoria' in x.acciones %}<div class="text-xs text-amber-700 mt-0.5">Sin convocatoria</div>{% endif %}
+          </div>
+
+          <!-- Dónde va: sus pagos o sus requisitos -->
+          {% if aprob %}
+          <dl class="text-sm space-y-1.5 min-w-0">
+            {% for k, t in (('ingreso', 'Ingreso'), ('anual', 'Cuota anual')) %}
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5"><dt class="w-[5.5rem] shrink-0 text-slate-600">{{ t }}</dt><dd class="flex flex-wrap items-center gap-x-2">{{ pago.estado(ing[k]) }}<span class="text-xs text-slate-500">{{ pago.detalle(ing[k]) }}</span></dd></div>
             {% endfor %}
-            {% endif %}
-            {% if aprob %}
-            {% for k in ('ingreso', 'anual') %}<td class="px-3 py-3 whitespace-nowrap">{{ pago.estado(ing[k]) }}<div class="text-xs text-slate-500 mt-1">{{ pago.detalle(ing[k]) }}</div></td>{% endfor %}
-            {% endif %}
-            {% if g.etapa in cierre %}<td class="px-3 py-3 text-slate-600">{{ x.motivo_cierre }}<div class="text-xs text-slate-400">{{ x.etapa_desde | format_fecha }}</div></td>
-            {% elif g.etapa == 'socio' %}<td class="px-3 py-3 text-slate-600">{{ x.etapa_desde | format_fecha }}</td>
+          </dl>
+          {% elif conreq %}
+          <div class="flex flex-wrap gap-1.5">
+            {% for r in x.req_detalle %}
+            <button type="button" x-data="reqCelda()" @click="alternar()"
+                    data-url="/postulantes/{{ x._id }}/requisito" data-req="{{ r.id }}"
+                    data-h="{{ '1' if r.hecho else '' }}" data-parcial="{{ '1' if r.parcial else '' }}"
+                    :aria-pressed="h ? 'true' : 'false'"
+                    title="{{ r.label }}{% if r.nota %} — {{ r.nota }}{% endif %} · Clic para marcarlo o desmarcarlo"
+                    class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs"
+                    :class="h ? 'bg-brand-50 border-brand-200 text-brand-800' : (parcial ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-white border-slate-300 text-slate-600')">
+              <i class="fa-solid fa-check" x-show="h" {% if not r.hecho %}x-cloak{% endif %} aria-hidden="true"></i><i class="fa-solid fa-circle-half-stroke" x-show="!h &amp;&amp; parcial" {% if r.hecho or not r.parcial %}x-cloak{% endif %} aria-hidden="true"></i><i class="fa-regular fa-circle" x-show="!h &amp;&amp; !parcial" {% if r.hecho or r.parcial %}x-cloak{% endif %} aria-hidden="true"></i>
+              {{ r.corto }}<span class="sr-only" x-text="h ? 'cumplido' : (parcial ? 'a medias' : 'falta')"></span></button>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          <!-- Lo último -->
+          <div class="min-w-0 text-sm">
+            {% if g.etapa in cierre %}<p class="text-slate-700">{{ x.motivo_cierre }}</p><p class="text-xs text-slate-500 mt-0.5">Se cerró el {{ x.etapa_desde | format_fecha }}</p>
+            {% elif g.etapa == 'socio' %}<p class="text-slate-700">Se dio de alta el {{ x.etapa_desde | format_fecha }}</p>
+            <p class="text-xs text-slate-500 mt-0.5">{% for k, t in (('ingreso', 'Ingreso'), ('anual', 'Cuota anual')) if ing[k] %}{{ t }}: {{ pago.detalle(ing[k]) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
             {% else %}
-            <td class="px-3 py-3 whitespace-nowrap text-xs text-slate-500">
-              {% if uc %}{% if 'responder' in x.acciones %}<span class="badge badge-red">Espera respuesta</span>
-              {% elif 'sin_contacto' in x.acciones %}<span class="badge badge-amber">No ha respondido</span>
-              {% else %}{{ 'Escribió la persona' if uc.de == 'postulante' else 'Escribió IPIDET' }}{% endif %}
-              <div class="mt-1">{{ uc.fecha | format_fecha }}</div>{% else %}—{% endif %}
-            </td>
+            {% if x.proxima_accion or x.fecha_seguimiento %}<p class="text-slate-800"><b class="font-semibold">Pendiente:</b> {{ x.proxima_accion or 'seguimiento' }}{% if x.fecha_seguimiento %} <span class="{{ 'text-red-700 font-medium' if x.seguimiento_estado == 'vencido' else 'text-slate-500' }}">({{ 'venció el' if x.seguimiento_estado == 'vencido' else 'para el' }} {{ x.fecha_seguimiento | format_fecha }})</span>{% endif %}</p>{% endif %}
+            {% if g.etapa == 'evaluacion' and x.entrevista_fecha %}<p class="text-slate-800">Entrevista: {{ x.entrevista_fecha | format_fecha }}{% if x.entrevista_hora %}, {{ x.entrevista_hora }}{% endif %}</p>{% endif %}
+            {% set texto = nv.texto if nv else x.correo_resumen %}{% set cid = nv.correo_id if nv else x.correo_id %}
+            {% if texto %}<p class="text-slate-700 clamp-2" title="{{ texto }}">{% if cid and ve('inbox') %}<a href="/inbox?ver={{ cid }}" class="hover:underline">{{ texto }}</a>{% else %}{{ texto }}{% endif %}</p>{% endif %}
+            <p class="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+              {% if 'responder' in x.acciones %}<span class="badge badge-red">Espera respuesta</span>{% elif 'sin_contacto' in x.acciones %}<span class="badge badge-amber">No ha respondido</span>{% endif %}
+              {% if uc %}<span>{{ 'Último contacto' if 'responder' in x.acciones else 'Escribió la persona' if uc.de == 'postulante' else 'Le escribimos' }} el {{ uc.fecha | format_fecha }}</span>{% else %}<span>Sin correos registrados</span>{% endif %}</p>
             {% endif %}
-            {% if not cerrada %}
-            <td class="px-3 py-3 max-w-64 text-slate-700">
-              {% if x.entrevista_fecha and g.etapa == 'evaluacion' %}<div class="text-xs text-slate-600">Entrevista {{ x.entrevista_fecha | format_fecha }}{% if x.entrevista_hora %}, {{ x.entrevista_hora }}{% endif %}</div>{% endif %}
-              {{ x.proxima_accion or '' }}
-              {% set nv = (x.novedades or []) | last %}{% if nv %}<div class="text-xs text-slate-500{{ ' mt-1' if x.proxima_accion }}">Correo del {{ nv.fecha | format_fecha }}: {% if nv.correo_id and ve('inbox') %}<a href="/inbox?ver={{ nv.correo_id }}" class="hover:underline">{{ nv.texto }}</a>{% else %}{{ nv.texto }}{% endif %}</div>{% endif %}
-              {% if x.fecha_seguimiento %}<div class="text-xs {{ 'text-red-700 font-medium' if x.seguimiento_estado == 'vencido' else 'text-slate-500' }}">{{ 'Venció el ' if x.seguimiento_estado == 'vencido' else 'Para el ' }}{{ x.fecha_seguimiento | format_fecha }}</div>{% endif %}
-            </td>
-            {% endif %}
-            <td class="px-4 py-3 text-right whitespace-nowrap">
-              {% if 'alta' in x.acciones %}
-              <form method="post" action="/postulantes/{{ x._id }}/alta" class="inline" data-confirm="¿Dar de alta a {{ x.persona.nombre_completo or x.persona.email }} como socio {{ 'filial' if x.sede == 'provincia' else 'ordinario' }}? Se crea su ficha en el padrón{% for cv in convocatorias if cv._id == x.convocatoria_id and cv.fecha_ingreso %} con fecha de ingreso {{ cv.fecha_ingreso | format_fecha }}{% endfor %}.">
-                <input type="hidden" name="volver" value="lista"><button class="btn-primary text-sm">Dar de alta</button></form>
-              {% elif aprob and ing.web_por_verificar and ve('sitio') %}<a class="btn-primary text-sm" href="/sitio/pagos">Verificar pago web</a>
-              {% elif 'emitir' in x.acciones and aprob and puede('billing.emitir') %}<a class="btn-primary text-sm" href="/comprobantes?estado=borradores&emitir={{ (ing.ingreso if ing.ingreso and ing.ingreso.estado == 'borrador' else ing.anual).comprobante_id }}">Emitir</a>
-              {% elif aprob and ve('billing') and not ing.ingreso %}<a class="btn-primary text-sm" href="/comprobantes?nuevo=1&pago=ingreso&postulante={{ x._id }}">Facturar ingreso</a>
-              {% elif aprob and ve('billing') and not ing.anual %}<a class="btn-primary text-sm" href="/comprobantes?nuevo=1&pago=anual&postulante={{ x._id }}">Facturar cuota anual</a>
-              {% elif g.etapa == 'socio' and x.member_id %}<a class="btn-ghost text-sm" href="/members/{{ x.member_id }}">{{ x.member_id }}</a>
-              {% elif 'responder' in x.acciones and x.correo_id and ve('inbox') %}<a class="btn-primary text-sm" href="/inbox?ver={{ x.correo_id }}">Responder</a>
-              {% else %}<a class="btn-ghost text-sm" href="/postulantes/{{ x._id }}">Abrir</a>{% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% if conreq %}<p class="px-4 py-2 border-t border-slate-100 text-xs text-slate-500">Clic en un requisito para marcarlo. <i class="fa-solid fa-circle-check text-brand-700" aria-hidden="true"></i> cumplido · <i class="fa-solid fa-circle-half-stroke text-amber-600" aria-hidden="true"></i> a medias · <i class="fa-regular fa-circle text-slate-400" aria-hidden="true"></i> falta</p>{% endif %}
+          </div>
+
+          <!-- Qué hacer -->
+          <div class="flex flex-wrap lg:flex-col lg:items-stretch gap-2">
+            {% set responder = 'responder' in x.acciones and x.correo_id and ve('inbox') %}
+            {% set hecho = namespace(v=false) %}
+            {% if 'alta' in x.acciones %}{% set hecho.v = true %}
+            <form method="post" action="/postulantes/{{ x._id }}/alta" data-confirm="¿Dar de alta a {{ quien }} como socio {{ 'filial' if x.sede == 'provincia' else 'ordinario' }}? Se crea su ficha en el padrón{% for cv in convocatorias if cv._id == x.convocatoria_id and cv.fecha_ingreso %} con fecha de ingreso {{ cv.fecha_ingreso | format_fecha }}{% endfor %}.">
+              <input type="hidden" name="volver" value="lista"><button class="btn-primary text-sm w-full">Dar de alta</button></form>
+            {% elif aprob and ing.web_por_verificar and ve('sitio') %}{% set hecho.v = true %}<a class="btn-primary text-sm" href="/sitio/pagos">Verificar pago web</a>
+            {% elif 'emitir' in x.acciones and aprob and puede('billing.emitir') %}{% set hecho.v = true %}<a class="btn-primary text-sm" href="/comprobantes?estado=borradores&emitir={{ (ing.ingreso if ing.ingreso and ing.ingreso.estado == 'borrador' else ing.anual).comprobante_id }}">Emitir comprobante</a>{% endif %}
+            {% if responder %}<a class="{{ 'btn-ghost' if hecho.v else 'btn-primary' }} text-sm" href="/inbox?ver={{ x.correo_id }}">Responder</a>{% set hecho.v = true %}{% endif %}
+            {% if aprob and ve('billing') and not ing.web_por_verificar and not ing.ingreso %}{% set hecho.v = true %}<a class="btn-ghost text-sm" href="/comprobantes?nuevo=1&pago=ingreso&postulante={{ x._id }}" title="Cuando pague: prepara el comprobante de su cuota de ingreso">Facturar ingreso</a>
+            {% elif aprob and ve('billing') and not ing.web_por_verificar and not ing.anual %}{% set hecho.v = true %}<a class="btn-ghost text-sm" href="/comprobantes?nuevo=1&pago=anual&postulante={{ x._id }}" title="Cuando pague: prepara el comprobante de su primera cuota anual">Facturar cuota anual</a>{% endif %}
+            {% if g.etapa == 'documentos' and x.req_total and x.req_hechos == x.req_total %}{% set hecho.v = true %}<button type="button" class="btn-primary text-sm" data-escribe @click="ids = ['{{ x._id }}']; pasar('evaluacion', 'En evaluación')">Pasar a evaluación</button>{% endif %}
+            {% if g.etapa == 'socio' and x.member_id %}<a class="btn-ghost text-sm" href="/members/{{ x.member_id }}">{{ x.member_id }}</a>
+            {% elif not hecho.v %}<a class="btn-ghost text-sm" href="/postulantes/{{ x._id }}">Abrir ficha</a>{% endif %}
+          </div>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if g.filas | length > corte %}<button type="button" x-show="!ver" @click="ver = true" class="w-full px-5 py-3 border-t border-slate-100 text-sm text-blue-700 hover:bg-slate-50 rounded-b-2xl">Ver los otros {{ g.filas | length - corte }}</button>{% endif %}
   </section>
   {% else %}
-  <div class="bg-white rounded-xl border border-slate-200 px-6 py-12 text-center text-slate-500">
-    <p>No hay nadie aquí{% if extra or f.search or f.convocatoria or f.accion %} con estos filtros{% endif %}.</p>
-    {% if f.etapa == 'consulta' %}<p class="text-sm mt-1">Las consultas de admisión que llegan por correo se registran solas.</p>{% endif %}
+  <div class="bg-white rounded-2xl border border-slate-200 px-6 py-12 text-center text-slate-600">
+    <p class="font-medium text-slate-800">{{ 'Nadie coincide con esta búsqueda o filtro' if filtrado or f.accion else {'consulta': 'Nadie ha consultado todavía', 'documentos': 'Nadie está reuniendo requisitos', 'evaluacion': 'Nadie está en evaluación', 'aprobado': 'No hay aprobados pendientes de alta', 'socio': 'Aún no hay socios nuevos', 'cerradas': 'No hay postulaciones cerradas'}.get(f.etapa, 'No hay nadie aquí') }}</p>
+    <p class="text-sm mt-1">{% if filtrado or f.accion %}<a href="/postulantes" class="text-blue-700 hover:underline">Quitar filtros</a>{% else %}{{ {'consulta': 'Las consultas de admisión que llegan por correo se registran solas.', 'documentos': 'Desde «Consultaron», elige a quien vaya a postular y pásalo a requisitos.', 'evaluacion': 'Cuando alguien completa sus requisitos, pásalo aquí para su entrevista y la decisión de la Asamblea.', 'aprobado': 'Aquí llegan los admitidos para pagar su ingreso.', 'socio': 'Aparecen aquí al darles de alta.'}.get(f.etapa, '') }}{% endif %}</p>
   </div>
   {% endfor %}
   {% if total > tope %}<p class="text-sm text-slate-500">Se muestran los primeros {{ tope }}: usa los filtros para acotar.</p>{% endif %}
@@ -293,8 +340,9 @@
 // Elegir a varios de un mismo paso y moverlos juntos.
 function grupoPostulantes() {
   return {
-    ids: [],
-    todos(si) { this.ids = si ? [...this.$root.querySelectorAll('tbody input[type=checkbox]')].map(c => c.value) : []; },
+    ids: [], ver: false,
+    todos(si) { this.ver = this.ver || si;   // se elige a todos: que se vean todos
+      this.ids = si ? [...this.$root.querySelectorAll('li input[type=checkbox]')].map(c => c.value) : []; },
     async pasar(etapa, nombre) {
       if (!await confirmar('¿Pasar a ' + this.ids.length + ' persona(s) a «' + nombre + '»?')) return;
       this.enviar(etapa, '');
@@ -303,9 +351,15 @@ function grupoPostulantes() {
       const motivo = await solicitar('Motivo para cerrar ' + this.ids.length + ' postulación(es) como «' + nombre + '»', '');
       if (motivo && motivo.trim()) this.enviar(etapa, motivo.trim());
     },
-    async enviar(etapa, motivo) {
+    async convocar(sel) {
+      const id = sel.value, nombre = sel.selectedOptions[0].text;
+      sel.value = '';
+      if (id && await confirmar('¿Pasar a ' + this.ids.length + ' persona(s) a «' + nombre + '»?')) this.mandar({ convocatoria_id: id });
+    },
+    enviar(etapa, motivo) { return this.mandar({ etapa, motivo }); },
+    async mandar(cambio) {
       const r = await fetch('/postulantes/etapa', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                                    body: JSON.stringify({ ids: this.ids, etapa, motivo }) });
+                                                    body: JSON.stringify({ ids: this.ids, ...cambio }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) { avisar(d.error || 'No se pudo guardar.', 'error'); return; }
       const u = new URL(location.href);

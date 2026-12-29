@@ -104,6 +104,54 @@ def _validar_comprobante(comp: dict | None, cuota) -> dict:
     return comp
 
 
+# ── Lo que dice la constancia de pago ────────────────────────────────────────
+
+def limpiar_constancias(filas, total, fecha: str = "") -> list[dict]:
+    """[{operacion, operacion_n, fecha, monto}] de las constancias que mandó quien pagó, anotadas al hacer el comprobante
+    (el banco se revisa días después). No es un depósito: un N.º de otro banco puede no ser el del estado de cuenta. Si al
+    cargar el banco aparece esa operación por ese monto, el abono se liga solo (`bancos._por_constancia`)."""
+    out, suma = [], 0.0
+    filas = [f for f in (filas or []) if isinstance(f, dict) and str(f.get("operacion") or "").strip()][:10]
+    for f in filas:
+        op = str(f["operacion"]).strip()[:40]
+        op_n = operacion_valida(op)
+        if not op_n:
+            raise ValueError(f"«{op}» no es un N.º de operación: debe tener números.")
+        if any(x["operacion_n"] == op_n for x in out):
+            raise ValueError(f"La operación {op} está escrita dos veces.")
+        if len(filas) > 1 and f.get("monto") in (None, ""):
+            raise ValueError(f"Escribe cuánto se pagó con la operación {op}.")
+        monto = _monto(f.get("monto") if f.get("monto") not in (None, "") else total, f"Operación {op}", 0.01)
+        suma += monto
+        dia = str(f.get("fecha") or fecha or "").strip()[:10]
+        out.append({"operacion": op, "operacion_n": op_n, "monto": monto, "fecha": _fecha(dia) if dia else ""})
+    if suma - float(total or 0) >= TOLERANCIA:
+        raise ValueError(f"Las constancias suman S/ {suma:,.2f} y el comprobante es por S/ {float(total or 0):,.2f}.")
+    return out
+
+
+def constancia_repetida(filas: list[dict], comprobante_id: str = "") -> str:
+    """Aviso (no impide guardar) si esa operación ya está anotada en otro comprobante o en un depósito de otro."""
+    from webapp import db as pdb
+    for f in filas or []:
+        otro = pdb.comprobantes_col.find_one({"constancias.operacion_n": f["operacion_n"], "estado": {"$ne": "anulado"},
+                                              "_id": {"$ne": _oid(comprobante_id)}}, {"numero": 1, "empresa": 1, "destinatario_nombre": 1})
+        if otro:
+            quien = f"{otro.get('numero') or 'un borrador'} ({otro.get('empresa') or otro.get('destinatario_nombre') or 'sin nombre'})"
+            return (f"La operación {f['operacion']} ya está anotada en {quien}. Si un solo depósito pagó los dos, está bien; "
+                    "si no, revisa que no sea la misma constancia.")
+    return ""
+
+
+def ligar_constancias(comprobante_id: str) -> int:
+    """Al quedar emitido un comprobante: si su abono ya estaba en Bancos, se liga en el acto (solo por llave)."""
+    from webapp import bancos, db as pdb
+    c = pdb.comprobantes_col.find_one({"_id": _oid(comprobante_id)}, {"constancias": 1, "estado": 1}) or {}
+    if c.get("estado") != "emitido":
+        return 0
+    return sum(bancos.ligar_operacion(x["operacion"], x.get("fecha") or "") for x in c.get("constancias") or [])
+
+
 # ── Registrar, editar, quitar ────────────────────────────────────────────────
 
 def _hist(accion: str, usuario: str, detalle: str = "") -> dict:

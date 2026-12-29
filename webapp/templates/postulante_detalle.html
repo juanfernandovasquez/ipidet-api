@@ -86,8 +86,9 @@
       <button class="btn-primary text-sm">Dar de alta como socio</button></form>
     {% else %}
     {% set comp = '/comprobantes?nuevo=1&postulante=' ~ pos._id %}{% set nada = not pagos.ingreso and not pagos.anual %}
-    <h2 class="text-lg font-semibold text-slate-800">{{ 'Factura su pago' if nada else 'Antes del alta falta ' ~ falta_alta | join(' y ') }}</h2>
-    <p class="text-sm text-slate-600 mt-1">Puede pagar junto o en dos partes, cada una con su comprobante: primero la cuota de ingreso y después la cuota {{ ing.periodo }}. Con las dos emitidas le das de alta.</p>
+    <h2 class="text-lg font-semibold text-slate-800">{{ 'Espera su pago de ' ~ (ing.total | soles) if nada else 'Antes del alta falta ' ~ falta_alta | join(' y ') }}</h2>
+    <p class="text-sm text-slate-600 mt-1">Cuando pague, emite aquí su comprobante. Puede pagar todo junto o primero la cuota de ingreso y después la cuota {{ ing.periodo }}; con las dos emitidas le das de alta.</p>
+    {% if not tiene_doc %}<p class="text-sm text-amber-800 mt-1">Falta su DNI, que va en la boleta y es obligatorio para el alta. <button type="button" class="underline" data-escribe onclick="window.dispatchEvent(new CustomEvent('editar-datos'))">Agregarlo</button></p>{% endif %}
     {% for x in ing.faltan or [] %}<p class="text-sm text-red-700 mt-1">Falta cargar en <a class="underline" href="/productos">Productos</a>: {{ x }}.</p>{% endfor %}
     <div class="flex flex-wrap items-center gap-2 mt-4">
       {% if ve('billing') %}
@@ -111,6 +112,11 @@
     <div class="mt-4">{{ paso_a('documentos', 'Reabrir', 'btn-ghost') }}</div>
     {% endif %}
 
+    {% if pos.abierta and pos.ultima_comunicacion and pos.ultima_comunicacion.por_responder %}
+    <div class="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm"><span class="badge badge-red">Espera respuesta</span>
+      <span class="flex-1 min-w-48 text-slate-700">{{ pos.correo_resumen or 'Escribió y aún no se le responde.' }}</span>
+      {% if pos.correo_id and ve('inbox') %}<a class="btn-ghost text-sm" href="/inbox?ver={{ pos.correo_id }}">Responder</a>{% endif %}</div>
+    {% endif %}
     {% if pos.abierta and (pos.proxima_accion or pos.fecha_seguimiento) %}
     <p class="text-sm mt-4 pt-3 border-t border-slate-100 {{ 'text-red-700' if pos.seguimiento_estado == 'vencido' else 'text-slate-700' }}">
       <b>Pendiente:</b> {{ pos.proxima_accion or 'seguimiento' }}{% if pos.fecha_seguimiento %} · {{ 'venció el' if pos.seguimiento_estado == 'vencido' else 'para el' }} {{ pos.fecha_seguimiento | format_fecha }}{% endif %}</p>
@@ -399,6 +405,7 @@
 function datosPostulante() {
   return {
     editando: false, guardando: false, d: {}, errores: {}, aviso: '', alerta: false, oficial: null,
+    init() { if (location.hash === '#dni' && this.$refs.f) this.$nextTick(() => this.abrir()); },   // «Falta su DNI» de la lista
     abrir() {
       this.d = JSON.parse(this.$refs.f.dataset.datos); this.errores = {}; this.aviso = ''; this.oficial = null;
       this.editando = true;
