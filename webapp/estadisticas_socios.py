@@ -91,7 +91,7 @@ def _calcular() -> dict:
     hoy = date.today()
     socios = list(pdb.members_col.find({"estado": "activo"}, {
         "member_id": 1, "nombres": 1, "apellidos": 1, "fecha_ingreso": 1, "fecha_nacimiento": 1, "titulo": 1,
-        "ubicacion": 1, "centro_trabajo": 1, "tipo_socio": 1, "dni": 1, "celular": 1, "emails": 1, "foto_at": 1,
+        "ubicacion": 1, "centro_trabajo": 1, "tipo_socio": 1, "dni": 1, "celular": 1, "celular_malo": 1, "emails": 1, "foto_at": 1,
         "linkedin": 1, "directorio": 1}))
     total = len(socios)
     from webapp.sitio import admision
@@ -150,7 +150,7 @@ def _calcular() -> dict:
     cv_socios = db.cv.count_documents({"member_id": {"$in": ids}, "formacion.0": {"$exists": True}})
     calidad = [
         ("Correo válido", correo_ok, "/members?email_est=sin_valido"),
-        ("Celular", con("celular"), "/members?tiene_celular=no"),
+        ("Celular que funciona", sum(1 for m in socios if m.get("celular") and not m.get("celular_malo")), "/members?tiene_celular=sin_valido"),
         ("Fecha de ingreso", sum(1 for f in ingresos.values() if f), ""),
         ("Fecha de nacimiento", sum(1 for f in nacimientos if f), ""),
         ("Profesión", con("titulo"), ""),

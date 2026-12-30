@@ -727,6 +727,9 @@ nombres          string    en Title Case
 titulo           string    normalizado: "Contador" | "Abogado" | "Economista" | etc.
 centro_trabajo   string
 celular          string
+celular_malo     {fecha, usuario}   el equipo marcó que ese número no sirve (ficha → Sus datos; `db.marcar_celular`). No borra
+                           el número. Se quita sola al cambiarlo (`update_member`). Sin WhatsApp ni directorio con ella, y la página
+                           web le pide uno nuevo. Filtros del padrón: `tiene_celular` = si | no_sirve | sin_valido | no.
 ubicacion        string    dónde vive HOY: departamento del Perú con su nombre oficial (`db.DEPARTAMENTOS_PERU`: "Lima",
                            "La Libertad", "Junín"…) o, si vive fuera, el país. Se elige de una lista (`_ubicacion_campo.html`:
                            departamento o «Vive en el extranjero» + país), nunca texto libre (`db.normalizar_ubicacion`
@@ -1232,6 +1235,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `POST` | `/members/{id}/emails/set-principal` | Marcar email como principal |
 | `POST` | `/members/{id}/emails/add` · `/rename` | Agregar o corregir un correo (quita espacios invisibles; rechaza el que ya está en otra ficha) |
 | `POST` | `/members/{id}/emails/delete` | Eliminar un correo: si era el principal pasa a otro que funcione; copia en `members.emails_eliminados` y comentario |
+| `POST` | `/members/{id}/celular` | Marcar que el celular no sirve o que sí (`numero`, `sirve`) |
 | `POST` | `/members/{id}/asistente` | Indicar, cambiar o quitar a su asistente; `avisar` le envía las instrucciones |
 | `POST` | `/members/{id}/comentarios/add` | Agregar comentario |
 | `POST` | `/members/{id}/comentarios/{cid}/delete` | Eliminar comentario |

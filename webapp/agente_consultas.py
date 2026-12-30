@@ -175,7 +175,7 @@ class Consultas:
         return {
             "member_id": mid, "nombre": _nombre(m), "estado": catalogos.ESTADOS_SOCIO.get(m.get("estado"), m.get("estado")), "tipo_socio": m.get("tipo_socio"),
             "titulo": m.get("titulo"), "centro_trabajo": m.get("centro_trabajo"), "ubicacion": m.get("ubicacion"),
-            "celular": m.get("celular"), "linkedin": m.get("linkedin"),
+            "celular": m.get("celular"), "celular_no_sirve": bool(m.get("celular_malo")), "linkedin": m.get("linkedin"),
             "emails": [{"email": e.get("email"), "estado": e.get("estado"), "principal": e.get("principal")}
                        for e in m.get("emails") or []],
             "fecha_ingreso": str(m.get("fecha_ingreso") or "")[:10],

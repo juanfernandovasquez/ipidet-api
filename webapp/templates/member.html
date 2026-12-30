@@ -739,7 +739,13 @@
           ('Nacimiento', member.fecha_nacimiento | format_fecha if member.fecha_nacimiento else ''),
           ('Sexo', {'F': 'Femenino', 'M': 'Masculino'}.get(member.sexo or '', ''))] %}
         <div class="flex justify-between gap-4"><dt class="text-slate-500 shrink-0">{{ label }}</dt>
-          <dd class="text-right min-w-0 break-words {{ 'text-slate-800' if value else 'text-slate-400' }}">{{ value or 'Falta' }}</dd></div>
+          <dd class="text-right min-w-0 break-words {{ 'text-slate-800' if value else 'text-slate-400' }}">{{ value or 'Falta' }}
+            {% if label == 'Celular' and value %}
+            {% if member.celular_malo %}<span class="badge badge-red ml-1" title="Marcado el {{ member.celular_malo.fecha | format_fecha }}">No sirve</span>{% endif %}
+            <form method="post" action="/members/{{ member.member_id }}/celular">
+              <input type="hidden" name="numero" value="{{ value }}"><input type="hidden" name="sirve" value="{{ '1' if member.celular_malo else '' }}">
+              <button type="submit" data-escribe class="py-1 text-xs text-blue-600 hover:underline">{{ 'Sí funciona' if member.celular_malo else 'Marcar que no sirve' }}</button></form>
+            {% endif %}</dd></div>
         {% endfor %}
       </dl>
       <form method="post" action="/members/{{ member.member_id }}/empresa" class="mt-4 pt-3 border-t border-slate-100">

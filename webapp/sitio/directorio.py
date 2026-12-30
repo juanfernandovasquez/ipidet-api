@@ -27,7 +27,7 @@ CAMPOS = (
 )
 _DEFECTO = {k: d for k, _, d in CAMPOS}
 _CAMPOS_BD = {"member_id": 1, "nombres": 1, "apellidos": 1, "titulo": 1, "centro_trabajo": 1, "ubicacion": 1,
-              "fecha_ingreso": 1, "foto_at": 1, "emails": 1, "directorio": 1, "linkedin": 1, "celular": 1}
+              "fecha_ingreso": 1, "foto_at": 1, "emails": 1, "directorio": 1, "linkedin": 1, "celular": 1, "celular_malo": 1}
 
 
 def preferencias(ficha: dict | None) -> dict:
@@ -72,7 +72,7 @@ def _tarjeta(m: dict, cv: dict) -> dict:
             "especialidades": (cv.get("especialidades") or "") if ver["especialidades"] else "",
             "resumen": (cv.get("resumen") or "") if ver["especialidades"] else "",
             "correo": _correo(m) if ver["correo"] else "",
-            "celular": re.sub(r"[^0-9+ ]", "", (m.get("celular") or "").split("/")[0])[:20].strip() if ver["celular"] else "",
+            "celular": re.sub(r"[^0-9+ ]", "", (m.get("celular") or "").split("/")[0])[:20].strip() if ver["celular"] and not m.get("celular_malo") else "",
             "linkedin": linkedin if re.fullmatch(r"https://([a-z]{2,3}\.)?linkedin\.com/\S+", linkedin or "") else "",
             "ver_cv": ver["cv"]}
 

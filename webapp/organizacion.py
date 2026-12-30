@@ -65,7 +65,7 @@ def consejo(incluir_anteriores: bool = True, con_panel: bool = True) -> dict:
     ids = list({f["member_id"] for f in filas if f.get("member_id")})
     socios = {m["member_id"]: m for m in db.members.find(
         {"member_id": {"$in": ids}},
-        {"member_id": 1, "apellidos": 1, "nombres": 1, "titulo": 1, "centro_trabajo": 1, "celular": 1,
+        {"member_id": 1, "apellidos": 1, "nombres": 1, "titulo": 1, "centro_trabajo": 1, "celular": 1, "celular_malo": 1,
          "emails": 1, "linkedin": 1, "estado": 1, "tipo_socio": 1, "fecha_ingreso": 1, "foto_at": 1})}
     pagos = {p["member_id"]: p.get("estado") for p in db.payments.find(
         {"member_id": {"$in": ids}, "periodo": periodo}, {"member_id": 1, "estado": 1})}
@@ -80,7 +80,7 @@ def consejo(incluir_anteriores: bool = True, con_panel: bool = True) -> dict:
         fila = {**f, "_id": str(f["_id"]),
                 "nombre": f"{(m.get('nombres') or '').strip()} {(m.get('apellidos') or '').strip()}".strip() or f.get("member_id", ""),
                 "titulo": m.get("titulo") or "", "centro_trabajo": m.get("centro_trabajo") or "",
-                "email": email, "celular": m.get("celular") or "", "linkedin": m.get("linkedin") or "",
+                "email": email, "celular": m.get("celular") or "", "celular_malo": bool(m.get("celular_malo")), "linkedin": m.get("linkedin") or "",
                 "estado_socio": m.get("estado") or "", "existe_socio": bool(m), "foto_at": m.get("foto_at"),
                 "pago_periodo": pagos.get(f.get("member_id"), "")}
         if es_vigente(f, hoy):

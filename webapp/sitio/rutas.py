@@ -718,7 +718,7 @@ def cuenta(request: Request):
     mis_eventos = _eventos_cuenta(p, mias)
     ficha = pdb.members_col.find_one({"member_id": p["member_id"]}, {"dni": 1, "sexo": 1, "fecha_nacimiento": 1, "celular": 1,
                                                                      "linkedin": 1, "centro_trabajo": 1, "emails": 1,
-                                                                     "nombres": 1, "apellidos": 1, "directorio": 1, "asistente": 1,
+                                                                     "nombres": 1, "apellidos": 1, "directorio": 1, "asistente": 1, "celular_malo": 1,
                                                                      "fecha_ingreso": 1, "titulo": 1, "ubicacion": 1}) if p.get("member_id") else None
     return _pagina(request, "cuenta.html", "cuenta", documentos=admision.TIPOS_DOCUMENTO, periodos=periodos, por_pagar=por_pagar,
                    faltan_datos=_datos_por_completar(p, ficha), ficha=ficha or {}, sexos=perfil_socio.SEXOS,
@@ -739,7 +739,8 @@ def _datos_por_completar(p: dict, ficha: dict | None) -> list[str]:
     """Lo que falta para «Actualiza tus datos» en Mi cuenta. Vacío = no se muestra."""
     if not p.get("socio"):
         return [] if p.get("documento") else ["tu documento de identidad"]
-    return [texto for campo, texto in (("dni", "tu DNI"), ("celular", "tu celular")) if not str((ficha or {}).get(campo) or "").strip()]
+    return [texto for campo, texto in (("dni", "tu DNI"), ("celular", "tu celular")) if not str((ficha or {}).get(campo) or "").strip()
+            or (campo == "celular" and (ficha or {}).get("celular_malo"))]
 
 
 def _para_ti(p: dict, mis_eventos: list[dict]) -> dict:

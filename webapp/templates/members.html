@@ -43,7 +43,7 @@
 {% set ops_correo = [("habilitado","Funciona"),("rebotado","Rebotó"),("sin_valido","Ninguno funciona (pedir uno)"),("sin_email","Sin correo")] %}
 {% set ops_alt = [("con_alt","Tiene alterno"),("alt_ok","Alterno funciona"),("alt_rebotado","Alterno rebotó o inhabilitado"),("sin_alt","Sin alterno")] %}
 {% set ops_dni = [("si","Con DNI"),("no","Sin DNI")] %}
-{% set ops_cel = [("si","Con celular"),("no","Sin celular")] %}
+{% set ops_cel = [("si","Funciona"),("no_sirve","No sirve"),("sin_valido","Sin uno que funcione (pedir)"),("no","Sin celular")] %}
 {% set ops_lugar = [] %}{% for ub in ubicaciones %}{% set _ = ops_lugar.append((ub, ub)) %}{% endfor %}
 {% set ops_pago = [] %}{% for k, v in status_labels.items() %}{% set _ = ops_pago.append((k, v[0])) %}{% endfor %}
 {% set puestos = [("tipo_socio","Categoría",tipo_socio,ops_categoria),("email_est","Correo principal",email_est,ops_correo),
@@ -223,7 +223,8 @@
 
           {# Celular y DNI #}
           <td class="px-3 py-3 text-xs text-slate-500">
-            <div>{{ m.celular or '—' }}</div>
+            <div class="{{ 'line-through text-slate-400' if m.celular and m.celular_malo }}">{{ m.celular or '—' }}</div>
+            {% if m.celular and m.celular_malo %}<span class="badge badge-red">No sirve</span>{% endif %}
             {% if m.dni %}<div class="text-[11px] text-slate-400">DNI {{ m.dni }}</div>{% endif %}
           </td>
 

@@ -125,6 +125,26 @@ class Pantalla(unittest.TestCase):
         for t in ("Nunca ingresó", "Cuota 2026", "Consulta secreta", "emails/delete", "plantilla=invitacion_web", "Le falta: DNI"):
             self.assertIn(t, html)
 
+    def test_celular_que_no_sirve(self):
+        from webapp.sitio import rutas
+        ids = lambda f: {m["member_id"] for m in pdb.get_members(tiene_celular=f)[0]}
+        db.members.update_one({"member_id": self.a}, {"$set": {"celular": "999 888 777", "dni": "00000001"}})
+        self.assertIn("wa.me", self.ver(ADMIN))
+        with self.assertRaises(ValueError):
+            pdb.marcar_celular(self.a, "999 000 000", False)       # otro número: la ficha cambió
+        pdb.marcar_celular(self.a, "999 888 777", False, "x@ejemplo.pe")
+        html = self.ver(ADMIN)
+        self.assertIn("un celular que funcione", html)
+        self.assertNotIn("wa.me", html)
+        self.assertEqual([self.a in ids(f) for f in ("si", "no_sirve", "sin_valido", "no")], [False, True, True, False])
+        ficha = lambda: db.members.find_one({"member_id": self.a})
+        self.assertEqual(rutas._datos_por_completar({"socio": True}, ficha()), ["tu celular"])
+        pdb.update_member(self.a, {"celular": "999 888 777", "centro_trabajo": "Otro"})      # guardar lo mismo la conserva
+        self.assertIn("celular_malo", ficha())
+        pdb.update_member(self.a, {"celular": "911 222 333"})
+        self.assertNotIn("celular_malo", ficha())
+        self.assertIn(self.a, ids("si"))
+
     def test_correos_solo_con_su_seccion(self):
         html = self.ver({**ADMIN, "role": "viewer", "permisos": {"members": "editar"}})
         self.assertNotIn("Consulta secreta", html)

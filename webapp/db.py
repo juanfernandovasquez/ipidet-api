@@ -220,8 +220,11 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
     elif tiene_dni == "no":
         query["dni"] = {"$in": [None, ""]}
 
-    if tiene_celular == "si":
+    if tiene_celular in ("si", "no_sirve"):
         query["celular"] = {"$exists": True, "$nin": [None, ""]}
+        query["celular_malo"] = {"$exists": tiene_celular == "no_sirve"}
+    elif tiene_celular == "sin_valido":      # no tiene o el que tiene no sirve: hay que pedirle uno
+        query.setdefault("$and", []).append({"$or": [{"celular": {"$in": [None, ""]}}, {"celular_malo": {"$exists": True}}]})
     elif tiene_celular == "no":
         query["celular"] = {"$in": [None, ""]}
 
@@ -799,7 +802,7 @@ def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
     cambia la categoría ni la cuota. La categoría no se edita aquí (`cambiar_categoria`) ni el estado (`bajas`)."""
     if "linkedin" in fields:
         fields = {**fields, "linkedin": normalizar_linkedin(fields["linkedin"])}
-    actual = members_col.find_one({"member_id": member_id}, {"ubicacion": 1, "cuota_desde": 1}) or {}
+    actual = members_col.find_one({"member_id": member_id}, {"ubicacion": 1, "cuota_desde": 1, "celular": 1}) or {}
     if "ubicacion" in fields:
         v = " ".join(str(fields.get("ubicacion") or "").split())
         # Lo guardado antes de esta regla se respeta mientras no lo cambien
@@ -832,6 +835,8 @@ def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
                 unset[k] = ""
         else:
             update[k] = (v or "").strip() if isinstance(v, str) else v
+    if "celular" in update and update["celular"] != (actual.get("celular") or "").strip():
+        unset["celular_malo"] = ""      # la marca «no sirve» era del número anterior
     ops: dict = {}
     if update:
         ops["$set"] = update
@@ -847,6 +852,16 @@ def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
         catalogos.invalidar()
     if update.get("cuota_desde") and update["cuota_desde"] != actual.get("cuota_desde"):
         aplicar_primera_cuota(member_id, usuario)
+
+
+def marcar_celular(member_id: str, numero: str, sirve: bool, usuario: str = "") -> None:
+    """Marca que el celular de la ficha no sirve (`celular_malo` {fecha, usuario}) o quita la marca. No borra el número;
+    al cambiarlo, desde el panel o la página web, la marca se va sola (`update_member`)."""
+    numero = (numero or "").strip()
+    cambio = {"$unset": {"celular_malo": ""}} if sirve else {"$set": {"celular_malo": {"fecha": datetime.now(timezone.utc), "usuario": usuario}}}
+    if not numero or not members_col.update_one({"member_id": member_id, "celular": {"$regex": rf"^\s*{_re.escape(numero)}\s*$"}}, cambio).matched_count:
+        raise ValueError("El celular de la ficha cambió: vuelve a abrirla.")
+    add_comentario(member_id, f"El celular {numero} {'sí funciona' if sirve else 'no sirve'}.", usuario)
 
 
 def auto_set_wp_user_id(member_id: str, wp_user_id: int):

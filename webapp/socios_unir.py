@@ -142,6 +142,8 @@ def unir(conservar: str, duplicado: str, usuario: str) -> dict:
 
     # Ficha: completa vacíos, suma correos (sin repetir; el principal sigue siendo el de la conservada), notas y comentarios.
     cambios = {k: b[k] for k in _COMPLETAR if b.get(k) not in (None, "") and a.get(k) in (None, "")}
+    if "celular" in cambios and b.get("celular_malo"):
+        cambios["celular_malo"] = b["celular_malo"]
     correos = list(a.get("emails") or [])
     vistos = {(e.get("email") or "").strip().lower() for e in correos}
     for e in b.get("emails") or []:

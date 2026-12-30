@@ -515,7 +515,7 @@ def members_export(
             "email_principal": ep,
             "email_alt":      "; ".join(alts),
             "dni":            d.get("dni") or "",
-            "celular":        d.get("celular") or "",
+            "celular":        (d.get("celular") or "") + (" (no sirve)" if d.get("celular") and d.get("celular_malo") else ""),
             "centro_trabajo": d.get("centro_trabajo") or "",
             "linkedin":       d.get("linkedin") or "",
             "ubicacion":      d.get("ubicacion") or "",
@@ -644,7 +644,7 @@ def member_detail(request: Request, member_id: str):
         **partes,
         faltan_datos=_faltan_datos(doc) if doc.get("estado") == "activo" else [],
         **_bajas.contexto_modal(),
-        whatsapp=_whatsapp_de(doc.get("celular")),
+        whatsapp="" if doc.get("celular_malo") else _whatsapp_de(doc.get("celular")),
         titulos=pdb.get_member_titulos(),
         departamentos=pdb.DEPARTAMENTOS_PERU,
         lugar_form=pdb.partes_ubicacion(doc.get("ubicacion")),
@@ -665,6 +665,8 @@ def _faltan_datos(doc: dict) -> list[str]:
     faltan = [etq for campo, etq in (("dni", "DNI"), ("celular", "celular"), ("fecha_nacimiento", "fecha de nacimiento"),
                                      ("sexo", "sexo"), ("centro_trabajo", "centro de trabajo"), ("ubicacion", "ubicación"))
               if not doc.get(campo)]
+    if doc.get("celular") and doc.get("celular_malo"):
+        faltan.insert(0, "un celular que funcione")
     return faltan if pdb.correo_principal(doc) else ["un correo que funcione"] + faltan
 
 
@@ -817,6 +819,16 @@ async def delete_email(request: Request, member_id: str, email: str = Form(...))
         return _volver_a_ficha(member_id, error=str(e))
     return _volver_a_ficha(member_id, ok=f"Se eliminó {email}. " + (
         f"Su correo principal es {r['principal']}." if r["principal"] else "La ficha quedó sin ningún correo."))
+
+
+@app.post("/members/{member_id}/celular")
+async def marcar_celular(request: Request, member_id: str, numero: str = Form(""), sirve: str = Form("")):
+    """Marca que el celular de la ficha no sirve, o que sí (sirve=1)."""
+    try:
+        pdb.marcar_celular(member_id, numero, sirve == "1", request.session.get("user_email", ""))
+    except ValueError as e:
+        return _volver_a_ficha(member_id, error=str(e))
+    return _volver_a_ficha(member_id, ok=f"El celular {numero} quedó como que {'sí funciona' if sirve == '1' else 'no sirve'}.")
 
 
 @app.post("/members/{member_id}/asistente")
