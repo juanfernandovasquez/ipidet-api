@@ -24,6 +24,7 @@ from webapp import bancos_lote, bancos_niubiz
 INICIO = "2026-11-01"          # solo hacia adelante: lo anterior no se corrige (decisión del usuario)
 DIAS_GRACIA = 3                # feriados y fines de semana largos, antes de decir que un depósito está atrasado
 OTRAS_REDES = ("amex", "american", "diners")   # las deposita otra entidad, aparte de Niubiz
+DIAS_GRACIA_OTRAS = 7          # Expressnet tardó 5 días con una venta de Amex
 _LIMA = timezone(timedelta(hours=-5))
 
 
@@ -51,6 +52,14 @@ def _medios() -> list[str]:
     from webapp import bancos
     return [x.strip().lower() for r in bancos.get_reglas() if r.get("accion") == "neto"
             for x in (r.get("medio") or "").split(",") if x.strip()] or ["niubiz"]
+
+
+def redes_de(regla: dict | None) -> tuple:
+    """Las marcas que deposita otra entidad según la regla del abono (su medio dice «American Express» o «Diners»); () si es
+    la de Niubiz. Así qué entidad deposita qué tarjetas es un dato editable en Bancos → Reglas."""
+    medios = [x.strip().lower() for x in ((regla or {}).get("medio") or "").split(",")]
+    amex = any(m.startswith(("amex", "american")) for m in medios)
+    return (("amex", "american") if amex else ()) + (("diners",) if any(m.startswith("diners") for m in medios) else ())
 
 
 def ventas(cache: dict) -> list[dict]:
@@ -113,7 +122,7 @@ def ventas(cache: dict) -> list[dict]:
         v["estado"] = "conciliada" if mov else "abonada" if v["op"] else "por_abonar"
         v["abono"] = mov["fecha"] if mov else (v["op"] or {}).get("fecha_deposito", "")
         v["esperado"] = esperado(v["fecha"])
-        v["atrasada"] = v["estado"] == "por_abonar" and _mas(v["esperado"], DIAS_GRACIA) <= min(_hoy(), hasta)
+        v["atrasada"] = v["estado"] == "por_abonar" and _mas(v["esperado"], DIAS_GRACIA_OTRAS if v["marca"].lower().startswith(OTRAS_REDES) else DIAS_GRACIA) <= min(_hoy(), hasta)
     filas.sort(key=lambda v: (v["fecha"], v["hora"]), reverse=True)
     cache["ventas_tarjeta"] = filas
     return filas
@@ -152,6 +161,18 @@ def grupo_de(fecha: str, cache: dict, total: float | None = None, abono: float |
     return hallados[0] if len(hallados) == 1 else []
 
 
+def grupo_de_otra_red(fecha: str, abono: float, regla: dict, cache: dict) -> list[dict]:
+    """Las ventas de American Express (o Diners) que forman un depósito de Expressnet: todas las de uno o varios días seguidos
+    cuyo total, menos la comisión de la regla, es el abono. Son pocas y no traen aviso: [] si cuadra más de una posibilidad."""
+    pend = [v for v in ventas(cache) if v["estado"] == "por_abonar" and _mas(fecha, -30) <= v["fecha"] <= fecha
+            and v["marca"].lower().startswith(redes_de(regla))]
+    dias = sorted({v["fecha"] for v in pend})
+    grupos = [[v for v in pend if a <= v["fecha"] <= b] for i, a in enumerate(dias) for b in dias[i:]]
+    tope = float(regla.get("comision_max") or 6) / 100
+    hallados = [g for g in grupos if 0 < 1 - abono / sum(v["monto"] for v in g) <= tope]
+    return hallados[0] if len(hallados) == 1 else []
+
+
 def para_venta_sin_llave(venta: dict, detalle: list, cache: dict) -> dict | None:
     """Una venta del reporte de Niubiz cuyo ID nadie anotó: el único cobro con tarjeta de ese día y monto que no tiene
     ID, si también es la única venta así del depósito. Solo para proponerlo; lo confirma una persona."""
@@ -178,7 +199,7 @@ def cuenta(filas_depositos: list[dict]) -> dict:
                                          "conciliacion.estado": {"$ne": "conciliado"}}).sort("fecha", 1):
         if (bancos._regla_de(m) or {}).get("accion") != "neto":
             continue
-        aviso = bancos_niubiz.aviso_de(m, cache)
+        aviso = bancos._aviso_de(m, bancos._regla_de(m), cache)
         if aviso:
             con_banco.add(aviso["clave"])
         s = next(iter(bancos.sugerencias(m, cache)), None)

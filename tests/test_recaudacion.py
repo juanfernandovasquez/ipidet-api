@@ -1,5 +1,8 @@
 """Cuenta recaudadora como medio de pago de la página web: instrucciones con el DNI o RUC de quien paga."""
+import io
 import unittest
+
+from PIL import Image
 
 from tests import db
 from tests.test_sitio import _limpiar_cache
@@ -41,18 +44,24 @@ class Recaudacion(unittest.TestCase):
         for x in ("EMPRESA-X", "Servicio-Y", 'data-copiar="12345678"'):
             self.assertIn(x, t)
         self.assertNotIn("Dirección fiscal", t)
-        png = ("voucher.png", b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+        b = io.BytesIO()
+        Image.effect_noise((2400, 1200), 20).save(b, "PNG")
+        png = ("voucher.png", b.getvalue())
 
         def informar(archivo=png, **k):
             return web.post(f"/web/api/ordenes/{oid}/informar", files={"archivo": archivo}, data={
                 "metodo_id": m["id"], "fecha_pago": "2026-12-20", "operacion": "123456", "comp_tipo": "boleta",
                 "comp_nombre": "Ana Prueba", "dni": "12345678", **k})
         # La constancia y el N.º de operación son obligatorios, los dos
-        for r in (informar(("", b"")), informar(operacion=""), informar(operacion="pagado")):
+        for r in (informar(("", b"")), informar(operacion=""), informar(operacion="pagado"),
+                  informar(("roto.png", b"\x89PNG\r\n\x1a\n" + b"0" * 20))):
             self.assertNotEqual(r.status_code, 200)
         self.assertEqual(db.web_ordenes.find_one({"_id": oid})["estado"], "por_pagar")
         r = informar()
         self.assertEqual(r.status_code, 200, r.text)
+        v = db.web_archivos.find_one({"orden_id": str(oid)})                           # se guarda liviana y legible
+        self.assertEqual((v["ext"], max(Image.open(io.BytesIO(v["datos"])).size)), ("jpg", 1800))
+        self.assertLess(len(v["datos"]), len(b.getvalue()) / 2)
         self.assertEqual(informar(("", b""), operacion="654321").status_code, 200)     # corregir no obliga a subirla otra vez
         # Factura: sin pedir la dirección; la pone la plataforma si ya la conoce
         db.consultas_ruc.insert_one({"_id": "20100000009", "datos": {"direccion": "AV. FICTICIA 123"}})

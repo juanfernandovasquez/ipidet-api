@@ -486,6 +486,12 @@ def informar_pago(orden: dict, datos: dict, archivo: bytes, usuario: str) -> dic
         tipo_archivo = next(((mime, ext) for firma, mime, ext in _FIRMAS if archivo.startswith(firma)), None)
         if not tipo_archivo:
             raise Invalido("La constancia debe ser una imagen JPG o PNG, o un PDF.")
+        if tipo_archivo[1] != "pdf":   # una foto de celular pesa megas: se guarda legible y liviana, sin sus metadatos
+            from webapp.sitio import imagenes
+            try:
+                archivo, tipo_archivo = imagenes.procesar(archivo, lado=1800, calidad=80)[0], ("image/jpeg", "jpg")
+            except Exception:  # noqa: BLE001  (archivo dañado o que no es una imagen)
+                raise Invalido("No pudimos abrir la imagen de tu constancia. Prueba con otra captura o con el PDF.")
     elif not orden.get("voucher_id"):
         raise Invalido("Adjunta la constancia de tu pago (JPG, PNG o PDF).")
     if tipo_archivo:

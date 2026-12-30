@@ -75,6 +75,24 @@ class Tarjetas(unittest.TestCase):
     def conciliado(self, m):
         return db.bancos_movimientos.find_one({"_id": m["_id"]})["conciliacion"]["estado"] == "conciliado"
 
+    def test_american_express_lo_deposita_otra_entidad(self):
+        def expressnet(monto, dia, op):
+            m = self.mov(monto, dia, op)
+            db.bancos_movimientos.update_one({"_id": m["_id"]}, {"$set": {"descripcion": "000002812000001 COMPAN",
+                                             "ordenante": {"nombre": "COMPANIA DE SERVICIOS CONEXOS EXPRESSNET S.A.C.", "ruc": "20987654326"}}})
+            return db.bancos_movimientos.find_one({"_id": m["_id"]})
+        ax = self.web("22", "AX1", marca="amex")
+        self.web("22", "V1")                                             # una Visa del mismo día y monto: es de Niubiz
+        m = expressnet(468.0, "27", "0840009")                           # 500 − 6.4 %
+        s = bancos.sugerencias(m, {})
+        self.assertEqual(([v["id"] for v in s[0]["vinculos"]], s[0]["diferencia"], len(s)), ([ax], 32.0, 1))
+        bancos.auto_conciliar(self.eid)
+        self.assertFalse(self.conciliado(m))                             # se propone; no se liga solo
+        self.assertEqual(tarjetas.cuenta([])["por_conciliar"][0]["ventas"][0]["marca"], "Amex")
+        self.web("24", "AX2", marca="amex")                              # dos iguales: no se sabe cuál, no elige
+        self.assertEqual(bancos.sugerencias(m, {}), [])
+        self.assertEqual(len(bancos.sugerencias(expressnet(936.0, "27", "0840010"), {})[0]["vinculos"]), 2)
+
     def test_el_ingreso_pagado_en_la_web_es_una_sola_venta(self):
         """Al darlo de alta, la cuota anual del admitido queda pagada en Cobranzas con el comprobante de su pedido web: contarla
         otra vez impedía reconocer el depósito."""

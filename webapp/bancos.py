@@ -66,6 +66,8 @@ REGLAS_INICIALES = [
     {"contiene": " MANT ", "categoria": "Comisiones e impuestos bancarios", "accion": "categorizar"},
     {"contiene": "DE COMPANIA PERUANA DE", "categoria": "Comisión de tarjetas (Niubiz)", "accion": "neto",
      "medio": "Niubiz, PAGO WEB, WooCommerce", "comision_max": 6},
+    # Las ventas con American Express no las deposita Niubiz; el nombre llega con «Pagos recibidos» de Telecrédito
+    {"contiene": "EXPRESSNET", "categoria": "Comisión de tarjetas (Niubiz)", "accion": "neto", "medio": "American Express", "comision_max": 7},
 ]
 ACCIONES_REGLA = {"categorizar": "Clasificar solo (no hay registro en la plataforma)",
                   "neto": "Abono neto de comisión: junta una o varias compras con este medio y deja la diferencia "
@@ -125,6 +127,11 @@ def _regla_de(mov: dict) -> dict | None:
     # Una pasarela de tarjetas también se reconoce por quién depositó («EXPRESSNET»), si se cargó Pagos recibidos
     quien = " " + ((mov.get("ordenante") or {}).get("nombre") or "").upper() + " "
     return next((r for r in get_reglas() if r["contiene"] in texto or (r.get("accion") == "neto" and r["contiene"] in quien)), None)
+
+
+def _aviso_de(mov: dict, regla: dict | None, cache: dict | None = None) -> dict | None:
+    """El aviso o reporte de Niubiz de este abono; ninguno si lo deposita otra entidad (American Express, Diners)."""
+    return None if tarjetas.redes_de(regla) else bancos_niubiz.aviso_de(mov, cache)
 
 
 # ── Utilidades ───────────────────────────────────────────────────────────────
@@ -601,13 +608,18 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
         return []
     neto = bool(regla and regla["accion"] == "neto")
     cands = _candidatos(mov, regla, cache)
-    aviso = bancos_niubiz.aviso_de(mov, cache) if neto else None
-    grupo = [] if aviso or not neto else tarjetas.grupo_de(mov["fecha"], _con_lote(cache), abono=mov["monto"])
+    redes = tarjetas.redes_de(regla) if neto else ()
+    aviso = _aviso_de(mov, regla, cache) if neto else None
+    grupo = [] if aviso or not neto or redes else tarjetas.grupo_de(mov["fecha"], _con_lote(cache), abono=mov["monto"])
     if aviso:   # con el reporte o el correo de Niubiz se sabe la venta bruta: sin adivinar la comisión
         return _sugerencias_con_aviso(mov, cands, regla, aviso, cache)[:maximo]
     llave = _por_llave(mov, cands)
     if llave:
         return [llave]
+    if redes:   # solo sus ventas; sin ellas, lo busca una persona («Ventas con tarjeta cerca de esta fecha»)
+        grupo = tarjetas.grupo_de_otra_red(mov["fecha"], mov["monto"], regla, _con_lote(cache))
+        return [_sugerencia_de_grupo(mov, grupo, regla, f"pagadas con {regla['medio']}; la comisión está dentro de lo habitual")
+                ] if grupo and all(v["ligable"] for v in grupo) else []
     if mov["monto"] > 0 and not neto:
         llave = _por_constancia(mov, cache) or _por_documento(mov, cache)
         if llave:
@@ -1002,7 +1014,7 @@ def _guardar_conciliacion(mov: dict, vinculos: list[dict], categoria: str, nota:
                           "etiqueta": v.get("etiqueta", "")[:160]} for v in vinculos]}
     # Abono de Niubiz con su correo: la diferencia queda desglosada (comisión, IGV, cargo anterior) y el aviso reservado
     regla = _regla_de(mov)
-    aviso = bancos_niubiz.aviso_de(mov) if regla and regla.get("accion") == "neto" else None
+    aviso = _aviso_de(mov, regla) if regla and regla.get("accion") == "neto" else None
     bancos_niubiz.liberar(str(mov["_id"]))
     if aviso:
         conc["aviso"] = {"id": aviso["_id"], "fecha": aviso["fecha"], "ventas": aviso["ventas"],
@@ -1735,7 +1747,7 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
     for m in filtrados:
         regla = _regla_de(m) if m["monto"] > 0 else None
         if regla and regla.get("accion") == "neto":
-            m["aviso_niubiz"] = av = bancos_niubiz.aviso_de({**m, "_id": _oid(m["_id"])}, cache)
+            m["aviso_niubiz"] = av = _aviso_de({**m, "_id": _oid(m["_id"])}, regla, cache)
             if av and av.get("detalle") and not m["conciliado"]:
                 cands = _candidatos({**m, "_id": _oid(m["_id"])}, regla, cache)
                 av["ventas_estado"] = [{**v, "pago": (r or {}).get("etiqueta", ""), "url": (r or {}).get("url", ""),
