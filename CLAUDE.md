@@ -806,6 +806,21 @@ created_at       datetime
 - En Público deja de ser socio y queda con `sin_avisos`; campañas y programados ya preparados lo saltan (`retirados_de`).
 - Un retirado no postula de nuevo: se reincorpora con su mismo N.º. Nada de esto envía correos. Pruebas: `tests/test_bajas.py`.
 
+### Asistente de un socio (`webapp/asistentes.py`, pedido del usuario, 2026-12-30)
+
+`members.asistente` {nombre, email, copia, acceso, origen: panel|web, usuario, desde, rebotado?}: una por socio; una persona puede
+asistir a varios. Se indica en la ficha (tarjeta «Asistente», `POST /members/{id}/asistente`; sin datos = quitar) o la indica el
+socio en Mi cuenta → Mis datos. **Nunca va en `members.emails`:** la página web la tomaría por el socio.
+- **Copia:** la pone `mailer.send_email` / `send_bulk` en un solo lugar; un envío nuevo no hace nada. `copia_asistente=False` solo
+  en pruebas y en las ventanas de comprobantes (ahí va en `cc_sugeridos`, a la vista). **Un código de ingreso nunca lleva copia**
+  (`avisos.correo` con `destacado`). En la cola queda en `respuesta_cc`. Correo en dos fichas activas = no se copia.
+- **Acceso** (`sitio/asistente.py`, `/web/asistente/{member_id}`): entra con su propio correo. `en_nombre_de` arma la persona del
+  socio para cuotas, inscripciones, comprobantes y constancia; la solicitud queda a nombre del socio con `gestor` = ella. Se
+  revisa en cada visita: al quitarla lo pierde. No fracciona, no firma, no cambia datos ni recibe beneficios de socio.
+- La cola la reconoce (`correos.asistente_de`), no la pasa a Público ni a Postulantes y nunca le da datos de la cuenta.
+- La baja la quita (copia en `baja.asistente`). No confundir con `webapp/asistente.py` (la IA del Inicio).
+  Pruebas: `tests/test_asistente_socio.py`.
+
 ### 7.4 Colección `payments`
 
 Un documento por socio por período.
@@ -1217,6 +1232,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `POST` | `/members/{id}/emails/set-principal` | Marcar email como principal |
 | `POST` | `/members/{id}/emails/add` · `/rename` | Agregar o corregir un correo (quita espacios invisibles; rechaza el que ya está en otra ficha) |
 | `POST` | `/members/{id}/emails/delete` | Eliminar un correo: si era el principal pasa a otro que funcione; copia en `members.emails_eliminados` y comentario |
+| `POST` | `/members/{id}/asistente` | Indicar, cambiar o quitar a su asistente; `avisar` le envía las instrucciones |
 | `POST` | `/members/{id}/comentarios/add` | Agregar comentario |
 | `POST` | `/members/{id}/comentarios/{cid}/delete` | Eliminar comentario |
 | `GET` | `/members/bajas` | Retirados del padrón y asociados con deuda (`vista=evaluar`, `segmento`); `/revisar?ids=` y `/excel` |

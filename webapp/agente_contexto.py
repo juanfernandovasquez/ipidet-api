@@ -298,6 +298,18 @@ def remitente(correo: dict, hilo: list[dict]) -> tuple[dict, dict]:
         if posible:
             vinculos["posible_member_id"] = posible["member_id"]
 
+    if not socio:
+        from webapp import asistentes
+        suyos = asistentes.de_quien(email)
+        if suyos:
+            vinculos["asistente_de"] = [m["member_id"] for m in suyos]
+            contexto["es_asistente_de"] = {
+                "asociados": [f"{m.get('nombres', '')} {m.get('apellidos', '')}".strip() for m in suyos],
+                "como_atenderla": "Escribe por esos asociados, que la registraron como su asistente. No invites a asociarse ni digas que no es "
+                                  "asociada. No afirmes nada de la cuenta de ellos (cuotas, pagos): deja [COMPLETAR] si hace falta."
+                                  + (" Puede ver sus cuotas y comprobantes, pagar e inscribirlos a eventos entrando a la página web con este correo."
+                                     if any((m.get("asistente") or {}).get("acceso") for m in suyos) else "")}
+
     prospecto = agente_db.buscar_prospecto(email)
     if prospecto:
         vinculos["prospecto_id"] = prospecto["prospecto_id"]

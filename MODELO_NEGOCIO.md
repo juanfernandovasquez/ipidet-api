@@ -58,6 +58,8 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
   cuotas de años posteriores a la baja nunca se cobran. Sus pagos, comprobantes y asistencia se conservan.
 - Si vuelve, se **reincorpora** con su mismo N.º: se elige desde qué año paga y si vuelve a deber lo anterior.
 - Deber cuotas no retira a nadie automáticamente. Quien tiene un cargo en el consejo primero lo termina.
+- Un socio puede tener **asistente** (2026-12-30): va en copia de sus correos y, con su propia cuenta, ve y paga sus cuotas,
+  descarga sus comprobantes y constancia y lo inscribe a eventos. No es asociada ni recibe beneficios; no firma ni cambia datos.
 - Ser socio activo da: precios de socio en eventos, grabaciones y biblioteca de socios, constancias de membresía,
   directorio de asociados, zona de socios de la página web. **Aunque deba cuotas** sigue siendo socio activo.
 

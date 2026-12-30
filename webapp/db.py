@@ -493,6 +493,9 @@ def _correo_para_ficha(member_id: str, email: str, propios: list[dict]) -> str:
     """El correo limpio, listo para la ficha. ValueError si no es válido o ya está en esta ficha o en la de otro socio
     (compartido, la página web no sabría de quién es y no reconocería a ninguno)."""
     limpio = _INVISIBLES.sub("", email or "").lower()
+    if members_col.find_one({"member_id": member_id, "asistente.email": limpio}, {"_id": 1}):
+        raise ValueError(f"{limpio} es de su asistente. Con él entre sus correos, la página web la tomaría por el socio: "
+                         "quítalo primero de «Asistente».")
     if not _re.fullmatch(r"[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}", limpio):
         raise ValueError(f"«{(email or '').strip()}» no es un correo válido.")
     if any((e.get("email") or "").strip().lower() == limpio for e in propios):
@@ -632,6 +635,9 @@ def registrar_rebote(email: str, tipo: str, motivo: str = "", origen: str = "", 
             cambios["email_estado"] = "rebotado"
         publico_col.update_one({"_id": p["_id"]}, {"$set": cambios, "$inc": {"bounce_count": 1}})
         res["publico"].append(str(p["_id"]))
+    if tipo == "hard":
+        from webapp import asistentes
+        asistentes.marcar_rebote(email)
     return res
 
 
@@ -5702,6 +5708,8 @@ def get_comprobante_email_info(comp_id: str) -> dict | None:
         else:
             para = [empresa_email]
     para = list(dict.fromkeys(para))
+    from webapp import asistentes
+    cc = asistentes.sumar_copias(para, cc) or []      # la asistente de cada socio que lo pidió: se ve y se puede quitar
     if para and socios_info and socios_info[0]["email"] in para:
         para_label = socios_info[0]["nombre_completo"] + (f" y {len(para) - 1} más" if len(para) > 1 else "")
     else:
@@ -7920,6 +7928,7 @@ def _ensure_indexes() -> None:
         (members_col, [("member_id", A)], {"unique": True}),
         (_db.members_fotos, [("member_id", A)], {"unique": True}),
         (members_col, [("emails.email", A)], {}),
+        (members_col, [("asistente.email", A)], {"sparse": True}),      # quién gestiona los temas de un socio
         (members_col, [("apellidos", A)], {}),
         (members_col, [("estado", A)], {}),
         (members_col, [("dni", A)], {"sparse": True}),                 # XML de boletas, búsqueda

@@ -131,9 +131,12 @@ def dar_de_baja(member_id: str, fecha: str, motivo: str, deuda: str = "", nota: 
     baja = {"fecha": f, **datos, "deuda": deuda if lineas else "", "debia": round(sum(x["saldo"] for x in lineas), 2),
             "periodos_debia": [x["periodo"] for x in lineas], "pagos_cerrados": pagos,
             "usuario": usuario, "registrada_el": datetime.now(timezone.utc)}
+    asistente = (db.members.find_one({"member_id": member_id}, {"asistente": 1}) or {}).get("asistente")
+    if asistente:               # pierde el acceso y las copias; si el socio vuelve, se indica de nuevo
+        baja["asistente"] = asistente
     # Primero la ficha (solo si nadie la dio de baja a la vez) y después sus pagos
     if not db.members.update_one({"member_id": member_id, "baja": {"$exists": False}},
-                                 {"$set": {"estado": "retirar", "baja": baja}}).modified_count:
+                                 {"$set": {"estado": "retirar", "baja": baja}, "$unset": {"asistente": ""}}).modified_count:
         raise ValueError("Ya está de baja.")
     for x in pagos:
         pdb.update_payment(x["payment_id"], estado="retirar")

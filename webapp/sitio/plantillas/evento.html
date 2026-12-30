@@ -49,6 +49,7 @@
           {% if ev.de_pago %}<p><strong class="monto">{{ mi_precio | soles if mi_precio else 'Sin costo para ti' }}</strong> <small class="suave">{{ 'precio de socio' if persona.socio else 'precio para no socios' }}{% if ev.con_igv and mi_precio %} · IGV incluido{% endif %}</small></p>{% endif %}
           <button class="btn btn--primario" type="button" data-post="{{ B }}/api/eventos/{{ ev._id }}/inscribir">{{ 'Inscribirme y ver cómo pagar' if mi_precio else 'Inscribirme' }} {{ i('flecha') }}</button>
         {% endif %}
+        {% for m in asistidos %}<a class="btn btn--borde" href="{{ B }}/asistente/{{ m.member_id | urlencode }}#eventos">Inscribir a {{ m.nombre }}</a>{% endfor %}
         {% if ev.limite %}<p class="suave">Inscripciones hasta el {{ (ev.limite | fecha).larga }}.</p>{% endif %}
       {% elif inscripcion == 'externa' %}
         <a class="btn btn--primario" href="{{ ev.externo }}" target="_blank" rel="noopener noreferrer">Inscribirme {{ i('externo') }}</a>

@@ -24,7 +24,7 @@ from webapp import db as pdb
 from webapp import fotos, organizacion, tributos
 from webapp import seguridad
 from webapp.sitio import compartir as compartir_img
-from webapp.sitio import (admision, avisos, biblioteca, config, cuentas, empresas, eventos, identidad, imagenes, niubiz, ordenes,
+from webapp.sitio import (admision, asistente, avisos, biblioteca, config, cuentas, empresas, eventos, identidad, imagenes, niubiz, ordenes,
                           pagos, portadas, registro, vitrina)
 from webapp.web_publica import _TEMAS_CONTACTO, _ficha_publico, _ip, dato_persona, email_valido
 
@@ -204,6 +204,16 @@ def _con_cuenta(request: Request) -> dict:
     if not p or not p["registrada"]:
         raise HTTPException(401, "Ingresa a tu cuenta para continuar.")
     return p
+
+
+def _de_la_solicitud(p: dict, o: dict | None) -> dict:
+    """Quien actúa sobre esa solicitud: la propia persona o, si es de un socio al que asiste, en nombre de él. 404 si no es suya."""
+    if ordenes.es_de(o, p):
+        return p
+    por = asistente.en_nombre_de(p, o["member_id"]) if o and o.get("member_id") and o.get("tipo") in ("cuota", "evento") else None
+    if not por or not ordenes.es_de(o, por):
+        raise HTTPException(404)
+    return por
 
 
 def _limite(clave: str, maximo: int, segundos: int = 3600) -> None:
@@ -424,6 +434,7 @@ def ver_evento(request: Request, evento_id: str):
                        "fotos": [imagenes.url(x) for x in (ev.get("fotos_ids") or [])[:40]]},
                    inscripcion=eventos.estado_inscripcion(ev), inscrito=inscrito, orden=orden,
                    mi_precio=eventos.precio(ev, bool(p and p.get("socio"))),
+                   asistidos=asistente.asistidos(p) if eventos.estado_inscripcion(ev) == "abierta" else [],
                    con_grabacion=bool(eventos.grabaciones_de(ev))
                    and eventos.se_anuncia(ev, eventos.acceso(ev, p, mios)))
 
@@ -649,14 +660,8 @@ def _ingreso_de(p: dict, mias: list[dict]) -> dict | None:
     return {**d, "pagado": d["completo"], "pedido": pedido}
 
 
-@router.get("/cuenta")
-def cuenta(request: Request):
-    from webapp import convocatorias as convocatorias_mod
-    p = cuentas.persona(request)
-    if not p:
-        return _a_ingresar(request)
-    if not p["registrada"]:
-        return RedirectResponse(f"{BASE}/completar", status_code=303)
+def _cuotas_y_comprobantes(p: dict) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """(sus solicitudes, sus comprobantes, sus períodos, lo que debe). Lo usan Mi cuenta y la página de su asistente."""
     # Los pagos del socio, sus comprobantes y lo que debe se leen una vez y se usan en toda la página
     periodos, por_pagar, pagos_socio, detalle = [], [], [], {}
     if p.get("member_id"):
@@ -697,16 +702,28 @@ def cuenta(request: Request):
                     r = fraccionamiento.reglas()
                     f["fraccionar"] = [{"n": n, "monto": fraccionamiento.calendario(f["monto"], n, _date.today())[0]["monto"]}
                                        for n in range(r["min_cuotas"], r["max_cuotas"] + 1)]
+    return mias, comprobantes, periodos, por_pagar
+
+
+@router.get("/cuenta")
+def cuenta(request: Request):
+    from webapp import convocatorias as convocatorias_mod
+    p = cuentas.persona(request)
+    if not p:
+        return _a_ingresar(request)
+    if not p["registrada"]:
+        return RedirectResponse(f"{BASE}/completar", status_code=303)
+    mias, comprobantes, periodos, por_pagar = _cuotas_y_comprobantes(p)
     from webapp.sitio import perfil_socio
     mis_eventos = _eventos_cuenta(p, mias)
     ficha = pdb.members_col.find_one({"member_id": p["member_id"]}, {"dni": 1, "sexo": 1, "fecha_nacimiento": 1, "celular": 1,
                                                                      "linkedin": 1, "centro_trabajo": 1, "emails": 1,
-                                                                     "nombres": 1, "apellidos": 1, "directorio": 1,
+                                                                     "nombres": 1, "apellidos": 1, "directorio": 1, "asistente": 1,
                                                                      "fecha_ingreso": 1, "titulo": 1, "ubicacion": 1}) if p.get("member_id") else None
     return _pagina(request, "cuenta.html", "cuenta", documentos=admision.TIPOS_DOCUMENTO, periodos=periodos, por_pagar=por_pagar,
                    faltan_datos=_datos_por_completar(p, ficha), ficha=ficha or {}, sexos=perfil_socio.SEXOS,
                    alterno=perfil_socio.correo_alternativo(ficha or {}), tratamiento=perfil_socio.tratamiento_de(ficha),
-                   empresa=empresas.acceso(p["email"]),
+                   empresa=empresas.acceso(p["email"]), asistidos=asistente.asistidos(p),
                    tramites=[o for o in mias if o.get("activa") and o.get("estado") != "confirmada"],
                    mis_eventos=mis_eventos, grupos_eventos=_grupos_eventos(mis_eventos), comprobantes=comprobantes, para_ti=_para_ti(p, mis_eventos),
                    postulacion=None if p.get("socio") else convocatorias_mod.de_la_persona(p["email"]),
@@ -790,8 +807,7 @@ def pagar(request: Request, orden_id: str):
     if not p:
         return _a_ingresar(request)
     o = ordenes.por_id(orden_id)
-    if not ordenes.es_de(o, p):
-        raise HTTPException(404)
+    p = _de_la_solicitud(p, o)
     f = o.get("facturacion") or {}
     if not f and o["tipo"] != "empresa":   # lo que guardó en «Datos para tus comprobantes»
         f = dict(p.get("facturacion") or {})
@@ -802,7 +818,7 @@ def pagar(request: Request, orden_id: str):
     from webapp import fraccionamiento
     con_tarjeta = (niubiz.configurado() and o.get("monto", 0) > 0 and o.get("estado") in ordenes.SIN_COBRAR
                    and fraccionamiento.medio_permitido_web(o, tarjeta=True))
-    resp = _pagina(request, "pagar.html", "cuenta", orden=o, igv=igv, estados=ordenes.ESTADOS, con_tarjeta=con_tarjeta,
+    resp = _pagina(request, "pagar.html", "cuenta", orden=o, por_socio=p if p.get("gestor") else None, igv=igv, estados=ordenes.ESTADOS, con_tarjeta=con_tarjeta,
                    aviso_ok=request.query_params.get("ok", "")[:200], aviso_error=request.query_params.get("error", "")[:300],
                    fiscal=catalogos.get_datos_fiscales(),
                    metodos=[m for m in pagos.disponibles("eventos" if o["tipo"] == "evento" else "cuotas")
@@ -822,8 +838,7 @@ def api_niubiz_iniciar(request: Request, orden_id: str, datos: dict = Body(...))
     """Paso 1 del pago con tarjeta: guarda los datos del comprobante y abre la sesión de Niubiz."""
     p = _con_cuenta(request)
     o = ordenes.por_id(orden_id)
-    if not ordenes.es_de(o, p):
-        raise HTTPException(404)
+    p = _de_la_solicitud(p, o)
     _limite(f"niubiz:{p['id']}", 15)
     if not niubiz.configurado():
         return _error("El pago con tarjeta no está disponible.", 502)
@@ -860,8 +875,7 @@ def _tras_niubiz(tareas: BackgroundTasks, orden_id: str) -> None:
 def api_niubiz_autorizar(request: Request, orden_id: str, tareas: BackgroundTasks, datos: dict = Body(...)):
     """Paso 2: la ventana de Niubiz entregó el transactionToken; nuestro servidor pide la autorización."""
     p = _con_cuenta(request)
-    if not ordenes.es_de(ordenes.por_id(orden_id), p):
-        raise HTTPException(404)
+    p = _de_la_solicitud(p, ordenes.por_id(orden_id))
     _limite(f"niubiz-aut:{p['id']}", 15)
     aprobado, mensaje = niubiz.autorizar(orden_id, str(datos.get("purchasenumber") or ""),
                                           str(datos.get("transactionToken") or datos.get("token") or ""))
@@ -890,6 +904,11 @@ def descargar_comprobante(request: Request, comp_id: str):
         return _a_ingresar(request)
     fila = next((c for c in _comprobantes_de(p, ordenes.de_persona(p))
                  if c["_id"] == comp_id and c["descargar"]), None)
+    if not fila and ObjectId.is_valid(comp_id):      # de un socio al que asiste (por el N.º que lleva el comprobante)
+        suyos = set((pdb.comprobantes_col.find_one({"_id": ObjectId(comp_id)}, {"socios": 1}) or {}).get("socios") or [])
+        for m in asistente.asistidos(p):
+            q = asistente.en_nombre_de(p, m["member_id"]) if m["member_id"] in suyos else None
+            fila = fila or (next((c for c in _comprobantes_de(q, ordenes.de_persona(q)) if c["_id"] == comp_id and c["descargar"]), None) if q else None)
     if not fila:
         raise HTTPException(404)
     from webapp.pdf_builder import build_comprobante_pdf
@@ -1090,16 +1109,85 @@ def api_dni(request: Request, datos: dict = Body(...)):
 
 @router.post("/api/eventos/{evento_id}/inscribir")
 def api_inscribir(request: Request, evento_id: str, tareas: BackgroundTasks):
-    p = _con_cuenta(request)
+    return _inscribir(_con_cuenta(request), evento_id, tareas)
+
+
+def _inscribir(p: dict, evento_id: str, tareas: BackgroundTasks) -> JSONResponse:
     _limite(f"inscribir:{p['id']}", 20)
-    o, creada = ordenes.inscribir(evento_id, p, p["email"])
+    o, creada = ordenes.inscribir(evento_id, p, asistente.quien(p))
     if creada:
         tareas.add_task(avisos.de_orden, o)
         tareas.add_task(avisos.equipo, f"🎟️ Inscripción web · {o['descripcion']}\n{o['nombre']} <{o['email']}>"
                                        f"{' · socio ' + o['member_id'] if o.get('member_id') else ' · no socio'}\n"
                                        + (f"Por pagar {config.soles(o['monto'])}" if o["monto"] else "Confirmada (sin costo)"))
-    ir = f"{BASE}/eventos/{evento_id}" if o["estado"] == "confirmada" else f"{BASE}/pagar/{o['_id']}"
+    listo = f"{BASE}/asistente/{p['member_id']}" if p.get("gestor") else f"{BASE}/eventos/{evento_id}"
+    ir = listo if o["estado"] == "confirmada" else f"{BASE}/pagar/{o['_id']}"
     return JSONResponse({"ok": True, "ir": ir}, background=tareas)
+
+
+# ── Asistente de un socio (sitio/asistente.py) ─────────────────────────────────
+
+def _por_socio(request: Request, member_id: str) -> dict:
+    p = asistente.en_nombre_de(_con_cuenta(request), member_id)
+    if not p:
+        raise HTTPException(404)
+    return p
+
+
+@router.get("/asistente")
+def asistente_inicio(request: Request):
+    p = cuentas.persona(request)
+    if not p:
+        return _a_ingresar(request)
+    if not p["registrada"]:
+        return RedirectResponse(f"{BASE}/completar?next={quote(BASE + '/asistente', safe='')}", status_code=303)
+    suyos = asistente.asistidos(p)
+    return RedirectResponse(f"{BASE}/asistente/{suyos[0]['member_id']}" if len(suyos) == 1 else f"{BASE}/cuenta", status_code=303)
+
+
+@router.get("/asistente/{member_id}")
+def asistente_socio(request: Request, member_id: str):
+    yo = cuentas.persona(request)
+    if not yo:
+        return _a_ingresar(request)
+    if not yo["registrada"]:
+        return RedirectResponse(f"{BASE}/completar?next={quote(request.scope['path'], safe='')}", status_code=303)
+    p = _por_socio(request, member_id)
+    from webapp.sitio import perfil_socio
+    mias, comprobantes, periodos, por_pagar = _cuotas_y_comprobantes(p)
+    suyos = _eventos_cuenta(p, mias)
+    ya = {e["_id"] for e in suyos if e["inscrito"] or (e["orden"] and e["orden"].get("activa"))}
+    abiertos, sesiones = [], {}
+    for ev in pdb.eventos_col.find({"fecha": {"$gte": config.hoy()}, "estado": {"$ne": "cancelado"}}).sort("fecha", 1).limit(40):
+        eid = str(ev["_id"])
+        if eid in ya:
+            sesiones[eid] = config.url_segura(ev.get("link_zoom", ""))
+        elif eventos.publicable(ev) and eventos.estado_inscripcion({**ev, "_id": eid}) == "abierta" and ev.get("cobro") in eventos.COBROS:
+            abiertos.append({"_id": eid, "titulo": ev.get("titulo", ""), "fecha": ev.get("fecha", ""), "hora": ev.get("hora", ""),
+                             "precio": eventos.precio(ev, True)})
+    return _pagina(request, "asistente.html", "cuenta", socio=p, asistidos=asistente.asistidos(yo), periodos=periodos,
+                   por_pagar=por_pagar, comprobantes=comprobantes, estados=ordenes.ESTADOS, abiertos=abiertos, sesiones=sesiones,
+                   grupos_eventos=_grupos_eventos(suyos),
+                   tramites=[o for o in mias if o.get("activa") and o["tipo"] == "evento" and o.get("estado") != "confirmada"],
+                   tratamiento=perfil_socio.tratamiento_de(pdb.members_col.find_one({"member_id": member_id}, {"sexo": 1})))
+
+
+@router.post("/api/asistente/{member_id}/cuotas")
+def api_asistente_cuota(request: Request, member_id: str, datos: dict = Body(...)):
+    p = _por_socio(request, member_id)
+    _limite(f"cuota:{p['id']}", 20)
+    o, _ = ordenes.pagar_cuota(str(datos.get("payment_id") or ""), datos.get("cuota_numero"), p)
+    return _bien(ir=f"{BASE}/pagar/{o['_id']}")
+
+
+@router.post("/api/asistente/{member_id}/eventos/{evento_id}")
+def api_asistente_evento(request: Request, member_id: str, evento_id: str, tareas: BackgroundTasks):
+    return _inscribir(_por_socio(request, member_id), evento_id, tareas)
+
+
+@router.get("/asistente/{member_id}/constancia/{clave}.pdf")
+def asistente_constancia(request: Request, member_id: str, clave: str):
+    return _constancia(_por_socio(request, member_id), clave)
 
 
 @router.get("/empresa")
@@ -1176,15 +1264,14 @@ def api_informar(request: Request, orden_id: str, tareas: BackgroundTasks,
                  guardar_datos: str = Form(""), archivo: UploadFile | None = File(None)):
     p = _con_cuenta(request)
     o = ordenes.por_id(orden_id)
-    if not ordenes.es_de(o, p):
-        raise HTTPException(404)
+    p = _de_la_solicitud(p, o)
     _limite(f"informar:{p['id']}", 12)
     _limite("informar:todos", 300, 86400)
     datos = {"metodo_id": metodo_id, "fecha_pago": fecha_pago, "operacion": operacion, "comp_tipo": comp_tipo,
              "comp_nombre": comp_nombre, "dni": dni, "ruc": ruc, "razon_social": razon_social}
     datos = identidad.para_boleta(p, datos)
     crudo = archivo.file.read(ordenes.MAX_ARCHIVO + 1) if archivo and archivo.filename else b""
-    o = ordenes.informar_pago(o, datos, crudo, p["email"])
+    o = ordenes.informar_pago(o, datos, crudo, asistente.quien(p))
     _recordar_facturacion(p, o.get("facturacion"), guardar_datos)
     tareas.add_task(avisos.de_orden, o)
     tareas.add_task(avisos.equipo, f"💰 Pago por verificar · {o['descripcion']}\n{o['nombre']} <{o['email']}>\n"
@@ -1195,7 +1282,7 @@ def api_informar(request: Request, orden_id: str, tareas: BackgroundTasks,
 
 def _recordar_facturacion(p: dict, fact: dict | None, marcado) -> None:
     """«Guardar estos datos para mis próximos pagos»: lo que usó en este pago queda en su cuenta."""
-    if not fact or str(marcado or "") not in ("1", "on", "true", "True"):
+    if p.get("gestor") or not fact or str(marcado or "") not in ("1", "on", "true", "True"):
         return
     datos = {"tipo": fact.get("tipo"), "ruc": fact.get("ruc", ""), "razon_social": fact.get("razon_social", ""),
              "dni": fact.get("dni", "")}
@@ -1237,6 +1324,17 @@ def api_mis_datos(request: Request, tareas: BackgroundTasks, datos: dict = Body(
         cv = admision.validar_cv(del_cv)
     except admision.Invalido as e:
         return _invalido(e)
+    con_asistente = bool(p.get("member_id")) and "asistente_email" in datos
+    if con_asistente:
+        from webapp import asistentes
+        previa = (pdb.members_col.find_one({"member_id": p["member_id"]}, {"asistente": 1}) or {}).get("asistente") or {}
+        try:
+            suya = asistentes.validar(p["member_id"], datos.get("asistente_nombre"), datos.get("asistente_email"),
+                                      bool(datos.get("asistente_copia")), bool(datos.get("asistente_acceso")))
+        except ValueError as e:
+            return _error(str(e))
+        if suya and suya["email"] != previa.get("email"):
+            _limite(f"asistente:{p['id']}", 5, 86400)      # cada cambio le envía un correo a esa persona
     r = api_perfil(request, tareas, datos)          # valida y guarda la ficha; con un error no se escribe nada
     if r.status_code != 200:
         return r
@@ -1246,20 +1344,25 @@ def api_mis_datos(request: Request, tareas: BackgroundTasks, datos: dict = Body(
     if any(previo[k] != v for k, v in cv.items()):
         admision.guardar_cv(titular, del_cv, p["email"])
     mensaje = "Tus datos quedaron guardados."
+    if con_asistente and asistentes.guardar(p["member_id"], suya, p["email"], origen="web"):
+        if suya and suya["email"] != previa.get("email"):
+            tareas.add_task(avisos.bienvenida_asistente, p["member_id"])
+            mensaje += f" Le escribimos a {suya['nombre']} con las instrucciones, con copia a ti."
+        elif not suya:
+            mensaje += " Tu asistente ya no recibe copias ni gestiona tus temas."
     if p.get("member_id"):
         pref = directorio.guardar(p["member_id"], datos, p["email"])
         mensaje += " Apareces en el directorio de asociados." if pref["visible"] else " No apareces en el directorio."
-    return _bien(mensaje=mensaje)
+    return JSONResponse({"ok": True, "mensaje": mensaje}, background=tareas)
 
 
 @router.post("/api/ordenes/{orden_id}/anular")
 def api_anular(request: Request, orden_id: str, tareas: BackgroundTasks):
     p = _con_cuenta(request)
-    if not ordenes.es_de(ordenes.por_id(orden_id), p):
-        raise HTTPException(404)
-    o = ordenes.anular(orden_id, p["email"], por_persona=True)
+    p = _de_la_solicitud(p, ordenes.por_id(orden_id))
+    o = ordenes.anular(orden_id, asistente.quien(p), por_persona=True)
     tareas.add_task(avisos.equipo, f"↩️ Anulado desde la web · {o['descripcion']}\n{o['nombre']} <{o['email']}>")
-    return JSONResponse({"ok": True, "ir": f"{BASE}/cuenta"}, background=tareas)
+    return JSONResponse({"ok": True, "ir": f"{BASE}/asistente/{p['member_id']}" if p.get("gestor") else f"{BASE}/cuenta"}, background=tareas)
 
 
 # ── API: trámites ─────────────────────────────────────────────────────────────
@@ -1497,10 +1600,14 @@ def api_constancia(request: Request, datos: dict = Body(default={})):
 @router.get("/constancia/{clave}.pdf")
 def ver_constancia(request: Request, clave: str):
     """Se genera en el momento, con la fecha de hoy, y no se guarda: no hay historial de constancias."""
-    from webapp import constancia
     p = cuentas.persona(request)
     if not p:
         return _a_ingresar(request)
+    return _constancia(p, clave)
+
+
+def _constancia(p: dict, clave: str) -> Response:
+    from webapp import constancia
     if not p.get("socio") or clave not in constancia.TRATAMIENTOS:
         raise HTTPException(404)
     _limite(f"constancia:{p['id']}", 20, 86400)

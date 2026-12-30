@@ -242,9 +242,15 @@ async def send_email(
     attachments: list[dict] | None = None,
     reply_to: str | None = None,
     cc: list[str] | None = None,
+    copia_asistente: bool = True,
 ):
-    """Envía vía Brevo API (si BREVO_API_KEY configurada) o SMTP como fallback."""
+    """Envía vía Brevo API (si BREVO_API_KEY configurada) o SMTP como fallback.
+    Si el destinatario es un socio que pidió copia a su asistente, va en CC (webapp/asistentes.py). `copia_asistente=False`:
+    un código de ingreso, una prueba o un envío cuyas copias ya eligió el equipo en pantalla."""
     loop = asyncio.get_running_loop()
+    if copia_asistente:
+        from webapp import asistentes
+        cc = await loop.run_in_executor(None, asistentes.sumar_copias, to, cc)
     if BREVO_API_KEY:
             await loop.run_in_executor(
             None, partial(_send_api, to, subject, html_body, attachments, reply_to, cc)
@@ -301,6 +307,8 @@ def _send_bulk_sync(mensajes: list[dict], attachments: list[dict] | None = None)
                 msg["From"]    = f"{BREVO_FROM_NAME} <{BREVO_FROM_EMAIL}>"
                 msg["To"]      = m["to"]
                 msg["Subject"] = m["subject"]
+                if m.get("cc"):
+                    msg["Cc"] = ", ".join(m["cc"])
                 msg.attach(MIMEText(m["html_body"], "html", "utf-8"))
                 for att in att_bytes:
                     mime_type, mime_subtype = att["mime"].split("/", 1)
@@ -309,7 +317,7 @@ def _send_bulk_sync(mensajes: list[dict], attachments: list[dict] | None = None)
                     encoders.encode_base64(part)
                     part.add_header("Content-Disposition", "attachment", filename=att["filename"])
                     msg.attach(part)
-                server.sendmail(BREVO_FROM_EMAIL, [m["to"]], msg.as_bytes())
+                server.sendmail(BREVO_FROM_EMAIL, [m["to"], *(m.get("cc") or [])], msg.as_bytes())
                 enviados += 1
             except Exception as exc:
                 fallidos += 1
@@ -386,6 +394,10 @@ async def send_bulk(mensajes: list[dict],
     attachments: [{"filename": str, "data_b64": str, "mime": str}]  — mismo adjunto para todos.
     """
     loop = asyncio.get_running_loop()
+    from webapp import asistentes
+    copias = await loop.run_in_executor(None, asistentes.copias_de, [m["to"] for m in mensajes])
+    if copias:
+        mensajes = [{**m, "cc": asistentes.sumar_copias(m["to"], m.get("cc"), copias)} for m in mensajes]
     if BREVO_API_KEY:
         return await loop.run_in_executor(None, partial(_send_bulk_api, mensajes, attachments))
     return await loop.run_in_executor(None, partial(_send_bulk_sync, mensajes, attachments))

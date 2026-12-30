@@ -694,6 +694,38 @@
       {% else %}<p class="text-slate-400 text-sm text-center py-4">Sin correos registrados.</p>{% endif %}
     </div>
 
+    <!-- ── Asistente (webapp/asistentes.py) ── -->
+    {% set asi = member.asistente or {} %}
+    {% if asi or member.estado == 'activo' %}
+    <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5" x-data="{ editar: false }">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-slate-800 flex items-center gap-2"><i class="fa-solid fa-user-group text-slate-500"></i> Asistente</h2>
+        <button type="button" data-escribe @click="editar = !editar" class="btn-ghost text-xs">{% if asi %}<i class="fa-solid fa-pen mr-1"></i> Editar{% else %}<i class="fa-solid fa-plus mr-1"></i> Agregar{% endif %}</button>
+      </div>
+      <div x-show="!editar">
+        {% if asi %}
+        <div class="text-sm font-medium text-slate-800">{{ asi.nombre }}</div>
+        <div class="text-sm text-slate-600 break-all">{{ asi.email }}</div>
+        <div class="flex flex-wrap gap-1.5 mt-1.5">
+          {% if asi.rebotado %}<span class="badge badge-red">Su correo rebotó</span>{% elif asi.copia %}<span class="badge badge-green">Va en copia</span>{% endif %}
+          {% if asi.acceso %}<span class="badge badge-green">Entra a la página web</span>{% endif %}
+          {% if asi.origen == 'web' %}<span class="badge badge-gray">Lo indicó el socio</span>{% endif %}
+        </div>
+        <form method="post" action="/members/{{ member.member_id }}/asistente" class="mt-2" data-confirm="¿Quitar a {{ asi.nombre }}? Dejará de recibir copias y de entrar a los temas de este socio.">
+          <button type="submit" data-escribe class="py-1 text-xs text-red-600 hover:underline">Quitar</button></form>
+        {% else %}<p class="text-xs text-slate-500">Si alguien lleva sus temas, puede ir en copia de sus correos y gestionarlos en la página web con su propio correo.</p>{% endif %}
+      </div>
+      <form x-show="editar" x-cloak method="post" action="/members/{{ member.member_id }}/asistente" class="space-y-2.5">
+        <input name="nombre" value="{{ asi.nombre or '' }}" maxlength="120" placeholder="Nombre y apellido" aria-label="Nombre de su asistente" class="input w-full text-sm" required>
+        <input name="email" type="email" value="{{ asi.email or '' }}" maxlength="120" placeholder="nombre@correo.com" aria-label="Correo de su asistente" class="input w-full text-sm" required>
+        <label class="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" name="copia" value="1" class="mt-1" {% if asi.copia or not asi %}checked{% endif %}> <span>Va en copia de los correos que le enviamos</span></label>
+        <label class="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" name="acceso" value="1" class="mt-1" {% if asi.acceso or not asi %}checked{% endif %}> <span>Entra a la página web: cuotas, comprobantes, constancia y eventos</span></label>
+        <label class="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" name="avisar" value="1" class="mt-1"> <span>Enviarle ahora un correo con las instrucciones (con copia al socio)</span></label>
+        <div class="flex gap-2"><button type="submit" class="btn-primary text-xs">Guardar</button><button type="button" @click="editar = false" class="btn-ghost text-xs">Cancelar</button></div>
+      </form>
+    </div>
+    {% endif %}
+
     <!-- ── Datos ── -->
     <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
       <div class="flex items-center justify-between mb-3">

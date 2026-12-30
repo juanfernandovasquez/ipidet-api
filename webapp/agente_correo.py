@@ -426,6 +426,7 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
         "member_id": vinculos.get("member_id"),
         "posible_member_id": vinculos.get("posible_member_id"),
         "prospecto_id": vinculos.get("prospecto_id"),
+        "asistente_de": vinculos.get("asistente_de") or [],
         "contacto": {k: (v or "").strip()[:120] for k, v in (analisis.get("contacto") or {}).items()},
         "hilo_previo": [{"de": m.get("de"), "fecha": m.get("fecha"), "texto": (m.get("cuerpo") or "")[:1500]} for m in hilo],
         "hilo_con_equipo": any(email_de(m.get("de", "")) in propias for m in hilo),
@@ -433,6 +434,11 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
         "analizado_at": datetime.now(timezone.utc),
         "error": None,
     }
+    if not doc.get("respuesta_cc"):     # la asistente del socio, ya puesta en CC: el equipo la ve y la puede quitar
+        from webapp import asistentes
+        copias = asistentes.sumar_copias(doc.get("de_email") or "", None)
+        if copias:
+            campos["respuesta_cc"] = copias
     if campos["uso_cuenta_del_remitente"]:
         campos["datos_sensibles"] = True
     if not doc.get("cuenta_respuesta_manual"):
@@ -565,7 +571,7 @@ def matricular(correo_id: str, cfg: dict | None = None) -> dict:
     cfg = cfg or catalogos.get_agente_config()
     doc = agente_db.get_correo(correo_id)
     if (not doc or not cfg.get("matricular_publico", True) or doc.get("member_id")
-            or doc.get("posible_member_id") or doc.get("filtrado_sin_ia")
+            or doc.get("posible_member_id") or doc.get("filtrado_sin_ia") or doc.get("asistente_de")
             or doc.get("categoria") not in catalogos.CATEGORIAS_PUBLICO_AUTO):
         return {}
     try:
@@ -920,7 +926,7 @@ def enviar_respuesta(correo_id: str, texto: str, usuario: str, automatico: bool 
                      gmail: GmailClient | None = None, cc: list[str] | None = None,
                      cco: list[str] | None = None) -> tuple[bool, str]:
     """`cc` / `cco`: copias y copias ocultas. Si no se pasan (Telegram), se usan las que el equipo
-    guardó en el borrador. Las respuestas automáticas nunca llevan copias.
+    guardó en el borrador. Las automáticas solo llevan la de la asistente del socio, si él lo pidió.
     La firma la pone `firmas_correo`: la elegida en el correo o la de la cuenta desde la que sale; lo automático,
     siempre la general."""
     texto = (texto or "").strip()
@@ -933,7 +939,11 @@ def enviar_respuesta(correo_id: str, texto: str, usuario: str, automatico: bool 
         guardado = agente_db.get_correo(correo_id) or {}
         cc = (guardado.get("respuesta_cc") or []) if cc is None else cc
         cco = (guardado.get("respuesta_cco") or []) if cco is None else cco
-    cc, cco = ([], []) if automatico else (list(cc or []), list(cco or []))
+    if automatico:      # sin copias, salvo la asistente del socio que lo pidió
+        from webapp import asistentes
+        cc, cco = asistentes.sumar_copias((agente_db.get_correo(correo_id) or {}).get("de_email") or "", None) or [], []
+    else:
+        cc, cco = list(cc or []), list(cco or [])
     if len(cc) + len(cco) > MAX_COPIAS:
         return False, f"Son demasiadas copias: el máximo es {MAX_COPIAS} entre CC y CCO."
     archivos = agente_db.archivos_de(correo_id, con_datos=True)

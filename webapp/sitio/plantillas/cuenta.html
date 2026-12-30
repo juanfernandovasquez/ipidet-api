@@ -39,6 +39,9 @@
     </div>
 
     <div role="tabpanel" id="p-resumen" aria-labelledby="t-resumen" class="panel-pestana">
+      {% for m in asistidos %}
+        {% call renglon('personas', 'Gestionas los temas de ' ~ m.nombre, 'Cuotas, comprobantes, constancia y eventos.') %}<a class="btn btn--primario btn--chico" href="{{ B }}/asistente/{{ m.member_id | urlencode }}">Entrar</a>{% endcall %}
+      {% endfor %}
       {% if faltan_datos %}
       <div class="aviso aviso--gestion"><span><strong>Actualiza tus datos.</strong> Nos falta {{ faltan_datos | join(' y ') }}.</span><button class="btn btn--primario btn--chico" type="button" data-ir-pestana="p-datos" data-ir-a="datos-personales">Actualizar</button></div>
       {% endif %}
@@ -245,7 +248,7 @@
       {# Un solo formulario y un solo botón para toda la pestaña (pedido del usuario, 2026-12-24) #}
       <form data-json="{{ B }}/api/mis-datos" data-sin-ir novalidate>
         <nav class="saltos" aria-label="Partes de Mis datos">
-          {% for ancla, texto in (('datos-personales', 'Datos personales'), ('directorio-pref', 'Directorio'), ('datos-comprobantes', 'Comprobantes'), ('datos-cv', 'Mi CV')) if persona.socio or ancla != 'directorio-pref' %}<button type="button" data-ir-pestana="p-datos" data-ir-a="{{ ancla }}">{{ texto }}</button>{% endfor %}
+          {% for ancla, texto in (('datos-personales', 'Datos personales'), ('directorio-pref', 'Directorio'), ('datos-comprobantes', 'Comprobantes'), ('datos-asistente', 'Mi asistente'), ('datos-cv', 'Mi CV')) if persona.socio or ancla not in ('directorio-pref', 'datos-asistente') %}<button type="button" data-ir-pestana="p-datos" data-ir-a="{{ ancla }}">{{ texto }}</button>{% endfor %}
         </nav>
         <h3 id="datos-personales">Tus datos personales</h3>
         <div class="formulario">
@@ -317,6 +320,17 @@
           <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-ruc">RUC</label><input class="campo" id="f-ruc" name="ruc" inputmode="numeric" maxlength="11" value="{{ fc.ruc or '' }}" data-ruc="{{ B }}/api/ruc"><span class="ayuda" data-ruc-aviso role="status"></span></div>
           <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-razon">Razón social</label><input class="campo" id="f-razon" name="razon_social" maxlength="160" value="{{ fc.razon_social or '' }}"></div>
         </div>
+        {% if persona.socio %}
+        {% set asi = ficha.asistente or {} %}
+        <h3 class="espacio" id="datos-asistente">Tu asistente</h3>
+        <p class="suave">Si alguien te ayuda con tus temas de IPIDET, indícalo aquí. Entrará con su propio correo, nunca con el tuyo. Para quitar a esa persona, borra su nombre y su correo.</p>
+        <div class="formulario">
+          <div><label for="as-nombre">Nombre</label><input class="campo" id="as-nombre" name="asistente_nombre" maxlength="120" value="{{ asi.nombre or '' }}"></div>
+          <div><label for="as-email">Correo</label><input class="campo" id="as-email" name="asistente_email" type="email" maxlength="120" value="{{ asi.email or '' }}">{% if asi.rebotado %}<span class="ayuda">Sus correos rebotan: revisa la dirección.</span>{% endif %}</div>
+          <label class="casilla ancho"><input type="checkbox" name="asistente_copia" {% if asi.copia or not asi %}checked{% endif %}> <span>Que reciba copia de los correos que me envía IPIDET (nunca del código de ingreso)</span></label>
+          <label class="casilla ancho"><input type="checkbox" name="asistente_acceso" {% if asi.acceso or not asi %}checked{% endif %}> <span>Que vea y pague mis cuotas, descargue mis comprobantes y constancias, y haga mis inscripciones a eventos</span></label>
+        </div>
+        {% endif %}
         <h3 class="espacio" id="datos-cv">Tu perfil profesional (CV)</h3>
         <p class="suave">{% if persona.socio %}Si apareces en el directorio y eliges mostrar tu CV, tus colegas lo verán.{% else %}Es el CV que usarás si postulas a IPIDET.{% endif %}</p>
         {{ campos_cv(cv, cv_secciones, grados, con_linkedin=not persona.socio, obligatoria=false) }}

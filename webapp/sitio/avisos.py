@@ -23,7 +23,7 @@ def _logo() -> list[dict]:
 
 
 def correo(para: str, asunto: str, parrafos: list[str], boton: tuple[str, str] | None = None,
-           destacado: str = "", copia: bool = False) -> bool:
+           destacado: str = "", copia: bool = False, copia_asistente: bool = True, cc: list[str] | None = None) -> bool:
     """`copia=True`: va con copia a la administración (Configuración → Facturación; vacío = email de la organización),
     para que el equipo se entere de cada pago aunque no esté en Telegram (pedido del usuario, 2026-12-23)."""
     cuerpo = "".join(f'<p style="color:#475569;line-height:1.7;margin:0 0 14px">{escape(p)}</p>' for p in parrafos)
@@ -37,12 +37,13 @@ def correo(para: str, asunto: str, parrafos: list[str], boton: tuple[str, str] |
                    f'{escape(boton[0])}</a></p>')
     asunto = " ".join(asunto.split())[:180]
     try:
-        cc = None
+        cc = list(cc or [])
         if copia:
             from config import catalogos
             c = (catalogos.copia_comprobantes() or "").strip().lower()
-            cc = [c] if c and c != (para or "").strip().lower() else None
-        asyncio.run(mailer.send_email(para, asunto, mailer._base_html(cuerpo), _logo(), cc=cc))
+            cc += [c] if c and c != (para or "").strip().lower() and c not in cc else []
+        asyncio.run(mailer.send_email(para, asunto, mailer._base_html(cuerpo), _logo(), cc=cc or None,
+                                      copia_asistente=copia_asistente and not destacado))   # un código nunca va en copia
         return True
     except Exception as e:  # noqa: BLE001 — un correo caído no deshace una inscripción o un pago
         logger.error("sitio: no se pudo enviar «%s»: %s", asunto, e)
@@ -71,6 +72,27 @@ def _correo_de_socio(member_id: str) -> str:
     from webapp import db as pdb
     m = db.members.find_one({"member_id": member_id}, {"emails": 1}) or {}
     return pdb.correo_principal(m)
+
+
+def bienvenida_asistente(member_id: str) -> bool:
+    """A la persona que asiste a un socio: qué puede hacer y cómo entrar, con copia al socio."""
+    from config.mongo_client import db
+    m = db.members.find_one({"member_id": member_id, "estado": "activo"}, {"nombres": 1, "apellidos": 1, "asistente": 1, "emails": 1}) or {}
+    a = m.get("asistente") or {}
+    if not a.get("email"):
+        return False
+    socio = f"{m.get('nombres', '')} {m.get('apellidos', '')}".strip().title()
+    partes = [f"Hola, {a['nombre'].split(' ')[0]}: {socio} te registró como su asistente en IPIDET."]
+    if a.get("copia"):
+        partes.append("Desde ahora irás en copia de los correos que IPIDET le envíe.")
+    if a.get("acceso"):
+        partes.append("En la página web puedes ver y pagar sus cuotas, descargar sus comprobantes y constancias, y hacer sus inscripciones a eventos. "
+                      f"Entra con este correo ({a['email']}): te enviaremos un código de ingreso, no necesitas contraseña.")
+    partes.append("Si no esperabas este correo, avísanos.")
+    from webapp import db as pdb
+    del_socio = pdb.correo_principal(m)
+    return correo(a["email"], f"Eres asistente de {socio} en IPIDET", partes,
+                  ("Ver sus temas", "/asistente") if a.get("acceso") else None, cc=[del_socio] if del_socio else None)
 
 
 def invitacion_firma(member_id: str, postulante: str, inv_id: str) -> None:

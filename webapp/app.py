@@ -819,6 +819,25 @@ async def delete_email(request: Request, member_id: str, email: str = Form(...))
         f"Su correo principal es {r['principal']}." if r["principal"] else "La ficha quedó sin ningún correo."))
 
 
+@app.post("/members/{member_id}/asistente")
+async def guardar_asistente(request: Request, tareas: BackgroundTasks, member_id: str, nombre: str = Form(""), email: str = Form(""),
+                            copia: str = Form(""), acceso: str = Form(""), avisar: str = Form("")):
+    """La persona que asiste al socio (webapp/asistentes.py). Sin nombre ni correo = se quita."""
+    from webapp import asistentes
+    from webapp.sitio import avisos as _avisos_web
+    try:
+        datos = asistentes.validar(member_id, nombre, email, bool(copia), bool(acceso))
+        cambio = asistentes.guardar(member_id, datos, request.session.get("user_email", ""))
+    except ValueError as e:
+        return _volver_a_ficha(member_id, error=str(e))
+    if datos and avisar:
+        tareas.add_task(_avisos_web.bienvenida_asistente, member_id)
+    r = _volver_a_ficha(member_id, ok=(f"{datos['nombre']} quedó como su asistente." if datos else "Se quitó a su asistente.") if cambio
+                        else ("Se le envió el correo con las instrucciones." if datos and avisar else "No había cambios que guardar."))
+    r.background = tareas
+    return r
+
+
 @app.post("/members/{member_id}/comentarios/add")
 async def add_comentario(request: Request, member_id: str, texto: str = Form(...)):
     if texto.strip():
@@ -2293,6 +2312,7 @@ async def comprobante_enviar_email(comp_id: str, request: Request):
             html_body=html_body,
             attachments=attachments,
             cc=_copias(cc_emails, to_emails) or None,
+            copia_asistente=False,   # va sugerida en la ventana: ahí la ve y la puede quitar el equipo
         )
     except Exception as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
@@ -2371,7 +2391,8 @@ async def comprobante_enviar_sunat_docs(comp_id: str, request: Request):
 
     try:
         await mailer.send_email(to=to_emails, subject=subject,
-                                html_body=html_body, attachments=attachments, cc=_copias(cc_emails, to_emails) or None)
+                                html_body=html_body, attachments=attachments, cc=_copias(cc_emails, to_emails) or None,
+                                copia_asistente=False)   # ya va entre las copias sugeridas de la ventana
     except Exception as exc:
         return _JR({"ok": False, "error": str(exc)}, status_code=500)
 
@@ -4877,7 +4898,7 @@ async def comunicaciones_enviar_prueba(request: Request):
             email_prueba,
             f"[PRUEBA] {asunto}",
             html_body,
-            attachments=all_atts or None,
+            attachments=all_atts or None, copia_asistente=False,
         )
         return {"ok": True}
     except Exception as exc:
@@ -5276,7 +5297,7 @@ async def evento_enviar_prueba(request: Request, evento_id: str):
 
     try:
         await mailer.send_email(email_dest, asunto, html_body=full_html,
-                                attachments=logo_att or None)
+                                attachments=logo_att or None, copia_asistente=False)
         return {"ok": True}
     except Exception as e:
         return {"ok": False, "error": str(e)}

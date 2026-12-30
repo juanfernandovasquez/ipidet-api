@@ -80,6 +80,8 @@ def actualizar(member_id: str, datos: dict, email_cuenta: str) -> list[str]:
     alterno = str(datos.get("correo_alternativo") or "").strip().lower()[:120]
     if alterno and not _EMAIL.fullmatch(alterno):
         raise ValueError("Revisa el correo alternativo.")
+    if alterno and alterno == ((socio.get("asistente") or {}).get("email") or ""):
+        raise ValueError("Ese correo es de tu asistente: no puede ser también uno de tus correos.")
     propios = {(e.get("email") or "").strip().lower() for e in socio.get("emails") or []}
     if alterno and alterno not in propios and db.members.find_one(
             {"member_id": {"$ne": member_id}, "emails.email": {"$regex": f"^{re.escape(alterno)}$", "$options": "i"}}, {"_id": 1}):

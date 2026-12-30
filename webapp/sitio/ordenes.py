@@ -172,6 +172,7 @@ def inscribir(evento_id: str, persona: dict, usuario: str = "", del_equipo: bool
             "cuenta_id": persona.get("id") or "", "email": persona["email"],
             "nombre": persona.get("nombre_completo") or persona["email"], "member_id": mid,
             "monto": monto, "estado": "por_pagar" if monto else "confirmando",
+            **({"gestor": persona["gestor"]} if persona.get("gestor") else {}),    # lo hizo su asistente
         }, usuario)
     if creada and not monto:
         _inscripcion_confirmada(orden)
@@ -287,7 +288,8 @@ def pagar_cuota(payment_id: str, cuota_numero, persona: dict) -> tuple[dict, boo
         "descripcion": fila["descripcion"], "cuenta_id": persona["id"], "email": persona["email"],
         "nombre": persona["nombre_completo"], "member_id": persona["member_id"],
         "monto": fila["monto"], "estado": "por_pagar",
-    }, persona["email"])
+        **({"gestor": persona["gestor"]} if persona.get("gestor") else {}),        # lo hizo su asistente
+    }, (persona.get("gestor") or {}).get("email") or persona["email"])
 
 
 def postulacion_aprobada(persona: dict) -> dict | None:
