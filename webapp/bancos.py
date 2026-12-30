@@ -670,7 +670,10 @@ def _sugerencias_de_abono(mov: dict, cands: list, cache: dict | None) -> list[di
     filas = cruce.comprobantes_para(mov, cx)
     identificados = [f for f in filas if f["identidad"] >= cruce.IDENTIDAD]
     # Sin identificar a quien pagó, uno solo con ese monto y esa fecha de pago registrada también vale como sugerencia
-    al_dia = [f["clave"] for f in filas if f["exacto"] and f["al_dia"] and not f["tarjeta"]]
+    # (o el único de ese monto que dice venir del mismo banco, en fechas cercanas)
+    posibles = [f for f in filas if f["exacto"] and not f["tarjeta"] and f["banco"] is not False]
+    del_banco = [f for f in posibles if f["banco"] and f["puntos"] >= 60]
+    al_dia = [f["clave"] for f in del_banco] if len(del_banco) == 1 else [f["clave"] for f in del_banco or posibles if f["al_dia"]]
     for f in filas:
         if f["exacto"] or f["falta"] > mov["monto"]:
             una([f], f["puntos"], f["razones"], f["identidad"] >= cruce.IDENTIDAD or (not identificados and al_dia == [f["clave"]]))

@@ -64,6 +64,31 @@ def quien_paga(descripcion: str) -> dict:
     return {"dni": bancos_bcp.dni_depositante(desc), "ruc": m.group(1) if m else "", "palabras": palabras}
 
 
+def banco_de(descripcion: str) -> str:
+    """Letras del banco desde el que transfirieron: «TRANSF.BCO.BBVA» → BBVA, «BCO.INTEABONO PROVEEDO» → INTEABONO."""
+    m = re.match(r"(?:TRANSF\.?\s*)?BCO\.\s*([A-Z]{3,})", (descripcion or "").upper().strip())
+    return m.group(1) if m else ""
+
+
+def _es_banco(nombre: str, letras: str) -> bool:
+    """¿El banco del catálogo es el que abrevia el estado de cuenta? Por sus cuatro primeras letras («BCO.SCOT»)."""
+    return any(p[:4] == letras[:4] for p in normal(nombre).split() if len(p) >= 4 and p != "BANCO")
+
+
+def mismo_banco(descripcion: str, banco: str) -> bool | None:
+    """¿El abono viene del banco de origen anotado? None = el estado de cuenta no lo dice, o no se anotó."""
+    from config import catalogos
+    letras = banco_de(descripcion)
+    if not letras or not banco:
+        return None
+    if _es_banco(banco, letras):
+        return True
+    conocido = any(_es_banco(b, letras) for b in catalogos.get_catalogo("bancos"))
+    if normal(banco) == "OTRO":
+        return not conocido
+    return False if conocido else None
+
+
 def _generica(p: str) -> bool:
     return p in _GENERICAS or (len(p) >= 4 and any(g.startswith(p) for g in _GENERICAS))
 
@@ -141,6 +166,18 @@ def _medios_tarjeta() -> list[str]:
             for x in (r.get("medio") or "").split(",") if x.strip()]
 
 
+def _dni_de_admitidos(comprobantes: list) -> dict[str, str]:
+    """{postulante_id: DNI} de quienes pagaron su ingreso y quizá aún no son socios (por FK de la línea)."""
+    from webapp import bancos, db as pdb
+    ids = {bancos._oid(i.get("postulante_id")) for c in comprobantes for i in c.get("items") or []} - {None}
+    docs = list(pdb.postulantes_col.find({"_id": {"$in": list(ids)}}, {"prospecto_id": 1, "web.solicitud": 1})) if ids else []
+    if not docs:
+        return {}
+    personas = {str(p["_id"]): p for p in pdb.publico_col.find(
+        {"_id": {"$in": [bancos._oid(d.get("prospecto_id")) for d in docs]}}, {"dni": 1})}
+    return {str(d["_id"]): pdb._dni_de_postulante(d, personas.get(str(d.get("prospecto_id"))) or {}) for d in docs}
+
+
 def fichas(cache: dict) -> list[dict]:
     """Una por comprobante vigente (o por cuota, si es una factura al crédito): cliente, asociados, concepto, cuánto falta
     depositar y, si ya está cruzado, con qué."""
@@ -154,6 +191,7 @@ def fichas(cache: dict) -> list[dict]:
         for k in m.get("claves") or []:
             movs_de[k] = m
     tarjeta = _medios_tarjeta()
+    admitidos = _dni_de_admitidos(lote.todos("comprobantes"))
     out = []
     for c in lote.todos("comprobantes"):
         if (c.get("tipo") == "nota_credito" or c.get("estado") in ("anulado", "pre_registrado") or c.get("anulado_por_nc")):
@@ -180,11 +218,13 @@ def fichas(cache: dict) -> list[dict]:
             "url": f"/comprobantes?search={c.get('numero') or ''}",
             "tarjeta": any(t in medio.lower() for t in tarjeta) if medio else False,
             "cliente_clave": f"ruc:{ruc}" if ruc else f"dni:{dni}" if dni else f"socio:{ids[0]}" if ids else _pegado(cliente),
-            "_dnis": {d.lstrip("0") for d in [dni] + [re.sub(r"\D", "", m.get("dni") or "") for _, m in socios] if d},
+            "_dnis": {d.lstrip("0") for d in [dni] + [re.sub(r"\D", "", m.get("dni") or "") for _, m in socios]
+                      + [admitidos.get(str(i.get("postulante_id") or ""), "") for i in items] if d},
             "_nombres": [n for n in [cliente, c.get("razon_social"), c.get("destinatario_nombre"), emp.get("nombre"),
                                      emp.get("razon_social")] + nombres_socios if n],
         }
-        base["_texto"] = " ".join(normal(x) for x in [base["numero_doc"], *base["_nombres"], ruc, dni, *base["_dnis"], *ids,
+        base["banco_origen"] = c.get("banco_origen") or next((p["banco_origen"] for p in pagos if p.get("banco_origen")), "")
+        base["_texto"] = " ".join(normal(x) for x in [base["numero_doc"], base["banco_origen"], *base["_nombres"], ruc, dni, *base["_dnis"], *ids,
                                                       *conceptos, medio] if x) + " " + _pegado(base["numero_doc"])
         acreditado = float(c.get("monto_acreditado") or 0)
         cuotas = forma_pago.cuotas_de(c) if c.get("tipo") == "factura" else []
@@ -272,10 +312,18 @@ def comparar(mov: dict, f: dict, previos: dict | None = None) -> dict:
     else:
         d = _distancia(mov["fecha"], f["emision"])
         puntos -= 30 if d is None else min(d // 3, 20) if d >= 0 else min(-d // 2, 25)
+    banco = mismo_banco(mov.get("descripcion"), f["banco_origen"])
+    if banco:
+        puntos += 25
+        razones.append(f"viene de {f['banco_origen']}, como dice el comprobante" if normal(f["banco_origen"]) != "OTRO"
+                       else "viene de un banco que no está en la lista, como dice el comprobante")
+    elif banco is False:
+        puntos -= 30
+        razones.append(f"ojo: el comprobante dice que pagaron desde {f['banco_origen']}")
     if f["tarjeta"] and not identidad:
         puntos -= 40
         razones.append("figura pagado con tarjeta")
-    return {"puntos": puntos + identidad, "identidad": identidad, "exacto": exacto, "al_dia": al_dia, "razones": razones}
+    return {"puntos": puntos + identidad, "identidad": identidad, "exacto": exacto, "al_dia": al_dia, "banco": banco, "razones": razones}
 
 
 def _fila(f: dict, c: dict, mov: dict | None = None) -> dict:

@@ -407,7 +407,17 @@
         </div>
 
         <!-- Constancia de pago: con su N.º de operación, el abono se liga solo cuando se carga el banco -->
-        <div x-show="!es_credito" class="mt-4">
+        <div x-show="!es_credito" class="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label for="comp-banco-origen" class="block text-xs font-medium text-slate-600 mb-1">Banco de origen <span class="text-slate-400 font-normal">(opcional)</span></label>
+            <select id="comp-banco-origen" x-model="form.banco_origen" class="input w-full text-sm">
+              <option value="">— Sin especificar —</option>
+              {% for b in bancos %}<option value="{{ b }}">{{ b }}</option>{% endfor %}
+              <template x-if="edit && edit.banco_origen && !{{ bancos | tojson | forceescape }}.includes(edit.banco_origen)"><option :value="edit.banco_origen" x-text="edit.banco_origen" selected></option></template>
+            </select>
+            <p class="text-[11px] text-slate-500 mt-1">Desde qué banco pagó.</p>
+          </div>
+          <div class="sm:col-span-2">
           <span class="block text-xs font-medium text-slate-600 mb-1">N.º de operación de la constancia <span class="text-slate-400 font-normal">(opcional)</span></span>
           <div class="space-y-2">
             <template x-for="(k, i) in form.constancias" :key="i">
@@ -421,6 +431,7 @@
           </div>
           <button type="button" class="text-xs text-blue-600 hover:underline mt-1.5" @click="form.constancias.push({ operacion: '', monto: '', fecha: '' })">Pagó en más de un depósito</button>
           <p class="text-[11px] text-slate-500 mt-1">Cuando cargues el banco, el abono con ese N.º y ese monto se liga solo.</p>
+          </div>
         </div>
 
         <!-- Crédito: cuotas que se informan a SUNAT -->
@@ -687,7 +698,7 @@ function editorComprobante() {
     tipo: 'boleta', fecha: hoyLocal(), fecha_pago: '', fecha_carga: '',
     empresa: '', empresa_id: '', ruc: '', numero: '', medio_pago: '', concepto: '', orden_compra: '',
     origen: 'plataforma', modalidad: 'contado', cuotas: [], fecha_vencimiento: '',
-    constancias: [{ operacion: '', monto: '', fecha: '' }],
+    constancias: [{ operacion: '', monto: '', fecha: '' }], banco_origen: '',
   });
   return {
     productos: [],
@@ -796,6 +807,7 @@ function editorComprobante() {
         modalidad: (comp.cuotas_credito || []).length || comp.fecha_vencimiento ? 'credito' : 'contado',
         cuotas: (comp.cuotas_credito || []).map(c => ({ monto: Number(c.monto).toFixed(2), fecha_venc: c.fecha_venc })),
         origen: comp.origen_emision || (comp.numero ? 'sol' : 'plataforma'),
+        banco_origen: comp.banco_origen || '',
         constancias: (comp.constancias || []).length ? comp.constancias.map(k => ({ operacion: k.operacion, monto: Number(k.monto).toFixed(2), fecha: k.fecha || '' }))
                                                     : [{ operacion: '', monto: '', fecha: '' }],
       });
@@ -1176,7 +1188,7 @@ function editorComprobante() {
                  fecha_pago: this.form.fecha_pago, empresa: this.form.empresa, empresa_ruc: this.form.ruc || '',
                  concepto: this.form.concepto,
                  medio_pago: this.form.medio_pago, fecha_vencimiento: this.es_credito ? this.form.fecha_vencimiento : '',
-                 constancias, items, monto_total: this.total, orden_compra: this.form.tipo === 'factura' ? this.form.orden_compra : '', ...credito };
+                 constancias, ...(this.es_credito ? {} : { banco_origen: this.form.banco_origen }), items, monto_total: this.total, orden_compra: this.form.tipo === 'factura' ? this.form.orden_compra : '', ...credito };
       }
       const conDestinatario = this.form.tipo !== 'factura' && !this.form.empresa;
       return {
@@ -1195,6 +1207,7 @@ function editorComprobante() {
         concepto: this.form.concepto || '',
         orden_compra: this.form.tipo === 'factura' ? (this.form.orden_compra || '').trim() : '',
         constancias,
+        banco_origen: this.es_credito ? '' : this.form.banco_origen,
         items,
         monto_total: this.total,
         ...credito,

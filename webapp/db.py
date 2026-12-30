@@ -2399,6 +2399,21 @@ _CRUCE_LABELS: dict = {
 }
 
 
+def _banco_origen_a_pagos(items: list, banco: str, corregir: bool) -> None:
+    """El banco desde el que transfirieron, del comprobante a los pagos que salda (por FK). Solo donde falta, salvo que el
+    equipo lo acabe de corregir en el comprobante."""
+    for it in items:
+        if it.get("nc_id") or not ObjectId.is_valid(str(it.get("payment_id") or "")) or not tributos.salda_cuota(it):
+            continue
+        q, vacio = {"_id": ObjectId(it["payment_id"])}, {} if corregir else {"banco_origen": {"$in": [None, ""]}}
+        lista = {"cuota": "cuotas", "parcial": "pagos_parciales"}.get(it.get("tipo_pago"))
+        if lista:
+            payments_col.update_one({**q, lista: {"$elemMatch": {"numero": it.get("cuota_numero"), **vacio}}},
+                                    {"$set": {f"{lista}.$.banco_origen": banco}})
+        else:
+            payments_col.update_one({**q, **vacio}, {"$set": {"banco_origen": banco}})
+
+
 def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
                                   fecha_emision: str, empresa: str = "",
                                   comprobante_id: str = None,
@@ -2420,7 +2435,7 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
         return results
     if comprobante_id:
         try:
-            _c = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)}, {"tipo": 1, "empresa_id": 1})
+            _c = comprobantes_col.find_one({"_id": ObjectId(comprobante_id)}, {"tipo": 1, "empresa_id": 1, "banco_origen": 1})
         except Exception:
             _c = None
         if _c and _c.get("tipo") == "nota_credito":
@@ -2441,6 +2456,9 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
             "color":        color,
             "msg":          msg,
         }
+
+    if comprobante_id and (_c or {}).get("banco_origen"):
+        _banco_origen_a_pagos(items, _c["banco_origen"], "banco_origen" in corregido)
 
     # Lo que este comprobante cobra por cada pago principal (puede venir en varias líneas): sirve para ver
     # si se cobró menos que el precio (descuento).
@@ -4660,7 +4678,7 @@ def update_comprobante(comprobante_id: str, fields: dict) -> None:
                "estado_credito", "fecha_cobro", "cuotas_credito",
                "sunat_estado", "sunat_xml", "sunat_hash", "sunat_cdr_code",
                "sunat_cdr_desc", "sunat_accepted", "sunat_error", "sunat_emitido_at",
-               "origen_emision", "sunat_baja", "sunat_verificacion", "orden_compra", "constancias"}
+               "origen_emision", "sunat_baja", "sunat_verificacion", "orden_compra", "constancias", "banco_origen"}
     update = {k: v for k, v in fields.items() if k in allowed}
     if update.get("items"):
         completar_lineas(update["items"])

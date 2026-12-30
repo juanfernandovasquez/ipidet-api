@@ -6,6 +6,7 @@ from bson import ObjectId
 
 from tests import db, limpiar
 
+from config import catalogos  # noqa: E402
 from webapp import bancos, cruce, ingresos  # noqa: E402
 
 RUC = "20987654326"
@@ -133,7 +134,7 @@ class Cruce(unittest.TestCase):
         self.assertEqual(ver("15/03"), ["7555000"])
         self.assertEqual(ver("77.00"), ["7555000"])
         self.assertEqual(ver("no existe"), [])
-        bancos.conciliar(str(lejos["_id"]), [], categoria=__import__("config.catalogos", fromlist=["x"]).get_catalogo("categorias_movimiento_banco")[0])
+        bancos.conciliar(str(lejos["_id"]), [], categoria=catalogos.get_catalogo("categorias_movimiento_banco")[0])
         self.assertTrue(cruce.abonos_para(self.bol, "", "555000")["movimientos"][0]["conciliado"])
         self.assertEqual(ingresos.por_depositar(db.comprobantes.find_one({"_id": ObjectId(self.bol)})), 500.0)
 
@@ -183,6 +184,47 @@ class Cruce(unittest.TestCase):
         db.comprobantes.update_one({"_id": ObjectId(self.fac)}, {"$set": {"estado": "pre_registrado"}})
         self.mov(1000.0, "TRANSF", "7000071")
         self.assertEqual(ingresos.ligar_constancias(self.fac), 0)
+
+    def test_banco_de_origen(self):
+        catalogos.set_catalogo("bancos", ["BCP", "Interbank", "BBVA", "Scotiabank", "Otro"])
+        for desc, banco, igual in (("TRANSF.BCO.BBVA", "BBVA", True), ("BCO.INTEABONO PROVEEDO", "Interbank", True), ("BCO.SCOT", "Scotiabank", True),
+                                   ("BCO.BBVA99999999", "BBVA", True), ("TRANSF.BCO.INTERBANK", "BBVA", False), ("BCO.CITI00373", "BBVA", None),
+                                   ("BCO.CITI00373", "Otro", True), ("TRANSF.BCO.BBVA", "Otro", False), ("CH O/BCO00000007884910", "BBVA", None),
+                                   ("EFECTIVO00000001234567", "BBVA", None), ("TRANSF.BCO.BBVA", "", None)):
+            with self.subTest(desc=desc, banco=banco):
+                self.assertIs(cruce.mismo_banco(desc, banco), igual)
+        m = self.mov(500.0, "TRANSF.BCO.BBVA", "", "2026-12-21")       # dos comprobantes de 500: antes no se sabía cuál
+        self.assertFalse(any(s["fuerte"] for s in bancos.sugerencias(m, {})))
+        db.comprobantes.update_one({"_id": ObjectId(self.otra)}, {"$set": {"banco_origen": "BBVA"}})
+        s = bancos.sugerencias(m, {})
+        self.assertEqual((s[0]["vinculos"][0]["id"], s[0]["fuerte"]), (self.otra, True))
+        self.assertFalse(s[0].get("por_llave"))                        # ayuda a elegir, no liga solo
+        self.assertFalse(any(x["fuerte"] for x in s[1:]))
+        db.comprobantes.update_one({"_id": ObjectId(self.bol)}, {"$set": {"banco_origen": "BBVA"}})
+        self.assertFalse(any(x["fuerte"] for x in bancos.sugerencias(m, {})))   # dos del mismo banco: lo decide una persona
+
+    def test_paga_el_asociado_y_pide_factura(self):
+        """La factura sale con el RUC de su empresa, pero deposita él: vale el DNI del asociado (o admitido) de la línea."""
+        self.comp("F001-00040", "factura", 640.0, "2026-12-20", empresa="Omega Inventada SAC", ruc_empresa="20666666661",
+                  items=[{"member_id": "IPIDET-9001", "producto_nombre": "Cuota anual", "monto": 640.0}])
+        self.assertEqual(self.primera(640.0, "EFECTIVO00000001234567"), ("F001-00040", True, 640.0))
+        per = db.publico.insert_one({"nombre": "Eva", "apellido": "Supuesta", "email": "eva@example.com", "dni": "07654321"}).inserted_id
+        pos = db.postulantes.insert_one({"prospecto_id": str(per), "etapa": "aprobado"}).inserted_id
+        self.comp("F001-00041", "factura", 660.0, "2026-12-20", empresa="Omega Inventada SAC", ruc_empresa="20666666661",
+                  items=[{"postulante_id": str(pos), "producto_nombre": "Cuota de ingreso", "monto": 660.0}])
+        self.assertEqual(self.primera(660.0, "EFECTIVO00000007654321"), ("F001-00041", True, 660.0))
+
+    def test_banco_de_origen_llega_al_pago(self):
+        from webapp import db as pdb
+        a, b = (db.payments.insert_one({"member_id": "IPIDET-9001", "periodo": p, "estado": "pagado", **k}).inserted_id
+                for p, k in (("2026", {}), ("2025", {"banco_origen": "BCP"})))
+        items = [{"member_id": "IPIDET-9001", "payment_id": str(x), "tipo_pago": "principal", "monto": 250.0, "tipo_producto": "cuota_anual"} for x in (a, b)]
+        pdb.update_comprobante(self.bol, {"banco_origen": "BBVA"})
+        ver = lambda: [db.payments.find_one({"_id": x})["banco_origen"] for x in (a, b)]  # noqa: E731
+        pdb.sync_comprobante_to_payments(items, "B001-00001", "boleta", "2026-12-20", comprobante_id=self.bol)
+        self.assertEqual(ver(), ["BBVA", "BCP"])                       # no pisa lo que ya estaba
+        pdb.sync_comprobante_to_payments(items, "B001-00001", "boleta", "2026-12-20", comprobante_id=self.bol, corregido={"banco_origen"})
+        self.assertEqual(ver(), ["BBVA", "BBVA"])
 
     def test_constancia_mal_escrita(self):
         for filas in ([{"operacion": "SUC"}], [{"operacion": "701", "monto": 600}, {"operacion": "702", "monto": 600}],

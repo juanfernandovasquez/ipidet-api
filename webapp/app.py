@@ -2748,6 +2748,8 @@ async def comprobante_add(request: Request):
         pdb.update_comprobante(comp_id, {"orden_compra": oc})
     if constancias:
         pdb.update_comprobante(comp_id, {"constancias": constancias})
+    if data.get("banco_origen") in catalogos.get_catalogo("bancos") and not cuotas_credito:
+        pdb.update_comprobante(comp_id, {"banco_origen": data["banco_origen"]})
 
     # Only sync payments when we have a real numero
     cruce: list = []
@@ -3257,7 +3259,7 @@ async def comprobante_update(comprobante_id: str, request: Request):
     actual = pdb.comprobantes_col.find_one({"_id": _oid(comprobante_id)},
                                            {"tipo": 1, "numero": 1, "fecha_emision": 1, "monto_total": 1,
                                             "items": 1, "sunat_estado": 1, "origen_emision": 1, "empresa": 1,
-                                            "xml_raw": 1, "estado": 1, "medio_pago": 1, "fecha_pago": 1})
+                                            "xml_raw": 1, "estado": 1, "medio_pago": 1, "fecha_pago": 1, "banco_origen": 1})
     if not actual:
         raise HTTPException(404, "Comprobante no encontrado")
     if actual.get("tipo") == "nota_credito":
@@ -3348,7 +3350,9 @@ async def comprobante_update(comprobante_id: str, request: Request):
         "cuotas_credito":    cuotas_credito,
         "items":             items,
     }
-    # La operación de la constancia no va a SUNAT: se anota o corrige cuando sea
+    # El banco de origen y la operación de la constancia no van a SUNAT: se anotan o corrigen cuando sea
+    if "banco_origen" in data and (not data["banco_origen"] or data["banco_origen"] in catalogos.get_catalogo("bancos")):
+        fields["banco_origen"] = data["banco_origen"] or ""
     from webapp import ingresos as _ingresos
     if "constancias" in data or cuotas_credito:
         try:
@@ -3399,7 +3403,7 @@ async def comprobante_update(comprobante_id: str, request: Request):
             comprobante_id=comprobante_id,
             medio_pago=fields.get("medio_pago", ""),
             fecha_pago=fields.get("fecha_pago", ""),
-            corregido={k for k in ("medio_pago", "fecha_pago") if (fields.get(k) or "") != (actual.get(k) or "")},
+            corregido={k for k in ("medio_pago", "fecha_pago", *(("banco_origen",) if "banco_origen" in fields else ())) if (fields.get(k) or "") != (actual.get(k) or "")},
         )
         if any(c.get("estado") != "pagado" for c in cuotas_credito or []):   # al crédito y sin cobrar: lo debe la empresa
             pdb.sync_comp_credito_to_payments(comprobante_id, "debe")
