@@ -160,7 +160,7 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
                 ubicacion: str = "", wp: str = "", page: int = 1, per_page: int = 50,
                 sort: str = "nombre", sort_dir: str = "asc",
                 email_est: str = "", tiene_dni: str = "", tiene_celular: str = "",
-                tipo_socio: str = "", alt_email_est: str = ""):
+                tipo_socio: str = "", alt_email_est: str = "", ingreso_web: str = ""):
     from pymongo import ASCENDING, DESCENDING
     query = {}
     if search:
@@ -209,7 +209,8 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
         query["tipo_socio"] = tipo_socio
 
     # Correos: cada columna filtra lo que muestra (el principal o los alternos) y las dos se combinan.
-    for cond in (_FILTRO_CORREO.get(email_est), _FILTRO_CORREO_ALT.get(alt_email_est)):
+    from webapp import conexion_web
+    for cond in (_FILTRO_CORREO.get(email_est), _FILTRO_CORREO_ALT.get(alt_email_est), conexion_web.condicion(ingreso_web)):
         if cond:
             query.setdefault("$and", []).append(cond)
 
@@ -239,6 +240,9 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
     }
     for d in docs:
         d["pago_actual"] = pago_map.get(d["member_id"], {})
+    todas = conexion_web.cuentas([e.get("email") for d in docs for e in d.get("emails") or []])
+    for d in docs:
+        d["conexion_web"] = conexion_web.de_socio(d, todas)
 
     return [_clean(d) for d in docs], total
 
@@ -246,13 +250,13 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
 def get_members_export(search: str = "", estado: str = "", pago: str = "",
                        ubicacion: str = "", tipo_socio: str = "",
                        email_est: str = "", tiene_dni: str = "",
-                       tiene_celular: str = "", alt_email_est: str = "") -> list:
+                       tiene_celular: str = "", alt_email_est: str = "", ingreso_web: str = "") -> list:
     """Igual que get_members pero sin paginación — devuelve todos los docs."""
     docs, _ = get_members(
         search=search, estado=estado, pago=pago, ubicacion=ubicacion,
         tipo_socio=tipo_socio, email_est=email_est,
         tiene_dni=tiene_dni, tiene_celular=tiene_celular,
-        alt_email_est=alt_email_est,
+        alt_email_est=alt_email_est, ingreso_web=ingreso_web,
         page=1, per_page=9999,
     )
     return docs
@@ -467,6 +471,9 @@ def _maybe_promote_secondary(member_id: str):
 
 
 def set_email_principal(member_id: str, email: str):
+    """Solo uno que funcione puede ser el principal: es a donde se le escribe."""
+    if not members_col.find_one({"member_id": member_id, "emails": {"$elemMatch": {"email": email, "estado": "habilitado"}}}, {"_id": 1}):
+        raise ValueError("Ese correo no está habilitado: habilítalo antes de hacerlo principal.")
     # Quita principal de todos, luego lo pone solo en el indicado
     members_col.update_one(
         {"member_id": member_id},
@@ -478,21 +485,95 @@ def set_email_principal(member_id: str, email: str):
     )
 
 
-def add_email(member_id: str, email: str):
-    email = email.strip().lower()
-    members_col.update_one(
-        {"member_id": member_id},
-        {"$addToSet": {"emails": {"email": email, "estado": "habilitado", "principal": False}}},
-    )
+_INVISIBLES = _re.compile("[\u200b-\u200f\u2060\ufeff\u00a0\\s]")   # llegan al pegar un correo desde Word o una web
 
 
-def rename_email(member_id: str, old_email: str, new_email: str):
-    """Cambia la dirección de un email manteniendo estado, principal y bounce_type."""
-    new_email = new_email.strip().lower()
-    members_col.update_one(
-        {"member_id": member_id, "emails.email": old_email},
-        {"$set": {"emails.$.email": new_email}},
-    )
+def _correo_para_ficha(member_id: str, email: str, propios: list[dict]) -> str:
+    """El correo limpio, listo para la ficha. ValueError si no es válido o ya está en esta ficha o en la de otro socio
+    (compartido, la página web no sabría de quién es y no reconocería a ninguno)."""
+    limpio = _INVISIBLES.sub("", email or "").lower()
+    if not _re.fullmatch(r"[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}", limpio):
+        raise ValueError(f"«{(email or '').strip()}» no es un correo válido.")
+    if any((e.get("email") or "").strip().lower() == limpio for e in propios):
+        raise ValueError(f"{limpio} ya está en esta ficha.")
+    otro = members_col.find_one({"member_id": {"$ne": member_id}, "emails.email": _rx_email(limpio)},
+                                {"member_id": 1, "apellidos": 1, "nombres": 1})
+    if otro:
+        raise ValueError(f"{limpio} ya está en la ficha de {otro.get('apellidos', '')}, {otro.get('nombres', '')} "
+                         f"({otro['member_id']}). Elimínalo primero de esa ficha si no es suyo.")
+    return limpio
+
+
+def _con_principal(emails: list[dict]) -> list[dict]:
+    """Un solo principal y, si se puede, que funcione (uno habilitado)."""
+    actual = next((e for e in emails if e.get("principal")), None)
+    if not actual or actual.get("estado") != "habilitado":
+        actual = next((e for e in emails if e.get("estado") == "habilitado"), actual or (emails[0] if emails else None))
+    return [{**e, "principal": e is actual} for e in emails]
+
+
+def _guardar_emails(member_id: str, cambiar, extra: dict | None = None) -> list[dict]:
+    """Lee los correos de la ficha, aplica `cambiar(lista) -> lista nueva` y guarda solo si nadie los cambió mientras."""
+    for _ in range(3):
+        m = members_col.find_one({"member_id": member_id}, {"emails": 1})
+        if not m:
+            raise ValueError("No se encontró al socio.")
+        nuevos = _con_principal(cambiar([dict(e) for e in m.get("emails") or []]))
+        filtro = {"_id": m["_id"], "emails": m["emails"] if "emails" in m else {"$exists": False}}
+        if members_col.update_one(filtro, {"$set": {"emails": nuevos}, **(extra or {})}).matched_count:
+            return nuevos
+    raise ValueError("Los correos cambiaron mientras guardabas. Vuelve a intentarlo.")
+
+
+def add_email(member_id: str, email: str) -> str:
+    """Agrega un correo habilitado. Devuelve la dirección guardada; ValueError si no se puede."""
+    guardado = ""
+
+    def cambiar(emails):
+        nonlocal guardado
+        guardado = _correo_para_ficha(member_id, email, emails)
+        return emails + [{"email": guardado, "estado": "habilitado", "principal": False}]
+    _guardar_emails(member_id, cambiar)
+    return guardado
+
+
+def rename_email(member_id: str, old_email: str, new_email: str) -> str:
+    """Corrige la dirección y conserva si es el principal. Es otra dirección: el rebote de la anterior ya no cuenta."""
+    guardado = ""
+
+    def cambiar(emails):
+        nonlocal guardado
+        i = next((n for n, e in enumerate(emails) if e.get("email") == old_email), None)
+        if i is None:
+            raise ValueError("Ese correo ya no está en la ficha.")
+        guardado = _correo_para_ficha(member_id, new_email, emails[:i] + emails[i + 1:])
+        e = {k: v for k, v in emails[i].items() if not k.startswith("bounce_")}
+        emails[i] = {**e, "email": guardado, "estado": "habilitado" if e.get("estado") == "rebotado" else e.get("estado", "habilitado")}
+        return emails
+    _guardar_emails(member_id, cambiar)
+    return guardado
+
+
+def delete_email(member_id: str, email: str, usuario: str = "") -> dict:
+    """Quita un correo de la ficha. Devuelve {principal, quedan}: el principal que queda ("" si ninguno).
+
+    Si era el principal, pasa a serlo otro que funcione. Queda copia en `emails_eliminados` y un comentario. Con el mismo
+    correo dos veces en la ficha, quita solo la repetición (se conserva la que funciona)."""
+    quitado: dict = {}
+
+    def cambiar(emails):
+        iguales = [n for n, e in enumerate(emails) if e.get("email") == email]
+        if not iguales:
+            raise ValueError("Ese correo ya no está en la ficha.")
+        malo = min(iguales, key=lambda n: (emails[n].get("estado") == "habilitado", bool(emails[n].get("principal"))))
+        quitado.clear()
+        quitado.update(emails.pop(malo))
+        return emails
+    quedan = _guardar_emails(member_id, cambiar)
+    members_col.update_one({"member_id": member_id}, {"$push": {"emails_eliminados": {
+        **quitado, "eliminado_at": datetime.now(timezone.utc), "eliminado_por": usuario}}})
+    add_comentario(member_id, f"Se eliminó el correo {quitado.get('email')}.", usuario)
+    return {"principal": next((e["email"] for e in quedan if e.get("principal")), ""), "quedan": len(quedan)}
 
 
 def _rx_email(email: str) -> dict:
@@ -620,11 +701,12 @@ def get_bounced_emails() -> dict:
             "sin_email_valido": len({r["member_id"] for r in socios if not r["principal_valido"]})}
 
 
-def add_comentario(member_id: str, texto: str):
+def add_comentario(member_id: str, texto: str, usuario: str = ""):
     comentario = {
         "id": str(ObjectId()),
         "texto": texto.strip(),
         "fecha": datetime.now(timezone.utc),
+        **({"usuario": usuario} if usuario else {}),
     }
     members_col.update_one(
         {"member_id": member_id},
@@ -2943,11 +3025,13 @@ def get_comunicacion_destinatarios(
     excluir_ids: list[str] | None = None,
     evento_id: str = "",
     evento_relacion: str = "",
+    ingreso_web: str = "",
 ) -> list:
     """Socios activos con email habilitado que coincidan con los filtros.
 
     evento_id + evento_relacion (asistio | inscrito | no_asistio | no_inscrito): según su relación con
-    ese evento, por la plataforma (inscritos) o por Zoom (zoom_registrants unido por member_id)."""
+    ese evento, por la plataforma (inscritos) o por Zoom (zoom_registrants unido por member_id).
+    ingreso_web (conexion_web.FILTROS: nunca | ingreso | sin_completar): si ya ingresó a la página web."""
     periodo = _periodo_o_actual(periodo)
     q: dict = {
         "estado": "activo",
@@ -3024,6 +3108,11 @@ def get_comunicacion_destinatarios(
                  "no_inscrito": lambda mid: mid not in inscritos}[evento_relacion]
         members = [m for m in members if regla(m["member_id"])]
 
+    if ingreso_web:
+        from webapp import conexion_web
+        cuentas_web = conexion_web.cuentas()
+        members = [m for m in members if conexion_web.cumple(m, ingreso_web, cuentas_web)]
+
     member_ids = [m["member_id"] for m in members]
     pay_map = {}
     if periodo and member_ids:
@@ -3095,6 +3184,23 @@ def save_comunicacion_log(asunto: str, plantilla: str, filtros: dict,
     except Exception as e:   # noqa: BLE001 — el registro del envío nunca falla por esto
         print(f"[comunicaciones] marca de cobranza: {e}")
     return str(comunicaciones_col.insert_one(doc).inserted_id)
+
+
+def comunicaciones_de_socio(member_id: str, limite: int = 40) -> list[dict]:
+    """Los correos que se le enviaron desde Comunicaciones (por `member_id`), del más reciente al más antiguo."""
+    from webapp import variables_correo
+    salida = []
+    for c in comunicaciones_col.find({"destinatarios.member_id": member_id},
+                                     {"fecha": 1, "asunto": 1, "usuario": 1, "cobranza": 1, "filtros.periodo": 1,
+                                      "fallidos_detalle": 1, "destinatarios": {"$elemMatch": {"member_id": member_id}}}
+                                     ).sort("fecha", -1).limit(limite):
+        d = (c.get("destinatarios") or [{}])[0]
+        periodo = (c.get("filtros") or {}).get("periodo") or str(c["fecha"].year)
+        asunto = variables_correo.sustituir(c.get("asunto") or "", d, {"periodo": periodo})
+        salida.append({"fecha": c["fecha"], "asunto": asunto, "email": d.get("email") or "", "usuario": c.get("usuario") or "",
+                       "cobranza": bool(c.get("cobranza")),
+                       "fallo": any(f.get("email") == d.get("email") for f in c.get("fallidos_detalle") or [])})
+    return salida
 
 
 def get_campania_info(campania_nombre: str) -> dict:
@@ -7563,7 +7669,10 @@ def convert_prospecto_to_member(prospecto_id: str, periodo_actual: str | None = 
                             "(o el país) en «Editar»" + ("." if categoria else " y define su categoría en «Categoría»."))
     for e in p.get("emails_alternos") or []:
         if not _socio_con_email(e):      # sus otros correos también abren su cuenta de socio
-            add_email(mid, e)
+            try:
+                add_email(mid, e)
+            except ValueError as exc:    # el alta no se detiene por un correo de más
+                add_comentario(mid, f"No se agregó su otro correo: {exc}")
     update_prospecto(prospecto_id, {"estado": "convertido", "member_id": mid})
     if cerrar_postulacion:
         if abierta:

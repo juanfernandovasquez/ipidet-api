@@ -247,6 +247,15 @@
                  class="input w-full text-sm">
         </div>
 
+        <!-- Página web (solo socios): si ya ingresó alguna vez (webapp/conexion_web.py) -->
+        <div x-show="filtros.modo !== 'publico'" x-cloak class="mb-4">
+          <label class="block text-xs font-medium text-slate-600 mb-1">Página web</label>
+          <select x-model="filtros.ingreso_web" class="input w-full text-sm">
+            <option value="">Todos, hayan ingresado o no</option>
+            {% for k, v in ops_web %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+          </select>
+        </div>
+
         <!-- Evento (solo socios): inscritos por la plataforma o por Zoom -->
         <div x-show="filtros.modo !== 'publico'" x-cloak class="mb-5 grid grid-cols-1 sm:grid-cols-3 gap-2">
           <div class="sm:col-span-2">
@@ -1707,6 +1716,7 @@ function comunicaciones() {
       keywords:      '',
       evento_id:     '',
       evento_relacion: 'asistio',
+      ingreso_web:   '',
       segmento:      'todos',
       dias_sin_contacto: 7,
       monto_min:     '',
@@ -1883,6 +1893,8 @@ function comunicaciones() {
         ['zoom_evento_id', 'zoom_asistio', 'interes', 'asistencias_min', 'actividad', 'estado', 'es_socio', 'nuevos_evento',
          'ciudad', 'titulo', 'fuente', 'tag']
           .forEach(k => { if (q.has(k)) this.filtrosPublico[k] = q.get(k); });
+      } else if (q.get('ingreso_web') && !q.get('from_members')) {
+        this.filtros.ingreso_web = q.get('ingreso_web');
       } else if (q.get('evento_id')) {
         this.filtros.evento_id = q.get('evento_id');
         if (q.get('evento_relacion')) this.filtros.evento_relacion = q.get('evento_relacion');

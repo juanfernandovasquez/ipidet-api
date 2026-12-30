@@ -29,6 +29,8 @@ VARIABLES: list[tuple[str, str]] = [
     ("detalle_deuda",      "Tabla con lo que debe, período por período (y sus cuotas vencidas)"),
     ("como_pagar",         "Bloque «¿Cómo pagar?»: enlace para pagar en línea y cuentas de IPIDET"),
     ("enlace_pago",        "Dirección para pagar en línea desde su cuenta de la página web"),
+    ("enlace_web",         "Dirección para ingresar a su cuenta de la página web"),
+    ("correo_ingreso",     "El correo del socio con el que ingresa a la página web"),
     ("medios_pago",        "Medios de pago (catálogo de Configuración)"),
     ("cuentas_pago",       "Cuentas de IPIDET para pagar, una por línea (IPIDET y consejo → Cuentas)"),
     ("org_email",          "Email de contacto de la organización"),
@@ -150,11 +152,15 @@ def _detalle_html(c: dict) -> str:
             + "".join(filas) + total + "</table>")
 
 
-def enlace_pago() -> str:
-    """Mi cuenta → Cuotas de la página web, donde el socio ve lo que debe y lo paga ("" si la web no está publicada)."""
+def _url_web(ruta: str) -> str:
     from webapp.sitio import config as sitio_config
     base = str(sitio_config.cargar().get("url_base") or "").rstrip("/")   # la única dirección de la página web
-    return f"{base}/cuenta#cuotas" if base.startswith("https://") and sitio_config.publicada() else ""
+    return f"{base}{ruta}" if base.startswith("https://") and sitio_config.publicada() else ""
+
+
+def enlace_pago() -> str:
+    """Mi cuenta → Cuotas de la página web, donde el socio ve lo que debe y lo paga ("" si la web no está publicada)."""
+    return _url_web("/cuenta#cuotas")
 
 
 def _como_pagar(org: dict, cuentas: list[str]) -> str:
@@ -196,10 +202,11 @@ def contexto(member_ids: list[str], periodo: str | None) -> dict[str, dict]:
         "firmante_cargo": org.get("firmante_cargo", ""),
         "como_pagar":     _como_pagar(org, cuentas),
         "enlace_pago":    enlace_pago(),
+        "enlace_web":     _url_web("/ingresar"),
     }
     ids = [m for m in dict.fromkeys(member_ids) if m]
     socios = {m["member_id"]: m for m in pdb.members_col.find(
-        {"member_id": {"$in": ids}}, {"member_id": 1, "nombres": 1, "apellidos": 1, "titulo": 1})}
+        {"member_id": {"$in": ids}}, {"member_id": 1, "nombres": 1, "apellidos": 1, "titulo": 1, "emails": 1})}
     car = cobranza.cartera(ids) if ids else {}
 
     out = {}
@@ -218,6 +225,7 @@ def contexto(member_ids: list[str], periodo: str | None) -> dict[str, dict]:
             "apellidos":          apellidos,
             "nombre_corto":       " ".join(x for x in (nombres.split(" ")[0] if nombres else "", primer_apellido) if x),
             "tratamiento":        catalogos.get_tratamiento(m.get("titulo")),
+            "correo_ingreso":     pdb.correo_principal(m) or "",
             "numero_registro":    mid,
             "member_id":          mid,
             "monto":              _soles(d[periodo]) if d.get(periodo) else "",
@@ -235,7 +243,7 @@ def muestra(periodo: str | None) -> dict:
     vals = {k: f"«{k}»" for k, _ in VARIABLES}
     vals.update(contexto(["__muestra__"], periodo)["__muestra__"])
     for k in ("nombres", "apellidos", "nombre_corto", "tratamiento", "numero_registro", "member_id",
-              "monto", "periodos_adeudados", "deuda_total", "deuda_vencida", "detalle_deuda"):
+              "correo_ingreso", "monto", "periodos_adeudados", "deuda_total", "deuda_vencida", "detalle_deuda"):
         vals[k] = f"«{k}»"
     return vals
 

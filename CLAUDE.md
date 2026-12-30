@@ -150,6 +150,9 @@ python migrate_creditos_segun_banco.py --probar
 # Une los movimientos previos duplicados porque el BCP les cambió la fecha (idempotente; copia en bancos_movimientos_eliminados)
 python migrate_movimientos_corridos.py --probar
 
+# Carga la plantilla para invitar a los asociados a ingresar a la página web (idempotente; no envía nada)
+python migrate_invitacion_web.py --probar
+
 # Pruebas: MongoDB local temporal, nunca la base real ni internet (ver sección 32)
 python -m unittest discover -s tests -t .
 
@@ -1141,7 +1144,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `dashboard.html` | `/` | Inicio para la dirección (`webapp/inicio.py`, caché de 2 min que se refresca en segundo plano): caja en el banco y meses de egresos que cubre, cobranza del período (vs. el cierre del anterior), por cobrar, socios; **ingresos y egresos por mes y «En qué se fue el dinero» salen solo de los estados de cuenta de Bancos** (abonos y cargos; cada cargo repartido por la categoría de los egresos con que se concilió, o «Por conciliar»; decisión del usuario, 2026-12-22); cobranza y fraccionamientos; Público interesado (no socios, por canal y formularios), la última convocatoria (embudo con entrevistados: requisito «entrevista» marcado), eventos y socios; próximas fechas. Sin lista de pendientes, calidad de datos ni agente (pedido del usuario). Cada bloque con `ve('seccion')` |
 | `members.html` | `/members` | Padrón paginado. Cada columna filtra **lo que muestra** y todas se combinan (`db._FILTRO_CORREO` para el correo principal, `_FILTRO_CORREO_ALT` para los alternos; `sin_valido` = ningún correo funciona); los filtros puestos se ven arriba y se quitan uno por uno. Un filtro nuevo entra a `puestos` y usa el macro `menu`. Pruebas: `tests/test_padron_filtros.py` |
 | `members_graficos.html` | `/members?vista=graficos` | Estadísticas del padrón (`webapp/estadisticas_socios.py`, caché 2 min): año de ingreso (barras) y crecimiento acumulado, antigüedad, edad, profesión, centros de trabajo, dónde ejercen, cuotas por estado, cumpleaños del mes y qué tan completo está el padrón |
-| `member.html` | `/members/{id}` | Detalle de socio: emails, comentarios, eventos (`db.eventos_de_socio`: inscritos y Zoom por `member_id`) y pagos. Cada período se despliega con el pago y sus comprobantes (`db.detalle_comprobantes_de_pagos`, solo por FK) |
+| `member.html` | `/members/{id}` | Ficha del socio (rediseño, 2026-12-30): qué le falta, cuatro tarjetas (cuotas, página web, eventos, último correo) y pestañas que van en la dirección (`#eventos`): Pagos, Eventos (`db.eventos_de_socio`, por `member_id`), Correos (enviados y recibidos, `app._contactos_de_socio`; cada parte solo con su sección: Comunicaciones o Cola), Página web y Comentarios. A la derecha, sus correos y sus datos. Las lecturas van en paralelo (`app._a_la_vez`): un bloque nuevo entra ahí. Cada período se despliega con el pago y sus comprobantes (`db.detalle_comprobantes_de_pagos`, solo por FK) |
 | `billing.html` | `/billing` | Cobranzas: tabla, edición inline, cuotas, parciales |
 | `fraccionamientos.html` | `/fraccionamientos` | Fraccionamientos agrupados por socio; períodos como sub-filas; modal de cuotas por período |
 | `comprobantes.html` | `/comprobantes` | Comprobantes emitidos (boletas/facturas) |
@@ -1193,7 +1196,8 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `GET` | `/members/{id}` | Detalle de socio |
 | `POST` | `/members/{id}/emails/toggle` | Habilitar/inhabilitar email |
 | `POST` | `/members/{id}/emails/set-principal` | Marcar email como principal |
-| `POST` | `/members/{id}/emails/add` | Agregar email |
+| `POST` | `/members/{id}/emails/add` · `/rename` | Agregar o corregir un correo (quita espacios invisibles; rechaza el que ya está en otra ficha) |
+| `POST` | `/members/{id}/emails/delete` | Eliminar un correo: si era el principal pasa a otro que funcione; copia en `members.emails_eliminados` y comentario |
 | `POST` | `/members/{id}/comentarios/add` | Agregar comentario |
 | `POST` | `/members/{id}/comentarios/{cid}/delete` | Eliminar comentario |
 | `POST` | `/members/{id}/estado` | Cambiar estado (activo/retirar) |
@@ -1427,7 +1431,10 @@ create_member(apellidos, nombres, titulo="", email="", celular="",
               notas="", periodo_actual=None) → str  # devuelve member_id
 update_email_status(member_id, email, estado)
 set_email_principal(member_id, email)
-add_email(member_id, email)
+add_email(member_id, email) → str          # ValueError si no es válido o ya está en otra ficha
+rename_email(member_id, old, new) → str    # una dirección nueva vuelve a «habilitado»
+delete_email(member_id, email, usuario) → {principal, quedan}
+comunicaciones_de_socio(member_id) → list
 mark_email_bounce(email, bounce_type)
 add_comentario(member_id, texto) → ObjectId
 delete_comentario(member_id, comentario_id)
@@ -2351,6 +2358,8 @@ La web propia vive en `webapp/sitio/` y se sirve en **`/web`** del mismo servici
 **Socio = su ficha** (`sitio/perfil_socio.py`, decisión del usuario, 2026-11-29): para un socio, «Mis datos» lee y escribe su ficha del padrón (`members`), la misma del panel; no hay copias en `web_cuentas` (`cuentas.de_cuenta` toma nombre, celular, centro de trabajo y ubicación de la ficha). Edita: DNI, sexo (`members.sexo` F|M), fecha de nacimiento, celular, LinkedIn, centro de trabajo y un correo alternativo (`emails` con `origen: "web"`, reemplazable; nunca uno que ya esté en otra ficha, porque dejaría al otro socio sin reconocer). El nombre lo cambia el equipo. Cada cambio queda como comentario en la ficha. La ficha del socio en el panel muestra sus cuentas de la página web y, si no lo reconoce como socio, por qué. El sexo elige el «el señor / la señora» de la constancia.
 
 **Directorio de asociados** (`sitio/directorio.py`, `/web/directorio`, decisión del usuario 2026-12-14): solo lo ven socios activos con su cuenta. Cada socio decide en Mi cuenta → Mis datos si aparece (`members.directorio.visible`, por defecto no) y **qué se muestra, dato por dato** (`members.directorio.mostrar`: foto, profesión, centro de trabajo, ciudad, año de ingreso, especialidades y resumen, CV, correo, celular, LinkedIn; `directorio.CAMPOS`). El nombre siempre se ve; la búsqueda solo mira lo que muestra. «Ver cómo me ven» abre su perfil aunque aún no aparezca. Nunca DNI, fecha de nacimiento ni pagos.
+
+**Quién ingresó a la página web** (`webapp/conexion_web.py`, pedido del usuario, 2026-12-30): una cuenta en `web_cuentas` solo existe si la persona entró con el código de su correo, así que tenerla = haber ingresado; `ultima_visita` se anota a lo más cada 6 h (`cuentas.anotar_visita`). Es el filtro `ingreso_web` (nunca | ingreso | sin_completar) del padrón, su Excel y Comunicaciones. Para invitar: `/comunicaciones?ingreso_web=nunca&plantilla=invitacion_web` (plantilla de `migrate_invitacion_web.py`, con `{{enlace_web}}` y `{{correo_ingreso}}`); el envío lo aprueba el equipo. Pruebas: `tests/test_ficha_socio.py`.
 
 **Pestañas de Mi cuenta** (2026-12-24): «Mis datos» va segunda (ahí están los datos personales y, enseguida, el directorio) y la barra se parte en filas: ninguna pestaña puede quedar cortada (en computadora «Mis datos» no se veía). «Mis eventos» agrupa en Próximos, «Eventos a los que asististe» y «Te inscribiste, sin asistencia registrada» (`rutas._grupos_eventos`); la asistencia sale solo por llave (`rutas._asistio`: `member_id`, o el correo en Zoom). «Mis datos» tiene **un solo botón** «Guardar mis datos» (pedido del usuario): `POST /web/api/mis-datos` valida todo y recién guarda ficha, directorio, comprobantes y CV (la pestaña «Mi CV» se fusionó aquí, 2026-12-24; el LinkedIn del socio se escribe una vez y vive en su ficha); «Miembro desde» y el N.º se ven sin poder editarlos (igual la profesión y la ubicación). **Una sola ficha, panel y página web** (pedido del usuario: «tiene que estar integrado»): `perfil_socio.actualizar` solo valida y escribe lo que el socio cambió, así un dato antiguo del panel no se altera ni bloquea el guardado; la ficha del panel muestra su directorio y su CV. `/web/directorio` tiene el botón que lleva a `/cuenta#directorio-pref`; la foto se guarda sola al elegirla. No agregar otro botón de guardar por sección. Pruebas: `tests/test_mi_cuenta.py`.
 

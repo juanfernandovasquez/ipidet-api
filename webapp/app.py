@@ -404,11 +404,13 @@ def members_list(
     tiene_dni:     str = "",
     tiene_celular: str = "",
     alt_email_est: str = "",
+    ingreso_web:   str = "",
     page:          int = 1,
     sort:          str = "nombre",
     sort_dir:      str = "asc",
     vista:         str = "",
 ):
+    from webapp import conexion_web
     if vista == "graficos":
         from webapp import estadisticas_socios
         return templates.TemplateResponse(request, "members_graficos.html", _ctx(request, st=estadisticas_socios.calcular()))
@@ -417,21 +419,22 @@ def members_list(
         sort=sort, sort_dir=sort_dir,
         email_est=email_est, tipo_socio=tipo_socio,
         tiene_dni=tiene_dni, tiene_celular=tiene_celular,
-        alt_email_est=alt_email_est,
+        alt_email_est=alt_email_est, ingreso_web=ingreso_web,
     )
     return templates.TemplateResponse(request, "members.html", _ctx(request,
         members=docs, total=total,
         search=search, estado=estado, pago=pago, ubicacion=ubicacion,
         tipo_socio=tipo_socio, email_est=email_est,
         tiene_dni=tiene_dni, tiene_celular=tiene_celular,
-        alt_email_est=alt_email_est,
+        alt_email_est=alt_email_est, ingreso_web=ingreso_web,
         page=page, per_page=50,
         total_pages=max(1, (total + 49) // 50),
         sort=sort, sort_dir=sort_dir,
         ubicaciones=pdb.get_member_ubicaciones(),
         filtros_url=urlencode({"search": search, "estado": estado, "pago": pago, "ubicacion": ubicacion, "tipo_socio": tipo_socio,
                                "email_est": email_est, "tiene_dni": tiene_dni, "tiene_celular": tiene_celular,
-                               "alt_email_est": alt_email_est}),
+                               "alt_email_est": alt_email_est, "ingreso_web": ingreso_web}),
+        ops_web=list(conexion_web.FILTROS.items()),
         titulos=pdb.get_member_titulos(),
         departamentos=pdb.DEPARTAMENTOS_PERU,
         periodos_alta=sorted(set(catalogos.get_periodos_cobro()) | {catalogos.get_periodo_actual()}, reverse=True),
@@ -452,6 +455,7 @@ MEMBERS_COLS = [
     ("tipo_socio",     "Categoría"),
     ("estado",         "Estado"),
     ("pago_actual",    "Pago período actual"),
+    ("ingreso_web",    "Última visita a la página web"),
 ]
 
 @app.get("/members/export")
@@ -466,6 +470,7 @@ def members_export(
     tiene_dni:     str = "",
     tiene_celular: str = "",
     alt_email_est: str = "",
+    ingreso_web:   str = "",
     cols:          str = "",
 ):
     selected = [c.strip() for c in cols.split(",") if c.strip()] if cols else [k for k, _ in MEMBERS_COLS]
@@ -473,7 +478,7 @@ def members_export(
         search=search, estado=estado, pago=pago, ubicacion=ubicacion,
         tipo_socio=tipo_socio, email_est=email_est,
         tiene_dni=tiene_dni, tiene_celular=tiene_celular,
-        alt_email_est=alt_email_est,
+        alt_email_est=alt_email_est, ingreso_web=ingreso_web,
     )
 
     wb = openpyxl.Workbook()
@@ -514,6 +519,7 @@ def members_export(
             "tipo_socio":     d.get("tipo_socio") or "",
             "estado":         d.get("estado") or "",
             "pago_actual":    pago_str,
+            "ingreso_web":    _format_fecha((d.get("conexion_web") or {}).get("ultima")) if d.get("conexion_web") else "Nunca ingresó",
         }
         for ci, col_key in enumerate(selected, 1):
             if col_key in val_map:
@@ -609,26 +615,83 @@ def member_detail(request: Request, member_id: str):
     doc = pdb.get_member(member_id)
     if not doc:
         return RedirectResponse("/members")
-    productos = {str(x["_id"]): x.get("nombre", "") for x in pdb.productos_col.find({}, {"nombre": 1})}
+    mid, pagos = doc["member_id"], doc.get("payments") or []
+    acc = auth.acceso(request.session.get("user_email") or "") or {}
+    puede_ver = lambda sec: acc.get("role") == "admin" or auth.nivel_en(acc.get("permisos") or {}, sec) != ""
+    # Cada bloque hace sus consultas y la base está lejos (~0,2 s cada una): se piden a la vez (sección 16, «Velocidad»)
+    partes = _a_la_vez({
+        "nombres_producto": lambda: {str(x["_id"]): x.get("nombre", "") for x in pdb.productos_col.find({}, {"nombre": 1})},
+        "detalle_pagos": lambda: pdb.detalle_comprobantes_de_pagos(pagos),
+        "eventos_socio": lambda: pdb.eventos_de_socio(mid),
+        "pagos_eventos": lambda: pdb.pagos_eventos_de_socio(mid),
+        "cargos_consejo": lambda: _org.cargos_de_socio(mid),
+        "categoria": lambda: pdb.categoria_socio(doc, pagos),
+        "cobranza_socio": lambda: _cobranza_de_socio(mid),
+        "web": lambda: _web_de_socio(doc),
+        "duplicados": lambda: _duplicados_de(mid),
+        "sociedades": lambda: sorted(
+            pdb.companies_col.find({}, {"nombre": 1, "razon_social": 1, "grupo": 1}),
+            key=lambda c: ((c.get("grupo") or c.get("nombre") or "").lower(), (c.get("razon_social") or "").lower())),
+        "contactos": lambda: _contactos_de_socio(doc, enviados=puede_ver("comunicaciones"), recibidos=puede_ver("inbox")),
+    })
     return templates.TemplateResponse(request, "member.html", _ctx(
         request,
         member=doc,
-        detalle_pagos=pdb.detalle_comprobantes_de_pagos(doc.get("payments") or []),
-        eventos_socio=pdb.eventos_de_socio(doc.get("member_id") or member_id),
-        pagos_eventos=pdb.pagos_eventos_de_socio(doc.get("member_id") or member_id),
-        cargos_consejo=_org.cargos_de_socio(doc.get("member_id") or member_id),
-        categoria=pdb.categoria_socio(doc, doc.get("payments") or []),
-        cobranza_socio=_cobranza_de_socio(doc.get("member_id") or member_id),
-        **_web_de_socio(doc),
-        duplicados=_duplicados_de(member_id),
-        sociedades=sorted(pdb.companies_col.find({}, {"nombre": 1, "razon_social": 1, "grupo": 1}),
-                          key=lambda c: ((c.get("grupo") or c.get("nombre") or "").lower(), (c.get("razon_social") or "").lower())),
-        nombres_producto=productos,
+        **partes.pop("web"),
+        **partes,
+        faltan_datos=_faltan_datos(doc),
+        whatsapp=_whatsapp_de(doc.get("celular")),
         titulos=pdb.get_member_titulos(),
         departamentos=pdb.DEPARTAMENTOS_PERU,
         lugar_form=pdb.partes_ubicacion(doc.get("ubicacion")),
         periodos_categoria=sorted(set(catalogos.get_periodos()) | {catalogos.get_periodo_actual()}, reverse=True),
     ))
+
+
+def _a_la_vez(tareas: dict) -> dict:
+    """Corre varias lecturas en paralelo: {nombre: función} → {nombre: resultado}. Solo lecturas."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(8, len(tareas))) as grupo:
+        futuros = {k: grupo.submit(f) for k, f in tareas.items()}
+        return {k: f.result() for k, f in futuros.items()}
+
+
+def _faltan_datos(doc: dict) -> list[str]:
+    """Lo que le falta a la ficha para que todo lo demás funcione (boletas, avisos, constancias, saludos)."""
+    faltan = [etq for campo, etq in (("dni", "DNI"), ("celular", "celular"), ("fecha_nacimiento", "fecha de nacimiento"),
+                                     ("sexo", "sexo"), ("centro_trabajo", "centro de trabajo"), ("ubicacion", "ubicación"))
+              if not doc.get(campo)]
+    return faltan if pdb.correo_principal(doc) else ["un correo que funcione"] + faltan
+
+
+def _whatsapp_de(celular) -> str:
+    """Enlace para escribirle por WhatsApp: solo un celular peruano (9 dígitos que empiezan en 9), o ""."""
+    m = re.search(r"(?<!\d)9\d{8}(?!\d)", re.sub(r"(?<=\d)[ .-](?=\d)", "", re.sub(r"\+?\b51[ -]?(?=9)", "", str(celular or ""))))
+    return f"https://wa.me/51{m.group(0)}" if m else ""
+
+
+def _contactos_de_socio(doc: dict, enviados: bool, recibidos: bool) -> list[dict] | None:
+    """Lo que se le escribió (Comunicaciones y recordatorios de cuotas) y lo que escribió (cola de correos), del más
+    reciente al más antiguo. None si quien mira no tiene ninguna de esas secciones."""
+    if not (enviados or recibidos):
+        return None
+    filas = []
+    if enviados:
+        filas += [{**c, "tipo": "enviado"} for c in pdb.comunicaciones_de_socio(doc["member_id"])]
+        filas += [{"tipo": "enviado", "fecha": r["fecha"], "asunto": r.get("asunto") or "Recordatorio de cuota",
+                   "email": r.get("email") or "", "usuario": r.get("usuario") or "", "cobranza": True, "fallo": False}
+                  for p in pdb.payments_col.find({"member_id": doc["member_id"], "recordatorios.0": {"$exists": True}}, {"recordatorios": 1})
+                  for r in p["recordatorios"] if r.get("fecha")]
+    if recibidos:
+        from webapp import agente_db
+        filas += [{"tipo": "recibido", "id": str(c["_id"]), "fecha": c["fecha"], "asunto": c.get("asunto") or "(sin asunto)",
+                   "email": c.get("de_email") or "", "resumen": c.get("resumen") or "", "estado": c.get("estado") or ""}
+                  for c in agente_db.correos_de_remitente([e.get("email") for e in doc.get("emails") or []], 40) if c.get("fecha")]
+    from webapp.conexion_web import en_lima
+    for f in filas:
+        f["fecha"] = en_lima(f["fecha"])
+    # Los recordatorios pueden traer la fecha como texto: se ordena por su forma ISO
+    return sorted(filas, key=lambda f: f["fecha"].isoformat() if hasattr(f["fecha"], "isoformat") else str(f["fecha"]), reverse=True)
 
 
 def _cobranza_de_socio(member_id: str) -> dict:
@@ -674,8 +737,8 @@ def _web_de_socio(doc: dict) -> dict:
     from webapp.sitio import cuentas as _cuentas
     correos = [(e.get("email") or "").strip().lower() for e in doc.get("emails") or [] if e.get("email")]
     filas = list(_cuentas.cuentas_col.find({"email": {"$in": correos}},
-                                           {"email": 1, "perfil_completo": 1, "ultimo_ingreso": 1, "bloqueada": 1,
-                                            "facturacion": 1}).sort("ultimo_ingreso", -1))
+                                           {"email": 1, "perfil_completo": 1, "ultimo_ingreso": 1, "ultima_visita": 1,
+                                            "created_at": 1, "bloqueada": 1, "facturacion": 1}).sort("ultimo_ingreso", -1))
     validos = [e for e in doc.get("emails") or [] if e.get("estado") != "inhabilitado" and e.get("origen") != "portal"]
     motivo = ""
     if doc.get("estado") != "activo":
@@ -689,14 +752,17 @@ def _web_de_socio(doc: dict) -> dict:
     elif dobles:
         # Con sus otros correos sí entra como socio; con el compartido, no (no se sabe de quién es).
         aviso = f"El correo {', '.join(dobles)} está también en otra ficha: con ese correo la página web no lo reconoce."
+    from webapp import conexion_web
+    conexion = conexion_web.de_socio(doc, {f["email"]: f for f in filas if f.get("ultimo_ingreso")})
     for f in filas:
         f.pop("_id", None)
+        f["ultima"] = conexion_web.ultima(f)
     from webapp.sitio import admision as _adm, directorio as _dir
     pref = _dir.preferencias(doc)
     cv = _adm.cv_de(f"member:{doc.get('member_id')}")
     return {"dir_visible": pref["visible"], "dir_muestra": [etq.removeprefix("Mi ").removeprefix("Mis ") for k, etq, _ in _dir.CAMPOS if pref["mostrar"][k]],
             "cv_web": cv if any(cv[k] for k in cv if k != "updated_at") else None, "cv_secciones": _adm.CV_SECCIONES,
-            "cuentas_web": filas, "web_socio": not motivo, "web_motivo": motivo, "web_aviso": aviso}
+            "conexion": conexion, "cuentas_web": filas, "web_socio": not motivo, "web_motivo": motivo, "web_aviso": aviso}
 
 
 @app.post("/members/{member_id}/emails/toggle")
@@ -705,37 +771,61 @@ async def toggle_email(member_id: str, email: str = Form(...), estado: str = For
     return RedirectResponse(f"/members/{member_id}", status_code=303)
 
 
+def _volver_a_ficha(member_id: str, ok: str = "", error: str = "", ancla: str = "") -> RedirectResponse:
+    aviso = f"?error={_quote(error)}" if error else (f"?ok={_quote(ok)}" if ok else "")
+    return RedirectResponse(f"/members/{member_id}{aviso}{'#' + ancla if ancla else ''}", status_code=303)
+
+
 @app.post("/members/{member_id}/emails/set-principal")
 async def set_email_principal(member_id: str, email: str = Form(...)):
-    pdb.set_email_principal(member_id, email)
-    return RedirectResponse(f"/members/{member_id}", status_code=303)
+    try:
+        pdb.set_email_principal(member_id, email)
+    except ValueError as e:
+        return _volver_a_ficha(member_id, error=str(e))
+    return _volver_a_ficha(member_id, ok=f"Ahora se le escribe a {email}.")
 
 
 @app.post("/members/{member_id}/emails/add")
 async def add_email(member_id: str, new_email: str = Form(...)):
-    if new_email.strip():
-        pdb.add_email(member_id, new_email.strip())
-    return RedirectResponse(f"/members/{member_id}", status_code=303)
+    try:
+        return _volver_a_ficha(member_id, ok=f"Se agregó {pdb.add_email(member_id, new_email)}.")
+    except ValueError as e:
+        return _volver_a_ficha(member_id, error=str(e))
 
 
 @app.post("/members/{member_id}/emails/rename")
-async def rename_email(member_id: str, old_email: str = Form(...), new_email: str = Form(...)):
-    if old_email.strip() and new_email.strip() and old_email != new_email:
-        pdb.rename_email(member_id, old_email.strip(), new_email.strip())
-    return RedirectResponse(f"/members/{member_id}", status_code=303)
+async def rename_email(request: Request, member_id: str, old_email: str = Form(...), new_email: str = Form(...)):
+    if old_email == new_email:
+        return _volver_a_ficha(member_id)
+    try:
+        nuevo = pdb.rename_email(member_id, old_email, new_email)
+    except ValueError as e:
+        return _volver_a_ficha(member_id, error=str(e))
+    pdb.add_comentario(member_id, f"Se corrigió el correo {old_email} → {nuevo}.", request.session.get("user_email", ""))
+    return _volver_a_ficha(member_id, ok=f"Correo corregido: {nuevo}.")
+
+
+@app.post("/members/{member_id}/emails/delete")
+async def delete_email(request: Request, member_id: str, email: str = Form(...)):
+    try:
+        r = pdb.delete_email(member_id, email, request.session.get("user_email", ""))
+    except ValueError as e:
+        return _volver_a_ficha(member_id, error=str(e))
+    return _volver_a_ficha(member_id, ok=f"Se eliminó {email}. " + (
+        f"Su correo principal es {r['principal']}." if r["principal"] else "La ficha quedó sin ningún correo."))
 
 
 @app.post("/members/{member_id}/comentarios/add")
-async def add_comentario(member_id: str, texto: str = Form(...)):
+async def add_comentario(request: Request, member_id: str, texto: str = Form(...)):
     if texto.strip():
-        pdb.add_comentario(member_id, texto)
-    return RedirectResponse(f"/members/{member_id}", status_code=303)
+        pdb.add_comentario(member_id, texto, request.session.get("user_email", ""))
+    return _volver_a_ficha(member_id, ok="Comentario guardado.", ancla="notas")
 
 
 @app.post("/members/{member_id}/comentarios/{comentario_id}/delete")
 async def delete_comentario(member_id: str, comentario_id: str):
     pdb.delete_comentario(member_id, comentario_id)
-    return RedirectResponse(f"/members/{member_id}", status_code=303)
+    return _volver_a_ficha(member_id, ok="Comentario eliminado.", ancla="notas")
 
 
 @app.post("/members/{member_id}/estado")
@@ -4354,9 +4444,11 @@ def comunicaciones(
     tiene_dni:     str = "",
     tiene_celular: str = "",
     alt_email_est: str = "",
+    ingreso_web:   str = "",
 ):
     history     = pdb.get_comunicaciones_history()
     titulos     = pdb.get_member_titulos()
+    from webapp import conexion_web
     ubicaciones = pdb.get_member_ubicaciones()
     empresas    = pdb.get_companies()
 
@@ -4368,7 +4460,7 @@ def comunicaciones(
             search=search, estado=estado, pago=pago, ubicacion=ubicacion,
             tipo_socio=tipo_socio, email_est=email_est,
             tiene_dni=tiene_dni, tiene_celular=tiene_celular,
-            alt_email_est=alt_email_est,
+            alt_email_est=alt_email_est, ingreso_web=ingreso_web,
         )
         for m in docs:
             emails = m.get("emails", [])
@@ -4388,10 +4480,7 @@ def comunicaciones(
     elif pre_member_id:
         m = pdb.get_member(pre_member_id)   # ?plantilla=<key> la deja elegida (p. ej. el estado de cuenta)
         if m:
-            ep = next(
-                (e["email"] for e in m.get("emails", []) if e.get("estado") == "habilitado"),
-                None,
-            )
+            ep = pdb.correo_principal(m)
             if ep:
                 pre_member = {
                     "member_id":  m["member_id"],
@@ -4408,6 +4497,7 @@ def comunicaciones(
         pre_destinatarios=pre_destinatarios,
         from_members=from_members,
         variables_correo=vcorreo.VARIABLES,
+        ops_web=list(conexion_web.FILTROS.items()),
         # Para segmentar por evento (socios por inscritos/Zoom; Público por zoom_eventos)
         eventos_lista=[{"id": str(e["_id"]), "titulo": e.get("titulo", ""), "fecha": e.get("fecha", "")}
                        for e in pdb.eventos_col.find({"estado": {"$ne": "cancelado"}}, {"titulo": 1, "fecha": 1})
@@ -4471,6 +4561,7 @@ async def comunicaciones_preview(request: Request):
     excluir_ids       = data.get("excluir_ids", [])
     evento_id         = data.get("evento_id", "")
     evento_relacion   = data.get("evento_relacion", "")
+    ingreso_web       = data.get("ingreso_web", "")
     if data.get("modo") == "cobranza":
         # Segmento de cobranza sobre los mismos filtros de socio (ubicación, título, centro, evento, excluidos)
         from webapp import cobranza
@@ -4478,7 +4569,7 @@ async def comunicaciones_preview(request: Request):
             periodo=None, ubicacion=ubicacion, titulo=titulo, centro_trabajo=centro_trabajo, keywords=keywords,
             excluir_ubicacion=excluir_ubicacion, excluir_titulo=excluir_titulo,
             excluir_centro_trabajo=excluir_centro, excluir_keywords=excluir_keywords,
-            excluir_ids=excluir_ids or None, evento_id=evento_id, evento_relacion=evento_relacion)
+            excluir_ids=excluir_ids or None, evento_id=evento_id, evento_relacion=evento_relacion, ingreso_web=ingreso_web)
         try:
             dias = int(data.get("dias_sin_contacto") if data.get("dias_sin_contacto") not in (None, "") else cobranza.DIAS_SIN_CONTACTO)
             monto_min = float(data.get("monto_min") or 0)
@@ -4498,7 +4589,7 @@ async def comunicaciones_preview(request: Request):
         excluir_centro_trabajo=excluir_centro,
         excluir_keywords=excluir_keywords,
         excluir_ids=excluir_ids or None,
-        evento_id=evento_id, evento_relacion=evento_relacion,
+        evento_id=evento_id, evento_relacion=evento_relacion, ingreso_web=ingreso_web,
     )
     return {"total": len(destinatarios), "destinatarios": destinatarios}
 

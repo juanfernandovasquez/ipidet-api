@@ -49,7 +49,7 @@
 {% set puestos = [("tipo_socio","Categoría",tipo_socio,ops_categoria),("email_est","Correo principal",email_est,ops_correo),
                   ("alt_email_est","Correo alterno",alt_email_est,ops_alt),("tiene_dni","DNI",tiene_dni,ops_dni),
                   ("tiene_celular","Celular",tiene_celular,ops_cel),("ubicacion","Lugar",ubicacion,ops_lugar),
-                  ("pago","Cuota " ~ periodo_actual,pago,ops_pago),("estado","Estado",estado,ops_estado)] %}
+                  ("pago","Cuota " ~ periodo_actual,pago,ops_pago),("ingreso_web","Página web",ingreso_web,ops_web),("estado","Estado",estado,ops_estado)] %}
 {% set any_filter = search or (puestos | selectattr(2) | list) %}
 
 {% macro menu(campo, titulo, valor, opciones) %}
@@ -81,6 +81,7 @@
   <input type="hidden" name="tiene_dni"     value="{{ tiene_dni }}">
   <input type="hidden" name="tiene_celular" value="{{ tiene_celular }}">
   <input type="hidden" name="alt_email_est" value="{{ alt_email_est }}">
+  <input type="hidden" name="ingreso_web"   value="{{ ingreso_web }}">
 
   <!-- Buscador -->
   <div class="flex items-center gap-3 mb-4">
@@ -141,6 +142,7 @@
           <th class="px-3 py-3"><div class="flex items-center gap-2">{{ menu("tiene_celular", "Celular", tiene_celular, ops_cel) }}{{ menu("tiene_dni", "DNI", tiene_dni, ops_dni) }}</div></th>
           <th class="px-3 py-3">{{ menu("ubicacion", "Lugar", ubicacion, ops_lugar) }}</th>
           <th class="px-3 py-3">{{ menu("pago", "Cuota " ~ periodo_actual, pago, ops_pago) }}</th>
+          <th class="px-3 py-3">{{ menu("ingreso_web", "Página web", ingreso_web, ops_web) }}</th>
           <th class="px-3 py-3">{{ menu("estado", "Estado", estado, ops_estado) }}</th>
 
         </tr>
@@ -246,6 +248,13 @@
             {% else %}<span class="text-slate-300" title="Sin cobro registrado este año">—</span>{% endif %}
           </td>
 
+          {# Página web: última visita (webapp/conexion_web.py) #}
+          <td class="px-3 py-3 text-xs whitespace-nowrap">
+            {% if m.conexion_web %}<span class="text-slate-600" title="Última visita a la página web">{{ m.conexion_web.ultima | format_fecha }}</span>
+            {% if not m.conexion_web.completa %}<div class="text-[11px] text-amber-700">Sin completar</div>{% endif %}
+            {% else %}<span class="text-slate-400">Nunca</span>{% endif %}
+          </td>
+
           {# Estado #}
           <td class="px-3 py-3">
             {% if m.estado == 'activo' %}
@@ -260,7 +269,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="8" class="px-4 py-12 text-center text-slate-400">
+          <td colspan="9" class="px-4 py-12 text-center text-slate-400">
             <i class="fa-solid fa-magnifying-glass text-2xl mb-2 block"></i>
             No se encontraron socios con estos filtros.
           </td>
@@ -442,6 +451,9 @@
       <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
         <input type="checkbox" x-model="cols.pago_actual" class="rounded border-slate-300 text-blue-600">Pago {{ periodo_actual }}
       </label>
+      <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+        <input type="checkbox" x-model="cols.ingreso_web" class="rounded border-slate-300 text-blue-600">Página web
+      </label>
     </div>
     <div class="flex gap-3">
       <button type="button" @click="exportar()" class="btn-primary flex-1 text-sm">
@@ -464,7 +476,7 @@ function membersExport() {
   return {
     cols: { id:true, apellidos:true, nombres:true, email_principal:true, email_alt:true,
             dni:true, celular:true, centro_trabajo:true, ubicacion:true,
-            tipo_socio:true, estado:true, pago_actual:true },
+            tipo_socio:true, estado:true, pago_actual:true, ingreso_web:true },
     exportar() {
       const selected = Object.keys(this.cols).filter(k => this.cols[k]);
       if (!selected.length) { alert('Selecciona al menos una columna.'); return; }

@@ -172,6 +172,13 @@ def persona(request) -> dict | None:
     return request.state.persona
 
 
+def anotar_visita(cuenta: dict) -> None:
+    """Última visita con la sesión abierta (que dura 30 días sin pedir código). Como máximo una escritura cada 6 horas."""
+    ahora, previa = config.ahora(), cuenta.get("ultima_visita")
+    if not previa or ahora - previa.replace(tzinfo=timezone.utc) > timedelta(hours=6):
+        cuentas_col.update_one({"_id": cuenta["_id"]}, {"$set": {"ultima_visita": ahora}})
+
+
 def _persona(token: str) -> dict | None:
     if not token or len(token) > 100:
         return None
@@ -183,6 +190,7 @@ def _persona(token: str) -> dict | None:
     cuenta = cuentas_col.find_one({"_id": ObjectId(ses["cuenta_id"])})
     if not cuenta or cuenta.get("bloqueada"):
         return None
+    anotar_visita(cuenta)
     return de_cuenta(cuenta)
 
 
