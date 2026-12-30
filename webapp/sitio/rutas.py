@@ -833,7 +833,7 @@ def api_niubiz_iniciar(request: Request, orden_id: str, datos: dict = Body(...))
     if o.get("estado") not in ordenes.SIN_COBRAR:
         raise ordenes.Invalido("Esta solicitud ya no admite pagos.")
     fact = ordenes._facturacion(identidad.para_boleta(p, {k: str(datos.get(k) or "") for k in (
-                                    "comp_tipo", "comp_nombre", "dni", "ruc", "razon_social", "direccion")}),
+                                    "comp_tipo", "comp_nombre", "dni", "ruc", "razon_social")}),
                                 o["monto"])
     ordenes.ordenes_col.update_one({"_id": ObjectId(orden_id), "estado": {"$in": list(ordenes.SIN_COBRAR)}},
                                    {"$set": {"facturacion": fact, "metodo": {"id": "niubiz", "tipo": "tarjeta", "nombre": niubiz.medio_de_pago()}}})
@@ -1172,7 +1172,7 @@ def api_pagar_cuota(request: Request, datos: dict = Body(...)):
 def api_informar(request: Request, orden_id: str, tareas: BackgroundTasks,
                  metodo_id: str = Form(""), fecha_pago: str = Form(""), operacion: str = Form(""),
                  comp_tipo: str = Form("boleta"), comp_nombre: str = Form(""), dni: str = Form(""),
-                 ruc: str = Form(""), razon_social: str = Form(""), direccion: str = Form(""),
+                 ruc: str = Form(""), razon_social: str = Form(""),
                  guardar_datos: str = Form(""), archivo: UploadFile | None = File(None)):
     p = _con_cuenta(request)
     o = ordenes.por_id(orden_id)
@@ -1181,7 +1181,7 @@ def api_informar(request: Request, orden_id: str, tareas: BackgroundTasks,
     _limite(f"informar:{p['id']}", 12)
     _limite("informar:todos", 300, 86400)
     datos = {"metodo_id": metodo_id, "fecha_pago": fecha_pago, "operacion": operacion, "comp_tipo": comp_tipo,
-             "comp_nombre": comp_nombre, "dni": dni, "ruc": ruc, "razon_social": razon_social, "direccion": direccion}
+             "comp_nombre": comp_nombre, "dni": dni, "ruc": ruc, "razon_social": razon_social}
     datos = identidad.para_boleta(p, datos)
     crudo = archivo.file.read(ordenes.MAX_ARCHIVO + 1) if archivo and archivo.filename else b""
     o = ordenes.informar_pago(o, datos, crudo, p["email"])
@@ -1198,10 +1198,10 @@ def _recordar_facturacion(p: dict, fact: dict | None, marcado) -> None:
     if not fact or str(marcado or "") not in ("1", "on", "true", "True"):
         return
     datos = {"tipo": fact.get("tipo"), "ruc": fact.get("ruc", ""), "razon_social": fact.get("razon_social", ""),
-             "direccion": fact.get("direccion", ""), "dni": fact.get("dni", "")}
+             "dni": fact.get("dni", "")}
     if fact.get("tipo") == "boleta":   # una boleta no borra la factura que ya tenía guardada
         previo = p.get("facturacion") or {}
-        datos.update(ruc=previo.get("ruc", ""), razon_social=previo.get("razon_social", ""), direccion=previo.get("direccion", ""))
+        datos.update(ruc=previo.get("ruc", ""), razon_social=previo.get("razon_social", ""))
     try:
         cuentas.guardar_facturacion(p["id"], cuentas.validar_facturacion(p["id"], datos, socio=bool(p.get("socio"))))
     except ordenes.Invalido:
@@ -1210,7 +1210,7 @@ def _recordar_facturacion(p: dict, fact: dict | None, marcado) -> None:
 
 @router.post("/api/ruc")
 def api_ruc(request: Request, datos: dict = Body(...)):
-    """Razón social y dirección de un RUC, para la factura. Con cuenta y con topes: el plan de consultas es limitado y
+    """Razón social de un RUC, para la factura. Con cuenta y con topes: el plan de consultas es limitado y
     lo comparte el panel. Pasado el tope del día, se escribe a mano."""
     from webapp import consulta_documento
     p = _con_cuenta(request)

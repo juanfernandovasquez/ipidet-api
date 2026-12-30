@@ -40,9 +40,25 @@ class Recaudacion(unittest.TestCase):
         t = web.get(f"/web/pagar/{oid}").text
         for x in ("EMPRESA-X", "Servicio-Y", 'data-copiar="12345678"'):
             self.assertIn(x, t)
-        r = web.post(f"/web/api/ordenes/{oid}/informar", data={"metodo_id": m["id"], "fecha_pago": "2026-12-20", "operacion": "123456",
-                                                              "comp_tipo": "boleta", "comp_nombre": "Ana Prueba", "dni": "12345678"}, files={"archivo": ("", b"")})
+        self.assertNotIn("Dirección fiscal", t)
+        png = ("voucher.png", b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+
+        def informar(archivo=png, **k):
+            return web.post(f"/web/api/ordenes/{oid}/informar", files={"archivo": archivo}, data={
+                "metodo_id": m["id"], "fecha_pago": "2026-12-20", "operacion": "123456", "comp_tipo": "boleta",
+                "comp_nombre": "Ana Prueba", "dni": "12345678", **k})
+        # La constancia y el N.º de operación son obligatorios, los dos
+        for r in (informar(("", b"")), informar(operacion=""), informar(operacion="pagado")):
+            self.assertNotEqual(r.status_code, 200)
+        self.assertEqual(db.web_ordenes.find_one({"_id": oid})["estado"], "por_pagar")
+        r = informar()
         self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(informar(("", b""), operacion="654321").status_code, 200)     # corregir no obliga a subirla otra vez
+        # Factura: sin pedir la dirección; la pone la plataforma si ya la conoce
+        db.consultas_ruc.insert_one({"_id": "20100000009", "datos": {"direccion": "AV. FICTICIA 123"}})
+        self.assertEqual(informar(comp_tipo="factura", ruc="20100000009", razon_social="EMPRESA S.A.C.").status_code, 200)
+        self.assertEqual(db.web_ordenes.find_one({"_id": oid})["facturacion"]["direccion"], "AV. FICTICIA 123")
+        db.consultas_ruc.delete_many({})
         o = db.web_ordenes.find_one({"_id": oid})
         self.assertEqual((o["estado"], o["metodo"]["tipo"]), ("en_revision", "recaudacion"))
 

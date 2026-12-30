@@ -265,11 +265,17 @@ def desde_el_panel(numero: str, email: str) -> dict:
     return consultar(numero)
 
 
+def direccion_de_ruc(ruc: str) -> str:
+    """La dirección fiscal que ya tenemos de ese RUC (Empresas o la última consulta), sin gastar otra: la página web no se
+    la pide a quien paga (decisión del usuario, 2026-12-29)."""
+    guardado = cache_col.find_one({"_id": str(ruc or "")}) or {}
+    return ((guardado.get("datos") or {}).get("direccion") or (pdb.empresa_de(ruc=ruc, campos={"direccion": 1}) or {}).get("direccion") or "")[:200]
+
+
 def ruc_para_la_web(ruc: str) -> dict:
-    """Solo lo público del RUC. Nunca un DNI (serviría para averiguar nombres) ni si la empresa ya está registrada."""
+    """Solo lo público del RUC, sin su dirección (se completa aquí adentro). Nunca un DNI (serviría para averiguar nombres) ni si la empresa ya está registrada."""
     ruc = str(ruc or "").strip()
     d = _ruc(ruc) if pdb.ruc_valido(ruc) else {}
     if not d.get("razon_social"):
         return {"encontrado": False}
-    return {"encontrado": True, "razon_social": d["razon_social"][:160], "direccion": d["direccion"][:200],
-            "alerta": d["alerta"]}
+    return {"encontrado": True, "razon_social": d["razon_social"][:160], "alerta": d["alerta"]}

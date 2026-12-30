@@ -68,7 +68,7 @@ class MiCuenta(unittest.TestCase):
         self.assertIn('name="experiencia__0__cargo"', datos_html)
         datos = {"dni": "00000001", "centro_trabajo": "Estudio Inventado", "acepta_avisos": True, "visible": True,
                  "mostrar_trabajo": True, "tipo": "factura", "ruc": "20100000009", "razon_social": "EMPRESA S.A.C.",
-                 "direccion": "AV. FICTICIA 123", "linkedin": "linkedin.com/in/ana-prueba",
+                 "linkedin": "linkedin.com/in/ana-prueba",
                  "experiencia__0__cargo": "Socia", "experiencia__0__hasta": "actual", "resumen": "Tributarista"}
         guardar = lambda **k: self.web.post("/web/api/mis-datos", json={**datos, **k})
         ficha = lambda: db.members.find_one({"member_id": M})
@@ -89,7 +89,7 @@ class MiCuenta(unittest.TestCase):
         self.assertEqual((cv["linkedin"], ficha()["linkedin"]), ("", "https://linkedin.com/in/ana-prueba"))
         self.assertEqual(ficha()["fecha_ingreso"], datetime(2015, 3, 9))
         # Cambia a boleta: los campos de factura no viajan y se conservan para la próxima vez
-        for k in ("ruc", "razon_social", "direccion"):
+        for k in ("ruc", "razon_social"):
             datos.pop(k)
         self.assertEqual(guardar(tipo="boleta").status_code, 200)
         f = db.web_cuentas.find_one({})["facturacion"]

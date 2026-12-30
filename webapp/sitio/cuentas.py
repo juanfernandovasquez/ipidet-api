@@ -187,7 +187,7 @@ def _persona(token: str) -> dict | None:
 
 
 def validar_facturacion(cuenta_id: str, datos: dict, socio: bool = False) -> dict:
-    """El tipo de comprobante que prefiere y sus datos de SUNAT (RUC, razón social y dirección fiscal), sin guardar.
+    """El tipo de comprobante que prefiere y sus datos de SUNAT (RUC y razón social), sin guardar.
     Una factura exige un RUC válido; la boleta usa el nombre y el DNI de la persona. Lo que el formulario no manda
     (los campos del comprobante no elegido) se conserva como estaba."""
     from webapp.sitio.ordenes import Invalido, ruc_valido
@@ -196,15 +196,18 @@ def validar_facturacion(cuenta_id: str, datos: dict, socio: bool = False) -> dic
     datos = {**previa, **datos}
     tipo = "factura" if datos.get("tipo") == "factura" else "boleta"
     f = {"tipo": tipo, "ruc": re.sub(r"\D", "", str(datos.get("ruc") or ""))[:11],
-         "razon_social": dato_persona(datos.get("razon_social"), 160), "direccion": dato_persona(datos.get("direccion"), 200)}
+         "razon_social": dato_persona(datos.get("razon_social"), 160), "direccion": ""}
     if not socio:
         f["dni"] = re.sub(r"\D", "", str(datos.get("dni") or ""))[:8]
         if f["dni"] and len(f["dni"]) != 8:
             raise Invalido("El DNI debe tener 8 dígitos.")
     if f["ruc"] and not ruc_valido(f["ruc"]):
         raise Invalido("Revisa el RUC: debe tener 11 dígitos y ser uno válido de SUNAT.")
-    if tipo == "factura" and not (f["ruc"] and f["razon_social"] and f["direccion"]):
-        raise Invalido("Para la factura escribe el RUC, la razón social y la dirección fiscal.")
+    if tipo == "factura" and not (f["ruc"] and f["razon_social"]):
+        raise Invalido("Para la factura escribe el RUC y la razón social.")
+    if f["ruc"]:   # la dirección fiscal no se le pide a la persona
+        from webapp import consulta_documento
+        f["direccion"] = consulta_documento.direccion_de_ruc(f["ruc"])
     return f
 
 

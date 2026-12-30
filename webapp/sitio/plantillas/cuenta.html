@@ -316,7 +316,6 @@
           {% endif %}
           <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-ruc">RUC</label><input class="campo" id="f-ruc" name="ruc" inputmode="numeric" maxlength="11" value="{{ fc.ruc or '' }}" data-ruc="{{ B }}/api/ruc"><span class="ayuda" data-ruc-aviso role="status"></span></div>
           <div data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-razon">Razón social</label><input class="campo" id="f-razon" name="razon_social" maxlength="160" value="{{ fc.razon_social or '' }}"></div>
-          <div class="ancho" data-solo="factura" {% if fc.tipo != 'factura' %}hidden{% endif %}><label for="f-dir">Dirección fiscal</label><input class="campo" id="f-dir" name="direccion" maxlength="200" value="{{ fc.direccion or '' }}"><span class="ayuda">Tal como figura en la ficha RUC de SUNAT.</span></div>
         </div>
         <h3 class="espacio" id="datos-cv">Tu perfil profesional (CV)</h3>
         <p class="suave">{% if persona.socio %}Si apareces en el directorio y eliges mostrar tu CV, tus colegas lo verán.{% else %}Es el CV que usarás si postulas a IPIDET.{% endif %}</p>

@@ -62,7 +62,7 @@ def ventas(cache: dict) -> list[dict]:
     ops = [o for o in lote.todos("bancos_niubiz_ops") if o.get("es_venta")]
     por_id = {o["id_operacion"]: o for o in ops if o.get("id_operacion")}
     por_wc = {f"WC#{o['wc']['pedido']}": o for o in ops if (o.get("wc") or {}).get("pedido")}
-    filas, de_la_web = [], set()
+    filas, de_la_web, del_ingreso = [], set(), set()
 
     def agregar(r, fecha, origen, op, **extra):
         if r and fecha >= INICIO:
@@ -78,6 +78,8 @@ def ventas(cache: dict) -> list[dict]:
             continue
         r = bancos.registro("orden", str(o["_id"]), cache=cache)
         de_la_web |= set(r["claves"])
+        if o.get("tipo") == "ingreso" and o.get("comprobante_id"):   # al darlo de alta, su cuota anual pasa a Cobranzas: es la misma venta
+            del_ingreso.add(str(o["comprobante_id"]))
         fecha, hora = _momento(pas, o.get("fecha_pago"))
         agregar(r, fecha, "web", por_id.get(pas.get("transaccion")), hora=hora, id_niubiz=pas.get("transaccion") or "",
                 marca=(pas.get("marca") or "").capitalize(), ult4=re.sub(r"\D", "", pas.get("tarjeta") or "")[-4:],
@@ -93,7 +95,7 @@ def ventas(cache: dict) -> list[dict]:
                     or (tipo != "parcial" and f.get("estado") != "pagado")):
                 continue
             numero = f.get("numero") if tipo != "pago" else None
-            if bancos.clave_vinculo(tipo, str(p["_id"]), numero) in de_la_web:
+            if bancos.clave_vinculo(tipo, str(p["_id"]), numero) in de_la_web or str(f.get("comprobante_id") or "") in del_ingreso:
                 continue
             anotado = str(f.get("operacion") or "").strip()
             op = por_wc.get(f.get("pagado_por")) or por_id.get(anotado)

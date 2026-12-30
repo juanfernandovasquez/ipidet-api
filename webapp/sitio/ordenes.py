@@ -429,11 +429,13 @@ def _facturacion(datos: dict, monto: float) -> dict:
     if datos.get("comp_tipo") == "factura":
         f = {"tipo": "factura", "ruc": re.sub(r"\D", "", str(datos.get("ruc") or "")),
              "razon_social": dato_persona(datos.get("razon_social"), 160),
-             "direccion": dato_persona(datos.get("direccion"), 200)}
+             "direccion": ""}
         if not ruc_valido(f["ruc"]):
             raise Invalido("Revisa el RUC: debe tener 11 dígitos y ser uno válido de SUNAT.")
-        if not f["razon_social"] or not f["direccion"]:
-            raise Invalido("Para la factura faltan la razón social o la dirección fiscal.")
+        if not f["razon_social"]:
+            raise Invalido("Para la factura falta la razón social.")
+        from webapp import consulta_documento
+        f["direccion"] = consulta_documento.direccion_de_ruc(f["ruc"])   # no se le pide a quien paga
         return f
     f = {"tipo": "boleta", "dni": re.sub(r"\D", "", str(datos.get("dni") or "")),
          "nombre": dato_persona(datos.get("comp_nombre"), 120)}
@@ -474,6 +476,9 @@ def informar_pago(orden: dict, datos: dict, archivo: bytes, usuario: str) -> dic
         "metodo": {k: metodo.get(k) for k in ("id", "tipo", "nombre", "banco", "numero", "cci", "titular", "qr_id")},
         "estado": "en_revision", "observacion": "", "updated_at": config.ahora(),
     }
+    # Las dos cosas, siempre (decisión del usuario, 2026-12-29): con la operación el abono se reconoce en el banco
+    if not re.search(r"\d", cambios["operacion"]):
+        raise Invalido("Escribe el número de operación que figura en tu constancia.")
     tipo_archivo = None
     if archivo:
         if len(archivo) > MAX_ARCHIVO:
@@ -481,8 +486,8 @@ def informar_pago(orden: dict, datos: dict, archivo: bytes, usuario: str) -> dic
         tipo_archivo = next(((mime, ext) for firma, mime, ext in _FIRMAS if archivo.startswith(firma)), None)
         if not tipo_archivo:
             raise Invalido("La constancia debe ser una imagen JPG o PNG, o un PDF.")
-    elif not cambios["operacion"] and not orden.get("voucher_id"):
-        raise Invalido("Escribe el número de operación o adjunta la constancia.")
+    elif not orden.get("voucher_id"):
+        raise Invalido("Adjunta la constancia de tu pago (JPG, PNG o PDF).")
     if tipo_archivo:
         cambios["voucher_id"] = str(archivos_col.insert_one({
             "orden_id": orden["_id"], "datos": Binary(archivo), "tipo": tipo_archivo[0],

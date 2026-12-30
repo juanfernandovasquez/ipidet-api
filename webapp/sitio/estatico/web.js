@@ -221,7 +221,10 @@
     if (!form) return;
     const poner = () => {
       const tarjeta = (form.elements.metodo_id && form.elements.metodo_id.value) === "niubiz";
-      $$("[data-solo-manual]", form).forEach((x) => { x.hidden = tarjeta; });
+      $$("[data-solo-manual]", form).forEach((x) => {
+        x.hidden = tarjeta;
+        $$("[data-manual]", x).forEach((c) => { c.disabled = tarjeta; });   // con tarjeta no hay constancia que adjuntar
+      });
       $$("[data-solo-tarjeta]", form).forEach((x) => { x.hidden = !tarjeta; });
     };
     form.addEventListener("change", (e) => { if (e.target.name === "metodo_id") poner(); });
@@ -241,7 +244,7 @@
       if (!form.checkValidity()) {
         const mal = $(":invalid", form);
         mal?.focus();
-        decir(zona, "Revisa los campos obligatorios.", "error");
+        decir(zona, mal?.dataset.falta || "Revisa los campos obligatorios.", "error");
         return;
       }
       let cuerpo;
@@ -378,12 +381,12 @@
     });
   }
 
-  /* Factura: con el RUC se llenan la razón social y la dirección. Lo que la persona escribió no se toca; lo demás
+  /* Factura: con el RUC se llena la razón social. Lo que la persona escribió no se toca; lo demás
      se cambia al cambiar el RUC, para que nunca quede el nombre de otra empresa. */
   function buscarRuc() {
     $$("[data-ruc]").forEach((ruc) => {
       const f = ruc.form, aviso = $("[data-ruc-aviso]", f);
-      const campos = ["razon_social", "direccion"].map((n) => f.elements[n]);
+      const campos = [f.elements.razon_social];
       const manual = new Map();
       let ultimo = ruc.value.trim();
       campos.forEach((c) => c.addEventListener("input", () => manual.set(c, Boolean(c.value.trim()))));
@@ -400,7 +403,7 @@
         try { d = await enviar(ruc.dataset.ruc, { ruc: n }); } catch (_) { /* se escribe a mano */ }
         if (ultimo !== n) return;
         if (!d.encontrado) { aviso.textContent = "No pudimos traer los datos: revisa el RUC o escríbelos."; return; }
-        [d.razon_social, d.direccion].forEach((v, i) => { if (!manual.get(campos[i]) && v) campos[i].value = v; });
+        if (!manual.get(campos[0]) && d.razon_social) campos[0].value = d.razon_social;
         aviso.textContent = d.alerta ? `SUNAT lo muestra como ${d.alerta}. Verifica que sea el RUC correcto.` : "Datos de SUNAT. Revísalos.";
       });
     });

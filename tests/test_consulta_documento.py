@@ -154,7 +154,7 @@ class TestConsulta(unittest.TestCase):
     def test_la_web_solo_da_lo_publico_del_ruc(self):
         pdb.add_company("Prueba", RUC, "Empresa de Prueba")
         get = self.api(FICHA)
-        self.assertEqual(set(cd.ruc_para_la_web(RUC)), {"encontrado", "razon_social", "direccion", "alerta"})
+        self.assertEqual(set(cd.ruc_para_la_web(RUC)), {"encontrado", "razon_social", "alerta"})
         self.assertEqual(cd.ruc_para_la_web(DNI), {"encontrado": False})
         self.assertEqual(get.call_count, 1)
 

@@ -40,7 +40,7 @@
       <div class="text-xs text-slate-500">Tarjeta {{ (pz.marca or '') | upper }} {{ pz.tarjeta or '' }} · ID de operación Niubiz <span class="font-mono">{{ pz.transaccion }}</span>{% if pz.autorizacion %} · autorización <span class="font-mono">{{ pz.autorizacion }}</span>{% endif %}{% if o.confirmada_at %} · confirmado {{ o.confirmada_at.strftime('%d/%m/%Y %H:%M') if o.confirmada_at.strftime is defined else o.confirmada_at }}{% endif %}</div>
       {% endif %}
       {% set fc = o.facturacion or {} %}
-      {% if fc.tipo == 'factura' %}<div class="text-xs text-slate-500">Factura · RUC {{ fc.ruc }} · {{ fc.razon_social }} · {{ fc.direccion }}</div>
+      {% if fc.tipo == 'factura' %}<div class="text-xs text-slate-500">Factura · RUC {{ fc.ruc }} · {{ fc.razon_social }}{% if fc.direccion %} · {{ fc.direccion }}{% endif %}</div>
       {% elif fc.tipo == 'boleta' %}<div class="text-xs text-slate-500">Boleta · {{ fc.nombre }}{% if fc.dni %} · DNI {{ fc.dni }}{% endif %}</div>{% endif %}
       {% if o.tipo == 'empresa' %}
       <details class="text-xs text-slate-600 mt-1"><summary class="cursor-pointer text-blue-700">{{ o['items'] | length }} cuota(s) de {{ (o.empresa or {}).get('grupo', '') }}</summary>

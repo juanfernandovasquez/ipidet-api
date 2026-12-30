@@ -75,6 +75,16 @@ class Tarjetas(unittest.TestCase):
     def conciliado(self, m):
         return db.bancos_movimientos.find_one({"_id": m["_id"]})["conciliacion"]["estado"] == "conciliado"
 
+    def test_el_ingreso_pagado_en_la_web_es_una_sola_venta(self):
+        """Al darlo de alta, la cuota anual del admitido queda pagada en Cobranzas con el comprobante de su pedido web: contarla
+        otra vez impedía reconocer el depósito."""
+        cid = str(db.comprobantes.insert_one({"numero": "F001-9", "tipo": "factura", "estado": "emitido", "monto_total": 900.0, "items": []}).inserted_id)
+        db.web_ordenes.insert_one({"tipo": "ingreso", "estado": "confirmada", "monto": 900.0, "comprobante_id": cid, "fecha_pago": "2026-12-28", "items": [],
+                                   "pasarela": {"estado": "autorizada", "ambiente": "produccion", "transaccion": "T9", "marca": "visa", "fecha": "261228101500"}})
+        db.payments.insert_one({"member_id": self.socio(), "periodo": "2027", "producto_id": self.prod, "estado": "pagado",
+                                "fecha_pago": "2026-12-28", "medio_pago": "Niubiz", "comprobante_id": cid})
+        self.assertEqual([v["monto"] for v in tarjetas.ventas({"lote": bancos_lote.Lote()})], [900.0])
+
     def test_grupo_completo_de_siete_ventas_un_clic(self):
         ordenes = [self.web("21", f"T{i}") for i in range(6)]
         self.cuota("21")
