@@ -104,6 +104,8 @@ app = FastAPI(title="IPIDET Admin", docs_url=None, redoc_url=None, openapi_url=N
 
 from webapp.vendor import router as _vendor_router  # Alpine, Tailwind, etc. desde nuestro dominio
 app.include_router(_vendor_router)
+from webapp import bajas as _bajas  # Socios → Bajas (antes de /members/{id})
+app.include_router(_bajas.router)
 from webapp import organizacion as _org  # sección IPIDET: datos, logo, firma, consejo
 app.include_router(_org.router)
 from webapp import fotos as _fotos  # foto de perfil de los socios
@@ -251,6 +253,7 @@ def _format_fecha(value) -> str:
         return str(value)
 
 templates.env.filters["format_fecha"] = _format_fecha
+templates.env.filters["estado_socio"] = lambda v: catalogos.ESTADOS_SOCIO.get(v, v or "—")
 
 
 def _soles(value, decimales: int = 2) -> str:
@@ -639,7 +642,8 @@ def member_detail(request: Request, member_id: str):
         member=doc,
         **partes.pop("web"),
         **partes,
-        faltan_datos=_faltan_datos(doc),
+        faltan_datos=_faltan_datos(doc) if doc.get("estado") == "activo" else [],
+        **_bajas.contexto_modal(),
         whatsapp=_whatsapp_de(doc.get("celular")),
         titulos=pdb.get_member_titulos(),
         departamentos=pdb.DEPARTAMENTOS_PERU,
@@ -828,15 +832,6 @@ async def delete_comentario(member_id: str, comentario_id: str):
     return _volver_a_ficha(member_id, ok="Comentario eliminado.", ancla="notas")
 
 
-@app.post("/members/{member_id}/estado")
-async def update_member_estado(member_id: str, estado: str = Form(...)):
-    try:
-        pdb.update_member_estado(member_id, estado)
-    except ValueError as exc:
-        return RedirectResponse(f"/members/{member_id}?error={_quote(str(exc))}", status_code=303)
-    return RedirectResponse(f"/members/{member_id}", status_code=303)
-
-
 @app.post("/members/{member_id}/dni")
 async def update_member_dni(member_id: str, request: Request, dni: str = Form(None)):
     ct = request.headers.get("content-type", "")
@@ -889,6 +884,8 @@ async def enviar_constancia(
     if not doc:
         raise HTTPException(status_code=404, detail="Socio no encontrado")
 
+    if doc.get("estado") != "activo":
+        raise HTTPException(status_code=400, detail="Fue retirado del padrón: la constancia acredita que es asociado hoy.")
     email_dest = pdb.correo_principal(doc)
     if not email_dest:
         raise HTTPException(status_code=400, detail="El socio no tiene email habilitado")
@@ -1442,15 +1439,6 @@ async def api_billing_update(payment_id: str, request: Request):
         comprobante_id            = _enviado(data, "comprobante_id"),
         operacion                 = _enviado(data, "operacion"),
     )
-    estado_socio = data.get("estado_socio")
-    if estado_socio:
-        from bson import ObjectId as _ObjId
-        p = pdb.payments_col.find_one({"_id": _ObjId(payment_id)}, {"member_id": 1})
-        if p and p.get("member_id"):
-            try:
-                pdb.update_member_estado(p["member_id"], estado_socio)
-            except ValueError as exc:
-                return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"ok": True})
 
 
@@ -4361,9 +4349,20 @@ async def campana_enviar_lote(request: Request, campana_id: str):
     # Quien pagó desde que se armó la campaña ya no recibe un aviso de deuda.
     ya_pagaron = ({d.get("email") for d in vcorreo.sin_deuda(pendientes, valores, campana["asunto"], campana["cuerpo"])}
                   if es_socios else set())
+    retirados  = pdb.retirados_de([d["member_id"] for d in pendientes]) if es_socios else set()
 
     for d in pendientes:
         email    = d.get("email", "")
+        if es_socios and d["member_id"] in retirados:
+            fallidos_n += 1
+            pdb.campanas_col.update_one(
+                {"_id": ObjectId(campana_id)},
+                {"$set": {"destinatarios.$[el].estado": "fallido",
+                          "destinatarios.$[el].error": "No se envió: ya no es asociado"},
+                 "$inc": {"fallidos": 1}},
+                array_filters=[{"el.email": email, "el.estado": "pendiente"}],
+            )
+            continue
         if email in ya_pagaron:
             fallidos_n += 1
             pdb.campanas_col.update_one(

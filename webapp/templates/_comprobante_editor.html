@@ -929,7 +929,7 @@ function editorComprobante() {
     agregarLinea() { this.lineas.push(this.lineaVacia()); },
     async buscarSocio(ln) {
       if (ln.sSearch.length < 2) { ln.sResults = []; return; }
-      const r = await fetch('/api/members?search=' + encodeURIComponent(ln.sSearch));
+      const r = await fetch('/api/members?estado=todos&search=' + encodeURIComponent(ln.sSearch));
       const d = await r.json();
       ln.sResults = (d.members || []).slice(0, 6);
     },
@@ -1003,7 +1003,7 @@ function editorComprobante() {
       const esFact = this.form.tipo === 'factura';
       const [rEmp, rSoc] = await Promise.all([
         fetch('/api/companies?q=' + encodeURIComponent(q)).then(r => r.json()),
-        esFact ? Promise.resolve({}) : fetch('/api/members?search=' + encodeURIComponent(q)).then(r => r.json()),
+        esFact ? Promise.resolve({}) : fetch('/api/members?estado=todos&search=' + encodeURIComponent(q)).then(r => r.json()),
       ]);
       this.empSearchRes = (rEmp || []).slice(0, 5);
       this.socSearchRes = esFact ? [] : (rSoc.members || []).slice(0, 6);

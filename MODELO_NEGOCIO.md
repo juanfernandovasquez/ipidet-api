@@ -51,8 +51,13 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
 
 ### 2.4 Estado del socio
 
-- **Activo** o **retirar** (se retira del padrón; por ejemplo, tras el proceso de pérdida de condición por deuda,
-  Estatuto art. 13 b).
+- **Activo** o **retirado del padrón** (renuncia, falta de pago —Estatuto art. 13 b—, fallecimiento, decisión del Consejo…).
+- **El retirado ya no es asociado y pierde todos los beneficios** (decisión del usuario, 2026-12-30): no está en el padrón,
+  no se le generan cuotas, no recibe comunicaciones de asociados ni constancia, y en la página web es una cuenta gratuita más.
+- Se registra fecha y motivo, y **IPIDET decide en cada caso** si se deja de cobrar lo que debía o sigue como deuda. Las
+  cuotas de años posteriores a la baja nunca se cobran. Sus pagos, comprobantes y asistencia se conservan.
+- Si vuelve, se **reincorpora** con su mismo N.º: se elige desde qué año paga y si vuelve a deber lo anterior.
+- Deber cuotas no retira a nadie automáticamente. Quien tiene un cargo en el consejo primero lo termina.
 - Ser socio activo da: precios de socio en eventos, grabaciones y biblioteca de socios, constancias de membresía,
   directorio de asociados, zona de socios de la página web. **Aunque deba cuotas** sigue siendo socio activo.
 
@@ -89,7 +94,7 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
 ### 4.1 La deuda de cada año
 
 - Cada año se genera un cobro por socio activo (desde su primera cuota), con la cuota de su categoría.
-- **Estados** (seis, 2026-12-10/24): pagado, debe, fraccionamiento, parcial, exonerado, retirar.
+- **Estados** (seis, 2026-12-10/24): pagado, debe, fraccionamiento, parcial, exonerado, retirar (baja: no se cobra).
 - **Descuentos**: un socio puede pagar menos que el precio (p. ej. pronto pago). Es un dato del cobro con motivo; no
   cambia su estado.
 - **Pago parcial**: paga a cuenta; queda «parcial» hasta completar.

@@ -73,7 +73,7 @@
     <a href="/members?vista=graficos" class="group bg-white rounded-2xl border border-slate-200 hover:border-brand-300 p-5 sm:p-6 flex flex-col gap-1.5 min-h-[176px] transition-colors">
       <span class="text-[13px] font-medium text-slate-600">Socios activos</span>
       <span class="font-display text-[38px] leading-tight font-semibold text-slate-900 tabular-nums">{{ d.socios.activos }}</span>
-      <span class="text-[13px] text-slate-600 tabular-nums">{{ altas[-2].n }} se incorporaron en {{ altas[-2].anio }} · {{ altas[-1].n }} en {{ altas[-1].anio }}</span>
+      <span class="text-[13px] text-slate-600 tabular-nums">{{ altas[-2].n }} se incorporaron en {{ altas[-2].anio }} · {{ altas[-1].n }} en {{ altas[-1].anio }}{% if d.socios.bajas %} · {{ d.socios.bajas }} baja{{ 's' if d.socios.bajas != 1 }} en {{ altas[-1].anio }}{% endif %}</span>
       {% if ve('postulantes') and conv.expediente %}
       <span class="mt-auto pt-3 border-t border-slate-100 text-[13px] text-slate-800"><strong class="font-semibold">+{{ conv.expediente }} en proceso de admisión</strong> · {{ conv.nombre }}</span>
       {% endif %}

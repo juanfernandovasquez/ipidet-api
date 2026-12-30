@@ -371,6 +371,7 @@ def _eventos(hoy: date) -> dict:
 # ── Socios ────────────────────────────────────────────────────────────────────
 
 def _socios(hoy: date) -> dict:
+    from webapp import bajas
     activos = list(pdb.members_col.find({"estado": "activo"}, {"ubicacion": 1, "fecha_ingreso": 1}))
     sedes: dict = defaultdict(int)
     for m in activos:
@@ -387,8 +388,8 @@ def _socios(hoy: date) -> dict:
             {"$group": {"_id": {"$year": "$fecha_ingreso"}, "n": {"$sum": 1}}}]):
         if str(d["_id"]) in altas:
             altas[str(d["_id"])] = d["n"]
-    return {"activos": total, "total": pdb.members_col.count_documents({}), "regiones": regiones,
-            "altas": [{"anio": a, "n": altas[a]} for a in anios]}
+    return {"activos": total, "total": pdb.members_col.count_documents({"estado": "activo"}), "regiones": regiones,
+            "altas": [{"anio": a, "n": altas[a]} for a in anios], "bajas": bajas.por_anio().get(str(hoy.year), 0)}
 
 
 # ── Próximas fechas ───────────────────────────────────────────────────────────

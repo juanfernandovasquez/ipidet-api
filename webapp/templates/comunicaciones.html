@@ -1436,7 +1436,7 @@
               <div class="text-xs text-slate-400 mb-0.5">Estado</div>
               <div class="font-medium"
                    :class="socioModal.estado === 'activo' ? 'text-green-600' : 'text-red-600'"
-                   x-text="socioModal.estado || '—'"></div>
+                   x-text="socioModal.estado === 'activo' ? 'Activo' : 'Retirado del padrón'"></div>
             </div>
           </div>
           <div>

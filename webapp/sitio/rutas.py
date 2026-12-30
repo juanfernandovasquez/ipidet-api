@@ -1277,7 +1277,7 @@ def api_postular(request: Request, tareas: BackgroundTasks):
                                           detalle="Pidió asociarse desde la web")
     except ValueError:
         # El correo figura en el padrón pero sin acceso de socio (retiro, dos fichas…): lo ve una persona.
-        return _error("Tu correo ya figura en nuestro padrón. Escríbenos y revisamos tu situación.")
+        return _error("Tu correo ya está registrado en IPIDET. Escríbenos y revisamos tu situación.")
     if creada:
         tareas.add_task(avisos.equipo, f"📝 Quiere asociarse (web)\n{p['nombre_completo']} <{p['email']}>")
     # Todo se completa en línea: solicitud, CV, documentos y firmas de los proponentes.

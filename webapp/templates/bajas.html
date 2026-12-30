@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Retirados del padrón — IPIDET{% endblock %}
+{% block heading %}<a href="/members" class="text-slate-400 hover:text-slate-600 mr-2">Socios</a><span class="text-slate-300 mr-2">/</span>Retirados del padrón{% endblock %}
+{% block header_actions %}
+{% if vista == 'registradas' %}<a href="/members/bajas/excel" class="btn-ghost text-sm"><i class="fa-solid fa-file-excel mr-1" aria-hidden="true"></i> Exportar</a>{% endif %}
+{% endblock %}
+{% block content %}
+<nav class="flex flex-wrap gap-2 mb-4" aria-label="Vistas">
+  <a href="/members/bajas" class="{{ 'btn-primary' if vista == 'registradas' else 'btn-ghost' }} text-sm">Retirados</a>
+  <a href="/members/bajas?vista=evaluar" class="{{ 'btn-primary' if vista == 'evaluar' else 'btn-ghost' }} text-sm">Asociados con deuda</a>
+</nav>
+
+{% if vista == 'registradas' %}
+<p class="text-sm text-slate-500 mb-4 max-w-3xl">Ya no son asociados ni tienen beneficios. {{ del_anio }} {{ 'baja' if del_anio == 1 else 'bajas' }} en {{ anio }}.
+  Para retirar a alguien, abre su ficha → «⋯» → «Dar de baja».</p>
+<form method="get" class="mb-4 max-w-sm"><input type="search" name="search" value="{{ search }}" class="input w-full" placeholder="Buscar por nombre o N.º" aria-label="Buscar"></form>
+<div class="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
+  {% for x in filas %}
+  {% set b = x.baja %}
+  <a href="/members/{{ x.member_id }}" class="block px-4 sm:px-5 py-3 hover:bg-slate-50">
+    <div class="flex flex-wrap items-baseline justify-between gap-x-4">
+      <span class="font-medium text-slate-800">{{ x.nombre }} <span class="font-mono text-xs text-slate-400">{{ x.member_id }}</span></span>
+      {% if b.fecha %}<span class="text-sm text-slate-500">{{ b.fecha | format_fecha }}</span>{% else %}<span class="badge badge-amber">Falta registrar fecha y motivo</span>{% endif %}
+    </div>
+    <p class="text-sm text-slate-500">{% if b.fecha %}{{ b.motivo }}{% if b.debia %} · debía {{ b.debia | soles }}, {{ 'se dejó de cobrar' if b.deuda == 'cerrar' else 'se le sigue cobrando' }}{% endif %}{% else %}{{ x.notas | truncate(120) }}{% endif %}</p>
+  </a>
+  {% else %}
+  <p class="px-5 py-10 text-center text-slate-500">{{ 'Nadie retirado coincide con tu búsqueda.' if search else 'Nadie ha sido retirado del padrón.' }}</p>
+  {% endfor %}
+</div>
+
+{% else %}
+<div x-data="{ sel: [] }">
+  <p class="text-sm text-slate-500 mb-4 max-w-3xl">Siguen siendo asociados, pero deben cuotas. La deuda por sí sola no retira a nadie: lo decide IPIDET.
+    {% if ve('comunicaciones') %}Antes puedes <a href="/comunicaciones?modo=cobranza&segmento={{ segmento }}&plantilla=cobranza_perdida_condicion" class="text-blue-700 hover:underline">enviarles el último aviso</a>.{% endif %}</p>
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+    <form method="get" x-ref="filtro" class="w-full sm:w-auto"><input type="hidden" name="vista" value="evaluar">
+      <select name="segmento" class="input w-full sm:w-auto" aria-label="Quiénes" @change="$refs.filtro.submit()">
+        {% for k, t in segmentos %}<option value="{{ k }}" {% if k == segmento %}selected{% endif %}>{{ t }}</option>{% endfor %}
+      </select></form>
+    {% if puede('members.baja') %}<button type="button" data-escribe class="btn-danger text-sm" :disabled="sel.length === 0" @click="$dispatch('abrir-baja', { ids: [...sel] })"
+      x-text="sel.length ? 'Dar de baja a ' + sel.length : 'Elige a quién dar de baja'"></button>{% endif %}
+  </div>
+  <div class="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
+    {% for x in filas %}
+    <div class="flex items-start gap-3 px-4 sm:px-5 py-3">
+      {% if puede('members.baja') %}<input type="checkbox" class="mt-1" value="{{ x.member_id }}" x-model="sel" aria-label="Elegir a {{ x.nombre }}">{% endif %}
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4">
+          <a href="/members/{{ x.member_id }}" class="font-medium text-blue-700 hover:underline">{{ x.nombre }}</a>
+          <span class="text-sm font-semibold text-red-600 tabular-nums">{{ x.debe | soles }}</span>
+        </div>
+        <p class="text-sm text-slate-500">Debe {{ x.periodos | join(', ') }} · {% if x.contacto %}última cobranza {{ x.contacto | format_fecha }}{% else %}nunca se le escribió por cobranza{% endif %}{% if not x.correo %} · sin correo que funcione{% endif %}{% if x.en_revision %} · informó un pago, por verificar{% endif %}</p>
+      </div>
+    </div>
+    {% else %}
+    <p class="px-5 py-10 text-center text-slate-500">Ningún asociado en este grupo.</p>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block fuera_del_contenido %}{% include "_baja_modal.html" %}{% endblock %}

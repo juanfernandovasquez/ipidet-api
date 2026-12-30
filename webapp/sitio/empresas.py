@@ -95,7 +95,7 @@ def socios(acc: dict) -> list[dict]:
     """Los socios ligados a las sociedades del grupo, con lo que la empresa puede ver y pagar."""
     from webapp.sitio import ordenes
     por_id = {s["id"]: s for s in acc["sociedades"]}
-    miembros = list(db.members.find({"empresa_id": {"$in": list(por_id)}},
+    miembros = list(db.members.find({"estado": "activo", "empresa_id": {"$in": list(por_id)}},
                                     {"member_id": 1, "apellidos": 1, "nombres": 1, "dni": 1, "estado": 1, "empresa_id": 1})
                     .sort([("apellidos", 1), ("nombres", 1)]))
     mids = [m["member_id"] for m in miembros]
@@ -138,7 +138,7 @@ def ficha(request: Request, company_id: str):
         raise HTTPException(404)
     grupo = sociedades_del_grupo(c)
     ids = [str(s["_id"]) for s in grupo]
-    ligados = list(db.members.find({"empresa_id": {"$in": ids}},
+    ligados = list(db.members.find({"estado": "activo", "empresa_id": {"$in": ids}},
                                    {"member_id": 1, "apellidos": 1, "nombres": 1, "dni": 1, "estado": 1, "empresa_id": 1})
                    .sort([("apellidos", 1)]))
     # Sugerencias (se confirman a mano): pagó la empresa o su centro de trabajo menciona el nombre o el grupo.

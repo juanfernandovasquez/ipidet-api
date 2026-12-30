@@ -188,6 +188,21 @@ def revisar(desde: str, ve=lambda seccion: True) -> list[dict]:
                 "cuotas, pagos a cuenta o comprobante, revísalo en Cobranzas.",
                 filas)
 
+        # Bajas (webapp/bajas.py)
+        agregar("baja_sin_datos", "members", "Retirados del padrón sin fecha ni motivo",
+                "Se marcaron para retirar antes de que existiera el registro de bajas.",
+                "Abre la ficha y usa «Registrar su baja», o «Reincorporar» si sigue siendo socio.",
+                [de_socio(m["member_id"], "Falta registrar su baja") for m in db.members.find(
+                    {"estado": {"$ne": "activo"}, "baja": {"$exists": False}}, {"member_id": 1})])
+        con_historial = set(db.members.distinct("member_id", {"bajas_anteriores.0": {"$exists": True}}))
+        agregar("cuota_baja_activo", "members", "Socios activos con una cuota marcada como baja",
+                "Esa cuota no se le cobra, pero en el padrón sigue activo.",
+                "Si ya no es socio, dale de baja en su ficha. Si lo sigue siendo, corrige el estado de esa cuota en Cobranzas.",
+                [de_socio(p["member_id"], f"Cuota {p.get('periodo')}") for p in db.payments.find(
+                    {"estado": "retirar", "member_id": {"$in": list(activos)}}, {"member_id": 1, "periodo": 1})
+                 # Quien volvió conserva cerradas las cuotas de antes de su baja: eso es correcto
+                 if p["member_id"] not in con_historial])
+
         # Primera cuota: antes de ella no existe cobro (reemplaza al antiguo «N/A»)
         antes, raros = [], []
         for p in db.payments.find({}, {"member_id": 1, "periodo": 1, "estado": 1}):

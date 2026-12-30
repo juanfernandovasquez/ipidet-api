@@ -122,7 +122,7 @@
           <td class="px-4 py-3">
             <a href="/members/{{ r.member_id }}" class="text-blue-600 hover:underline font-medium">{{ r.apellidos }}, {{ r.nombres }}</a>
             <div class="text-xs text-slate-500 font-mono whitespace-nowrap">{{ r.member_id }}
-              {% if r.estado_socio and r.estado_socio != 'activo' %}<span class="badge badge-gray ml-1">{{ r.estado_socio }}</span>{% endif %}</div>
+              {% if r.estado_socio and r.estado_socio != 'activo' %}<span class="badge badge-gray ml-1">{{ r.estado_socio | estado_socio }}</span>{% endif %}</div>
           </td>
           <td class="px-4 py-3">
             <div class="font-mono text-xs text-slate-700 {{ 'line-through text-slate-400' if r.estado != 'habilitado' }}">{{ r.email }}</div>

@@ -236,7 +236,7 @@ def cuenta_del_socio(member_id: str) -> dict:
         pagos.append(fila)
     return {"aviso": "Datos de la cuenta de quien escribe (verificado por su email). Solo para el borrador: "
                      "el equipo lo revisa antes de enviar.",
-            "estado_del_socio": socio.get("estado") or "", "tipo_socio": socio.get("tipo_socio") or "",
+            "estado_del_socio": catalogos.ESTADOS_SOCIO.get(socio.get("estado"), socio.get("estado") or ""), "tipo_socio": socio.get("tipo_socio") or "",
             "pagos_por_periodo": pagos,
             "medios_de_pago": catalogos.get_catalogo("medios_pago"),
             "cuentas_de_ipidet": _cuentas()}
@@ -275,8 +275,12 @@ def remitente(correo: dict, hilo: list[dict]) -> tuple[dict, dict]:
     vinculos: dict = {}
     socio = agente_db.buscar_socio_por_email(email)
     contexto: dict = {"email": email, "nombre_visible": correo.get("de_nombre", ""),
-                      "es_socio_de_ipidet": bool(socio)}
-    if socio:
+                      "es_socio_de_ipidet": bool(socio and socio.get("estado") == "activo")}
+    if socio and socio.get("estado") != "activo":     # retirado del padrón: sin datos de cuenta y siempre lo ve el equipo
+        vinculos.update(member_id=socio["member_id"], exasociado=True)
+        contexto["fue_asociado"] = ("Fue asociado y hoy no lo es: no tiene los beneficios de asociado. No afirmes por qué ni cuándo salió; "
+                                    "si quiere volver o pregunta por su situación, dile que el equipo revisará su caso.")
+    elif socio:
         vinculos["member_id"] = socio["member_id"]
         if catalogos.get_agente_config().get("datos_socio_en_borradores", True):
             if correo.get("remitente_verificado"):

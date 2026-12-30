@@ -19,7 +19,6 @@
   "cuota_desde":      member.cuota_desde or "",
   "lugar":            lugar_form.lugar,
   "pais":             lugar_form.pais,
-  "estado":           member.estado or "activo",
   "dni":              member.dni or "",
   "fecha_ingreso":    member.fecha_ingreso[:10] if member.fecha_ingreso else "",
   "fecha_nacimiento": member.fecha_nacimiento[:10] if member.fecha_nacimiento else "",
@@ -88,15 +87,8 @@
           </div>
           <div class="flex flex-wrap items-center gap-1.5 mt-2.5">
             {# Estado badge #}
-            {% set _ecls = {
-              "activo":      "bg-emerald-50 text-emerald-700 ring-emerald-200",
-              "retirar":     "bg-rose-50 text-rose-700 ring-rose-200",
-              "inactivo":    "bg-slate-100 text-slate-600 ring-slate-200",
-              "en_revision": "bg-violet-50 text-violet-700 ring-violet-200",
-            }.get(member.estado, "bg-slate-100 text-slate-500 ring-slate-200") %}
-            {% set _elbl = {
-              "activo":"Activo","retirar":"Retirar","inactivo":"Inactivo","en_revision":"En revisión"
-            }.get(member.estado, member.estado or "—") %}
+            {% set _ecls = "bg-emerald-50 text-emerald-700 ring-emerald-200" if member.estado == 'activo' else "bg-slate-100 text-slate-600 ring-slate-200" %}
+            {% set _elbl = member.estado | estado_socio %}
             <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ring-1 {{ _ecls }}">
               <i class="fa-solid fa-circle text-[5px]"></i> {{ _elbl }}
             </span>
@@ -172,6 +164,7 @@
                 Enviar estado de cuenta
               </a>
               {% endif %}
+              {% if member.estado == 'activo' %}
               <div class="my-1 border-t border-slate-100"></div>
               <button type="button" data-escribe
                       @click="open = false; $dispatch('open-constancia')"
@@ -179,13 +172,45 @@
                 <i class="fa-solid fa-certificate text-violet-500 text-xs w-4 text-center"></i>
                 Enviar Constancia
               </button>
+              {% if puede('members.baja') %}
+              <button type="button" data-escribe data-id="{{ member.member_id }}"
+                      @click="open = false; $dispatch('abrir-baja', { ids: [$el.dataset.id] })"
+                      class="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors">
+                <i class="fa-solid fa-user-slash text-xs w-4 text-center"></i>
+                Dar de baja
+              </button>
+              {% endif %}
+              {% endif %}
             </div>
           </div>
         </div>
       </div>
 
+      {% if member.estado != 'activo' %}
+      {% set b = member.baja or {} %}
+      <div class="px-4 sm:px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-start justify-between gap-3">
+        <div class="text-sm text-slate-700 min-w-0">
+          <p class="font-semibold text-slate-800">Ya no es asociado: retirado del padrón{% if b.fecha %} el {{ b.fecha | format_fecha }}{% endif %}</p>
+          {% if b.fecha %}
+          <p class="mt-0.5">{{ b.motivo }}{% if b.nota %}. {{ b.nota }}{% endif %}{% if b.sustento %} · <a href="{{ b.sustento }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline">Ver sustento</a>{% endif %}</p>
+          <p class="mt-0.5 text-slate-500">{% if b.debia %}Al salir debía {{ b.debia | soles }} ({{ b.periodos_debia | join(', ') }}): {{ 'se dejó de cobrar' if b.deuda == 'cerrar' else 'se le sigue cobrando' }}.{% else %}Al salir no debía nada.{% endif %}</p>
+          {% else %}<p class="mt-0.5">Falta registrar cuándo y por qué.</p>{% endif %}
+        </div>
+        {% if puede('members.baja') %}
+        <div class="flex flex-wrap gap-2 w-full sm:w-auto">
+          {% if b.fecha %}<button type="button" data-escribe class="btn-ghost text-sm" data-baja='{{ {"id": member.member_id, "fecha": b.fecha, "motivo": b.motivo, "nota": b.nota or "", "sustento": b.sustento or ""} | tojson }}'
+            @click="$dispatch('corregir-baja', JSON.parse($el.dataset.baja))">Corregir</button>
+          {% else %}<button type="button" data-escribe class="btn-ghost text-sm" data-id="{{ member.member_id }}" @click="$dispatch('abrir-baja', { ids: [$el.dataset.id] })">Registrar su baja</button>{% endif %}
+          <button type="button" data-escribe class="btn-primary text-sm" data-id="{{ member.member_id }}" data-nombre="{{ member.nombres }} {{ member.apellidos }}"
+            data-cerrados='{{ (b.pagos_cerrados or []) | map(attribute="periodo") | list | tojson }}'
+            @click="$dispatch('reincorporar', { id: $el.dataset.id, nombre: $el.dataset.nombre, cerrados: JSON.parse($el.dataset.cerrados) })">Reincorporar</button>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+
       {# ─ Contactarlo #}
-      <div class="px-4 sm:px-6 pb-4 flex flex-wrap gap-2">
+      <div class="px-4 sm:px-6 pb-4 {{ 'pt-4' if member.estado != 'activo' }} flex flex-wrap gap-2">
         {% if ve('comunicaciones') and correo %}<a href="/comunicaciones?pre_member_id={{ member.member_id }}" class="btn-ghost text-sm"><i class="fa-solid fa-envelope mr-1.5"></i>Escribirle</a>{% endif %}
         {% if whatsapp %}<a href="{{ whatsapp }}" target="_blank" rel="noopener noreferrer" class="btn-ghost text-sm"><i class="fa-brands fa-whatsapp mr-1.5"></i>WhatsApp</a>{% endif %}
         {% if ve('comunicaciones') and correo and web_socio and not conexion %}<a href="/comunicaciones?pre_member_id={{ member.member_id }}&plantilla=invitacion_web" class="btn-ghost text-sm"><i class="fa-solid fa-globe mr-1.5"></i>Invitar a la página web</a>{% endif %}
@@ -208,13 +233,14 @@
         <div class="text-xs text-slate-500 mt-0.5">{% if cs.exigible > 0 %}{{ cs.lineas | map(attribute='periodo') | join(', ') }}{% else %}Aún no vence{% endif %}</div>
         {% elif cs.a_cargo_empresa %}<div class="font-semibold text-slate-800 mt-1">A cargo de su empresa</div><div class="text-xs text-slate-500 mt-0.5">Factura al crédito</div>
         {% elif cs.en_revision %}<div class="font-semibold text-amber-700 mt-1">Pago por verificar</div><div class="text-xs text-slate-500 mt-0.5">Lo informó en la página web</div>
+        {% elif member.estado != 'activo' %}<div class="font-semibold text-slate-800 mt-1">Sin deuda</div><div class="text-xs text-slate-500 mt-0.5">Ya no se le cobra</div>
         {% elif member.payments %}<div class="font-semibold text-emerald-700 mt-1">Al día</div><div class="text-xs text-slate-500 mt-0.5">No debe ninguna cuota</div>
         {% else %}<div class="font-semibold text-slate-800 mt-1">Sin cobros</div><div class="text-xs text-slate-500 mt-0.5">Ninguno registrado</div>{% endif %}
       </button>
       <button type="button" @click="ir('web')" class="text-left bg-white rounded-xl border border-slate-200 p-4 hover:border-slate-300">
         <div class="text-xs text-slate-500">Página web</div>
         {% if conexion %}<div class="font-semibold text-slate-800 mt-1">{{ conexion.ultima | format_fecha }}</div>
-        <div class="text-xs mt-0.5 {{ 'text-slate-500' if conexion.completa and web_socio else 'text-amber-700' }}">{% if not web_socio %}No lo reconoce como socio{% elif conexion.completa %}Última visita{% else %}No completó su cuenta{% endif %}</div>
+        <div class="text-xs mt-0.5 {{ 'text-slate-500' if member.estado != 'activo' or (conexion.completa and web_socio) else 'text-amber-700' }}">{% if member.estado != 'activo' %}Sin acceso de asociado{% elif not web_socio %}No lo reconoce como socio{% elif conexion.completa %}Última visita{% else %}No completó su cuenta{% endif %}</div>
         {% else %}<div class="font-semibold text-slate-800 mt-1">Nunca ingresó</div><div class="text-xs text-slate-500 mt-0.5">{{ 'Se le puede invitar' if correo and web_socio else 'Sin correo para ingresar' if not correo else 'Hoy no podría ingresar' }}</div>{% endif %}
       </button>
       <button type="button" @click="ir('eventos')" class="text-left bg-white rounded-xl border border-slate-200 p-4 hover:border-slate-300">
@@ -827,11 +853,8 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Estado</label>
-            <select x-model="form.estado" class="input w-full text-sm">
-              <option value="activo">Activo</option>
-              <option value="retirar">Retirar</option>
-              {% if member.estado and member.estado not in ('activo', 'retirar') %}<option value="{{ member.estado }}">{{ member.estado }}</option>{% endif %}
-            </select>
+            <p class="text-sm text-slate-700 py-2">{{ member.estado | estado_socio }}</p>
+            <p class="text-[11px] text-slate-500">Se cambia con «Dar de baja» en el menú «⋯» de la ficha.</p>
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">Categoría</label>
@@ -962,7 +985,6 @@ function memberPage() {
       cuota_desde:      raw.cuota_desde      || '',
       lugar:            raw.lugar            || '',
       pais:             raw.pais             || '',
-      estado:           raw.estado           || 'activo',
       dni:              raw.dni              || '',
       fecha_ingreso:    (raw.fecha_ingreso    || '').slice(0, 10),
       fecha_nacimiento: (raw.fecha_nacimiento || '').slice(0, 10),
@@ -1172,3 +1194,4 @@ function memberPage() {
 {% endif %}
 
 {% endblock %}
+{% block fuera_del_contenido %}{% include "_baja_modal.html" %}{% endblock %}

@@ -158,7 +158,7 @@ def generar_de_socio(member_id: str, tratamiento: str) -> bytes:
     """El PDF de la constancia de un socio, con la fecha de hoy. No guarda nada (decisión del usuario: no hay
     historial de constancias). Lo usan el panel (para enviarla por correo) y la página web (Mi cuenta)."""
     from config.mongo_client import db
-    socio = db.members.find_one({"member_id": member_id})
+    socio = db.members.find_one({"member_id": member_id, "estado": "activo"})   # solo acredita a quien es asociado hoy
     if not socio:
         raise ValueError("Socio no encontrado.")
     return generar_constancia_pdf(

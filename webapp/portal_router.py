@@ -55,7 +55,7 @@ def build_member_status(email: str, wp_user_id: int = None) -> dict:
         return cached
 
     member = _find_member(email, wp_user_id)
-    if not member:
+    if not member or member.get("estado") != "activo":     # retirado del padrón = ya no es socio
         return {"found": False, "email": email}
 
     # Botón de pago: el producto del propio pago (FK producto_id), el mismo con que Cobranzas calcula

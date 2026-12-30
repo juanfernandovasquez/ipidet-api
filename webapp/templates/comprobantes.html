@@ -677,7 +677,7 @@ async function actualizarListaComprobantes() {
          quitarItemXml(p, j) { p.items.splice(j, 1); },
          async buscarSocioXml(item) {
            if (item.sSearch.length < 2) { item.sResults = []; return; }
-           const r = await fetch('/api/members?search=' + encodeURIComponent(item.sSearch));
+           const r = await fetch('/api/members?estado=todos&search=' + encodeURIComponent(item.sSearch));
            const d = await r.json();
            item.sResults = (d.members || []).slice(0, 6);
          },

@@ -414,6 +414,7 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
                                          "datos_faltantes")},
         # Usó la cuenta del socio (solo lectura): siempre sensible y nunca sale sola.
         "uso_cuenta_del_remitente": bool(vinculos.get("uso_cuenta_socio") and analisis.get("uso_cuenta_del_remitente")),
+        "exasociado": bool(vinculos.get("exasociado")),
         "tramites_propios": bool(vinculos.get("tramites_propios")),
         "fuentes_titulos": {f: fuentes[f]["titulo"] for f in analisis.get("fuentes_usadas") or [] if f in fuentes},
         # Consultas de solo lectura a la plataforma: lo que salga de ahí siempre lo revisa el equipo.
@@ -630,6 +631,8 @@ def _motivos_para_no_enviar_solo(cfg: dict, doc: dict, fuentes: dict) -> list[st
         motivos.append("Toca datos personales, dinero o temas internos")
     if doc.get("uso_cuenta_del_remitente"):
         motivos.append("Usa datos de la cuenta del socio: siempre lo revisa el equipo")
+    if doc.get("exasociado"):
+        motivos.append("Fue asociado y ya no lo es: lo revisa el equipo")
     if doc.get("tramites_propios"):
         motivos.append("Tiene una postulación o una inscripción: lo revisa el equipo")
     if doc.get("consultas_usadas"):

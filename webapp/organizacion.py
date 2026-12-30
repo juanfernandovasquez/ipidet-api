@@ -212,8 +212,11 @@ def firma_privada():
 def _fila_desde_form(member_id: str, cargo: str, desde: str, hasta: str, notas: str,
                      foto_url: str = "") -> dict | str:
     member_id = (member_id or "").strip().upper()
-    if not db.members.find_one({"member_id": member_id}, {"_id": 1}):
+    socio = db.members.find_one({"member_id": member_id}, {"estado": 1})
+    if not socio:
         return f"No existe el socio {member_id or '(vacío)'}: elígelo del buscador."
+    if socio.get("estado") != "activo" and (not (hasta or "").strip() or hasta.strip() >= _hoy()):
+        return "Fue retirado del padrón: un cargo del consejo lo ocupa un asociado."
     cargo = (cargo or "").strip()
     if not cargo:
         return "Falta el cargo."

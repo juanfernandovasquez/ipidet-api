@@ -20,7 +20,7 @@
     <a href="/members/{{ d.member_id }}" class="text-blue-700 hover:underline font-medium">{{ d.nombre }}</a>
     <div class="text-xs text-slate-500">{{ d.titulo }}{% if d.titulo and d.centro_trabajo %} · {% endif %}{{ d.centro_trabajo }}</div>
     {% if not d.existe_socio %}<span class="badge badge-red">No está en el padrón</span>
-    {% elif d.estado_socio and d.estado_socio != 'activo' %}<span class="badge badge-amber">Socio {{ d.estado_socio }}</span>{% endif %}
+    {% elif d.estado_socio and d.estado_socio != 'activo' %}<span class="badge badge-amber">{{ d.estado_socio | estado_socio }}</span>{% endif %}
     {% if d.existe_socio %}
     <details class="mt-1">
       <summary class="text-xs text-blue-600 cursor-pointer">{{ 'Cambiar foto' if d.foto_at or d.foto_url else 'Agregar foto' }}</summary>

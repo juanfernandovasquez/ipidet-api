@@ -6,6 +6,7 @@
 <span class="text-sm text-slate-400 font-medium tabular-nums">{{ total }} socio{% if total != 1 %}s{% endif %}</span>
 
 <a href="/members?vista=graficos" class="btn-ghost text-sm"><i class="fa-solid fa-chart-column mr-1" aria-hidden="true"></i> Estadísticas</a>
+<a href="/members/bajas" class="btn-ghost text-sm"><i class="fa-solid fa-user-slash mr-1" aria-hidden="true"></i> Retirados</a>
 
 <a href="/comunicaciones?from_members=1&{{ filtros_url }}"
    class="inline-flex items-center gap-2 text-sm font-medium px-3.5 py-2 rounded-lg
@@ -43,13 +44,12 @@
 {% set ops_alt = [("con_alt","Tiene alterno"),("alt_ok","Alterno funciona"),("alt_rebotado","Alterno rebotó o inhabilitado"),("sin_alt","Sin alterno")] %}
 {% set ops_dni = [("si","Con DNI"),("no","Sin DNI")] %}
 {% set ops_cel = [("si","Con celular"),("no","Sin celular")] %}
-{% set ops_estado = [("activo","Activo"),("retirar","Retirar")] %}
 {% set ops_lugar = [] %}{% for ub in ubicaciones %}{% set _ = ops_lugar.append((ub, ub)) %}{% endfor %}
 {% set ops_pago = [] %}{% for k, v in status_labels.items() %}{% set _ = ops_pago.append((k, v[0])) %}{% endfor %}
 {% set puestos = [("tipo_socio","Categoría",tipo_socio,ops_categoria),("email_est","Correo principal",email_est,ops_correo),
                   ("alt_email_est","Correo alterno",alt_email_est,ops_alt),("tiene_dni","DNI",tiene_dni,ops_dni),
                   ("tiene_celular","Celular",tiene_celular,ops_cel),("ubicacion","Lugar",ubicacion,ops_lugar),
-                  ("pago","Cuota " ~ periodo_actual,pago,ops_pago),("ingreso_web","Página web",ingreso_web,ops_web),("estado","Estado",estado,ops_estado)] %}
+                  ("pago","Cuota " ~ periodo_actual,pago,ops_pago),("ingreso_web","Página web",ingreso_web,ops_web)] %}
 {% set any_filter = search or (puestos | selectattr(2) | list) %}
 
 {% macro menu(campo, titulo, valor, opciones) %}
@@ -143,7 +143,6 @@
           <th class="px-3 py-3">{{ menu("ubicacion", "Lugar", ubicacion, ops_lugar) }}</th>
           <th class="px-3 py-3">{{ menu("pago", "Cuota " ~ periodo_actual, pago, ops_pago) }}</th>
           <th class="px-3 py-3">{{ menu("ingreso_web", "Página web", ingreso_web, ops_web) }}</th>
-          <th class="px-3 py-3">{{ menu("estado", "Estado", estado, ops_estado) }}</th>
 
         </tr>
       </thead>
@@ -255,23 +254,12 @@
             {% else %}<span class="text-slate-400">Nunca</span>{% endif %}
           </td>
 
-          {# Estado #}
-          <td class="px-3 py-3">
-            {% if m.estado == 'activo' %}
-            <span class="badge badge-green">Activo</span>
-            {% elif m.estado == 'retirar' %}
-            <span class="badge badge-slate">Retirar</span>
-            {% else %}
-            <span class="badge badge-gray">{{ m.estado }}</span>
-            {% endif %}
-          </td>
-
         </tr>
         {% else %}
         <tr>
-          <td colspan="9" class="px-4 py-12 text-center text-slate-400">
+          <td colspan="8" class="px-4 py-12 text-center text-slate-400">
             <i class="fa-solid fa-magnifying-glass text-2xl mb-2 block"></i>
-            No se encontraron socios con estos filtros.
+            No hay asociados con estos filtros.{% if search %} Si ya no es asociado, búscalo en <a href="/members/bajas?search={{ search | urlencode }}" class="text-blue-700 hover:underline">Retirados del padrón</a>.{% endif %}
           </td>
         </tr>
         {% endfor %}
@@ -446,9 +434,6 @@
         <input type="checkbox" x-model="cols.tipo_socio" class="rounded border-slate-300 text-blue-600">Categoría
       </label>
       <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-        <input type="checkbox" x-model="cols.estado" class="rounded border-slate-300 text-blue-600">Estado
-      </label>
-      <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
         <input type="checkbox" x-model="cols.pago_actual" class="rounded border-slate-300 text-blue-600">Pago {{ periodo_actual }}
       </label>
       <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
@@ -476,7 +461,7 @@ function membersExport() {
   return {
     cols: { id:true, apellidos:true, nombres:true, email_principal:true, email_alt:true,
             dni:true, celular:true, centro_trabajo:true, ubicacion:true,
-            tipo_socio:true, estado:true, pago_actual:true, ingreso_web:true },
+            tipo_socio:true, pago_actual:true, ingreso_web:true },
     exportar() {
       const selected = Object.keys(this.cols).filter(k => this.cols[k]);
       if (!selected.length) { alert('Selecciona al menos una columna.'); return; }

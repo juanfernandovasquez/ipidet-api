@@ -158,7 +158,7 @@ class Consultas:
         q = _filtro_texto(texto, ["apellidos", "nombres", "member_id", "emails.email", "centro_trabajo"])
         filas = db.members.find(q, {"member_id": 1, "apellidos": 1, "nombres": 1, "estado": 1, "tipo_socio": 1,
                                     "titulo": 1, "centro_trabajo": 1, "ubicacion": 1, "emails": 1}).limit(MAX_FILAS)
-        return [{"member_id": m.get("member_id"), "nombre": _nombre(m), "estado": m.get("estado"),
+        return [{"member_id": m.get("member_id"), "nombre": _nombre(m), "estado": catalogos.ESTADOS_SOCIO.get(m.get("estado"), m.get("estado")),
                  "tipo_socio": m.get("tipo_socio"), "titulo": m.get("titulo"), "centro_trabajo": m.get("centro_trabajo"),
                  "ubicacion": m.get("ubicacion"), "email": _email_principal(m)} for m in filas] or "Sin resultados."
 
@@ -173,7 +173,7 @@ class Consultas:
                                      {"numero": 1, "tipo": 1, "fecha_emision": 1, "monto_total": 1, "empresa": 1,
                                       "producto_nombre": 1, "estado": 1}).sort("fecha_emision", -1).limit(10)
         return {
-            "member_id": mid, "nombre": _nombre(m), "estado": m.get("estado"), "tipo_socio": m.get("tipo_socio"),
+            "member_id": mid, "nombre": _nombre(m), "estado": catalogos.ESTADOS_SOCIO.get(m.get("estado"), m.get("estado")), "tipo_socio": m.get("tipo_socio"),
             "titulo": m.get("titulo"), "centro_trabajo": m.get("centro_trabajo"), "ubicacion": m.get("ubicacion"),
             "celular": m.get("celular"), "linkedin": m.get("linkedin"),
             "emails": [{"email": e.get("email"), "estado": e.get("estado"), "principal": e.get("principal")}

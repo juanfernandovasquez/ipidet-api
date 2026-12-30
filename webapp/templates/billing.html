@@ -90,7 +90,7 @@
           <select name="estado_socio" class="input" @change="$refs.filterForm.submit()">
             <option value="" {% if not f.estado_socio %}selected{% endif %}>Todos</option>
             <option value="activo" {% if f.estado_socio == 'activo' %}selected{% endif %}>Activos</option>
-            <option value="retirar" {% if f.estado_socio == 'retirar' %}selected{% endif %}>Para retirar</option>
+            <option value="retirar" {% if f.estado_socio == 'retirar' %}selected{% endif %}>Retirados del padrón</option>
           </select>
         </div>
         <p class="text-xs text-slate-400 self-center basis-full">
@@ -230,6 +230,7 @@
           <td class="px-4 py-3">
             <a href="/members/{{ row.member_id }}"
                class="font-medium text-blue-700 hover:underline text-xs">{{ row.nombre_completo }}</a>
+            {% if row.estado_socio != 'activo' %}<span class="badge badge-gray">Retirado del padrón</span>{% endif %}
             <div class="text-slate-400 text-[11px] font-mono mt-0.5">{{ row.member_id }}</div>
             {% if row.centro_trabajo %}
             <div class="text-slate-400 text-[11px] mt-0.5 truncate max-w-[200px]">{{ row.centro_trabajo }}</div>
@@ -559,16 +560,11 @@
           Estado del socio
         </p>
         <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-wrap items-center gap-4">
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Estado</label>
-            <select x-model="estado_socio" class="input text-sm">
-              <option value="activo">Activo</option>
-              <option value="retirar">Retirar</option>
-            </select>
-          </div>
-          <p class="text-xs text-slate-400 self-end pb-1.5">Se guarda con el botón Guardar estado</p>
+          <span class="badge" :class="estado_socio === 'activo' ? 'badge-green' : 'badge-gray'"
+                x-text="estado_socio === 'activo' ? 'Asociado activo' : 'Retirado del padrón'"></span>
+          <p class="text-xs text-slate-500">La baja se registra en su ficha.</p>
           <a :href="'/members/' + member_id" target="_blank"
-             class="self-end pb-1.5 text-xs text-blue-600 hover:underline inline-flex items-center gap-1">
+             class="text-xs text-blue-600 hover:underline inline-flex items-center gap-1">
             Ver ficha <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
           </a>
         </div>
@@ -1082,7 +1078,7 @@ function billingModal() {
         fecha_emision_comprobante: f.fechaComp || '', link_constancia: f.link_constancia || '', medio: f.medio || '',
         banco_origen: f.banco_origen || '', operacion: f.operacion || '',
         empresa: emp ? (f.empresa || '') : '', empresa_id: emp ? (f.empresa_id || '') : '',
-        comprobante_emitido: f.comprobante_emitido === 'true', estado_socio: this.estado_socio,
+        comprobante_emitido: f.comprobante_emitido === 'true',
         comprobante_id: f.comprobante_id || '',
       };
     },

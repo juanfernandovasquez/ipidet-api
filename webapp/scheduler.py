@@ -80,12 +80,15 @@ async def _ejecutar_programados():
             if ya_pagaron:
                 logger.info("Programados: %s sin deuda, no se les envía", len(ya_pagaron))
 
+            from webapp import db as _pdb
+            retirados = _pdb.retirados_de([d.get("member_id", "") for d in destinatarios])   # ya no son asociados
+
             mensajes = []
             inline_atts: list = []
             for d in destinatarios:
                 email  = d.get("email", "")
                 nombre = d.get("nombre", "")
-                if not email or email in ya_pagaron:
+                if not email or email in ya_pagaron or d.get("member_id") in retirados:
                     continue
                 v           = valores.get(d.get("member_id", ""))
                 # El nombre puede venir de Público, donde lo escribe un tercero: va como texto.

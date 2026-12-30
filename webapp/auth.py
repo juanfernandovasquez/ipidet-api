@@ -44,6 +44,7 @@ NIVELES = {"ver": "Ver", "editar": "Ver y editar"}
 # («billing.emitir»), junto a las secciones. Se revisan en la ruta con `puede_req()` y en la plantilla con `puede()`.
 ACCIONES = [
     ("members.unir",              "members",        "Unir fichas duplicadas de socios"),
+    ("members.baja",              "members",        "Dar de baja y reincorporar socios"),
     ("postulantes.convocatorias", "postulantes",    "Eliminar convocatorias sin postulaciones"),
     ("billing.emitir",            "billing",        "Emitir comprobantes a SUNAT"),
     ("billing.anular",            "billing",        "Anular comprobantes, hacer notas de crédito y dar de baja facturas"),

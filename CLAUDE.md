@@ -770,7 +770,11 @@ cuota_desde      string    **Primera cuota**: el primer año que paga (2026-12-2
                            `migrate_primera_cuota.py` pasó los «N/A» a esto. Salud lista los cobros anteriores a la primera
                            cuota y los que no cuadran con la fecha de ingreso.
 fecha_nacimiento datetime | null
-estado           string    "activo" | "retirar"
+estado           string    "activo" | "retirar" (= retirado del padrón, `catalogos.ESTADOS_SOCIO`; filtro `| estado_socio`). Lo
+                           cambia solo `webapp/bajas.py` (ver «Bajas»)
+baja             {fecha, motivo, nota, sustento, deuda: cerrar|mantener|"", debia, periodos_debia[], pagos_cerrados[{payment_id,
+                 periodo, estado, saldo}], publico[], usuario, registrada_el}   solo mientras está retirado
+bajas_anteriores [{…baja, reingreso: {fecha, desde, deuda, nota, usuario}}]
 emails           [{
                    email:     string,
                    estado:    "habilitado" | "inhabilitado" | "rebotado",
@@ -786,6 +790,21 @@ linkedin         string    opcional; URL normalizada por db.normalizar_linkedin
 foto_at          int       si tiene foto de perfil (marca para refrescar la caché); foto_origen panel|web|linkedin
 created_at       datetime
 ```
+
+### Bajas (`webapp/bajas.py`, pedido del usuario, 2026-12-30)
+
+«Tiene que ser retirado del padrón. No es más un asociado. Pierde todos los beneficios además.»
+- **Un solo camino:** ficha → «⋯» → «Dar de baja», o varios desde Socios → Retirados → «Asociados con deuda». Nunca escribir
+  `members.estado` en otro lugar (se quitó de «Editar» y de Cobranzas). Motivos: catálogo `motivos_baja`.
+- **Solo es asociado quien está `activo`.** `get_members` (padrón, su Excel y `/api/members`) trae solo activos; `estado=todos`
+  es para facturar lo que un retirado quedó debiendo. Toda consulta nueva que decida un beneficio, un envío o una lista de
+  asociados filtra por `estado: "activo"`. Los registros de dinero (Cobranzas, Comprobantes, Bancos) sí lo conservan.
+- **Deuda: la decide la persona, sin valor por defecto.** `cerrar` pasa sus pagos a «retirar» por `update_payment` (R3);
+  `mantener` los deja en deuda. Los de años posteriores se cierran siempre, y `fuera_del_padron` impide crear otros.
+- **Impiden la baja:** cargo vigente en el consejo y pago web por verificar. Se avisa: factura a cargo de su empresa, cuota
+  adelantada, evento próximo y cuenta del panel.
+- En Público deja de ser socio y queda con `sin_avisos`; campañas y programados ya preparados lo saltan (`retirados_de`).
+- Un retirado no postula de nuevo: se reincorpora con su mismo N.º. Nada de esto envía correos. Pruebas: `tests/test_bajas.py`.
 
 ### 7.4 Colección `payments`
 
@@ -1200,7 +1219,8 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `POST` | `/members/{id}/emails/delete` | Eliminar un correo: si era el principal pasa a otro que funcione; copia en `members.emails_eliminados` y comentario |
 | `POST` | `/members/{id}/comentarios/add` | Agregar comentario |
 | `POST` | `/members/{id}/comentarios/{cid}/delete` | Eliminar comentario |
-| `POST` | `/members/{id}/estado` | Cambiar estado (activo/retirar) |
+| `GET` | `/members/bajas` | Retirados del padrón y asociados con deuda (`vista=evaluar`, `segmento`); `/revisar?ids=` y `/excel` |
+| `POST` | `/members/bajas` · `/members/{id}/baja/corregir` · `/members/{id}/reincorporar` | Dar de baja (uno o varios) · corregir · volver (acción `members.baja`) |
 | `POST` | `/members/{id}/dni` | Actualizar DNI |
 | `POST` | `/members/{id}/wp_user_id` | Vincular WP user ID |
 
@@ -1773,7 +1793,7 @@ Toda la plataforma requiere login, salvo `app._PUBLIC_PATHS` y `_PUBLIC_PREFIXES
 **Permisos (decisión del usuario, 2026-12-07)** — se gestionan en `/admin/users` (solo administradores):
 - **Nivel por sección:** `users.permisos` guarda `"seccion"` (= ver y editar) o `"seccion:ver"` (solo ver). Con «ver», el middleware rechaza todo lo que no sea GET (JSON 403 en fetch, o vuelve a la sección con `?error=`) y `base.html` muestra el aviso «Tienes permiso para ver esta sección» (`solo_lectura`). Helpers: `auth.leer_permisos`, `escribir_permisos`, `nivel(email, seccion)`, `nivel_en(permisos, seccion_o_tupla)`.
 - **La pantalla respeta «Ver»** (2026-12-22): `<html data-escritura>` lleva `auth.mapa_escritura(acc)` ([prefijo, puede] en el orden de `_PATH_MAP`) e `ipidet.js` desactiva los `<form method=post>` y corta los `fetch` que no sean GET hacia rutas que la cuenta no puede guardar (avisa en vez de fallar). En una sección con «Ver», `html.solo-lectura` oculta el `btn-primary` de la cabecera y todo lo marcado con `data-escribe` (un botón que abre un formulario para guardar). Un botón nuevo de ese tipo lleva `data-escribe`.
-- **Acciones delicadas** (`auth.ACCIONES`, decisión del usuario 2026-12-22): permisos de una acción dentro de una sección, que exigen además «Ver y editar» en ella; se guardan en `users.permisos` con su clave (`"billing.emitir"`) y también van en los perfiles. Hoy: `members.unir`, `postulantes.convocatorias`, `billing.emitir` (SUNAT), `billing.anular` (anular lo no borrador, notas de crédito, baja, definir efecto), `billing.eliminar`, `egresos.anular_pagado`, `egresos.configuracion`, `bancos.eliminar`, `comunicaciones.enviar` (envío masivo, programar, lotes de campaña, envío a Público; la prueba no), `sitio.pagos` (confirmar, observar, anular pagos web), `sitio.contenido` (publicar, ajustes, contenido, biblioteca), `sitio.cuentas_pago`, `configuracion.facturacion`. Un admin las tiene todas. En la ruta: `auth.puede_req(request, "…")` y, si falta, `app._sin_accion(accion, volver)`; en la plantilla: `puede('…')`. **Nunca** `user_role == "admin"` para una acción nueva: se agrega a `ACCIONES`. Solo `/admin/*` (usuarios y perfiles) queda para administradores.
+- **Acciones delicadas** (`auth.ACCIONES`, decisión del usuario 2026-12-22): permisos de una acción dentro de una sección, que exigen además «Ver y editar» en ella; se guardan en `users.permisos` con su clave (`"billing.emitir"`) y también van en los perfiles. Hoy: `members.unir`, `members.baja`, `postulantes.convocatorias`, `billing.emitir` (SUNAT), `billing.anular` (anular lo no borrador, notas de crédito, baja, definir efecto), `billing.eliminar`, `egresos.anular_pagado`, `egresos.configuracion`, `bancos.eliminar`, `comunicaciones.enviar` (envío masivo, programar, lotes de campaña, envío a Público; la prueba no), `sitio.pagos` (confirmar, observar, anular pagos web), `sitio.contenido` (publicar, ajustes, contenido, biblioteca), `sitio.cuentas_pago`, `configuracion.facturacion`. Un admin las tiene todas. En la ruta: `auth.puede_req(request, "…")` y, si falta, `app._sin_accion(accion, volver)`; en la plantilla: `puede('…')`. **Nunca** `user_role == "admin"` para una acción nueva: se agrega a `ACCIONES`. Solo `/admin/*` (usuarios y perfiles) queda para administradores.
 - **Comprobantes:** verlos (lista, PDF, Excel de contabilidad, registro de ventas, `/api/comprobantes`) pide Cobranzas, Fraccionamientos o Bancos (`auth.SECCIONES_COMPROBANTES`, tupla en `_PATH_MAP`); escribir, Cobranzas. El Inicio muestra cada bloque solo con su sección (`ve('billing')`…): sin Cobranzas no hay cifras de cobranza ni morosos.
 - **Secciones** (`auth.SECCIONES`, con su grupo): `dashboard`, `inbox`, `members`, `publico`, `postulantes`, `empresas`, `billing` (cobranzas y comprobantes), `fraccionamientos`, `productos`, `egresos`, `finanzas` (pedidos WordPress y sincronizar usuarios), `comunicaciones`, `eventos` (y ponentes), `asistente` (preguntar a la IA en el Inicio, sección 24), `marketing`, `faqs`, `redes`, `organizacion`, `sitio`, `alianzas`, `pendientes`, `salud`, `configuracion`. Se separaron de Socios/Cobranzas/Finanzas/Comunicaciones el 2026-12-07 (`auth.SEPARADAS_DE`, `migrate_permisos.py`: nadie perdió acceso).
 - **Rutas → sección:** `auth._PATH_MAP`, también las de `/api` (antes cualquier usuario con sesión podía llamar `/api/billing/*`). **Cerrado por defecto:** lo que no está en el mapa solo lo usa un administrador (R15). Libres para cualquier sesión (están en el mapa con `None`): `/`, `/mi-cuenta`, `/api/publico/tags`, `/api/buscar` (devuelve solo los grupos de las secciones que tiene, `app._SECCION_BUSQUEDA`) y `/api/members` (el buscador de socios de muchas pantallas: sin Socios ni Cobranzas solo recibe nombre, N.º, estado y correo principal, `_socio_para_elegir`; nunca DNI, teléfonos ni notas). **Toda ruta nueva con datos debe entrar a `_PATH_MAP`.**
@@ -2498,7 +2518,7 @@ Datos de un caso real, para no volver a descubrirlos. Los montos de ejemplo son 
 
 ## 32. Salud del ecosistema y pruebas {#salud}
 
-**`/salud`** (`webapp/salud.py`, permiso `salud`, 2026-12-23): registros a los que les falta la llave que los une con otro módulo (R16): pagos con empresa o comprobante escritos sin vínculo, pagos sin fecha, cuotas facturadas sin su pago, facturas sin empresa, líneas sin producto, pagos web sin comprobante, empresas por revisar, socios sin vincular a la empresa que pagó su cuota, banco sin conciliar, egresos sin operación o proveedor, socios sin correo habilitado, correos en dos fichas, socios activos sin categoría guardada, deudas con la cuota que no corresponde a su categoría, cobros anteriores a su primera cuota y cobros que no cuadran con su fecha de ingreso.
+**`/salud`** (`webapp/salud.py`, permiso `salud`, 2026-12-23): registros a los que les falta la llave que los une con otro módulo (R16): pagos con empresa o comprobante escritos sin vínculo, pagos sin fecha, cuotas facturadas sin su pago, facturas sin empresa, líneas sin producto, pagos web sin comprobante, empresas por revisar, socios sin vincular a la empresa que pagó su cuota, banco sin conciliar, egresos sin operación o proveedor, socios sin correo habilitado, correos en dos fichas, socios activos sin categoría guardada, retirados sin fecha ni motivo, socios activos con una cuota en «baja», deudas con la cuota que no corresponde a su categoría, cobros anteriores a su primera cuota y cobros que no cuadran con su fecha de ingreso.
 - **Solo lee.** No corrige ni sugiere a quién corresponde: enlaza a la pantalla donde se completa. No agregar botones de «corregir todo».
 - Mira desde el primer día del mes anterior (lo pasado no se corrige); `?desde=` cambia la fecha.
 - Cada revisión declara la sección donde se corrige y solo la ve quien la tiene. Un vínculo nuevo entre módulos lleva su revisión en `salud.revisar`.

@@ -93,12 +93,12 @@ def buscar_global(q: str, limite: int = 5) -> list:
                 for p in q.split()]
     socios = members_col.find(
         {"$or": [{"$and": palabras}, {"member_id": rx}, {"dni": rx}, {"emails.email": rx}]},
-        {"member_id": 1, "apellidos": 1, "nombres": 1, "emails": 1},
+        {"member_id": 1, "apellidos": 1, "nombres": 1, "emails": 1, "estado": 1},
     ).limit(limite)
     for m in socios:
         correo = next((e["email"] for e in m.get("emails", []) if e.get("principal")), "")
         salida.append({"grupo": "Socio", "titulo": f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip(),
-                       "detalle": " · ".join(x for x in (m["member_id"], correo) if x),
+                       "detalle": " · ".join(x for x in (m["member_id"], "Retirado del padrón" if m.get("estado") != "activo" else "", correo) if x),
                        "url": f"/members/{m['member_id']}", "icono": "fa-solid fa-user"})
     for e in companies_col.find({"$or": [{"nombre": rx}, {"razon_social": rx}, {"ruc": rx}]},
                                 {"nombre": 1, "ruc": 1}).limit(limite):
@@ -181,8 +181,9 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
                 {"member_id":   {"$regex": _re.escape(search), "$options": "i"}},
                 {"dni":         {"$regex": _re.escape(search), "$options": "i"}},
             ]
-    if estado:
-        query["estado"] = estado
+    # El padrón son los asociados activos: el retirado no aparece salvo que se pida («retirar» o «todos»)
+    if estado != "todos":
+        query["estado"] = estado or "activo"
     if ubicacion:
         query["ubicacion"] = {"$regex": f"^{_re.escape(ubicacion.strip())}$", "$options": "i"}
     if wp == "con":
@@ -721,15 +722,6 @@ def delete_comentario(member_id: str, comentario_id: str):
     )
 
 
-def update_member_estado(member_id: str, estado: str):
-    if estado not in ESTADOS_SOCIO:
-        raise ValueError("El estado del socio es «activo» o «retirar».")
-    members_col.update_one(
-        {"member_id": member_id},
-        {"$set": {"estado": estado}},
-    )
-
-
 def toggle_excluir_comunicaciones(member_id: str, excluir: bool):
     members_col.update_one(
         {"member_id": member_id},
@@ -796,29 +788,24 @@ def normalizar_linkedin(valor: str | None) -> str:
     return f"https://{host}{ruta}"
 
 
-ESTADOS_SOCIO = ("activo", "retirar")
-
-
 def update_member(member_id: str, fields: dict, usuario: str = "") -> None:
     """Edita la ficha. La ubicación (dónde vive hoy) se guarda como departamento o país (`extranjero`) y cambiarla no
-    cambia la categoría ni la cuota. La categoría no se edita aquí: `cambiar_categoria`."""
+    cambia la categoría ni la cuota. La categoría no se edita aquí (`cambiar_categoria`) ni el estado (`bajas`)."""
     if "linkedin" in fields:
         fields = {**fields, "linkedin": normalizar_linkedin(fields["linkedin"])}
-    actual = members_col.find_one({"member_id": member_id}, {"ubicacion": 1, "estado": 1, "cuota_desde": 1}) or {}
+    actual = members_col.find_one({"member_id": member_id}, {"ubicacion": 1, "cuota_desde": 1}) or {}
     if "ubicacion" in fields:
         v = " ".join(str(fields.get("ubicacion") or "").split())
         # Lo guardado antes de esta regla se respeta mientras no lo cambien
         fields = {**fields, "ubicacion": v if v == (actual.get("ubicacion") or "") and v
                   else normalizar_ubicacion(v, bool(fields.get("extranjero")))}
-    if "estado" in fields and fields["estado"] not in ESTADOS_SOCIO and fields["estado"] != actual.get("estado"):
-        raise ValueError("El estado del socio es «activo» o «retirar».")
     if "cuota_desde" in fields:
         cd = str(fields.get("cuota_desde") or "").strip()
         if cd and not _re.fullmatch(r"\d{4}", cd):
             raise ValueError("La primera cuota es un año (por ejemplo 2026).")
         fields = {**fields, "cuota_desde": cd}
     ALLOWED = {"apellidos", "nombres", "titulo", "centro_trabajo", "celular",
-               "ubicacion", "estado", "dni", "cuota_desde",
+               "ubicacion", "dni", "cuota_desde",
                "fecha_ingreso", "fecha_nacimiento", "wp_user_id", "linkedin", "sexo"}
     update: dict = {}
     unset:  dict = {}
@@ -1033,6 +1020,25 @@ def primera_cuota_posterior(socio: dict | None, periodo: str) -> bool:
     return bool(cd) and str(periodo or "") < cd
 
 
+def retirados_de(member_ids: list[str]) -> set[str]:
+    """Cuáles de estos ya no son asociados (para lo que se preparó antes de su baja: campañas y envíos programados)."""
+    ids = [i for i in member_ids if i]
+    return {m["member_id"] for m in members_col.find({"member_id": {"$in": ids}, "estado": {"$ne": "activo"}}, {"member_id": 1})} if ids else set()
+
+
+def fuera_del_padron(socio: dict | None, periodo: str) -> str:
+    """Por qué ese año no le corresponde cuota por una baja: es posterior a su baja, o cae entre su baja y el año desde
+    el que paga al volver («» = le corresponde)."""
+    per = str(periodo or "")
+    baja = str(((socio or {}).get("baja") or {}).get("fecha") or "")
+    if baja and per > baja[:4]:
+        return f"fue retirado del padrón el {baja[8:10]}/{baja[5:7]}/{baja[:4]}"
+    for b in (socio or {}).get("bajas_anteriores") or []:
+        if b.get("fecha") and b["fecha"][:4] < per < str((b.get("reingreso") or {}).get("desde") or ""):
+            return f"estuvo de baja: al volver paga desde {b['reingreso']['desde']}"
+    return ""
+
+
 def aplicar_primera_cuota(member_id: str, usuario: str = "") -> dict:
     """Antes de la primera cuota no existe cobro: borra los cobros de esos años que no tienen dinero ni documento
     (copia en `payments_eliminados`) y avisa en la ficha los que sí tienen (se revisan en Cobranzas; Salud los lista).
@@ -1120,8 +1126,8 @@ def generar_cobros_periodo(periodo: str) -> dict:
     """Crea registros 'debe' para todos los socios activos sin registro en ese período."""
     producto_por_tipo = {t: _producto_cuota_id(periodo, t) for t in catalogos.TIPOS_CUOTA}
 
-    activos = [m for m in members_col.find({"estado": "activo"}, {"member_id": 1, "ubicacion": 1, "tipo_socio": 1, "cuota_desde": 1})
-               if not primera_cuota_posterior(m, periodo)]   # antes de su primera cuota no existe cobro
+    activos = [m for m in members_col.find({"estado": "activo"}, {"member_id": 1, "ubicacion": 1, "tipo_socio": 1, "cuota_desde": 1, "bajas_anteriores": 1})
+               if not primera_cuota_posterior(m, periodo) and not fuera_del_padron(m, periodo)]   # antes de su primera cuota no existe cobro
     ultimas = _ultimas_cuotas()
     existentes = {
         p["member_id"]
@@ -2437,9 +2443,11 @@ def get_or_create_payment(member_id: str, periodo: str) -> str:
     existing = payments_col.find_one({"member_id": member_id, "periodo": periodo}, {"_id": 1})
     if existing:
         return str(existing["_id"])
-    socio = members_col.find_one({"member_id": member_id}, {"cuota_desde": 1}) or {}
+    socio = members_col.find_one({"member_id": member_id}, {"cuota_desde": 1, "baja": 1, "bajas_anteriores": 1}) or {}
     if primera_cuota_posterior(socio, periodo):
         raise ValueError(f"{member_id} aún no era socio en {periodo}: su primera cuota es la de {socio['cuota_desde']}.")
+    if (fuera := fuera_del_padron(socio, periodo)):
+        raise ValueError(f"{member_id} no tiene cuota {periodo}: {fuera}.")
     new_id = ObjectId()
     nuevo = {"_id": new_id, "member_id": member_id, "periodo": periodo, "estado": "debe",
              "created_at": datetime.now(timezone.utc)}
@@ -3641,6 +3649,8 @@ def inscribir_socio(evento_id: str, member_id: str) -> str | None:
     member = members_col.find_one({"member_id": member_id})
     if not member:
         return "Socio no encontrado"
+    if member.get("estado") != "activo":
+        return "Ya no es asociado: fue retirado del padrón"
     email = next((e["email"] for e in member.get("emails", [])
                   if e.get("estado") == "habilitado"), "")
     nombre = f"{member.get('apellidos', '')} {member.get('nombres', '')}".strip()
@@ -3917,8 +3927,11 @@ def sync_zoom_data(
     # Mapas de cruce con el padrón — email y DNI (una sola query)
     by_email: dict[str, str] = {}  # email_lower → member_id
     by_dni:   dict[str, str] = {}  # dni_limpio  → member_id
-    for m in members_col.find({}, {"member_id": 1, "emails": 1, "dni": 1}):
+    retirados: set[str] = set()    # conservan el vínculo con su ficha, pero ya no son socios
+    for m in members_col.find({}, {"member_id": 1, "emails": 1, "dni": 1, "estado": 1}):
         mid = m["member_id"]
+        if m.get("estado") != "activo":
+            retirados.add(mid)
         for e in m.get("emails", []):
             em = (e.get("email") or "").lower().strip()
             if em:
@@ -3950,7 +3963,7 @@ def sync_zoom_data(
             "registrado_at": r.get("create_time") or r.get("join_time", ""),
             "asistio":       asistio,
             "duracion_min":  duration_by_email.get(email) if asistio else None,
-            "es_socio":      member_id_val is not None,
+            "es_socio":      member_id_val is not None and member_id_val not in retirados,
             "match_via":     match_via,
         }
         if member_id_val:
@@ -6602,12 +6615,12 @@ _EMAIL_RX = _re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def socios_por_email(emails: list[str]) -> dict[str, str]:
-    """{email: member_id} de los emails que pertenecen a un socio (cualquiera de sus emails)."""
+    """{email: member_id} de los emails que pertenecen a un socio activo (cualquiera de sus emails)."""
     lista = list({(e or "").strip().lower() for e in emails if e})
     res: dict[str, str] = {}
     for i in range(0, len(lista), 500):
         parte = set(lista[i:i + 500])
-        for m in members_col.find({"emails.email": {"$in": list(parte)}}, {"member_id": 1, "emails.email": 1}):
+        for m in members_col.find({"estado": "activo", "emails.email": {"$in": list(parte)}}, {"member_id": 1, "emails.email": 1}):
             for e in m.get("emails") or []:
                 correo = (e.get("email") or "").strip().lower()
                 if correo in parte:
@@ -6714,7 +6727,12 @@ def _socio_con_email(email: str) -> dict | None:
     if not email:
         return None
     return members_col.find_one({"emails.email": {"$regex": f"^{_re.escape(email)}$", "$options": "i"}},
-                                {"member_id": 1, "nombres": 1, "apellidos": 1})
+                                {"member_id": 1, "nombres": 1, "apellidos": 1, "estado": 1})
+
+
+def _si_de_baja(socio: dict) -> str:
+    """Quien fue socio no postula de nuevo: se reincorpora en su ficha."""
+    return " (retirado del padrón: para que vuelva, usa «Reincorporar» en su ficha)" if socio.get("estado") != "activo" else ""
 
 
 def postulacion_abierta(prospecto_id: str) -> dict | None:
@@ -6763,7 +6781,7 @@ def crear_postulacion(prospecto_id: str, origen: str = "manual", usuario: str = 
         raise ValueError("Esta persona ya es socio de IPIDET")
     socio = _socio_con_email(persona.get("email", ""))
     if socio:
-        raise ValueError(f"Su correo ya pertenece al socio {socio.get('member_id')}: no se registra como postulante")
+        raise ValueError(f"Su correo ya pertenece al socio {socio.get('member_id')}{_si_de_baja(socio)}: no se registra como postulante")
     abierta = postulacion_abierta(prospecto_id)
     if abierta:
         if correo_id and correo_id not in (abierta.get("correo_ids") or []):

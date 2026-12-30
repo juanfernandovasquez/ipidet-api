@@ -32,8 +32,10 @@ ESTADOS_PAGO: dict[str, tuple[str, str]] = {
     "fraccionamiento": ("Fraccionamiento", "amber"),
     "parcial":         ("Parcial",         "blue"),
     "exonerado":       ("Exonerado",       "gray"),
-    "retirar":         ("Retirar",         "slate"),
+    "retirar":         ("Baja (no se cobra)", "slate"),
 }
+# Estado del socio en el padrón: valor guardado → cómo se muestra. Solo lo cambia webapp/bajas.py.
+ESTADOS_SOCIO = {"activo": "Activo", "retirar": "Retirado del padrón"}
 # «N/A» (no_aplica) se retiró el 2026-12-24: solo servía para «aún no era socio», que ahora es `members.cuota_desde`
 # (Primera cuota): antes de ese año no existe cobro. No se puede volver a escribir (update_payment lo rechaza).
 ESTADO_NO_APLICA_RETIRADO = "no_aplica"
@@ -63,6 +65,10 @@ CATALOGOS: dict[str, dict] = {
                              "ayuda": "Por qué se cobró menos que el precio del producto (Cobranzas y Preparar comprobante).",
                              "inicial": ["Pronto pago", "Convenio con la empresa", "Pago corporativo de varios socios",
                                          "Acuerdo del consejo directivo", "Caso especial"]},
+    "motivos_baja":         {"titulo": "Motivos de baja",          "formato": "texto",
+                             "ayuda": "Por qué un socio deja el padrón (Socios → Bajas).",
+                             "inicial": ["Renuncia voluntaria", "Falta de pago (Estatuto, art. 13 b)", "Fallecimiento",
+                                         "Decisión del Consejo Directivo", "Otro"]},
     "tipos_socio":          {"titulo": "Tipos de socio",           "formato": "valor_label",
                              "ayuda": "El tipo «filial» decide el botón de cuota de provincia en el portal de socios."},
     "tipos_empresa":        {"titulo": "Tipos de empresa",         "formato": "valor_label",
