@@ -21,7 +21,7 @@ _VACIAS = {"DE", "DEL", "LA", "LAS", "LOS", "EL", "Y", "E", "S", "A", "C", "SA",
 # Palabras que comparten muchas empresas: solas no identifican a nadie
 _GENERICAS = {"COMPANIA", "EMPRESA", "SERVICIOS", "GRUPO", "GROUP", "CORPORACION", "CONSULTORES", "CONSULTING", "CONSULTORIA",
               "ASESORES", "ASESORIA", "ASOCIADOS", "ABOGADOS", "ESTUDIO", "PROVEEDORES", "ABONO", "PERU", "PERUANA", "SOCIEDAD",
-              "INTERNATIONAL", "INTERNACIONAL", "NEGOCIOS", "TRIBUTARIOS", "CONTADORES", "AUDITORES", "ADVISORS", "ADVISORY"}
+              "ANONIMA", "CERRADA", "ABIERTA", "CIVIL", "LIMITADA", "RESPONSABILIDAD", "UNIVERSIDAD", "INTERNATIONAL", "INTERNACIONAL", "NEGOCIOS", "TRIBUTARIOS", "CONTADORES", "AUDITORES", "ADVISORS", "ADVISORY"}
 _SIN_NOMBRE = re.compile(r"^(EFECTIVO|TRANSF|BCO|BCR|CH O|CHEQUE|TLC|ABONO)")
 
 
@@ -55,30 +55,38 @@ def como_monto(texto: str) -> float | None:
 
 # ── Lo que dice el banco de quien paga ───────────────────────────────────────
 
-def quien_paga(descripcion: str) -> dict:
-    """{dni, ruc, palabras} que trae la descripción del abono."""
-    desc = (descripcion or "").upper()
+def quien_paga(mov) -> dict:
+    """{dni, ruc, palabras, nombre} de quien hizo el abono: lo que trae la descripción y, si se cargó «Pagos recibidos» de
+    Telecrédito, su nombre completo y su RUC o DNI (`bancos_ordenantes`). Acepta también solo la descripción."""
+    mov = {"descripcion": mov} if isinstance(mov, str) else mov or {}
+    desc, orden = (mov.get("descripcion") or "").upper(), mov.get("ordenante") or {}
     m = re.match(r"EFECTIVO0*((?:10|15|17|20)\d{9})$", desc.replace(" ", ""))
     palabras = [] if _SIN_NOMBRE.match(desc.strip()) else [
         p for p in normal(desc).split() if p not in _VACIAS and not re.search(r"\d", p)]
-    return {"dni": bancos_bcp.dni_depositante(desc), "ruc": m.group(1) if m else "", "palabras": palabras}
+    return {"dni": orden.get("dni") or bancos_bcp.dni_depositante(desc), "ruc": orden.get("ruc") or (m.group(1) if m else ""),
+            "palabras": palabras, "nombre": orden.get("nombre") or ""}
 
 
 def banco_de(descripcion: str) -> str:
-    """Letras del banco desde el que transfirieron: «TRANSF.BCO.BBVA» → BBVA, «BCO.INTEABONO PROVEEDO» → INTEABONO."""
-    m = re.match(r"(?:TRANSF\.?\s*)?BCO\.\s*([A-Z]{3,})", (descripcion or "").upper().strip())
+    """Letras del banco desde el que transfirieron: «TRANSF.BCO.BBVA» → BBVA. «BCO.INTEABONO PROVEEDO» no dice cuál es: es
+    un abono interbancario de proveedores (uno vino del BIF)."""
+    m = re.match(r"(?:TRANSF\.?\s*)?BCO\.\s*(?!INTEABONO)([A-Z]{3,})", (descripcion or "").upper().strip())
     return m.group(1) if m else ""
 
 
 def _es_banco(nombre: str, letras: str) -> bool:
-    """¿El banco del catálogo es el que abrevia el estado de cuenta? Por sus cuatro primeras letras («BCO.SCOT»)."""
+    """¿El banco del catálogo es el que abrevia el estado de cuenta? Por sus cuatro primeras letras («BCO.SCOT»), o por su
+    sigla («BIF» → BanBif)."""
+    if len(letras) == 3:
+        return _pegado(nombre).endswith(letras)
     return any(p[:4] == letras[:4] for p in normal(nombre).split() if len(p) >= 4 and p != "BANCO")
 
 
-def mismo_banco(descripcion: str, banco: str) -> bool | None:
+def mismo_banco(mov, banco: str) -> bool | None:
     """¿El abono viene del banco de origen anotado? None = el estado de cuenta no lo dice, o no se anotó."""
     from config import catalogos
-    letras = banco_de(descripcion)
+    mov = {"descripcion": mov} if isinstance(mov, str) else mov or {}
+    letras = _pegado((mov.get("ordenante") or {}).get("banco")) or banco_de(mov.get("descripcion"))
     if not letras or not banco:
         return None
     if _es_banco(banco, letras):
@@ -109,29 +117,53 @@ def _nombre_coincide(palabras: list[str], nombres: list[str]) -> int:
     return mejor
 
 
+def _nombre_completo_coincide(nombre: str, nombres: list[str]) -> int:
+    """El nombre completo de quien transfirió (Telecrédito) frente a los del comprobante. 2 = todas sus palabras propias
+    están; 1 = al menos dos (falta o sobra un nombre o un apellido); 0 = una sola no basta («ANA» no es nadie)."""
+    propias = {p for p in normal(nombre).split() if p not in _VACIAS and len(p) >= 3 and not _generica(p)}
+    mejor = 0
+    for n in nombres if propias else []:
+        comunes = propias & set(normal(n).split())
+        if comunes == propias:
+            return 2
+        if len(comunes) >= 2:
+            mejor = 1
+    return mejor
+
+
+def _claves_depositante(mov: dict) -> set[str]:
+    """Con qué se reconoce a un mismo depositante en dos abonos: su RUC, su DNI, su nombre o la misma descripción si trae
+    un nombre propio («TRANSF.BCO.BBVA» no es nadie)."""
+    q = quien_paga(mov)
+    return {k for k in (f"ruc:{q['ruc']}" if q["ruc"] else "", f"dni:{q['dni']}" if q["dni"] else "",
+                        f"nombre:{_pegado(q['nombre'])}" if q["nombre"] else "",
+                        f"desc:{_pegado(mov.get('descripcion'))}" if any(not _generica(p) for p in q["palabras"]) else "") if k}
+
+
 def _antes_pago(mov: dict, cache: dict) -> dict[str, str]:
-    """{cliente: fecha} de lo que ya se concilió con el mismo depositante (mismo DNI o RUC, o la misma descripción con
-    nombre). Quien pagó una vez por alguien suele volver a hacerlo."""
-    desc, q = _pegado(mov.get("descripcion")), quien_paga(mov.get("descripcion"))
-    if not (q["dni"] or q["ruc"] or any(not _generica(p) for p in q["palabras"])):
+    """{cliente: fecha} de lo que ya se concilió con el mismo depositante (`_claves_depositante`). Quien pagó una vez por
+    alguien suele volver a hacerlo. Quien deposita por muchos clientes (Niubiz, Expressnet) no dice nada de ninguno."""
+    claves = _claves_depositante(mov)
+    if not claves:
         return {}
     if "cruce_previos" not in cache:
         idx: dict = {}
         for m in cache["lote"].todos("bancos_movimientos"):
             if (m.get("monto") or 0) > 0 and (m.get("conciliacion") or {}).get("estado") == "conciliado":
-                idx.setdefault(_pegado(m.get("descripcion")), []).append(m)
+                for k in _claves_depositante(m):
+                    idx.setdefault(k, []).append(m)
         cache["cruce_previos"] = idx
     out: dict = {}
     por_id = {}
     for f in fichas(cache):
         por_id.setdefault(f["id"], f["cliente_clave"])
-    for m in cache["cruce_previos"].get(desc) or []:
+    for m in {str(m["_id"]): m for k in claves for m in cache["cruce_previos"].get(k) or []}.values():
         if str(m["_id"]) == str(mov.get("_id")):
             continue
         for cid in _comprobantes_de(m, cache):
             if por_id.get(cid):
                 out[por_id[cid]] = max(out.get(por_id[cid], ""), m["fecha"])
-    return out
+    return out if len(out) <= 3 else {}
 
 
 def _comprobantes_de(mov: dict, cache: dict) -> list[str]:
@@ -254,14 +286,29 @@ def fichas(cache: dict) -> list[dict]:
 
 # ── Cuánto se parecen un abono y un comprobante ──────────────────────────────
 
+def operaciones_de(mov: dict) -> set[str]:
+    """Los números de operación de un abono: el del BCP y, si vino de otro banco, el de ese banco (Telecrédito lo trae),
+    que es el que suele ver en su constancia quien pagó."""
+    ops = {bancos_bcp.normal_operacion(x) for x in (mov.get("operacion"), (mov.get("ordenante") or {}).get("operacion"))}
+    return {o for o in ops if re.search(r"\d", o)}
+
+
+def documento_es(mov: dict, numero: str) -> bool:
+    """¿El N.º de comprobante que escribió quien pagó es ese? «0000000F0010012» es F001-00012."""
+    serie, _, num = (numero or "").partition("-")
+    return bool(serie and num.isdigit() and re.search(
+        rf"{re.escape(serie.upper())}0*{int(num)}(?!\d)",
+        _pegado(mov.get("descripcion")) + " " + _pegado((mov.get("ordenante") or {}).get("documento"))))
+
+
 def por_constancia(mov: dict, f: dict) -> dict | None:
     """La constancia de ese comprobante con el N.º de operación de este abono (a lo más 45 días), si aún no se usó."""
-    op = bancos_bcp.normal_operacion(mov.get("operacion"))
-    if not re.search(r"\d", op) or op in f["_ops"]:
+    ops = operaciones_de(mov)
+    if not ops or ops & f["_ops"]:
         return None
     for x in f["constancias"]:
         d = _distancia(mov["fecha"], x.get("fecha") or f["pago"] or f["emision"])
-        if x["operacion_n"] == op and d is not None and abs(d) <= 45:
+        if x["operacion_n"] in ops and d is not None and abs(d) <= 45:
             return x
     return None
 
@@ -269,12 +316,11 @@ def por_constancia(mov: dict, f: dict) -> dict | None:
 def comparar(mov: dict, f: dict, previos: dict | None = None) -> dict:
     """{puntos, identidad, exacto, al_dia (fecha de pago registrada ese día o a uno), razones} entre un abono y la ficha de un comprobante."""
     puntos, identidad, razones = 0, 0, []
-    q = quien_paga(mov.get("descripcion"))
+    q = quien_paga(mov)
     if por_constancia(mov, f):
         identidad += 80
         razones.append(f"la operación {mov.get('operacion')} de su constancia")
-    serie, _, num = (f["numero_doc"] or "").partition("-")
-    if serie and num.isdigit() and re.search(rf"{re.escape(serie.upper())}0*{int(num)}(?!\d)", _pegado(mov.get("descripcion"))):
+    if documento_es(mov, f["numero_doc"]):
         identidad += 70
         razones.append(f"el banco trae el N.º {f['numero_doc']}")
     if q["ruc"] and q["ruc"] == f["ruc"]:
@@ -284,7 +330,7 @@ def comparar(mov: dict, f: dict, previos: dict | None = None) -> dict:
     if dni and dni.lstrip("0") in f["_dnis"]:
         identidad += 60
         razones.append("el DNI de quien depositó")
-    nombre = _nombre_coincide(q["palabras"], f["_nombres"])
+    nombre = max(_nombre_coincide(q["palabras"], f["_nombres"]), _nombre_completo_coincide(q["nombre"], f["_nombres"]))
     if nombre == 2:
         identidad += 50
         razones.append("el nombre de quien pagó")
@@ -312,7 +358,7 @@ def comparar(mov: dict, f: dict, previos: dict | None = None) -> dict:
     else:
         d = _distancia(mov["fecha"], f["emision"])
         puntos -= 30 if d is None else min(d // 3, 20) if d >= 0 else min(-d // 2, 25)
-    banco = mismo_banco(mov.get("descripcion"), f["banco_origen"])
+    banco = mismo_banco(mov, f["banco_origen"])
     if banco:
         puntos += 25
         razones.append(f"viene de {f['banco_origen']}, como dice el comprobante" if normal(f["banco_origen"]) != "OTRO"
@@ -402,7 +448,9 @@ def abonos_para(comprobante_id: str, cuota, q: str = "", cache: dict | None = No
             op = re.sub(r"\D", "", str(m.get("operacion") or ""))
             digitos = q.replace(" ", "")
             por_op = digitos.isdigit() and len(digitos) >= 3 and (digitos.lstrip("0") or "0") in op
-            texto = normal(m.get("descripcion")) + " " + normal(m.get("operacion"))
+            orden = m.get("ordenante") or {}
+            texto = " ".join(normal(x) for x in (m.get("descripcion"), orden.get("nombre"), orden.get("ruc"), orden.get("dni"), m.get("operacion")))
+            por_op = por_op or (digitos.isdigit() and len(digitos) >= 3 and (digitos.lstrip("0") or "0") in (orden.get("operacion") or ""))
             fecha = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})(?:[/-]\d{2,4})?", q)
             por_fecha = bool(fecha) and m["fecha"][5:10] == f"{int(fecha[2]):02d}-{int(fecha[1]):02d}"
             if not (por_op or por_fecha or _cumple(q, texto, [round(m["monto"], 2)])):
@@ -414,7 +462,7 @@ def abonos_para(comprobante_id: str, cuota, q: str = "", cache: dict | None = No
         d = _distancia(m["fecha"], f["pago"] or f["emision"])
         ligado = ", ".join(dict.fromkeys(numeros.get(i) or "?" for i in _comprobantes_de(m, cache))) if listo else ""
         filas.append({"id": str(m["_id"]), "fecha": m["fecha"], "hora": m.get("hora") or "", "operacion": m.get("operacion") or "",
-                      "con_numero": bool(ingresos.operacion_valida(m.get("operacion"))), "descripcion": m.get("descripcion") or "",
+                      "con_numero": bool(ingresos.operacion_valida(m.get("operacion"))), "descripcion": m.get("descripcion") or "", "ordenante": (m.get("ordenante") or {}).get("nombre") or "",
                       "monto": round(m["monto"], 2), "exacto": c["exacto"], "razones": c["razones"], "conciliado": listo,
                       "ligado": ligado or (conc.get("categoria") or "" if listo else ""), "varios": bool(regla),
                       "_puntos": c["puntos"] - (40 if regla else 0), "_identidad": c["identidad"],

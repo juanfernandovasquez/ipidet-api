@@ -6,7 +6,7 @@
 <a href="/bancos/comprobantes" class="btn-ghost flex items-center gap-2"><i class="fa-solid fa-file-invoice" aria-hidden="true"></i> Comprobantes y banco</a>
 <a href="/bancos/niubiz" class="btn-ghost flex items-center gap-2"><i class="fa-solid fa-credit-card" aria-hidden="true"></i> Abonos de Niubiz</a>
 <button type="button" class="btn-ghost flex items-center gap-2" onclick="document.getElementById('subir-movs').scrollIntoView({behavior: 'smooth'}); document.getElementById('archivo-movs').click()">
-  <i class="fa-solid fa-file-excel" aria-hidden="true"></i> Cargar movimientos (Excel)
+  <i class="fa-solid fa-file-excel" aria-hidden="true"></i> Cargar Excel del banco
 </button>
 <button type="button" class="btn-primary flex items-center gap-2" onclick="document.getElementById('subir-eecc').scrollIntoView({behavior: 'smooth'}); document.getElementById('archivo-eecc').click()">
   <i class="fa-solid fa-file-arrow-up" aria-hidden="true"></i> Subir estado de cuenta
@@ -158,21 +158,29 @@
   </section>
   {% endif %}
 
-  <!-- Movimientos previos (Excel del BCP) -->
-  <section id="subir-movs" class="bg-white rounded-2xl border border-slate-200 p-5 scroll-mt-20" x-data="{ nombre: '' }">
-    <h2 class="font-semibold text-slate-800 mb-1">Cargar movimientos durante el mes</h2>
-    <p class="text-xs text-slate-500 mb-4">El Excel «Últimos movimientos» del BCP, del rango que quieras (una semana, lo que va del mes). Si se cruza con otra
-      descarga, lo repetido no se vuelve a registrar. Quedan como <b>previos</b> hasta que subas el estado de cuenta del mes, que los confirma.</p>
+  <!-- Durante el mes: movimientos, pagos recibidos y Niubiz. Se reconocen por su contenido (bancos._cargar_archivos) -->
+  <section id="subir-movs" class="bg-white rounded-2xl border border-slate-200 p-5 scroll-mt-20" x-data="{ nombres: [] }">
+    <h2 class="font-semibold text-slate-800 mb-1">Actualizar el banco durante el mes</h2>
+    <p class="text-xs text-slate-500 mb-3">Sube los Excel juntos o por separado, en cualquier orden y del rango que quieras: lo repetido no se duplica.</p>
+    <div class="grid sm:grid-cols-3 gap-3 mb-3 text-sm text-slate-600">
+      <div class="rounded-xl bg-slate-50 p-3"><p class="font-medium text-slate-800">1. Movimientos</p>
+        <p>BCP → Últimos movimientos. Es lo que entró y salió.</p></div>
+      <div class="rounded-xl bg-slate-50 p-3"><p class="font-medium text-slate-800">2. Pagos recibidos</p>
+        <p>Telecrédito → Pagos recibidos, sus tres pestañas: Pago a proveedores, Transferencias e Interbancarias. Dicen <b>quién pagó</b>.</p></div>
+      <div class="rounded-xl bg-slate-50 p-3"><p class="font-medium text-slate-800">3. Niubiz</p>
+        <p>Mis depósitos → detalle. <a href="/bancos/niubiz" class="text-blue-700 hover:underline">Ver cómo descargarlo</a>.</p></div>
+    </div>
     <form method="post" action="/bancos/movimientos" enctype="multipart/form-data" class="flex flex-wrap items-center gap-3">
       <label for="archivo-movs" class="flex-1 min-w-[240px] flex items-center gap-3 rounded-xl border-2 border-dashed border-slate-200 hover:border-brand-300 hover:bg-slate-50 px-4 py-5 cursor-pointer">
         <i class="fa-solid fa-file-excel text-xl text-emerald-700" aria-hidden="true"></i>
-        <span class="text-sm text-slate-700" x-show="!nombre">Arrastra aquí el Excel de movimientos o <span class="text-blue-700 underline">elígelo</span></span>
-        <span class="text-sm font-medium text-slate-800" x-show="nombre" x-cloak x-text="nombre"></span>
-        <input id="archivo-movs" type="file" name="archivo" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required class="sr-only"
-               @change="nombre = $event.target.files[0]?.name || ''">
+        <span class="text-sm text-slate-700" x-show="nombres.length === 0">Arrastra aquí los archivos o <span class="text-blue-700 underline">elígelos</span></span>
+        <span class="text-sm font-medium text-slate-800 min-w-0 break-words" x-show="nombres.length > 0" x-cloak x-text="nombres.join(' · ')"></span>
+        <input id="archivo-movs" type="file" name="archivo" multiple accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required class="sr-only"
+               @change="nombres = [...$event.target.files].map(a => a.name)">
       </label>
-      <button type="submit" class="btn-primary" :disabled="!nombre"><i class="fa-solid fa-upload mr-1.5" aria-hidden="true"></i> Cargar y conciliar</button>
+      <button type="submit" class="btn-primary" :disabled="nombres.length === 0"><i class="fa-solid fa-upload mr-1.5" aria-hidden="true"></i> Cargar y conciliar</button>
     </form>
+    <p class="text-xs text-slate-500 mt-3">Los movimientos quedan como <b>previos</b> hasta que subas el estado de cuenta del mes, que los confirma.</p>
   </section>
 
   <!-- Subir -->

@@ -187,7 +187,7 @@ class Cruce(unittest.TestCase):
 
     def test_banco_de_origen(self):
         catalogos.set_catalogo("bancos", ["BCP", "Interbank", "BBVA", "Scotiabank", "Otro"])
-        for desc, banco, igual in (("TRANSF.BCO.BBVA", "BBVA", True), ("BCO.INTEABONO PROVEEDO", "Interbank", True), ("BCO.SCOT", "Scotiabank", True),
+        for desc, banco, igual in (("TRANSF.BCO.BBVA", "BBVA", True), ("BCO.INTEABONO PROVEEDO", "Interbank", None), ("BCO.SCOT", "Scotiabank", True),
                                    ("BCO.BBVA99999999", "BBVA", True), ("TRANSF.BCO.INTERBANK", "BBVA", False), ("BCO.CITI00373", "BBVA", None),
                                    ("BCO.CITI00373", "Otro", True), ("TRANSF.BCO.BBVA", "Otro", False), ("CH O/BCO00000007884910", "BBVA", None),
                                    ("EFECTIVO00000001234567", "BBVA", None), ("TRANSF.BCO.BBVA", "", None)):

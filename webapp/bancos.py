@@ -38,7 +38,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 
 from config import catalogos
 from config.mongo_client import db
-from webapp import bancos_bcp, bancos_lote, bancos_niubiz, cruce, forma_pago, tarjetas
+from webapp import bancos_bcp, bancos_lote, bancos_niubiz, bancos_ordenantes, cruce, forma_pago, tarjetas
 
 router = APIRouter()
 # Cargar un archivo revisa todo el mes: corre en un hilo aparte (los demás siguen siendo atendidos) y de a una, para
@@ -86,6 +86,7 @@ def asegurar_indices() -> None:
         except Exception as e:  # un índice que falla no debe impedir el resto
             print(f"[bancos] índice {campos}: {e}")
     bancos_niubiz.asegurar_indices()
+    bancos_ordenantes.asegurar_indices()
 
 
 # ── Configuración (reglas de descripción) ────────────────────────────────────
@@ -121,7 +122,9 @@ def set_reglas(reglas: list) -> list[dict]:
 
 def _regla_de(mov: dict) -> dict | None:
     texto = " " + (mov.get("descripcion") or "").upper() + " "
-    return next((r for r in get_reglas() if r["contiene"] in texto), None)
+    # Una pasarela de tarjetas también se reconoce por quién depositó («EXPRESSNET»), si se cargó Pagos recibidos
+    quien = " " + ((mov.get("ordenante") or {}).get("nombre") or "").upper() + " "
+    return next((r for r in get_reglas() if r["contiene"] in texto or (r.get("accion") == "neto" and r["contiene"] in quien)), None)
 
 
 # ── Utilidades ───────────────────────────────────────────────────────────────
@@ -606,7 +609,7 @@ def sugerencias(mov: dict, cache: dict | None = None, maximo: int = 4) -> list[d
     if llave:
         return [llave]
     if mov["monto"] > 0 and not neto:
-        llave = _por_constancia(mov, cache)
+        llave = _por_constancia(mov, cache) or _por_documento(mov, cache)
         if llave:
             return [llave]
         return _sugerencias_de_abono(mov, cands, cache)[:maximo]
@@ -646,14 +649,30 @@ def _por_constancia(mov: dict, cache: dict | None) -> dict | None:
                           "etiqueta": f"{f['numero_doc']} — {f['cliente']}".strip(" —")})
     if not filas or abs(round(sum(f["monto"] for f in filas), 2) - mov["monto"]) >= TOLERANCIA:
         return None
-    op = bancos_bcp.normal_operacion(mov.get("operacion"))
+    ops = cruce.operaciones_de(mov)
     iguales = [m for m in cx["lote"].todos("bancos_movimientos") if abs((m.get("monto") or 0) - mov["monto"]) < TOLERANCIA
-               and bancos_bcp.normal_operacion(m.get("operacion")) == op and _dias(m["fecha"], mov["fecha"]) <= 45
+               and cruce.operaciones_de(m) & ops and _dias(m["fecha"], mov["fecha"]) <= 45
                and (m.get("conciliacion") or {}).get("estado") != "conciliado" and str(m["_id"]) != str(mov.get("_id"))]
     if iguales:
         return None
     return {"vinculos": filas, "puntaje": 100, "por_llave": True, "fuerte": True, "diferencia": 0.0, "categoria": "",
             "razones": [f"operación {mov.get('operacion')} anotada de su constancia, mismo monto"]}
+
+
+def _por_documento(mov: dict, cache: dict | None) -> dict | None:
+    """Llave: quien pagó escribió en Telecrédito el N.º de la factura, su RUC es el de esa factura y el monto es justo lo
+    que falta depositar. Las tres cosas a la vez; si falta una, lo decide una persona."""
+    ruc = (mov.get("ordenante") or {}).get("ruc")
+    if not ruc:
+        return None
+    filas = [f for f in cruce.fichas(cruce.con_lote(cache)) if f["libre"] and f["ruc"] == ruc and cruce.documento_es(mov, f["numero_doc"])
+             and abs(f["falta"] - mov["monto"]) < TOLERANCIA]
+    if len(filas) != 1:
+        return None
+    f = filas[0]
+    return {"vinculos": [{**cruce._fila(f, cruce.comparar(mov, f), mov), "numero": None, "etiqueta": f"{f['numero_doc']} — {f['cliente']}"}],
+            "puntaje": 100, "por_llave": True, "fuerte": True, "diferencia": 0.0, "categoria": "",
+            "razones": [f"quien pagó puso el N.º {f['numero_doc']}, mismo RUC y mismo monto"]}
 
 
 def _sugerencias_de_abono(mov: dict, cands: list, cache: dict | None) -> list[dict]:
@@ -1381,6 +1400,7 @@ def cargar(raw: bytes, nombre_archivo: str, usuario: str) -> tuple[str, dict]:
         bancos_niubiz.revisar_correo(dias=max(dias, 15))
     except Exception as e:
         print(f"[bancos] avisos de Niubiz: {e}")
+    bancos_ordenantes.unir()
     hechos = auto_conciliar(eid)
     if previos:
         aviso = (aviso + " " if aviso else "") + (f"{len(previos)} movimiento(s) descargado(s) antes no aparecen en el estado "
@@ -1525,6 +1545,7 @@ def cargar_movimientos(raw: bytes, nombre_archivo: str, usuario: str) -> dict:
                      if _base_previo(p) not in archivo]}
         estados_col.update_one({"_id": e["_id"]}, {"$push": {"cargas_previas": carga}})
         _recalcular_previo(e["_id"])
+        bancos_ordenantes.unir()   # quién hizo cada abono, si «Pagos recibidos» se cargó antes
         h = auto_conciliar(e["_id"])
         res["nuevos"] += nuevos
         res["repetidos"] += repetidos
@@ -1627,6 +1648,69 @@ def _egresos_del_pago(pago_id: str, cache: dict) -> list[dict]:
     return cache[k]
 
 
+def _nombre_de_quien(quien: dict, lote) -> str:
+    """El nombre de quien hizo el abono: el de Telecrédito o, por su llave, el del padrón (DNI) o Empresas (RUC)."""
+    if quien.get("nombre"):
+        return quien["nombre"]
+    if quien.get("dni"):
+        return next((_nombre_socio(s) for s in lote.todos("members") if (s.get("dni") or "").strip() == quien["dni"]), "")
+    if quien.get("ruc"):
+        return next((e.get("razon_social") or e.get("nombre") or "" for e in lote.todos("companies") if e.get("ruc") == quien["ruc"]), "")
+    return ""
+
+
+# ── El DNI del depósito completa la ficha del asociado ───────────────────────
+
+def _socios_sin_dni(mov: dict, cache: dict) -> list[dict]:
+    """[{member_id, nombre}] de los asociados de lo ligado a este abono que no tienen DNI en su ficha, si el abono trae un
+    DNI que el padrón no conoce. Todo por llave: comprobante o pago → asociado."""
+    dni = cruce.quien_paga(mov)["dni"]
+    lote = cache["lote"]
+    if not dni or mov.get("dni_de_otro") or mov["monto"] <= 0 or any((s.get("dni") or "").strip() == dni for s in lote.todos("members")):
+        return []
+    ids: list = []
+    for cid in cruce._comprobantes_de(mov, cache):
+        c = lote.por_id("comprobantes", _oid(cid)) or {}
+        ids += [i.get("member_id") for i in c.get("items") or []] + list(c.get("socios") or []) + [c.get("destinatario_id")]
+    for v in (mov.get("conciliacion") or {}).get("vinculos") or []:
+        if v["tipo"] in ("pago", "cuota", "parcial"):
+            ids.append((lote.por_id("payments", _oid(v["id"])) or {}).get("member_id"))
+    socios = [(i, lote.socio(i)) for i in dict.fromkeys(ids) if i]
+    return [{"member_id": i, "nombre": _nombre_socio(s)} for i, s in socios if s and not (s.get("dni") or "").strip()]
+
+
+def dni_del_deposito(mov_id: str, guardar: str, email: str) -> dict:
+    """¿El DNI con que se hizo el depósito es de un asociado del comprobante? Lo dice el servicio de DNI, no el parecido.
+    Sin `guardar` solo responde de quién es; con `guardar` (N.º del asociado, lo confirma una persona) completa su ficha.
+    Nunca reemplaza un DNI ya escrito; si es de otra persona no se vuelve a preguntar."""
+    from webapp import consulta_documento, db as pdb
+    from webapp.sitio import cuentas
+    mov = movimientos_col.find_one({"_id": _oid(mov_id)})
+    socios = _socios_sin_dni(mov, {"lote": bancos_lote.Lote()}) if mov else []
+    if not socios:
+        return {"ok": True, "socio": None}
+    dni = cruce.quien_paga(mov)["dni"]
+    if not consulta_documento.en_memoria(dni) and not cuentas.permitido(f"consulta-doc:{email}", 60, 3600):
+        return {"ok": False, "error": "Hiciste muchas consultas seguidas. Espera un rato."}
+    persona = consulta_documento.persona_de_dni(dni)
+    if persona.get("error"):
+        return {"ok": False, "error": persona["error"]}
+    suyos = [s for s in socios if consulta_documento.comparar(s["nombre"], persona) != "otro"]
+    if len(suyos) != 1:
+        if not suyos:
+            movimientos_col.update_one({"_id": mov["_id"]}, {"$set": {"dni_de_otro": True}})
+        return {"ok": True, "socio": None, "nombre": persona["nombre"]}
+    socio = suyos[0]
+    if guardar:
+        if guardar != socio["member_id"]:
+            return {"ok": False, "error": "Ese DNI no es de ese asociado."}
+        r = pdb.members_col.update_one({"member_id": guardar, "dni": {"$in": [None, ""]}}, {"$set": {"dni": dni}})
+        if not r.modified_count:
+            return {"ok": False, "error": "La ficha ya tiene un DNI."}
+        pdb.add_comentario(guardar, f"DNI completado con el de su depósito del {mov['fecha'][8:10]}/{mov['fecha'][5:7]}/{mov['fecha'][:4]} ({email or 'equipo'}).")
+    return {"ok": True, "socio": socio, "nombre": persona["nombre"], "dni": dni, "guardado": bool(guardar)}
+
+
 def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None:
     e = estados_col.find_one({"_id": _oid(estado_id)})
     if not e:
@@ -1664,8 +1748,10 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
                 for v in s["vinculos"]:
                     if v["tipo"] == "pago_egreso":
                         v["egresos"] = _egresos_del_pago(v["id"], cache)
-        quien = cruce.quien_paga(m["descripcion"]) if m["monto"] > 0 else {}
-        m["pistas"] = [p for p in ("RUC " + quien["ruc"] if quien.get("ruc") else "", ("DNI " + bancos_bcp.dni_depositante(m["descripcion"])) if bancos_bcp.dni_depositante(m["descripcion"]) else "",
+        quien = cruce.quien_paga(m) if m["monto"] > 0 else {}
+        m["quien"] = _nombre_de_quien(quien, cache["lote"]) if quien else ""
+        m["dni_de"] = [s["nombre"] for s in _socios_sin_dni(m, cache)] if m["conciliado"] and quien.get("dni") else []
+        m["pistas"] = [p for p in ("RUC " + quien["ruc"] if quien.get("ruc") else "", "DNI " + quien["dni"] if quien.get("dni") else "",
                                    ("Cuenta " + "-".join(bancos_bcp.cuenta_destino(m["descripcion"]))) if bancos_bcp.cuenta_destino(m["descripcion"]) else "")
                        if p]
     e["_id"] = str(e["_id"])
@@ -1979,26 +2065,17 @@ async def subir(request: Request, archivo: UploadFile = File(...)):
 
 
 @router.post("/bancos/movimientos")
-async def subir_movimientos(request: Request, archivo: UploadFile = File(...)):
-    """Descarga de movimientos del BCP (Excel) durante el mes: entran como previos del estado de cuenta."""
-    raw = await archivo.read()
-    if len(raw) > 10_000_000:
-        return _volver("/bancos", error="El archivo pesa más de 10 MB.")
+async def subir_movimientos(request: Request, archivo: list[UploadFile] = File(...)):
+    """Durante el mes: descarga de movimientos del BCP (entran como previos del estado de cuenta) y «Pagos recibidos» de
+    Telecrédito, que dice quién hizo cada abono. También acepta el reporte de Niubiz."""
+    archivos = [(a.filename or "archivo", await a.read()) for a in archivo[:8]]
+    if any(len(raw) > 10_000_000 for _, raw in archivos):
+        return _volver("/bancos", error="Un archivo pesa más de 10 MB.")
     try:
-        h = await run_in_threadpool(_de_a_una, cargar_movimientos, raw, archivo.filename or "", _usuario(request))
+        msg, mes = await run_in_threadpool(_de_a_una, _cargar_archivos, archivos, _usuario(request))
     except ValueError as e:
         return _volver("/bancos", error=str(e))
-    partes = [f"{h['nuevos']} movimiento(s) nuevo(s) del {h['desde'][8:10]}/{h['desde'][5:7]} al {h['hasta'][8:10]}/{h['hasta'][5:7]}"]
-    if h["repetidos"]:
-        partes.append(f"{h['repetidos']} ya estaban de otra descarga")
-    if h["corridos"]:
-        partes.append(f"a {h['corridos']} el banco le cambió la fecha (se corrigió, sin duplicar)")
-    if h["cerrados"]:
-        partes.append(f"{h['cerrados']} son de un mes que ya tiene estado de cuenta (no se tocan)")
-    if h["ligados"]:
-        partes.append(f"{h['ligados']} ligados solos por N.º de operación")
-    destino = f"/bancos/{h['meses'][-1]}" if h["meses"] else "/bancos"
-    return _volver(destino, ok=". ".join(partes) + ".")
+    return _volver(f"/bancos/{mes}" if mes else "/bancos", ok=msg)
 
 
 @router.post("/bancos/reglas")
@@ -2031,10 +2108,15 @@ def _cargar_reporte_niubiz(raw: bytes, nombre: str, usuario: str) -> tuple[dict,
 
 
 def cargar_archivos(archivos: list[tuple[str, bytes]], usuario: str) -> str:
-    """Movimientos del BCP y reporte de Niubiz, juntos o por separado y en cualquier orden: cada archivo se reconoce por
-    su contenido. Todos se leen antes de guardar nada: si uno no sirve, no se carga ninguno. El banco entra primero, así
-    el reporte ya encuentra los abonos y los liga por el ID de cada venta. Devuelve el resumen para la pantalla."""
-    banco, niubiz = [], []
+    return _cargar_archivos(archivos, usuario)[0]
+
+
+def _cargar_archivos(archivos: list[tuple[str, bytes]], usuario: str) -> tuple[str, str]:
+    """Movimientos del BCP, «Pagos recibidos» de Telecrédito (sus tres pestañas) y reporte de Niubiz, juntos o por separado
+    y en cualquier orden: cada archivo se reconoce por su contenido. Todos se leen antes de guardar nada: si uno no sirve,
+    no se carga ninguno. El banco entra primero, así lo demás ya encuentra sus abonos. Devuelve (resumen para la pantalla,
+    el mes del banco que se tocó al final)."""
+    banco, niubiz, ordenantes, mes = [], [], [], ""
     for nombre, raw in archivos:
         try:
             bancos_bcp.leer_movimientos(raw)
@@ -2043,27 +2125,43 @@ def cargar_archivos(archivos: list[tuple[str, bytes]], usuario: str) -> str:
         except ValueError as e:
             motivo_bcp = str(e)
         try:
+            ordenantes.append((nombre, bancos_ordenantes.leer(raw)))
+            continue
+        except ValueError as e:
+            motivo_orden = str(e)
+        try:
             bancos_niubiz.leer_reporte(raw, nombre)
             niubiz.append((nombre, raw))
         except ValueError as e:
             raise ValueError(f"«{nombre}» no se reconoce, y no se cargó ningún archivo. Como movimientos del BCP: {motivo_bcp} "
-                             f"Como reporte de Niubiz: {e}")
+                             f"Como Pagos recibidos: {motivo_orden} Como reporte de Niubiz: {e}")
     ligados, partes = 0, []
     for nombre, raw in banco:
         h = cargar_movimientos(raw, nombre, usuario)
         ligados += h["ligados"]
         partes.append(f"BCP: {h['nuevos']} movimiento(s) nuevo(s)"
+                      + (f", a {h['corridos']} el banco le cambió la fecha (se corrigió, sin duplicar)" if h["corridos"] else "")
                       + (f", {h['cerrados']} de un mes que ya tiene estado de cuenta" if h["cerrados"] else ""))
+        mes = h["meses"][-1] if h["meses"] else mes
+    if ordenantes:
+        filas = sum(len(d["filas"]) for _, d in ordenantes)
+        nuevas = sum(bancos_ordenantes.guardar(d["filas"], nombre, usuario) for nombre, d in ordenantes)
+        for eid in sorted(bancos_ordenantes.unir(), key=str):
+            ligados += auto_conciliar(eid)["ligados"]
+            mes = mes or str(eid)
+        sin = bancos_ordenantes.ordenantes_col.count_documents({"movimiento_id": None})
+        partes.append(f"Pagos recibidos: {filas} leído(s), {nuevas} nuevo(s)" + (
+            f"; {sin} aún sin su abono (falta cargar los movimientos de esos días, o hay dos iguales)" if sin else ""))
     for nombre, raw in niubiz:
         h, n = _cargar_reporte_niubiz(raw, nombre, usuario)
         ligados += n
         partes.append(f"Niubiz: {h['nuevas']} operación(es) nueva(s)")
-    return ". ".join(partes) + f". Abonos y cargos ligados solos: {ligados}."
+    return ". ".join(partes) + f". Abonos y cargos ligados solos: {ligados}.", mes
 
 
 @router.post("/bancos/niubiz/subir")
 async def subir_reporte_niubiz(request: Request, archivo: list[UploadFile] = File(...)):
-    archivos = [(a.filename or "archivo", await a.read()) for a in archivo[:6]]
+    archivos = [(a.filename or "archivo", await a.read()) for a in archivo[:8]]
     if any(len(raw) > 10_000_000 for _, raw in archivos):
         return _volver("/bancos/niubiz", error="Un archivo pesa más de 10 MB.")
     try:
@@ -2205,6 +2303,11 @@ def api_desmarcar_cobro(comp_id: str, anio: str = Form("")):
     return _volver(f"/bancos/comprobantes?anio={anio}", ok="Marca quitada")
 
 
+def _puede_fichas(request: Request) -> bool:
+    from webapp import auth
+    return auth.nivel(request.session.get("user_email", ""), "members") == "editar"
+
+
 @router.get("/bancos/{estado_id}", response_class=HTMLResponse)
 def ver_estado(request: Request, estado_id: str, ver: str = "", tipo: str = ""):
     from webapp.app import templates, _ctx
@@ -2212,7 +2315,7 @@ def ver_estado(request: Request, estado_id: str, ver: str = "", tipo: str = ""):
     if not d:
         return _volver("/bancos", error="Estado de cuenta no encontrado.")
     return templates.TemplateResponse(request, "banco_estado.html", _ctx(
-        request, **d, f={"ver": ver, "tipo": tipo}, **_ctx_comun()))
+        request, **d, completa_dni=_puede_fichas(request), f={"ver": ver, "tipo": tipo}, **_ctx_comun()))
 
 
 @router.post("/bancos/{estado_id}/resugerir")
@@ -2293,7 +2396,17 @@ async def api_conciliar(request: Request, mov_id: str):
                   _usuario(request), "manual")
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
-    return {"ok": True}
+    mov = movimientos_col.find_one({"_id": _oid(mov_id)}) if _puede_fichas(request) else None
+    return {"ok": True, "dni": bool(mov and cruce.quien_paga(mov)["dni"] and _socios_sin_dni(mov, {"lote": bancos_lote.Lote()}))}
+
+
+@router.post("/bancos/movimientos/{mov_id}/dni")
+async def api_dni(request: Request, mov_id: str):
+    if not _puede_fichas(request):
+        return JSONResponse({"ok": False, "error": "Necesitas permiso para editar Socios."}, status_code=403)
+    data = await request.json()
+    d = await run_in_threadpool(dni_del_deposito, mov_id, str(data.get("guardar") or ""), request.session.get("user_email", ""))
+    return JSONResponse(d, status_code=200 if d["ok"] else 400)
 
 
 @router.post("/bancos/movimientos/{mov_id}/confirmar")

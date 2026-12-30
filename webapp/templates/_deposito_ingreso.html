@@ -67,6 +67,7 @@
                 <i class="mt-1 text-xs" :class="m.conciliado ? 'fa-solid fa-link text-slate-400' : elegido && elegido.id === m.id ? 'fa-solid fa-circle-check text-brand-700' : 'fa-regular fa-circle text-slate-400'"></i>
                 <span class="flex-1 min-w-0">
                   <span class="block font-mono text-xs break-all" x-text="m.descripcion"></span>
+                  <span class="block text-xs text-slate-700" x-show="m.ordenante" x-text="m.ordenante"></span>
                   <span class="block text-xs text-slate-500" x-text="fechaPe(m.fecha) + (m.hora ? ' ' + m.hora : '') + ' · ' + (m.con_numero ? 'Op. ' + m.operacion : 'sin N.º de operación')"></span>
                   <span class="block text-xs text-slate-500" x-show="m.conciliado" x-text="'Ya ligado a ' + (m.ligado || 'otro registro')"></span>
                   <span class="block text-xs text-brand-700" x-show="!m.conciliado && m.razones.length" x-text="'Coincide: ' + m.razones.join(' · ')"></span>
