@@ -8,6 +8,7 @@
     <span x-text="enviando ? 'Revisando…' : 'Revisar ahora'">Revisar ahora</span>
   </button>
 </form>
+{% if ve('faqs') %}<a href="/faqs" class="btn-ghost"><i class="fa-solid fa-circle-question" aria-hidden="true"></i> FAQs{% if faqs_por_revisar %} <span class="badge badge-blue">{{ faqs_por_revisar }} por revisar</span>{% endif %}</a>{% endif %}
 <a href="/inbox/configuracion" class="btn-ghost"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Configuración</a>
 {% endblock %}
 

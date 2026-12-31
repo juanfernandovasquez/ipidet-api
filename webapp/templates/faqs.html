@@ -3,12 +3,16 @@
 {% block heading %}Preguntas frecuentes{% endblock %}
 
 {% block header_actions %}
+<button type="button" class="btn-ghost" data-escribe onclick="window.dispatchEvent(new CustomEvent('faq-chat', { detail: {} }))"><i class="fa-solid fa-comments" aria-hidden="true"></i> Conversar</button>
 <button type="button" class="btn-ghost" onclick="window.dispatchEvent(new CustomEvent('faq-probar'))"><i class="fa-solid fa-flask" aria-hidden="true"></i> Probar</button>
 <button type="button" class="btn-primary" data-escribe onclick="window.dispatchEvent(new CustomEvent('faq-nueva'))"><i class="fa-solid fa-plus" aria-hidden="true"></i> Nueva FAQ</button>
 {% endblock %}
 
 {% block content %}
 <div class="max-w-4xl space-y-5" x-data="{ q: '', cat: '', solo: '' }">
+  {% if mejoradas %}
+  <p class="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-900">El agente mejoró: {% for f in mejoradas %}<a href="#faq-{{ f._id }}" class="font-medium underline" @click="$dispatch('faq-abrir', $el.hash)">{{ f.question }}</a>{{ ' · ' if not loop.last }}{% endfor %}. Ábrelas para ver qué cambió o deshacerlo.</p>
+  {% endif %}
   {# ─ Propuestas del agente #}
   <section>
     <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -45,9 +49,10 @@
             <input name="category" value="{{ x.categoria }}" required list="cat-list" class="input w-44 mt-1 font-normal text-sm"></label>
           <label class="inline-flex items-center gap-2 text-sm text-slate-700 pb-2"><input type="checkbox" name="autorizada" value="1" {% if x.actual and x.actual.autorizada %}checked{% endif %}> Puede responderse sola</label>
         </div>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
           <button type="submit" class="btn-primary">{{ 'Actualizar FAQ' if x.actual else 'Guardar FAQ' }}</button>
           <button type="submit" name="accion" value="descartar" class="btn-ghost" formnovalidate>Descartar</button>
+          <button type="button" class="btn-ghost" data-escribe data-propuesta="{{ x._id }}" data-titulo="{{ x.pregunta }}" @click="$dispatch('faq-chat', {...$el.dataset})"><i class="fa-solid fa-comments" aria-hidden="true"></i> Conversar</button>
         </div>
           </form>
         </div>
@@ -55,7 +60,7 @@
       {% endfor %}
     </div>
     {% else %}
-    <p class="text-sm text-slate-500">Nada por revisar. El agente lee cada día lo que responde el equipo y propone aquí FAQs nuevas o mejoras.</p>
+    <p class="text-sm text-slate-500">Nada por revisar. El agente lee cada día lo que responde el equipo: mejora las FAQs de «solo borradores» y propone aquí lo que necesita tu decisión.</p>
     {% endif %}
   </section>
 
@@ -70,17 +75,25 @@
     <div class="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
       {% for faq in faqs %}
       <article id="faq-{{ faq._id }}" class="scroll-mt-20" x-data="{ abierta: location.hash === '#' + $el.id, editando: false }"
+               @faq-abrir.window="if ($event.detail === '#' + $el.id) abierta = true"
                data-texto="{{ (faq.question ~ ' ' ~ faq.vista) | lower }}" data-cat="{{ faq.category or '' }}" data-solo="{{ 'si' if faq.autorizada else 'no' }}"
                x-show="(!q || $root.dataset.texto.includes(q.trim().toLowerCase())) && (!cat || $root.dataset.cat === cat) && (!solo || $root.dataset.solo === solo)">
         <button type="button" @click="abierta = !abierta" class="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50" :aria-expanded="abierta">
           <span class="min-w-0 flex-1"><span class="block text-sm font-medium text-slate-900">{{ faq.question }}</span>
             <span class="text-xs text-slate-500">{{ faq.category }}{% if faq.times_used %} · usada {{ faq.times_used }} {{ 'vez' if faq.times_used == 1 else 'veces' }}{% endif %}</span></span>
           <span class="flex shrink-0 flex-col items-end gap-1 sm:flex-row">{% if faq.sin_dato %}<span class="badge badge-amber">Falta un dato</span>{% endif %}
+            {% if faq.mejora_agente %}<span class="badge badge-blue">Mejorada por el agente</span>{% endif %}
             <span class="badge badge-{{ 'green' if faq.autorizada else 'gray' }}">{{ 'Responde sola' if faq.autorizada else 'Solo borradores' }}</span></span>
         </button>
         <div x-show="abierta && !editando" x-cloak class="px-4 pb-4">
           <p class="text-sm text-slate-700 whitespace-pre-wrap break-words">{{ faq.vista }}</p>
+          {% if faq.historial %}{% set previa = faq.historial[-1] %}
+          <details class="mt-3 text-sm text-slate-600"><summary class="cursor-pointer text-xs text-blue-600">Cómo estaba antes del {{ previa.fecha | format_fecha }}{% if faq.mejora_agente and previa.motivo %} · {{ previa.motivo }}{% endif %}</summary>
+            <div class="mt-1 rounded-lg bg-slate-50 p-3"><p class="font-medium">{{ previa.question }}</p><p class="mt-1 whitespace-pre-wrap break-words">{{ previa.answer }}</p>
+            <form method="post" action="/faqs/{{ faq._id }}/deshacer" class="mt-2"><button type="submit" class="btn-ghost text-xs"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Volver a este texto</button></form></div></details>
+          {% endif %}
           <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button type="button" class="btn-ghost text-xs" data-escribe data-faq="{{ faq._id }}" data-titulo="{{ faq.question }}" @click="$dispatch('faq-chat', {...$el.dataset})"><i class="fa-solid fa-comments" aria-hidden="true"></i> Conversar</button>
             <button type="button" class="btn-ghost text-xs" data-escribe @click="editando = true">Editar</button>
             <form method="post" action="/faqs/{{ faq._id }}/autorizar"><input type="hidden" name="autorizada" value="{{ '' if faq.autorizada else '1' }}">
               <button type="submit" class="btn-ghost text-xs">{{ 'Pasar a solo borradores' if faq.autorizada else 'Autorizar para responder sola' }}</button></form>
@@ -122,6 +135,48 @@
 {% endblock %}
 
 {% block fuera_del_contenido %}
+<div x-data="chatFaqs" @faq-chat.window="abrir($event.detail)" x-show="abierto" x-cloak @keydown.escape.window="abierto && cerrar()" @click.self="cerrar()" class="fixed inset-0 z-50 flex justify-end bg-black/40" role="dialog" aria-modal="true" aria-label="Conversar sobre las FAQs">
+  <div class="flex h-full w-full max-w-xl flex-col bg-white shadow-2xl">
+    <div class="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+      <div class="min-w-0"><h2 class="font-semibold text-slate-900">Conversar sobre las FAQs</h2>
+        <p class="truncate text-xs text-slate-500" x-text="titulo ? 'Sobre: ' + titulo : 'Pide cambios, FAQs nuevas o una revisión'"></p></div>
+      <button type="button" class="p-1 text-slate-400 hover:text-slate-700" @click="cerrar()" aria-label="Cerrar"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </div>
+    <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm" x-ref="lista" role="log" aria-live="polite">
+      <div x-show="turnos.length === 0" class="space-y-2">
+        <p class="text-slate-600">Dile qué ajustar. Te mostrará el texto nuevo y solo se guarda si pulsas «Aplicar».</p>
+        {% for s in ['Hazla más breve y clara', 'Agrega este dato: …'] %}<button type="button" x-show="!!titulo" class="mr-1 rounded-full border border-slate-200 px-3 py-1.5 text-[13px] text-slate-700 hover:border-brand-300" data-t="{{ s }}" @click="texto = $el.dataset.t; $refs.texto.focus()">{{ s }}</button>{% endfor %}
+        {% for s in ['¿Qué FAQs están desactualizadas o repetidas?', '¿Qué nos falta responder?', 'Revisa las propuestas pendientes y dime cuáles aprobarías'] %}<button type="button" x-show="!titulo" class="mr-1 rounded-full border border-slate-200 px-3 py-1.5 text-left text-[13px] text-slate-700 hover:border-brand-300" data-t="{{ s }}" @click="texto = $el.dataset.t; enviar()">{{ s }}</button>{% endfor %}
+      </div>
+      <template x-for="(t, i) in turnos" :key="i">
+        <div class="space-y-3">
+          <div class="flex justify-end"><p class="max-w-[85%] whitespace-pre-line break-words rounded-2xl rounded-br-md border border-brand-100 bg-brand-50 px-3.5 py-2 text-slate-900" x-text="t.texto"></p></div>
+          <p x-show="!t.mensaje && !t.error" class="text-slate-500"><i class="fa-solid fa-circle-notch fa-spin mr-1.5" aria-hidden="true"></i>Pensando…</p>
+          <p x-show="!!t.error" class="text-red-700" x-text="t.error"></p>
+          <p x-show="!!t.mensaje" class="whitespace-pre-line break-words leading-relaxed text-slate-800" x-text="t.mensaje"></p>
+          <template x-for="(c, n) in t.cambios" :key="n">
+            <div class="rounded-xl border border-slate-200 p-3">
+              <div class="flex flex-wrap items-center gap-2"><span class="badge" :class="c.accion === 'quitar' ? 'badge-red' : c.accion === 'crear' ? 'badge-green' : 'badge-blue'" x-text="c.titulo"></span><span class="text-xs text-slate-500" x-text="c.motivo"></span></div>
+              <p class="mt-2 font-medium text-slate-900 break-words" x-text="c.pregunta"></p>
+              <p x-show="!!c.respuesta" class="mt-1 whitespace-pre-wrap break-words text-slate-700" x-text="c.respuesta"></p>
+              <details x-show="!!c.antes" class="mt-2 text-slate-600"><summary class="cursor-pointer text-xs text-blue-600">Cómo está hoy</summary>
+                <p x-show="!!c.pregunta_antes" class="mt-1 font-medium" x-text="c.pregunta_antes"></p><p class="mt-1 whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-2" x-text="c.antes"></p></details>
+              <p x-show="c.responde_sola && c.accion === 'mejorar'" class="mt-2 text-xs text-amber-800">Esta FAQ responde sola: el texto nuevo podrá enviarse sin revisión.</p>
+              <div class="mt-3"><span x-show="c.estado === 'aplicado'" class="text-sm font-medium text-brand-700"><i class="fa-solid fa-check" aria-hidden="true"></i> Guardado</span>
+                <button type="button" x-show="c.estado !== 'aplicado'" :class="c.accion === 'quitar' ? 'btn-danger' : 'btn-primary'" :disabled="c.estado === 'guardando'" @click="aplicar(t, n)" x-text="c.estado === 'guardando' ? 'Guardando…' : c.accion === 'quitar' ? 'Quitar esta FAQ' : 'Aplicar'"></button></div>
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+    <form class="flex items-end gap-2 border-t border-slate-200 p-4" @submit.prevent="enviar()">
+      <label class="sr-only" for="faq-chat-texto">Tu mensaje</label>
+      <textarea id="faq-chat-texto" x-ref="texto" x-model="texto" rows="2" maxlength="3000" class="input min-w-0 flex-1 resize-none" placeholder="Por ejemplo: aclara que el pago puede hacerse en cuotas"
+                @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); enviar(); }"></textarea>
+      <button type="submit" class="btn-primary shrink-0" :disabled="cargando || !texto.trim()" aria-label="Enviar"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i></button>
+    </form>
+  </div>
+</div>
 {% set fondo = 'fixed inset-0 z-50 bg-black/40 flex items-start justify-center overflow-y-auto p-4 sm:pt-[8vh]' %}
 <div x-data="{ abierto: false }" @faq-nueva.window="abierto = true" x-show="abierto" x-cloak @keydown.escape.window="abierto = false" @click.self="abierto = false" class="{{ fondo }}" role="dialog" aria-modal="true" aria-label="Nueva FAQ">
   <form method="post" action="/faqs/add" class="w-full max-w-xl space-y-3 rounded-2xl bg-white p-6 shadow-2xl">
@@ -176,6 +231,49 @@
 
 {% block scripts %}
 <script>
+  document.addEventListener('alpine:init', () => {
+    Alpine.data('chatFaqs', () => ({
+      abierto: false, texto: '', turnos: [], conversacion: '', faq: '', propuesta: '', titulo: '', cargando: false, aplicado: false,
+      abrir(d) {
+        if ((d.faq || '') !== this.faq || (d.propuesta || '') !== this.propuesta) { this.turnos = []; this.conversacion = ''; }
+        this.faq = d.faq || ''; this.propuesta = d.propuesta || ''; this.titulo = d.titulo || '';
+        this.abierto = true;
+        this.$nextTick(() => this.$refs.texto.focus());
+      },
+      cerrar() {
+        if (this.cargando) return;
+        this.abierto = false;
+        if (this.aplicado) location.reload();   // la lista muestra lo que se acaba de guardar
+      },
+      bajar() { this.$nextTick(() => { this.$refs.lista.scrollTop = this.$refs.lista.scrollHeight; }); },
+      async pedir(ruta, datos) {
+        const r = await fetch(ruta, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(datos) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) throw new Error(d.error || 'No se pudo completar. Inténtalo de nuevo.');
+        return d;
+      },
+      async enviar() {
+        const texto = this.texto.trim();
+        if (!texto || this.cargando) return;
+        this.cargando = true; this.texto = '';
+        this.turnos.push({ texto, mensaje: '', error: '', turno: '', cambios: [] });
+        const t = this.turnos[this.turnos.length - 1];
+        this.bajar();
+        try {
+          const d = await this.pedir('/faqs/chat', { texto, conversacion: this.conversacion, faq_id: this.faq, propuesta_id: this.propuesta });
+          t.mensaje = d.mensaje; t.turno = d.turno; t.cambios = d.cambios; this.conversacion = d.conversacion;
+        } catch (e) { t.error = e.message; this.texto = texto; }
+        this.cargando = false; this.bajar();
+      },
+      async aplicar(t, n) {
+        const c = t.cambios[n];
+        if (c.estado !== 'pendiente') return;
+        c.estado = 'guardando';
+        try { await this.pedir('/faqs/chat/aplicar', { turno: t.turno, indice: n }); c.estado = 'aplicado'; this.aplicado = true; }
+        catch (e) { c.estado = 'pendiente'; avisar(e.message, 'error'); }
+      },
+    }));
+  });
   // Avisos de ?ok= / ?msg= / ?error= y dirección limpia para no repetirlos al recargar.
   document.addEventListener('alpine:initialized', () => {
     const url = new URL(location.href);

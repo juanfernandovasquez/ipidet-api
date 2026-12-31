@@ -8,7 +8,7 @@ from starlette.requests import Request
 
 from gmail.client import sin_citas
 from webapp import (agente_aprendizaje as ap, agente_contexto, agente_correo as ac, agente_db, agente_ia,
-                    agente_saber as saber, app as panel)
+                    agente_saber as saber, app as panel, faqs_chat as chat)
 
 db = tests.db
 AHORA = datetime.now(timezone.utc)
@@ -129,11 +129,94 @@ class TestAprendizaje(Base):
         salida = {"propuestas": [{**base, "tipo": "nueva", "pregunta": "¿Uno?", "correos": [1]},
                                  {**base, "tipo": "nueva", "pregunta": "¿Dos?", "correos": [1, 2, 99]}]}
         with mock.patch.object(agente_ia, "proponer_faqs", return_value=(salida, {"costo_usd": 0.001})) as ia:
-            self.assertEqual(ap.aprender_si_toca(), {"leidas": 5, "propuestas": 1})
+            self.assertEqual(ap.aprender_si_toca(), {"leidas": 5, "propuestas": 1, "mejoradas": 0})
             self.assertNotIn("Zoraida", str(ia.call_args))
             self.assertIsNone(ap.aprender_si_toca())
         self.assertEqual(ap.por_aprender(), 0)
         self.assertEqual([p["pregunta"] for p in ap.pendientes()], ["¿Dos?"])
+
+
+class TestAutomejora(Base):
+    LARGA = "En la página web, con {cuota_lima} al año."
+
+    def faq(self, **extra):
+        return str(db.faqs.insert_one({"question": "¿Cómo pago?", "answer": self.LARGA, "active": True, "autorizada": False, "category": "Pagos",
+                                       "updated_at": AHORA.replace(microsecond=0), **extra}).inserted_id)
+
+    def uno(self, fid):
+        return db.faqs.find_one({"_id": panel.pdb.ObjectId(fid)})
+
+    def test_mejora_sola_y_se_deshace(self):
+        fid, nueva = self.faq(), self.LARGA + " También en cuotas."
+        self.assertTrue(ap.mejorar_sola(fid, "¿Cómo pago?", nueva, "faltaba"))
+        self.assertEqual(self.uno(fid)["answer"], nueva)
+        self.assertTrue(self.uno(fid)["mejora_agente"])
+        self.assertTrue(panel.pdb.deshacer_faq(fid))
+        self.assertEqual(self.uno(fid)["answer"], self.LARGA)
+        self.assertFalse(panel.pdb.deshacer_faq(fid))
+        self.assertFalse(ap.mejorar_sola(fid, "¿Cómo pago?", nueva))     # deshecha: ya no la cambia solo
+
+    def test_lo_que_no_cambia_solo(self):
+        nueva = self.LARGA + " También en cuotas."
+        for extra, texto in (({"autorizada": True}, nueva), ({"editada_equipo_at": AHORA}, nueva), ({}, "En la página web, con S/ 1 al año, siempre."),
+                             ({}, "{cuota_lima}"), ({}, nueva + " Escribe a alguien@ejemplo.com")):
+            fid = self.faq(**extra)
+            self.assertFalse(ap.mejorar_sola(fid, "¿Cómo pago?", texto), texto)
+            self.assertEqual(self.uno(fid)["answer"], self.LARGA)
+
+    def test_aprender_aplica_o_propone_segun_ajuste(self):
+        for activo, esperado in ((True, (0, 1)), (False, (1, 0))):
+            tests.limpiar()
+            fid = self.faq()
+            self.correo(1, respuesta_enviada="También en cuotas")
+            salida = {"propuestas": [{"tipo": "mejora", "faq_id": fid, "pregunta": "¿Cómo pago?", "respuesta": self.LARGA + " En cuotas.",
+                                      "categoria": "Pagos", "motivo": "m", "correos": [1]}]}
+            with mock.patch.object(agente_ia, "proponer_faqs", return_value=(salida, {"costo_usd": 0})), \
+                 mock.patch.object(ap.catalogos, "get_agente_config", return_value={"automejorar_faqs": activo}):
+                r = ap.aprender()
+            self.assertEqual((r["propuestas"], r["mejoradas"]), esperado)
+
+
+class TestChatFaqs(TestAutomejora):
+    ACC = {"email": "a@ejemplo.test", "role": "viewer", "permisos": {"faqs": "editar"}, "acciones": set()}
+
+    def turno(self, *cambios, **extra):
+        base = {"faq_id": None, "pregunta": "¿Nueva?", "respuesta": "Sí.", "categoria": "X", "motivo": "m"}
+        with mock.patch.object(agente_ia, "conversar_faqs", return_value=({"mensaje": "Ok", "cambios": [{**base, **c} for c in cambios]}, {})) as ia:
+            mensaje, lista, _ = chat.conversar(self.ACC, "hola", "x", None, None)
+        self.assertEqual({h["name"] for h in ia.call_args.kwargs["consultas"].herramientas()}, {"productos_y_precios", "datos_de_ipidet", "buscar_biblioteca"})
+        return chat.turnos_col.insert_one({"usuario": self.ACC["email"], "estado": "ok", "mensaje": mensaje, "cambios": lista, **extra}).inserted_id, lista
+
+    def test_nada_se_guarda_hasta_aplicar_y_solo_una_vez(self):
+        fid = self.faq(autorizada=True)
+        tid, lista = self.turno({"accion": "crear"}, {"accion": "mejorar", "faq_id": fid, "respuesta": "Otra"}, {"accion": "mejorar", "faq_id": "f" * 24})
+        self.assertEqual(len(lista), 2)
+        self.assertEqual((db.faqs.count_documents({}), self.uno(fid)["answer"]), (1, self.LARGA))
+        with self.assertRaises(ValueError):
+            chat.aplicar(str(tid), 0, "otra@ejemplo.test")
+        nueva = chat.aplicar(str(tid), 0, self.ACC["email"])["faq_id"]
+        self.assertFalse(self.uno(nueva)["autorizada"])
+        with self.assertRaises(ValueError):
+            chat.aplicar(str(tid), 0, self.ACC["email"])
+        chat.aplicar(str(tid), 1, self.ACC["email"])
+        self.assertEqual((self.uno(fid)["answer"], self.uno(fid)["autorizada"], self.uno(fid)["mejora_agente"]), ("Otra", True, None))
+        self.assertEqual(chat._publico(chat.turnos_col.find_one({"_id": tid}))["cambios"][1]["estado"], "aplicado")
+
+    def test_no_pisa_un_cambio_posterior_ni_guarda_datos_personales(self):
+        fid = self.faq()
+        tid, _ = self.turno({"accion": "quitar", "faq_id": fid}, {"accion": "crear", "respuesta": "Escribe a alguien@ejemplo.com"})
+        panel.pdb.update_faq(fid, "¿Cómo pago?", "Cambió", "Pagos", False, "b@ejemplo.test")
+        for n in (0, 1):
+            with self.assertRaises(ValueError):
+                chat.aplicar(str(tid), n, self.ACC["email"])
+        self.assertTrue(self.uno(fid)["active"])
+        self.assertEqual(chat.turnos_col.find_one({"_id": tid})["cambios"][0]["estado"], "pendiente")
+
+    def test_desde_una_propuesta_la_cierra(self):
+        pid = ap.proponer("vacio", "¿Puedo pausar?", "")
+        tid, _ = self.turno({"accion": "crear", "pregunta": "¿Puedo pausar?"}, propuesta_id=pid)
+        chat.aplicar(str(tid), 0, self.ACC["email"])
+        self.assertEqual(ap.pendientes(), [])
 
 
 class TestPantallas(Base):
@@ -170,11 +253,15 @@ class TestPantallas(Base):
 
     def test_faqs(self):
         db.faqs.insert_one({"question": "¿Q?", "answer": "En {url_cuenta}", "active": True, "category": "X"})
+        db.faqs.insert_one({"question": "¿Antigua?", "answer": "A", "active": True, "category": "X", "mejora_agente": {"fecha": AHORA - timedelta(days=30), "motivo": ""}})
+        fid = str(db.faqs.insert_one({"question": "¿Pago?", "answer": "En línea", "active": True, "category": "X"}).inserted_id)
+        self.assertTrue(ap.mejorar_sola(fid, "¿Pago?", "En línea o por depósito", "faltaba el depósito"))
         for tipo in ("nueva", "vacio"):
             ap.proponer(tipo, f"¿{tipo}?", "R")
         t = self.html(panel.faqs_list(pagina("/faqs")))
-        for x in ("¿nueva?", "¿vacio?", "¿Q?", "Falta la respuesta"):
+        for x in ("¿nueva?", "¿vacio?", "¿Q?", "Falta la respuesta", "El agente mejoró", "Volver a este texto", "faltaba el depósito"):
             self.assertIn(x, t)
+        self.assertEqual(t.split("El agente mejoró")[1].split("</p>")[0].count("<a "), 1)
 
 
 if __name__ == "__main__":

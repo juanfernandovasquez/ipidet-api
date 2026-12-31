@@ -325,6 +325,7 @@ _AGENTE_DEFECTO = {
     "informacion_adicional": "",
     # Una vez al día lee lo que el equipo respondió (cola y Gmail) y propone FAQs; nada cambia sin aprobación.
     "aprender_de_respuestas": True,
+    "automejorar_faqs": True,        # aplica sola la mejora de una FAQ de «solo borradores» (con deshacer)
     "remitentes_internos": [],
     "remitentes_ignorar": [],
     "remitentes_permitidos": [],
@@ -596,6 +597,10 @@ def set_agente_config(campos: dict) -> None:
 def get_correos_por_atender() -> int:
     return _cached("correos_por_atender", lambda: db.correos.count_documents(
         {"estado": {"$in": ["pendiente", "error"]}}))
+
+
+def get_faqs_por_revisar() -> int:
+    return _cached("faqs_por_revisar", lambda: db.faqs_propuestas.count_documents({"estado": "pendiente"}))
 
 
 # ── Períodos ───────────────────────────────────────────────────────────────────

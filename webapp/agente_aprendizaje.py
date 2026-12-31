@@ -4,8 +4,9 @@
    (antes solo se sabía que alguien había contestado).
 2. `aprender`: una vez al día, UNA llamada a Claude con las respuestas nuevas, sin datos de las personas. Devuelve
    propuestas: FAQ nueva, mejora de una que existe o «vacío» (algo que preguntan y nadie ha dejado escrito).
-3. `faqs_propuestas`: la bandeja. Nada cambia en las FAQs hasta que una persona aprueba; autorizar para que responda
-   sola es otra decisión de esa persona.
+3. Automejora (pedido del usuario, 2026-12-31): la mejora de una FAQ que solo sirve para borradores se aplica sola
+   (`mejorar_sola`), con su versión anterior para deshacer. La de una FAQ que responde sola nunca: la aprueba una persona.
+4. `faqs_propuestas`: la bandeja con lo demás. Autorizar para que responda sola es otra decisión de una persona.
 """
 import json
 import logging
@@ -27,6 +28,7 @@ TIPOS = {"nueva": "FAQ nueva", "mejora": "Mejora de una FAQ", "vacio": "Falta la
 MIN_RESPUESTAS = 4        # con menos, se espera al día siguiente
 MAX_RESPUESTAS = 30       # por llamada
 DIAS_RECUPERAR = 60
+DIAS_RESPETO = 30         # lo que una persona escribió hace menos no se cambia solo: se propone
 _RE_OID = re.compile(r"[0-9a-f]{24}")
 
 
@@ -111,6 +113,29 @@ def proponer(tipo: str, pregunta: str, respuesta: str, categoria: str = "", moti
     return str(propuestas_col.insert_one({**campos, "created_at": _ahora()}).inserted_id)
 
 
+def mejorar_sola(faq_id: str, pregunta: str, respuesta: str, motivo: str = "") -> bool:
+    """Aplica la mejora de una FAQ de «solo borradores». False = no procede: queda como propuesta."""
+    from webapp import db as pdb
+    pregunta, respuesta = (pregunta or "").strip()[:500], (respuesta or "").strip()[:4000]
+    faq = db.faqs.find_one({"_id": ObjectId(faq_id), "active": True}) if _RE_OID.fullmatch(faq_id or "") else None
+    if not faq or faq.get("autorizada") or faq.get("sin_automejora") or not pregunta or not respuesta:
+        return False
+    antes, editada = (faq.get("answer") or "").strip(), faq.get("editada_equipo_at")
+    if antes == respuesta or _con_datos_personales(pregunta + "\n" + respuesta):
+        return False
+    if editada and _ahora() - (editada if editada.tzinfo else editada.replace(tzinfo=timezone.utc)) < timedelta(days=DIAS_RESPETO):
+        return False
+    # Ni pierde los datos que se completan solos ni recorta la respuesta a la mitad.
+    marcas = lambda t: set(re.findall(r"\{[a-z_]+\}", t))
+    if marcas(antes) - marcas(respuesta) or len(respuesta) < len(antes) * 0.5:
+        return False
+    if not pdb.update_faq(faq_id, pregunta, respuesta, faq.get("category") or "Correos", False, "agente", (motivo or "").strip()[:400], agente=True):
+        return False
+    propuestas_col.update_many({"faq_id": faq_id, "estado": "pendiente"}, {"$set": {
+        "estado": "aprobada", "resuelta_por": "agente", "resuelta_at": _ahora()}})
+    return True
+
+
 def pendientes() -> list[dict]:
     """Propuestas por revisar, primero lo que más preguntan. Cada mejora trae el texto que la FAQ tiene hoy."""
     filas = list(propuestas_col.find({"estado": "pendiente"}).sort([("veces", -1), ("created_at", -1)]).limit(60))
@@ -139,7 +164,7 @@ def aprobar(propuesta_id: str, pregunta: str, respuesta: str, categoria: str, au
         raise ValueError("Esa propuesta ya fue atendida.")
     categoria = (categoria or "").strip() or p.get("categoria") or "Correos"
     if p.get("faq_id") and db.faqs.find_one({"_id": ObjectId(p["faq_id"]), "active": True}, {"_id": 1}):
-        pdb.update_faq(p["faq_id"], pregunta, respuesta, categoria, autorizada)
+        pdb.update_faq(p["faq_id"], pregunta, respuesta, categoria, autorizada, usuario, "Propuesta del agente, aprobada")
         return p["faq_id"]
     return pdb.save_faq(pregunta, respuesta, categoria, autorizada)
 
@@ -162,12 +187,12 @@ def por_aprender() -> int:
 
 
 def aprender() -> dict:
-    """Una llamada con las respuestas nuevas del equipo y los datos que faltaron. {leidas, propuestas}."""
+    """Una llamada con las respuestas nuevas del equipo y los datos que faltaron. {leidas, propuestas, mejoradas}."""
     docs = list(agente_db.correos_col.find(_POR_APRENDER, {
         "asunto": 1, "cuerpo": 1, "respuesta_enviada": 1, "categoria": 1, "contacto": 1, "de_nombre": 1}
     ).sort("fecha", -1).limit(MAX_RESPUESTAS))
     if not docs:
-        return {"leidas": 0, "propuestas": 0}
+        return {"leidas": 0, "propuestas": 0, "mejoradas": 0}
     faltantes = list(agente_db.correos_col.find(
         {"datos_faltantes.0": {"$exists": True}, "fecha": {"$gte": _ahora() - timedelta(days=30)}},
         {"datos_faltantes": 1, "contacto": 1, "de_nombre": 1}).sort("fecha", -1).limit(40))
@@ -190,20 +215,24 @@ def aprender() -> dict:
              "respuesta": (f.get("answer") or "")[:1500]} for f in db.faqs.find({"active": True}).limit(80)]
     ya_vistas = [p["pregunta"] for p in propuestas_col.find({}, {"pregunta": 1}).sort("created_at", -1).limit(60)]
     datos, uso = agente_ia.proponer_faqs(casos, huecos, faqs, agente_saber.vigente(valores), valores, ya_vistas)
-    creadas = 0
+    creadas = mejoradas = 0
+    automejora = catalogos.get_agente_config().get("automejorar_faqs", True)
     for p in datos.get("propuestas") or []:
         correos = sorted({n for n in p.get("correos") or [] if n in ids})
         tipo = p.get("tipo")
         # Un caso suelto no es una pregunta frecuente: solo una mejora vale con un correo.
         if len(correos) < (1 if tipo == "mejora" else 2):
             continue
+        if tipo == "mejora" and automejora and mejorar_sola(p.get("faq_id") or "", p.get("pregunta", ""), p.get("respuesta", ""), p.get("motivo", "")):
+            mejoradas += 1
+            continue
         if proponer(tipo, p.get("pregunta", ""), p.get("respuesta", ""), p.get("categoria", ""), p.get("motivo", ""),
                     p.get("faq_id") or "", len(correos), [ids[n] for n in correos]):
             creadas += 1
     agente_db.correos_col.update_many({"_id": {"$in": [d["_id"] for d in docs]}}, {"$set": {"aprendido_at": _ahora()}})
     agente_db.set_estado(ultimo_aprendizaje=_ahora(), ultimo_aprendizaje_resumen={
-        "leidas": len(docs), "propuestas": creadas, "costo_usd": uso["costo_usd"]})
-    return {"leidas": len(docs), "propuestas": creadas}
+        "leidas": len(docs), "propuestas": creadas, "mejoradas": mejoradas, "costo_usd": uso["costo_usd"]})
+    return {"leidas": len(docs), "propuestas": creadas, "mejoradas": mejoradas}
 
 
 def aprender_si_toca(cfg: dict | None = None) -> dict | None:

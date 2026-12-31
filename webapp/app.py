@@ -128,6 +128,8 @@ from webapp import salud as _salud  # Gestión → Salud del ecosistema (solo le
 app.include_router(_salud.router)
 from webapp import asistente as _asistente  # caja «Pregúntale a la IA» del Inicio (solo lectura)
 app.include_router(_asistente.router)
+from webapp import faqs_chat as _faqs_chat  # conversar con el agente para ajustar las FAQs
+app.include_router(_faqs_chat.router)
 from webapp import convocatorias as _convocatorias  # cronograma de admisión (antes de /postulantes/{id})
 app.include_router(_convocatorias.router)
 from webapp import estaticos as _estaticos  # caché larga con versión automática (?v=huella)
@@ -317,6 +319,7 @@ def _ctx(request: Request, **kwargs):
         "mapa_escritura": auth.mapa_escritura(_acc),
         "secciones": auth.SECCIONES,
         "inbox_count": inbox_count,
+        "faqs_por_revisar": catalogos.get_faqs_por_revisar(),
         "alianzas_por_revisar": catalogos.get_alianzas_por_revisar(),
         "ponentes_por_revisar": catalogos.get_ponentes_por_revisar(),
         "postulantes_por_atender": catalogos.get_postulantes_por_atender(),
@@ -1986,10 +1989,12 @@ def faqs_list(request: Request):
     valores = agente_saber.marcadores()
     for f in faqs:
         f["vista"], f["sin_dato"] = agente_saber.rellenar(f.get("answer"), valores)
+    hace_poco = (datetime.now(timezone.utc) - _timedelta(days=14)).strftime("%Y-%m-%dT%H:%M")   # get_faqs trae las fechas en texto
+    mejoradas = [f for f in faqs if f.get("mejora_agente") and f["mejora_agente"]["fecha"] > hace_poco]
     eventos_agente = list(pdb.eventos_col.find({"usar_en_agente": True, "estado": {"$ne": "cancelado"}},
                                                {"titulo": 1, "fecha": 1}).sort("fecha", 1))
     return templates.TemplateResponse(request, "faqs.html", _ctx(request,
-        faqs=faqs, propuestas=propuestas, categories=sorted({f["category"] for f in faqs if f.get("category")}),
+        faqs=faqs, propuestas=propuestas, mejoradas=mejoradas, categories=sorted({f["category"] for f in faqs if f.get("category")}),
         tipos_propuesta=agente_aprendizaje.TIPOS, eventos_agente=eventos_agente, estado=agente_db.get_estado(),
         marcadores=[{"clave": k, "que": q, "valor": valores.get(k) or ""} for k, q in agente_saber.MARCADORES.items()],
         agente_cfg=catalogos.get_agente_config(),
@@ -2005,7 +2010,9 @@ async def faqs_buscar_propuestas(request: Request):
     except agente_ia.AgenteIAError as e:
         return RedirectResponse("/faqs?" + urlencode({"error": str(e)}), status_code=303)
     texto = ("No hay respuestas nuevas del equipo por leer" if not r["leidas"] else
-             f"Se leyeron {r['leidas']} respuestas: {r['propuestas'] or 'ninguna'} propuesta{'s' if r['propuestas'] != 1 else ''}")
+             f"Se leyeron {r['leidas']} respuestas: {r['mejoradas']} FAQ{'s' if r['mejoradas'] != 1 else ''} mejorada{'s' if r['mejoradas'] != 1 else ''} "
+             f"y {r['propuestas'] or 'ninguna'} propuesta{'s' if r['propuestas'] != 1 else ''} por revisar")
+    catalogos.invalidar()
     return RedirectResponse("/faqs?" + urlencode({"ok": texto}), status_code=303)
 
 
@@ -2016,11 +2023,13 @@ async def faqs_resolver_propuesta(request: Request, propuesta_id: str, accion: s
     from webapp import agente_aprendizaje
     if accion == "descartar":
         agente_aprendizaje.descartar(propuesta_id, _usuario(request))
+        catalogos.invalidar()
         return RedirectResponse("/faqs?" + urlencode({"ok": "Propuesta descartada"}), status_code=303)
     try:
         faq_id = agente_aprendizaje.aprobar(propuesta_id, question, answer, category, autorizada == "1", _usuario(request))
     except ValueError as e:
         return RedirectResponse("/faqs?" + urlencode({"error": str(e)}), status_code=303)
+    catalogos.invalidar()
     return RedirectResponse("/faqs?" + urlencode({"ok": "FAQ guardada"}) + f"#faq-{faq_id}", status_code=303)
 
 
@@ -2036,10 +2045,17 @@ async def add_faq(
 
 
 @app.post("/faqs/{faq_id}/update")
-async def update_faq(faq_id: str, question: str = Form(...), answer: str = Form(...),
+async def update_faq(request: Request, faq_id: str, question: str = Form(...), answer: str = Form(...),
                      category: str = Form(...), autorizada: str = Form("")):
-    pdb.update_faq(faq_id, question.strip(), answer.strip(), category.strip(), autorizada == "1")
+    pdb.update_faq(faq_id, question.strip(), answer.strip(), category.strip(), autorizada == "1", _usuario(request), "Editada a mano")
     return RedirectResponse(f"/faqs?ok=FAQ guardada#faq-{faq_id}", status_code=303)
+
+
+@app.post("/faqs/{faq_id}/deshacer")
+async def deshacer_faq(faq_id: str):
+    if not re.fullmatch(r"[0-9a-f]{24}", faq_id) or not pdb.deshacer_faq(faq_id):
+        return RedirectResponse("/faqs?" + urlencode({"error": "Esa FAQ no tiene una versión anterior."}), status_code=303)
+    return RedirectResponse("/faqs?" + urlencode({"ok": "La FAQ volvió a su texto anterior"}) + f"#faq-{faq_id}", status_code=303)
 
 
 @app.post("/faqs/{faq_id}/autorizar")
@@ -6586,6 +6602,7 @@ async def inbox_configuracion_guardar(request: Request):
         campos["telegram_consultas_publico"] = form.get("telegram_consultas_publico") == "1"
         campos["datos_socio_en_borradores"] = form.get("datos_socio_en_borradores") == "1"
         campos["aprender_de_respuestas"] = form.get("aprender_de_respuestas") == "1"
+        campos["automejorar_faqs"] = form.get("automejorar_faqs") == "1"
     if form.get("categorias_cuenta_2_presente"):
         campos["categorias_cuenta_2"] = [k for k in form.getlist("categorias_cuenta_2")
                                          if k in catalogos.CATEGORIAS_CORREO]

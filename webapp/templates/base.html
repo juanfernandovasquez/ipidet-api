@@ -150,7 +150,7 @@
       {{ nav('/marketing', 'fa-solid fa-bullhorn', 'Marketing', ruta.startswith('/marketing')) }}
       {% endif %}
       {% if is_admin or 'faqs' in p %}
-      {{ nav('/faqs', 'fa-solid fa-circle-question', 'FAQs', ruta.startswith('/faqs')) }}
+      {{ nav('/faqs', 'fa-solid fa-circle-question', 'FAQs', ruta.startswith('/faqs'), faqs_por_revisar | default(0)) }}
       {% endif %}
 
       {% if is_admin or 'redes' in p %}

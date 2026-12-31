@@ -399,9 +399,10 @@ def guardar_faq(pregunta: str, respuesta: str, categoria: str, faq_id: str = "",
         if actual.get("autorizada"):
             return {"estado": "requiere_aprobacion", "faq_id": faq_id,
                     "motivo": "Esa FAQ responde sola: el cambio lo aprueba el equipo en FAQs."}
-        db.faqs.update_one({"_id": actual["_id"]}, {"$set": {
-            "question": pregunta, "answer": respuesta, "category": categoria, "updated_at": ahora,
-            "editada_por_agente": por}})
+        from webapp import db as pdb
+        if not pdb.update_faq(faq_id, pregunta, respuesta, categoria, False, por, "Con lo que aportó el equipo al responder un correo", agente=True):
+            return {"estado": "error", "motivo": "La FAQ cambió mientras tanto; vuelve a leerla."}
+        db.faqs.update_one({"_id": actual["_id"]}, {"$set": {"editada_por_agente": por}})
         return {"estado": "actualizada", "faq_id": faq_id, "autorizada": False}
     nueva = db.faqs.insert_one({"question": pregunta, "answer": respuesta, "category": categoria, "autorizada": False,
                                 "active": True, "times_used": 0, "origen": "agente", "creada_por": por,

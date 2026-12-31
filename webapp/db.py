@@ -2205,11 +2205,39 @@ def save_faq(question: str, answer: str, category: str, autorizada: bool = False
     return str(result.inserted_id)
 
 
-def update_faq(faq_id: str, question: str, answer: str, category: str, autorizada: bool) -> None:
-    faqs_col.update_one({"_id": ObjectId(faq_id)}, {"$set": {
-        "question": question, "answer": answer, "category": category,
-        "autorizada": autorizada, "updated_at": datetime.now(timezone.utc),
-    }})
+def update_faq(faq_id: str, question: str, answer: str, category: str, autorizada: bool, usuario: str = "", motivo: str = "",
+               agente: bool = False) -> bool:
+    """Guarda la FAQ y conserva cómo estaba (`historial`, para deshacer). `agente`: la cambió el agente por su cuenta; en ese
+    caso no pisa un cambio hecho mientras tanto. False si no se guardó."""
+    actual = faqs_col.find_one({"_id": ObjectId(faq_id)})
+    if not actual:
+        return False
+    ahora = datetime.now(timezone.utc)
+    campos = {"question": question, "answer": answer, "category": category, "autorizada": autorizada, "updated_at": ahora}
+    cambio: dict = {"$set": campos}
+    if (question, answer) != (actual.get("question"), actual.get("answer")):
+        campos["mejora_agente"] = {"fecha": ahora, "motivo": motivo} if agente else None
+        if not agente:
+            campos["editada_equipo_at"] = ahora
+        cambio["$push"] = {"historial": {"$each": [{
+            "question": actual.get("question"), "answer": actual.get("answer"), "category": actual.get("category"), "fecha": ahora,
+            "por": "agente" if agente else usuario, "motivo": motivo}], "$slice": -20}}
+    filtro = {"_id": actual["_id"], "active": True, "updated_at": actual.get("updated_at"), "autorizada": {"$ne": True}} if agente else {"_id": actual["_id"]}
+    return faqs_col.update_one(filtro, cambio).matched_count == 1
+
+
+def deshacer_faq(faq_id: str) -> bool:
+    """Vuelve al texto anterior. Si el cambio era del agente, no vuelve a cambiar esa FAQ por su cuenta: lo propone."""
+    actual = faqs_col.find_one({"_id": ObjectId(faq_id), "active": True})
+    if not actual or not actual.get("historial"):
+        return False
+    previa, ahora = actual["historial"][-1], datetime.now(timezone.utc)
+    campos = {"question": previa["question"], "answer": previa["answer"], "category": previa["category"], "updated_at": ahora,
+              "mejora_agente": None, "editada_equipo_at": ahora}
+    if previa.get("por") == "agente":
+        campos["sin_automejora"] = True
+    return faqs_col.update_one({"_id": actual["_id"], "updated_at": actual.get("updated_at")},
+                               {"$set": campos, "$pop": {"historial": 1}}).modified_count == 1
 
 
 def set_faq_autorizada(faq_id: str, autorizada: bool) -> None:
@@ -2219,6 +2247,7 @@ def set_faq_autorizada(faq_id: str, autorizada: bool) -> None:
 
 def delete_faq(faq_id: str):
     faqs_col.update_one({"_id": ObjectId(faq_id)}, {"$set": {"active": False}})
+    _db.faqs_propuestas.update_many({"faq_id": str(faq_id), "estado": "pendiente"}, {"$set": {"estado": "descartada"}})
 
 
 def get_faq_categories() -> list[str]:
@@ -7975,6 +8004,7 @@ def _ensure_indexes() -> None:
         (redes_cronograma_col, [("fecha_planificada", A)], {}),
         (redes_cronograma_col, [("estado", A)], {}),
         (faqs_col, [("active", A)], {}),
+        (_db.faqs_chat, [("usuario", A), ("fecha", A)], {}),
         (eventos_col, [("fecha", D)], {}),
         (eventos_col, [("inscritos.member_id", A)], {}),               # eventos de un socio
         (eventos_col, [("zoom_registrants.member_id", A)], {}),
