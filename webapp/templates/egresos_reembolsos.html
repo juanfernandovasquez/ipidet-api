@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Reembolsos — IPIDET{% endblock %}
+{% block heading %}Reembolsos{% endblock %}
+{% block header_actions %}
+<a href="/egresos" class="btn-ghost text-sm"><i class="fa-solid fa-arrow-left mr-1"></i> Egresos</a>
+<button type="submit" form="filtros-reembolsos" formaction="/egresos/reembolsos/excel" class="btn-ghost text-sm" title="Descarga lo que muestra esta pantalla, con sus filtros"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button>
+{% endblock %}
+{% block content %}
+{% from "_egresos_operacion.html" import campo_operacion %}
+{% include "_aviso_query.html" %}
+{% set volver = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+
+<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+  {% for k, (texto, color) in estados_reembolso.items() %}
+  <a href="?{{ {'estado': '' if estado == k else k, 'mes': mes, 'persona': persona, 'buscar': buscar} | urlencode }}"
+     class="bg-white rounded-xl border p-4 hover:border-slate-400 {{ 'border-brand-700' if estado == k else 'border-slate-200' }}" {% if estado == k %}aria-current="true"{% endif %}>
+    <p class="text-xs text-slate-500">{{ texto }}</p>
+    <p class="text-xl font-semibold text-slate-800 tabular-nums">{{ totales[k] | soles }}</p>
+  </a>
+  {% endfor %}
+</div>
+
+<form id="filtros-reembolsos" method="get" action="/egresos/reembolsos" x-ref="filtros" x-data class="flex flex-wrap gap-2 items-end mb-4">
+  <label class="text-xs text-slate-600">Persona<select name="persona" class="input text-sm block" @change="$refs.filtros.submit()"><option value="">Todas</option>{% for x in elegibles %}<option value="{{ x._id }}" {% if x._id == persona %}selected{% endif %}>{{ x.nombre }}</option>{% endfor %}</select></label>
+  <label class="text-xs text-slate-600">Situación<select name="estado" class="input text-sm block" @change="$refs.filtros.submit()"><option value="">Todas</option>{% for k, (texto, _c) in estados_reembolso.items() %}<option value="{{ k }}" {% if k == estado %}selected{% endif %}>{{ texto }}</option>{% endfor %}</select></label>
+  <label class="text-xs text-slate-600" title="El mes del reembolso; en lo que falta reembolsar, el del documento">Mes<input type="month" name="mes" value="{{ mes }}" class="input text-sm block" @change="$refs.filtros.submit()"></label>
+  <label class="text-xs text-slate-600 w-full sm:w-auto sm:flex-1 sm:min-w-[12rem]">Buscar<input name="buscar" value="{{ buscar }}" placeholder="Concepto, N.º de operación, comprobante o persona…" class="input text-sm block w-full"
+    x-data="{ t: null }" @input="clearTimeout(t); t = setTimeout(() => $refs.filtros.submit(), 450)"></label>
+  {% if mes or persona or buscar or estado %}<a href="/egresos/reembolsos" class="text-sm text-slate-500 hover:text-slate-800 pb-2">Limpiar</a>{% endif %}
+</form>
+
+{% if por_persona and not persona %}
+<section class="bg-white rounded-xl border border-slate-200 overflow-x-auto mb-4">
+  <table class="w-full text-sm">
+    <thead><tr class="text-left text-xs text-slate-500 border-b border-slate-100">
+      <th class="px-4 py-2 font-medium">Persona</th><th class="px-4 py-2 font-medium text-right">Por reembolsar</th>
+      <th class="px-4 py-2 font-medium text-right">Reembolsado</th><th class="px-4 py-2 font-medium">Último reembolso</th></tr></thead>
+    <tbody>{% for x in por_persona %}<tr class="border-b border-slate-50">
+      <td class="px-4 py-2"><a class="text-blue-700 hover:underline" href="?{{ {'estado': estado, 'mes': mes, 'persona': x.id, 'buscar': buscar} | urlencode }}">{{ x.nombre }}</a></td>
+      <td class="px-4 py-2 text-right whitespace-nowrap {{ 'font-semibold' if x.pendiente else 'text-slate-400' }}">{{ x.pendiente | soles }}</td>
+      <td class="px-4 py-2 text-right whitespace-nowrap">{{ (x.hecho + x.sin_operacion) | soles }}</td>
+      <td class="px-4 py-2 whitespace-nowrap text-slate-600">{% if x.ultimo %}{{ x.ultimo | format_fecha }} <span class="text-xs text-slate-500">· {{ x.transferencias }} transferencia{{ 's' if x.transferencias != 1 }}</span>{% else %}—{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
+
+<div class="space-y-3">
+{% for g in grupos %}
+  {% set registrable = (g.egresos | selectattr('pagable') | list) if g.tipo == 'pendiente' else (g.egresos if g.tipo == 'sin_operacion' else []) %}
+  <details class="bg-white rounded-xl border border-slate-200" {% if g.tipo == 'pendiente' or buscar or grupos | length == 1 %}open{% endif %}>
+    <summary class="cursor-pointer px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <i class="fa-solid fa-chevron-down text-xs text-slate-400" aria-hidden="true"></i>
+      <span class="font-semibold text-slate-800">{{ g.persona.nombre }}</span>
+      <span class="badge badge-{{ estados_reembolso[g.tipo][1] }}">{{ estados_reembolso[g.tipo][0] }}</span>
+      {% if g.pago %}<span class="text-slate-600">{{ g.fecha | format_fecha }}</span><span class="text-xs text-slate-600">Op. <span class="font-mono">{{ g.pago.operacion }}</span></span>{% endif %}
+      <span class="text-xs text-slate-500">{{ g.egresos | length }} gasto{{ 's' if g.egresos | length != 1 }}</span>
+      {% if g.en_banco %}<span class="text-xs text-brand-700"><i class="fa-solid fa-building-columns mr-0.5" aria-hidden="true"></i>En el banco {{ g.en_banco.fecha | format_fecha }}</span>
+      {% elif g.tipo == 'hecho' %}<span class="text-xs text-slate-400">Sin conciliar</span>{% endif %}
+      <span class="ml-auto font-semibold tabular-nums">{{ g.total | soles }}{% if g.pago and g.pago.comision %} <span class="text-xs font-normal text-slate-500">+ comisión {{ g.pago.comision | soles }}</span>{% endif %}</span>
+    </summary>
+    <form method="post" action="/egresos/pagar" x-data="{ n: 0, suma: 0, contar() { const c = [...this.$root.querySelectorAll('input[name=id]:checked')]; this.n = c.length; this.suma = c.reduce((s, x) => s + Number(x.dataset.monto), 0); } }"
+          x-init="contar()" @change="contar()" class="border-t border-slate-100">
+      <input type="hidden" name="volver" value="{{ volver }}">
+      <input type="hidden" name="monto" :value="suma.toFixed(2)">
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead><tr class="text-left text-xs text-slate-500 border-b border-slate-100">
+            {% if registrable %}<th class="pl-4 py-2 w-8"><span class="sr-only">Elegir</span></th>{% endif %}
+            <th class="px-4 py-2 font-medium">N.º</th><th class="px-3 py-2 font-medium">Documento</th><th class="px-3 py-2 font-medium">Concepto</th><th class="px-3 py-2 font-medium">Etiquetas</th><th class="px-4 py-2 font-medium text-right">Reembolso</th></tr></thead>
+          <tbody>{% for e in g.egresos %}<tr class="border-b border-slate-50 align-top">
+            {% if registrable %}<td class="pl-4 py-2">{% if e in registrable %}<input type="checkbox" name="id" value="{{ e._id }}" data-monto="{{ e.a_pagar }}" {% if g.tipo == 'pendiente' %}checked{% endif %} aria-label="Elegir egreso {{ e.numero }}">{% endif %}</td>{% endif %}
+            <td class="px-4 py-2 font-mono text-xs"><a href="/egresos/{{ e._id }}" class="text-blue-700 hover:underline">{{ e.numero }}</a></td>
+            <td class="px-3 py-2 whitespace-nowrap">{{ e.fecha_documento | format_fecha }}</td>
+            <td class="px-3 py-2 min-w-[14rem]">{{ e.concepto }}{% if e.archivos %} <a href="{{ e.archivos[0] }}" target="_blank" rel="noopener noreferrer" class="text-blue-600" title="Abrir el archivo en el Drive"><i class="fa-solid fa-paperclip"></i></a>{% endif %}
+              <div class="text-xs text-slate-500">{{ [e.proveedor.nombre, ((e.tipo_doc or '') ~ ' ' ~ (e.numero_doc or '')) | trim, e.categoria] | select | join(' · ') }}</div></td>
+            <td class="px-3 py-2">{% for t in e.etiquetas or [] %}<span class="badge badge-green">{{ t }}</span> {% endfor %}</td>
+            <td class="px-4 py-2 text-right whitespace-nowrap">{{ e.a_pagar | soles }}</td>
+          </tr>{% endfor %}</tbody>
+        </table>
+      </div>
+      {% if registrable %}
+      <div class="px-4 py-3 space-y-3" data-escribe>
+        {% if g.tipo == 'pendiente' %}
+        <p class="text-xs text-slate-600">{% if g.persona.cuenta or g.persona.cci %}Transferir a: {{ g.persona.banco or '' }} <span class="font-mono">{{ g.persona.cuenta or '' }}</span>{% if g.persona.cci %} · CCI <span class="font-mono">{{ g.persona.cci }}</span>{% endif %}
+          {% else %}<span class="text-amber-700"><i class="fa-solid fa-triangle-exclamation mr-1" aria-hidden="true"></i>Sin cuenta bancaria: agrégala en <a class="underline" href="/egresos/proveedores/lista?buscar={{ g.persona.nombre | urlencode }}">Proveedores</a>.</span>{% endif %}</p>
+        {% else %}
+        <p class="text-xs text-slate-600">Ya figuran pagados. Si tienes el N.º de operación, elige los gastos de esa transferencia y guárdalo para ligarlos con el banco.</p>
+        {% endif %}
+        <div class="flex flex-wrap gap-2 items-end" x-show="n > 0" x-cloak>
+          <label class="text-xs text-slate-600">Fecha del reembolso<input type="date" name="fecha_pago" required class="input text-sm block"></label>
+          {{ campo_operacion('text-xs text-slate-600 w-full sm:w-auto', 'input text-sm block font-mono w-full') }}
+          <label class="text-xs text-slate-600">Comisión en el mismo cargo<input name="comision" inputmode="decimal" placeholder="0.00" class="input text-sm block w-28" title="Solo si el banco la cobró en el mismo cargo (si sale en otra línea, no)."></label>
+          <label class="text-xs text-slate-600">Cuenta de IPIDET<select name="cuenta_origen" class="input text-sm block"><option value="">—</option>{% for c in cuentas %}<option value="{{ c.id }}">{{ c.nombre }}</option>{% endfor %}</select></label>
+          <label class="text-xs text-slate-600">Medio<select name="medio_pago" required class="input text-sm block"><option value="">Elige…</option>{% for m in medios %}<option>{{ m }}</option>{% endfor %}</select></label>
+          <button class="btn-primary text-sm">Registrar reembolso de <span class="ml-1" x-text="'S/ ' + suma.toFixed(2)"></span></button>
+        </div>
+      </div>
+      {% endif %}
+    </form>
+  </details>
+{% else %}
+  <p class="bg-white rounded-xl border border-slate-200 px-4 py-10 text-center text-sm text-slate-500">No hay reembolsos{{ ' con estos filtros' if mes or persona or buscar or estado }}. Un gasto entra aquí cuando en su ficha se indica a quién reembolsar.</p>
+{% endfor %}
+</div>
+{% endblock %}

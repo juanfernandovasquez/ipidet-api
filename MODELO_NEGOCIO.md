@@ -161,6 +161,7 @@ se corrige. Cada regla dice cuándo la decidió el usuario (la administración d
   lo une con el estado de cuenta.
 - La **aprobación del tesorero** existe pero está **apagada** por ahora (2026-12-13).
 - **Reembolsos**: IPIDET devuelve en una sola transferencia varios gastos que una persona pagó por la institución.
+  Se ven en Egresos → Reembolsos: lo devuelto (cada transferencia con sus gastos) y lo que falta devolver.
 - Los documentos (facturas, recibos) van al Google Drive de IPIDET, no a la plataforma.
 
 ## 9. Principios que atraviesan todo

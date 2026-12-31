@@ -1,0 +1,25 @@
+{# Etiquetas de un egreso (catálogo «Etiquetas de egreso»): un clic la pone, otro la quita. Guarda sola. #}
+{% macro etiquetas(e, catalogo) %}
+<div class="flex flex-wrap gap-1" data-id="{{ e._id }}" data-numero="{{ e.numero }}" data-puestas='{{ (e.etiquetas or []) | tojson }}' data-catalogo='{{ catalogo | tojson }}'
+     x-data="{ puestas: [], todas: [], guardando: false,
+       async cambiar(t) {
+         if (this.guardando) return;
+         this.guardando = true;
+         const poner = !this.puestas.includes(t);
+         try {
+           const r = await fetch('/egresos/etiquetar', { method: 'POST', headers: { Accept: 'application/json' },
+             body: new URLSearchParams({ id: this.$root.dataset.id, etiqueta: t, poner: poner ? '1' : '0' }) });
+           const d = await r.json().catch(() => ({}));
+           if (!r.ok || !d.ok) avisar(d.error || 'No se guardó la etiqueta.', 'error');
+           else this.puestas = poner ? [...this.puestas, t] : this.puestas.filter(x => x !== t);
+         } catch (err) { avisar('No hay conexión: la etiqueta no se guardó.', 'error'); }
+         finally { this.guardando = false; }
+       } }"
+     x-init="puestas = JSON.parse($el.dataset.puestas); todas = [...new Set([...JSON.parse($el.dataset.catalogo), ...puestas])]">
+  <template x-for="t in todas" :key="t">
+    <button type="button" class="badge text-left" :class="puestas.includes(t) ? 'badge-green' : 'bg-white border border-dashed border-slate-300 text-slate-500 hover:text-slate-800'"
+            :aria-pressed="puestas.includes(t) ? 'true' : 'false'" :title="puestas.includes(t) ? 'Clic para quitar esta etiqueta' : 'Clic para poner esta etiqueta'" @click="cambiar(t)">
+      <i class="mr-1" :class="puestas.includes(t) ? 'fa-solid fa-check' : 'fa-regular fa-circle'" aria-hidden="true"></i><span x-text="t"></span></button>
+  </template>
+</div>
+{% endmacro %}

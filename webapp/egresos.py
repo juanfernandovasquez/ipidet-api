@@ -13,7 +13,7 @@
 - Retención (recibos por honorarios): campo `retencion`; se paga `monto - retencion`.
 - Moneda: lo pagado en dólares guarda `monto_original` y `tipo_cambio`; `monto` es siempre en soles.
 - Reembolsos: si lo pagó una persona, `reembolsar_a_id` = FK a `proveedores` (tipo «persona», con su DNI o RUC y su
-  cuenta o CCI); la vista «Por reembolsar» los junta. Como con el proveedor, el egreso guarda solo el vínculo.
+  cuenta o CCI); `/egresos/reembolsos` muestra cada transferencia con los gastos que devolvió. Como con el proveedor, el egreso guarda solo el vínculo.
 
 Colecciones: `egresos` y `proveedores` (a quién paga IPIDET; distinto de `companies`, que son empleadoras).
 """
@@ -22,7 +22,7 @@ from datetime import date, datetime, timezone
 from urllib.parse import urlencode
 
 from bson import ObjectId
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 from config import catalogos
@@ -45,6 +45,7 @@ ESTADOS = {
 }
 MONEDAS = {"PEN": "Soles", "USD": "Dólares"}
 _CONFIG = "egresos_config"
+MAX_FILAS = 500   # filas en pantalla y, por eso, cuántas se pueden elegir a la vez; el Excel las trae todas
 
 
 def asegurar_indices() -> None:
@@ -519,7 +520,8 @@ def _ctx_comun() -> dict:
             "medios": catalogos.get_catalogo("medios_pago"),
             "personas": [{"_id": str(p["_id"]), "nombre": p.get("nombre", "")}
                          for p in proveedores_col.find({"tipo": "persona"}, {"nombre": 1}).sort("nombre", 1)],
-            "bancos_catalogo": catalogos.get_catalogo("bancos"), "tipos_con_numero": list(TIPOS_CON_NUMERO)}
+            "bancos_catalogo": catalogos.get_catalogo("bancos"), "etiquetas_catalogo": catalogos.get_catalogo("etiquetas_egreso"),
+            "tipos_con_numero": list(TIPOS_CON_NUMERO)}
 
 
 TIPOS_CON_NUMERO = ("Factura", "Boleta", "Recibo por honorarios", "Factura del exterior")
@@ -529,7 +531,7 @@ def _datos_form(e: dict) -> dict:
     """Lo que la pantalla del egreso necesita para llenar el formulario (solo texto y números)."""
     usd = e.get("moneda") == "USD"
     v = lambda k: "" if e.get(k) is None else e.get(k)  # noqa: E731
-    return {"id": str(e.get("_id") or ""), "moneda": e.get("moneda") or "PEN",
+    return {"id": str(e.get("_id") or ""), "numero": e.get("numero") or "", "moneda": e.get("moneda") or "PEN",
             **{k: v(k) for k in ("concepto", "fecha_documento", "categoria", "proveedor_id", "evento_id", "tipo_doc",
                                  "numero_doc", "reembolsar_a_id", "notas")},
             "monto": "" if usd else v("monto"), "monto_original": v("monto_original") if usd else "",
@@ -543,7 +545,36 @@ def _personas_reembolso() -> list[str]:
 
 # ── Lista ─────────────────────────────────────────────────────────────────────
 
-def _filtro(vista: str, mes: str, categoria: str, buscar: str, proveedor: str) -> dict:
+VISTAS = {"todos": "Todos", "por_aprobar": "Por aprobar", "por_pagar": "Por pagar", "reembolsos": "Por reembolsar",
+          "pagados": "Pagados", "revisar": "Para revisar"}
+SIN = "sin:"   # «sin:<etiqueta>» en el filtro = los que no la tienen
+
+
+def filtros_lista(vista: str = "todos", mes: str = "", categoria: str = "", buscar: str = "", proveedor: str = "",
+                  etiqueta: str = "") -> dict:
+    """Los filtros de la lista. La pantalla y su Excel los reciben de aquí: un filtro nuevo llega a los dos."""
+    return {"vista": vista, "mes": mes, "categoria": categoria, "buscar": buscar, "proveedor": proveedor, "etiqueta": etiqueta}
+
+
+def _filtros_en_palabras(f: dict) -> str:
+    """Los filtros puestos, para la cabecera del Excel."""
+    partes = [VISTAS.get(f["vista"], "Todos")]
+    if re.fullmatch(r"\d{4}-\d{2}", f["mes"]):
+        partes.append(f"mes {f['mes'][5:]}/{f['mes'][:4]}")
+    if f["categoria"]:
+        partes.append(f"categoría «{f['categoria']}»")
+    if _oid(f["proveedor"]):
+        p = proveedores_col.find_one({"_id": _oid(f["proveedor"])}, {"nombre": 1}) or {}
+        partes.append(f"proveedor o persona «{p.get('nombre', '')}»")
+    if f["etiqueta"]:
+        sin = f["etiqueta"].startswith(SIN)
+        partes.append(f"{'sin' if sin else 'con'} la etiqueta «{f['etiqueta'][len(SIN):] if sin else f['etiqueta']}»")
+    if f["buscar"].strip():
+        partes.append(f"búsqueda «{f['buscar'].strip()[:80]}»")
+    return " · ".join(partes)
+
+
+def _filtro(vista: str, mes: str = "", categoria: str = "", buscar: str = "", proveedor: str = "", etiqueta: str = "") -> dict:
     q: dict = {}
     if vista == "por_aprobar" and con_aprobacion():
         q["estado"] = "registrado"
@@ -564,6 +595,10 @@ def _filtro(vista: str, mes: str, categoria: str, buscar: str, proveedor: str) -
                           {"fecha_pago": {"$in": [None, ""]}, "fecha_documento": {"$regex": f"^{mes}"}}]})
     if categoria:
         q["categoria"] = categoria
+    if etiqueta.startswith(SIN):
+        q["etiquetas"] = {"$ne": etiqueta[len(SIN):]}
+    elif etiqueta:
+        q["etiquetas"] = etiqueta
     if _oid(proveedor):   # un proveedor o una persona: sus gastos y lo que se le reembolsa
         y.append({"$or": [{"proveedor_id": proveedor}, {"reembolsar_a_id": proveedor}]})
     if buscar.strip():
@@ -589,10 +624,11 @@ def _ordenados(q: dict, desc: bool = True, limite: int = 0) -> list[dict]:
 
 
 @router.get("/egresos")
-def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str = "", buscar: str = "", proveedor: str = ""):
+def lista(request: Request, f: dict = Depends(filtros_lista)):
     from webapp.app import templates, _ctx
-    q = _filtro(vista, mes, categoria, buscar, proveedor)
-    filas = _ordenados(q, desc=True, limite=500)
+    mes = f["mes"]
+    todas = _ordenados(_filtro(**f), desc=True)   # los totales son de todas; en pantalla, las primeras
+    filas = todas[:MAX_FILAS]
     pagos_info = resumen_pagos(e.get("pago_id") for e in filas)   # cuántos egresos lleva cada N.º de operación
     provs = {str(p["_id"]): p for p in proveedores_col.find({}, {"nombre": 1, "ruc": 1, "banco": 1, "cci": 1})}
     for e in filas:
@@ -605,7 +641,7 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
     from webapp import bancos
     bancos.marcar_en_banco(filas, "egreso")   # ¿ya aparece en un estado de cuenta conciliado?
     # Contadores de las pestañas y resúmenes en UNA consulta (antes eran siete idas a la base)
-    contar = lambda k: [{"$match": _filtro(k, "", "", "", "")}, {"$count": "n"}]  # noqa: E731
+    contar = lambda k: [{"$match": _filtro(k)}, {"$count": "n"}]  # noqa: E731
     facetas = next(egresos_col.aggregate([{"$facet": {
         **{k: contar(k) for k in (("por_aprobar",) if con_aprobacion() else ()) + ("por_pagar", "reembolsos", "revisar")},
         # Resumen: por mes y por categoría (pagados y por pagar), de los últimos 12 meses
@@ -620,23 +656,117 @@ def lista(request: Request, vista: str = "todos", mes: str = "", categoria: str 
             {"$addFields": {"_f": _FECHA_ORDEN}},
             {"$match": {"_f": {"$regex": f"^{mes}"}} if re.fullmatch(r"\d{4}-\d{2}", mes or "") else {}},
             {"$group": {"_id": "$categoria", "total": {"$sum": "$monto"}}}, {"$sort": {"total": -1}}],
-        "reembolsos": [
-            {"$match": {"estado": {"$in": ["registrado", "aprobado"]}, "reembolsar_a_id": {"$nin": ["", None]}}},
-            {"$group": {"_id": "$reembolsar_a_id", "total": {"$sum": {"$subtract": ["$monto", {"$ifNull": ["$retencion", 0]}]}}, "n": {"$sum": 1}}},
-            {"$sort": {"total": -1}}],
-        "reembolsos_n": contar("reembolsos"),
     }}]), {})
-    conteos = {k: ((facetas.get(k if k != "reembolsos" else "reembolsos_n") or [{}])[0] or {}).get("n", 0)
+    conteos = {k: ((facetas.get(k) or [{}])[0] or {}).get("n", 0)
                for k in (("por_aprobar",) if con_aprobacion() else ()) + ("por_pagar", "reembolsos", "revisar")}
-    resumen_mes, resumen_cat, reembolsos = facetas.get("resumen_mes", []), facetas.get("resumen_cat", []), facetas.get("reembolsos", [])
-    for r in reembolsos:
-        r["nombre"] = (provs.get(r["_id"] or "") or {}).get("nombre") or "—"
     return templates.TemplateResponse(request, "egresos.html", _ctx(
-        request, filas=filas, pagos_info=pagos_info, vista=vista, mes=mes, categoria=categoria, buscar=buscar, proveedor=proveedor,
-        conteos=conteos, total=round(sum(e["monto"] for e in filas), 2), total_a_pagar=round(sum(e["a_pagar"] for e in filas), 2),
-        resumen_mes=resumen_mes, resumen_cat=resumen_cat, reembolsos=reembolsos, puede_aprobar=puede_aprobar(request),
+        request, filas=filas, n_total=len(todas), pagos_info=pagos_info, **f,
+        conteos=conteos, total=round(sum(e["monto"] for e in todas), 2), total_a_pagar=round(sum(a_pagar(e) for e in todas), 2),
+        resumen_mes=facetas.get("resumen_mes", []), resumen_cat=facetas.get("resumen_cat", []), puede_aprobar=puede_aprobar(request),
+        etiquetas_filtro=list(dict.fromkeys(catalogos.get_catalogo("etiquetas_egreso") + sorted(egresos_col.distinct("etiquetas")))),
         tesoreros=tesoreros(), cargo_aprobador=cargo_aprobador(), cargos=list(dict.fromkeys(catalogos.get_catalogo("cargos_consejo"))),
         **_ctx_comun()))
+
+
+# ── Etiquetas ─────────────────────────────────────────────────────────────────
+
+@router.post("/egresos/etiquetar")
+async def etiquetar(request: Request):
+    """Pone o quita una etiqueta (catálogo `etiquetas_egreso`, p. ej. «Cargado en la plataforma») a uno o varios egresos.
+    Solo es una marca del equipo: no cambia el estado, el pago ni la conciliación."""
+    ids, form = await _ids(request)
+    etiqueta, poner = str(form.get("etiqueta") or "").strip()[:80], str(form.get("poner") or "") == "1"
+    error = ""
+    if not ids:
+        error = "Elige al menos un egreso."
+    elif not etiqueta or (poner and etiqueta not in catalogos.get_catalogo("etiquetas_egreso")):
+        error = "Elige una etiqueta de la lista (se edita en Configuración)."
+    if error:
+        return JSONResponse({"ok": False, "error": error}, status_code=400) if _quiere_json(request) else _volver_a(_destino(form), error=error)
+    q = {"_id": {"$in": ids}, "estado": {"$ne": "anulado"}, "etiquetas": {"$ne": etiqueta} if poner else etiqueta}
+    n = egresos_col.update_many(q, {("$addToSet" if poner else "$pull"): {"etiquetas": etiqueta}, "$push": {"historial": _hist(
+        "etiqueta puesta" if poner else "etiqueta quitada", _usuario(request), etiqueta)}}).modified_count
+    msg = f"«{etiqueta}» {'puesta en' if poner else 'quitada de'} {n} egreso(s)."
+    if n < len(ids):
+        msg += f" {len(ids) - n} ya {'la tenía(n)' if poner else 'no la tenía(n)'} o está(n) anulado(s)."
+    return {"ok": True, "n": n, "mensaje": msg} if _quiere_json(request) else _volver_a(_destino(form), ok=msg)
+
+
+# ── Reembolsos: lo devuelto y lo que falta devolver a cada persona ────────────
+
+ESTADOS_REEMBOLSO = {"pendiente": ("Por reembolsar", "blue"), "hecho": ("Reembolsado", "green"),
+                     "sin_operacion": ("Reembolsado, sin N.º de operación", "amber")}
+
+
+def reembolsos(estado: str = "", mes: str = "", persona: str = "", buscar: str = "") -> dict:
+    """Los reembolsos como ocurren en el banco: una transferencia (pago de egresos) con los gastos que devolvió. Aparte,
+    por persona, lo que falta devolver y lo que figura pagado sin N.º de operación. Todo por llave (`reembolsar_a_id`,
+    `pago_id`). El mes es el del reembolso; en lo pendiente, el del documento. Al buscar, una transferencia sale entera."""
+    import unicodedata
+    from webapp import bancos
+    plano = lambda t: unicodedata.normalize("NFD", str(t or "")).encode("ascii", "ignore").decode().lower()  # noqa: E731
+    mes = mes if re.fullmatch(r"\d{4}-\d{2}", mes or "") else ""
+    docs = _ordenados({"estado": {"$ne": "anulado"}, "reembolsar_a_id": {"$nin": ["", None]}})
+    provs = {str(p["_id"]): p for p in proveedores_col.find({}, {"nombre": 1, "ruc": 1, "banco": 1, "cuenta": 1, "cci": 1})}
+    pagos = resumen_pagos(e.get("pago_id") for e in docs)
+    bancos.marcar_en_banco(docs, "egreso")
+    grupos: dict = {}
+    for e in docs:
+        e["_id"], e["a_pagar"] = str(e["_id"]), a_pagar(e)
+        e["proveedor"], e["pagable"] = provs.get(e.get("proveedor_id") or "", {}), e.get("estado") in pagables()
+        rid, pago = str(e["reembolsar_a_id"]), pagos.get(e.get("pago_id") or "")
+        tipo = "pendiente" if e.get("estado") != "pagado" else "hecho" if pago else "sin_operacion"
+        fecha = pago["fecha"] if tipo == "hecho" else (e.get("fecha_pago") if tipo == "sin_operacion" else "") or e.get("fecha_documento") or ""
+        if mes and not str(fecha or "").startswith(mes):
+            continue
+        g = grupos.setdefault((tipo, rid, e["pago_id"] if tipo == "hecho" else ""), {
+            "tipo": tipo, "persona_id": rid, "persona": provs.get(rid) or {"nombre": "—"}, "pago": pago if tipo == "hecho" else None,
+            "fecha": fecha if tipo == "hecho" else "", "en_banco": e.get("en_banco") if tipo == "hecho" else None, "egresos": []})
+        g["egresos"].append(e)
+    lista_ = list(grupos.values())
+    if buscar.strip():
+        b = plano(buscar.strip()[:80])
+        texto = lambda e: plano(" ".join(str(x or "") for x in (  # noqa: E731
+            e.get("numero"), e.get("concepto"), e.get("numero_doc"), e.get("operacion"), e["proveedor"].get("nombre"), e["proveedor"].get("ruc"))))
+        quedan = []
+        for g in lista_:
+            if b in plano(f"{g['persona'].get('nombre')} {g['persona'].get('ruc') or ''}"):
+                quedan.append(g)
+                continue
+            hay = [e for e in g["egresos"] if b in texto(e)]
+            if hay:
+                quedan.append(g if g["tipo"] == "hecho" else {**g, "egresos": hay})
+        lista_ = quedan
+    for g in lista_:
+        g["total"] = round(sum(e["a_pagar"] for e in g["egresos"]), 2)
+    personas: dict = {}
+    for g in lista_:   # una línea por persona, sin importar qué situación o persona se esté mirando
+        p = personas.setdefault(g["persona_id"], {"id": g["persona_id"], "nombre": g["persona"].get("nombre") or "—", "pendiente": 0.0,
+                                                  "hecho": 0.0, "sin_operacion": 0.0, "transferencias": 0, "ultimo": ""})
+        p[g["tipo"]] = round(p[g["tipo"]] + g["total"], 2)
+        if g["tipo"] == "hecho":
+            p["transferencias"] += 1
+            p["ultimo"] = max(p["ultimo"], g["fecha"] or "")
+    if _oid(persona):
+        lista_ = [g for g in lista_ if g["persona_id"] == persona]
+    totales = {k: round(sum(g["total"] for g in lista_ if g["tipo"] == k), 2) for k in ESTADOS_REEMBOLSO}
+    if estado in ESTADOS_REEMBOLSO:
+        lista_ = [g for g in lista_ if g["tipo"] == estado]
+    orden = list(ESTADOS_REEMBOLSO)
+    lista_.sort(key=lambda g: g["persona"].get("nombre") or "")
+    lista_.sort(key=lambda g: g["fecha"] or "", reverse=True)
+    lista_.sort(key=lambda g: orden.index(g["tipo"]))
+    return {"grupos": lista_, "por_persona": sorted(personas.values(), key=lambda p: (-p["pendiente"], p["nombre"])), "totales": totales}
+
+
+@router.get("/egresos/reembolsos")
+def pagina_reembolsos(request: Request, estado: str = "", mes: str = "", persona: str = "", buscar: str = ""):
+    from webapp.app import templates, _ctx
+    comun = _ctx_comun()
+    con_reembolsos = set(_personas_reembolso())
+    return templates.TemplateResponse(request, "egresos_reembolsos.html", _ctx(
+        request, **reembolsos(estado, mes, persona, buscar), estado=estado, mes=mes, persona=persona, buscar=buscar,
+        estados_reembolso=ESTADOS_REEMBOLSO, elegibles=[p for p in comun["proveedores"] if p["_id"] in con_reembolsos], **comun))
 
 
 # ── Ficha (nuevo / editar) ────────────────────────────────────────────────────
@@ -828,7 +958,7 @@ def api_comprobante_repetido(proveedor_id: str = "", numero_doc: str = "", id: s
 async def _ids(request: Request) -> tuple[list, dict]:
     form = await request.form()
     ids = [_oid(str(x)) for x in form.getlist("id")]
-    return [i for i in ids if i][:300], form
+    return [i for i in ids if i][:MAX_FILAS], form
 
 
 @router.post("/egresos/aprobar")
@@ -1026,7 +1156,7 @@ def _destino(form) -> str:
     """Vuelve a la lista con sus filtros (campo «volver»), siempre dentro de /egresos."""
     from webapp import seguridad
     ruta = seguridad.ruta_interna(str(form.get("volver") or ""))
-    return ruta if re.fullmatch(r"/egresos(/[0-9a-f]{24})?(\?[\w=&%.\-+]*)?", ruta) else "/egresos"
+    return ruta if re.fullmatch(r"/egresos(/reembolsos|/[0-9a-f]{24})?(\?[\w=&%.\-+]*)?", ruta) else "/egresos"
 
 
 def _volver_a(ruta: str, **q) -> RedirectResponse:
@@ -1150,29 +1280,27 @@ async def configuracion(request: Request):
                        else "Sin aprobación: lo registrado queda por pagar."))
 
 
-# ── Excel para el contador ────────────────────────────────────────────────────
+# ── Excel (webapp/egresos_excel.py) ───────────────────────────────────────────
 
-@router.get("/egresos/exportar/excel")
-def exportar(request: Request, vista: str = "todos", mes: str = "", categoria: str = "", buscar: str = "", proveedor: str = ""):
+def _excel(wb, nombre: str) -> StreamingResponse:
     import io
-    from openpyxl import Workbook
-    q = _filtro(vista, mes, categoria, buscar, proveedor)
-    provs = {str(p["_id"]): p for p in proveedores_col.find({})}
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Egresos"
-    ws.append(["N.º", "Fecha documento", "Concepto", "Categoría", "Proveedor", "RUC", "Tipo comprobante", "N.º comprobante",
-               "Moneda", "Monto original", "Tipo de cambio", "Monto S/", "Retención S/", "A pagar S/", "Estado", "Fecha de pago",
-               "Operación", "Reembolsar a", "Evento", "Archivos"])
-    for e in _ordenados(q, desc=False):
-        p = provs.get(e.get("proveedor_id") or "", {})
-        ws.append([e.get("numero"), e.get("fecha_documento"), e.get("concepto"), e.get("categoria"), p.get("nombre", ""), p.get("ruc", ""),
-                   e.get("tipo_doc"), e.get("numero_doc"), e.get("moneda"), e.get("monto_original"), e.get("tipo_cambio"), e.get("monto"),
-                   e.get("retencion") or 0, a_pagar(e), estados().get(e.get("estado"), (e.get("estado"),))[0], e.get("fecha_pago", ""),
-                   e.get("operacion", ""), provs.get(e.get("reembolsar_a_id") or "", {}).get("nombre", ""), e.get("evento_id", ""),
-                   " ; ".join(e.get("archivos") or [])])
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             headers={"Content-Disposition": f'attachment; filename="egresos{("-" + mes) if mes else ""}.xlsx"'})
+                             headers={"Content-Disposition": f'attachment; filename="{nombre}.xlsx"'})
+
+
+@router.get("/egresos/exportar/excel")
+def exportar(f: dict = Depends(filtros_lista)):
+    """Los mismos egresos que muestra la lista: usa los mismos filtros (`filtros_lista`)."""
+    from webapp import egresos_excel
+    mes = f["mes"] if re.fullmatch(r"\d{4}-\d{2}", f["mes"]) else ""
+    return _excel(egresos_excel.egresos(_ordenados(_filtro(**f), desc=False), _filtros_en_palabras(f)),
+                  "egresos" + (f"-{mes}" if mes else ""))
+
+
+@router.get("/egresos/reembolsos/excel")
+def exportar_reembolsos(estado: str = "", mes: str = "", persona: str = "", buscar: str = ""):
+    from webapp import egresos_excel
+    return _excel(egresos_excel.reembolsos(reembolsos(estado, mes, persona, buscar)), "reembolsos")

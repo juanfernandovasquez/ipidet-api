@@ -5,6 +5,7 @@
 {% if not nuevo %}<a href="/egresos/nuevo" class="btn-primary text-sm"><i class="fa-solid fa-plus mr-1" aria-hidden="true"></i> Registrar egreso</a>{% endif %}{% endblock %}
 {% block content %}
 {% from "_egresos_operacion.html" import campo_operacion, campo_reembolso %}
+{% from "_egreso_etiquetas.html" import etiquetas %}
 {% include "_aviso_query.html" %}
 
 {% if not nuevo %}
@@ -13,6 +14,8 @@
   {% if e.aprobado_por %}<span class="text-xs text-slate-500">Aprobado por {{ e.aprobado_por_nombre or e.aprobado_por }}{% if e.aprobado_cargo %} ({{ e.aprobado_cargo }}){% endif %}{% if e.aprobado_at %} el {{ e.aprobado_at.strftime('%Y-%m-%d') if e.aprobado_at.strftime is defined else e.aprobado_at }}{% endif %}</span>{% endif %}
   {% if e.estado == 'pagado' %}<span class="text-xs text-slate-500">Pagado el {{ e.fecha_pago | format_fecha }}{% if e.operacion %} · op. {{ e.operacion }}{% endif %}{% if pago %} · pago N.º {{ pago.numero }}{% if pago.egreso_ids | length > 1 %} (con {{ pago.egreso_ids | length - 1 }} egreso(s) más){% endif %}{% endif %}</span>{% endif %}
   {% if e.observacion_tesorero and e.estado == 'registrado' %}<span class="badge badge-red">Tesorero: {{ e.observacion_tesorero }}</span>{% endif %}
+  {% if e.estado != 'anulado' %}{{ etiquetas(e, etiquetas_catalogo) }}{% endif %}
+  {% if e.reembolsar_a_id %}<a href="/egresos/reembolsos?persona={{ e.reembolsar_a_id }}" class="text-xs text-blue-700 hover:underline">Ver sus reembolsos</a>{% endif %}
 </div>
 {% if e.observaciones %}
 <div class="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-sm text-amber-800 mb-4">

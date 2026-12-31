@@ -3,11 +3,13 @@
 {% block heading %}Egresos{% endblock %}
 {% block header_actions %}
 <a href="/egresos/proveedores/lista" class="btn-ghost text-sm"><i class="fa-solid fa-truck-field mr-1"></i> Proveedores</a>
-<a href="/egresos/exportar/excel?{{ {'vista': vista, 'mes': mes, 'categoria': categoria, 'buscar': buscar, 'proveedor': proveedor} | urlencode }}" class="btn-ghost text-sm" download><i class="fa-solid fa-file-excel mr-1"></i> Excel</a>
+{# Envía el mismo formulario de filtros: el Excel lleva siempre lo que está puesto en pantalla #}
+<button type="submit" form="filtros-egresos" formaction="/egresos/exportar/excel" class="btn-ghost text-sm" title="Descarga los egresos de esta lista, con los filtros puestos"><i class="fa-solid fa-file-excel mr-1"></i> Excel</button>
 <a href="/egresos/nuevo" class="btn-primary text-sm"><i class="fa-solid fa-plus mr-1"></i> Registrar egreso</a>
 {% endblock %}
 {% block content %}
 {% from "_egresos_operacion.html" import campo_operacion, campo_reembolso %}
+{% from "_egreso_etiquetas.html" import etiquetas %}
 {% include "_aviso_query.html" %}
 {% set volver = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
 
@@ -38,28 +40,23 @@
 
 {# Pestañas #}
 <nav class="flex flex-wrap gap-1 mb-4 border-b border-slate-200">
-  {% for k, t in (('todos', 'Todos'), ('por_aprobar', 'Por aprobar'), ('por_pagar', 'Por pagar'), ('reembolsos', 'Por reembolsar'), ('pagados', 'Pagados'), ('revisar', 'Para revisar')) if k != 'por_aprobar' or con_aprobacion %}
-  <a href="/egresos?vista={{ k }}" class="px-3 py-2 text-sm -mb-px border-b-2 {{ 'border-brand-700 text-brand-800 font-semibold' if vista == k else 'border-transparent text-slate-500 hover:text-slate-800' }}">
+  {% for k, t in (('todos', 'Todos'), ('por_aprobar', 'Por aprobar'), ('por_pagar', 'Por pagar'), ('reembolsos', 'Reembolsos'), ('pagados', 'Pagados'), ('revisar', 'Para revisar')) if k != 'por_aprobar' or con_aprobacion %}
+  <a href="{{ '/egresos/reembolsos' if k == 'reembolsos' else '/egresos?vista=' ~ k }}" {% if k == 'reembolsos' %}title="Lo reembolsado a cada persona y lo que falta reembolsar"{% endif %} class="px-3 py-2 text-sm -mb-px border-b-2 {{ 'border-brand-700 text-brand-800 font-semibold' if vista == k else 'border-transparent text-slate-500 hover:text-slate-800' }}">
     {{ t }}{% if conteos.get(k) %} <span class="badge {{ 'badge-amber' if k in ('por_aprobar', 'revisar') else 'badge-blue' }}">{{ conteos[k] }}</span>{% endif %}</a>
   {% endfor %}
 </nav>
 
-<form method="get" x-ref="filtros" x-data class="flex flex-wrap gap-2 items-end mb-4">
+<form id="filtros-egresos" method="get" action="/egresos" x-ref="filtros" x-data class="flex flex-wrap gap-2 items-end mb-4">
   <input type="hidden" name="vista" value="{{ vista }}">
   <label class="text-xs text-slate-600">Mes<input type="month" name="mes" value="{{ mes }}" class="input text-sm block" @change="$refs.filtros.submit()"></label>
   <label class="text-xs text-slate-600">Categoría<select name="categoria" class="input text-sm block" @change="$refs.filtros.submit()"><option value="">Todas</option>{% for c in categorias %}<option {% if c == categoria %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
   <label class="text-xs text-slate-600">Proveedor<select name="proveedor" class="input text-sm block" @change="$refs.filtros.submit()"><option value="">Todos</option>{% for p in proveedores %}<option value="{{ p._id }}" {% if (p._id | string) == proveedor %}selected{% endif %}>{{ p.nombre }}</option>{% endfor %}</select></label>
-  <label class="text-xs text-slate-600 flex-1 min-w-[12rem]">Buscar<input name="buscar" value="{{ buscar }}" placeholder="Concepto, N.º de comprobante o persona…" class="input text-sm block w-full"
+  <label class="text-xs text-slate-600">Etiqueta<select name="etiqueta" class="input text-sm block" @change="$refs.filtros.submit()"><option value="">Todas</option>
+    {% for t in etiquetas_filtro %}<option value="{{ t }}" {% if t == etiqueta %}selected{% endif %}>{{ t }}</option><option value="sin:{{ t }}" {% if 'sin:' ~ t == etiqueta %}selected{% endif %}>Sin «{{ t }}»</option>{% endfor %}</select></label>
+  <label class="text-xs text-slate-600 w-full sm:w-auto sm:flex-1 sm:min-w-[12rem]">Buscar<input name="buscar" value="{{ buscar }}" placeholder="Concepto, N.º de comprobante o persona…" class="input text-sm block w-full"
     x-data="{ t: null }" @input="clearTimeout(t); t = setTimeout(() => $refs.filtros.submit(), 450)"></label>
-  {% if mes or categoria or buscar or proveedor %}<a href="/egresos?vista={{ vista }}" class="text-sm text-slate-500 hover:text-slate-800 pb-2">Limpiar</a>{% endif %}
+  {% if mes or categoria or buscar or proveedor or etiqueta %}<a href="/egresos?vista={{ vista }}" class="text-sm text-slate-500 hover:text-slate-800 pb-2">Limpiar</a>{% endif %}
 </form>
-
-{% if vista == 'reembolsos' and reembolsos %}
-<div class="bg-white rounded-xl border border-slate-200 p-4 mb-4">
-  <h2 class="text-sm font-semibold text-slate-700 mb-2">Por reembolsar a cada persona</h2>
-  <ul class="text-sm space-y-1">{% for r in reembolsos %}<li><a class="text-blue-700 hover:underline" href="/egresos?vista=reembolsos&proveedor={{ r._id | urlencode }}">{{ r.nombre }}</a> · {{ r.n }} gasto(s) · <strong>{{ r.total | soles }}</strong></li>{% endfor %}</ul>
-</div>
-{% endif %}
 
 <form method="post" x-data="{ sel: [] }" @change="sel = [...$el.querySelectorAll('input[name=id]:checked')].map(x => x.value)">
   <input type="hidden" name="volver" value="{{ volver }}">
@@ -69,7 +66,7 @@
         <th class="px-3 py-2 w-8"><input type="checkbox" aria-label="Elegir todo" @change="$el.closest('form').querySelectorAll('input[name=id]').forEach(c => c.checked = $event.target.checked)"></th>
         <th class="px-3 py-2 font-medium">N.º</th><th class="px-3 py-2 font-medium" title="Ordenado por fecha de pago; lo que aún no se paga, por la fecha del documento">Fecha de pago</th><th class="px-3 py-2 font-medium">Concepto</th>
         <th class="px-3 py-2 font-medium">Categoría</th><th class="px-3 py-2 font-medium text-right">Monto</th><th class="px-3 py-2 font-medium text-right">A pagar</th>
-        <th class="px-3 py-2 font-medium">Estado</th><th class="px-3 py-2 w-8"><span class="sr-only">Eliminar</span></th></tr></thead>
+        <th class="px-3 py-2 font-medium">Estado</th><th class="px-3 py-2 font-medium">Etiquetas</th><th class="px-3 py-2 w-8"><span class="sr-only">Eliminar</span></th></tr></thead>
       <tbody>
       {% for e in filas %}
       <tr class="border-b border-slate-50 align-top hover:bg-slate-50/60">
@@ -98,6 +95,7 @@
           {% elif e.operacion %}<span class="block text-[11px] text-slate-600">Op. <span class="font-mono">{{ e.operacion }}</span></span>{% endif %}
           {% if e.en_banco %}<a href="/bancos/{{ e.en_banco.estado_id }}" class="block text-[11px] text-brand-700 hover:underline" title="Conciliado con el estado de cuenta {{ e.en_banco.banco }} {{ e.en_banco.cuenta }}"><i class="fa-solid fa-building-columns mr-0.5" aria-hidden="true"></i>En el banco {{ e.en_banco.fecha | format_fecha }}</a>
           {% elif e.estado == 'pagado' %}<span class="block text-[11px] text-slate-400" title="Aún no se concilió con un estado de cuenta">Sin conciliar</span>{% endif %}</td>
+        <td class="px-3 py-2 min-w-[9rem]">{{ etiquetas(e, etiquetas_catalogo) }}</td>
         <td class="px-2 py-2 text-right">{% if e.eliminable %}
           <button type="button" class="text-slate-400 hover:text-red-600 p-1" data-id="{{ e._id }}" data-numero="{{ e.numero }}" title="Eliminar este egreso"
                   aria-label="Eliminar el egreso {{ e.numero }}"
@@ -108,22 +106,27 @@
                           }"><i class="fa-regular fa-trash-can"></i></button>{% endif %}</td>
       </tr>
       {% else %}
-      <tr><td colspan="9" class="px-3 py-10 text-center text-slate-500">No hay egresos aquí.</td></tr>
+      <tr><td colspan="10" class="px-3 py-10 text-center text-slate-500">No hay egresos aquí.</td></tr>
       {% endfor %}
       </tbody>
-      {% if filas %}<tfoot><tr class="text-sm font-semibold"><td colspan="5" class="px-3 py-2 text-right text-slate-600">{{ filas | length }} egreso(s)</td>
-        <td class="px-3 py-2 text-right">{{ total | soles }}</td><td class="px-3 py-2 text-right">{{ total_a_pagar | soles }}</td><td></td><td></td></tr></tfoot>{% endif %}
+      {% if filas %}<tfoot><tr class="text-sm font-semibold"><td colspan="5" class="px-3 py-2 text-right text-slate-600">{{ n_total }} egreso(s){% if n_total > filas | length %} <span class="font-normal text-xs">(se muestran {{ filas | length }}; el Excel los trae todos)</span>{% endif %}</td>
+        <td class="px-3 py-2 text-right">{{ total | soles }}</td><td class="px-3 py-2 text-right">{{ total_a_pagar | soles }}</td><td></td><td></td><td></td></tr></tfoot>{% endif %}
     </table>
   </div>
 
-  <div class="flex flex-wrap items-end gap-3 mt-3" x-show="sel.length > 0" x-cloak>
+  <div class="sticky bottom-2 z-20 flex flex-wrap items-center gap-3 mt-3 bg-white border border-slate-300 rounded-xl shadow-lg px-4 py-3" x-show="sel.length > 0" x-cloak>
     <span class="text-sm text-slate-600" x-text="sel.length + ' elegido(s)'"></span>
     {% if puede_aprobar %}<button formaction="/egresos/aprobar" class="btn-primary text-sm"><i class="fa-solid fa-check mr-1"></i> Aprobar</button>{% endif %}
     <button type="button" class="btn-danger text-sm" @click="if (await confirmar('¿Eliminar los ' + sel.length + ' egresos elegidos? Los pagados o conciliados con el banco no se eliminan (se anulan).')) { const f = $el.closest('form'); f.action = '/egresos/eliminar'; f.submit(); }">
       <i class="fa-regular fa-trash-can mr-1"></i> Eliminar</button>
-    <details class="relative">
+    <div class="flex flex-wrap items-center gap-2" data-escribe>
+      <select name="etiqueta" class="input text-sm" aria-label="Etiqueta para los elegidos">{% for t in etiquetas_catalogo %}<option>{{ t }}</option>{% endfor %}</select>
+      <button formaction="/egresos/etiquetar" formnovalidate name="poner" value="1" class="btn-ghost text-sm"><i class="fa-solid fa-tag mr-1"></i> Poner etiqueta</button>
+      <button formaction="/egresos/etiquetar" formnovalidate name="poner" value="0" class="btn-ghost text-sm">Quitar etiqueta</button>
+    </div>
+    <details class="sm:relative">
       <summary class="btn-ghost text-sm cursor-pointer list-none"><i class="fa-solid fa-money-bill-transfer mr-1"></i> Pago con N.º de operación…</summary>
-      <div class="absolute z-10 mt-2 bg-white border border-slate-200 rounded-xl shadow-lg p-3 w-80 space-y-2">
+      <div class="absolute z-10 bottom-full mb-3 left-0 right-0 sm:left-auto max-h-[75vh] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg p-3 sm:w-80 space-y-2">
         <label class="block text-xs text-slate-600">Fecha de pago<input type="date" name="fecha_pago" value="{{ hoy_iso | default('') }}" class="input w-full text-sm"></label>
         {{ campo_operacion('block text-xs text-slate-600', 'input w-full text-sm font-mono') }}
         {{ campo_reembolso(personas, '', 'block text-xs text-slate-600', 'input w-full text-sm') }}
