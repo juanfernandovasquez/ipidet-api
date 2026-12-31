@@ -2017,20 +2017,26 @@ async def faqs_buscar_propuestas(request: Request):
 
 
 @app.post("/faqs/propuestas/{propuesta_id}")
-async def faqs_resolver_propuesta(request: Request, propuesta_id: str, accion: str = Form("aprobar"),
+async def faqs_resolver_propuesta(request: Request, propuesta_id: str, accion: str = Form("aprobar"), volver: str = Form(""),
                                   question: str = Form(""), answer: str = Form(""), category: str = Form(""),
                                   autorizada: str = Form("")):
     from webapp import agente_aprendizaje
     if accion == "descartar":
         agente_aprendizaje.descartar(propuesta_id, _usuario(request))
         catalogos.invalidar()
-        return RedirectResponse("/faqs?" + urlencode({"ok": "Propuesta descartada"}), status_code=303)
+        return RedirectResponse(("/inbox?" if volver == "inbox" else "/faqs?") + urlencode({"ok": "Propuesta descartada"}), status_code=303)
     try:
         faq_id = agente_aprendizaje.aprobar(propuesta_id, question, answer, category, autorizada == "1", _usuario(request))
     except ValueError as e:
-        return RedirectResponse("/faqs?" + urlencode({"error": str(e)}), status_code=303)
+        return RedirectResponse(("/inbox?" if volver == "inbox" else "/faqs?") + urlencode({"error": str(e)}), status_code=303)
     catalogos.invalidar()
-    return RedirectResponse("/faqs?" + urlencode({"ok": "FAQ guardada"}) + f"#faq-{faq_id}", status_code=303)
+    ok = "FAQ guardada"
+    if agente_aprendizaje.esperan_respuesta(propuesta_id):
+        agente_correo.destrabar_en_segundo_plano(propuesta_id, _usuario(request))
+        ok += ". Se rehacen los borradores que la esperaban; tarda unos segundos por correo"
+    if volver == "inbox":
+        return RedirectResponse("/inbox?" + urlencode({"ok": ok}), status_code=303)
+    return RedirectResponse("/faqs?" + urlencode({"ok": ok}) + f"#faq-{faq_id}", status_code=303)
 
 
 @app.post("/faqs/add")
@@ -6443,6 +6449,7 @@ def _volver(request: Request, correo_id: str = "", **params) -> RedirectResponse
 def inbox_page(request: Request, vista: str = "atender", categoria: str = "",
                search: str = "", page: int = 1, ver: str = "", cuenta: str = ""):
     """Solo la lista: cada correo se lee al abrirlo (`/inbox/{id}/ficha`)."""
+    from webapp import agente_aprendizaje
     if vista == "faqs":   # enlaces antiguos: las propuestas viven en FAQs
         return RedirectResponse("/faqs", status_code=302)
     if vista not in (*agente_db.VISTAS, "todos"):
@@ -6456,7 +6463,8 @@ def inbox_page(request: Request, vista: str = "atender", categoria: str = "",
         correos=correos, hay_mas=hay_mas, page=max(page, 1), vista=vista, categoria=categoria, search=search,
         ver=ver if re.fullmatch(r"[0-9a-f]{24}", ver) else "", conteos=conteos, por_categoria=por_categoria,
         categorias=catalogos.CATEGORIAS_CORREO, estados_correo=catalogos.ESTADOS_CORREO,
-        agente_cfg=catalogos.get_agente_config(), agente_estado=agente_db.get_estado(),
+        agente_cfg=catalogos.get_agente_config(), agente_estado=agente_db.get_estado(), rehaciendo=conteos["rehaciendo"],
+        preguntas=agente_aprendizaje.preguntas_con_correos() if vista == "atender" and page <= 1 else [],
         cuentas_agente=cuentas_agente, cuenta=cuenta, firmas_datos=_firmas_datos(firmas_correo.listar()),
     ))
 
@@ -6528,7 +6536,8 @@ async def inbox_configuracion(request: Request):
     estado_tg = await _en_hilo(agente_correo.estado_webhook)
     return templates.TemplateResponse(request, "inbox_configuracion.html", _ctx(request,
         cfg=catalogos.get_agente_config(), estado=agente_db.get_estado(), uso=agente_db.resumen_uso(),
-        categorias=catalogos.CATEGORIAS_CORREO, modos=catalogos.MODOS_AGENTE, esfuerzos=catalogos.ESFUERZOS_AGENTE,
+        categorias=catalogos.CATEGORIAS_CORREO, modos=catalogos.MODOS_AGENTE, modelos=catalogos.MODELOS_AGENTE,
+        avisos_telegram=catalogos.TELEGRAM_AVISOS, esfuerzos=catalogos.ESFUERZOS_AGENTE,
         cuentas_estado=[{"cuenta": c, "principal": c == agente_correo.cuenta_principal(),
                          **agente_db.get_estado_cuenta(c, principal=c == agente_correo.cuenta_principal())}
                         for c in agente_correo.cuentas()],
@@ -6580,7 +6589,8 @@ async def inbox_configuracion_guardar(request: Request):
         "activo": form.get("activo") == "1",
         "modo": form.get("modo") if form.get("modo") in catalogos.MODOS_AGENTE else "borrador",
         "esfuerzo": form.get("esfuerzo") if form.get("esfuerzo") in catalogos.ESFUERZOS_AGENTE else "medium",
-        "modelo": (form.get("modelo") or actual["modelo"]).strip(),
+        "telegram_avisos": form.get("telegram_avisos") if form.get("telegram_avisos") in catalogos.TELEGRAM_AVISOS else actual["telegram_avisos"],
+        "telegram_hora": numero("telegram_hora", 0, 23, int),
         "intervalo_min": numero("intervalo_min", 1, 60, int),
         "max_por_ciclo": numero("max_por_ciclo", 1, 50, int),
         "umbral_auto": numero("umbral_auto", 0.5, 1.0),
@@ -6592,11 +6602,12 @@ async def inbox_configuracion_guardar(request: Request):
         "remitentes_internos": _lista_lineas(form.get("remitentes_internos")),
         "remitentes_ignorar": _lista_lineas(form.get("remitentes_ignorar")),
         "remitentes_permitidos": _lista_lineas(form.get("remitentes_permitidos")),
-        "precio_entrada": numero("precio_entrada", 0, 100),
-        "precio_salida": numero("precio_salida", 0, 500),
-        "precio_cache_lectura": numero("precio_cache_lectura", 0, 100),
-        "precio_cache_escritura": numero("precio_cache_escritura", 0, 100),
     }
+    modelo = form.get("modelo") or ""
+    if modelo in catalogos.MODELOS_AGENTE and modelo != actual["modelo"]:
+        campos["modelo"] = modelo
+        campos.update(zip(("precio_entrada", "precio_salida", "precio_cache_lectura", "precio_cache_escritura"),
+                          catalogos.MODELOS_AGENTE[modelo][1]))
     if form.get("matricular_publico_presente"):
         campos["matricular_publico"] = form.get("matricular_publico") == "1"
         campos["telegram_consultas_publico"] = form.get("telegram_consultas_publico") == "1"
@@ -6723,6 +6734,24 @@ async def inbox_reescribir(request: Request, correo_id: str):
 async def inbox_reenviar(request: Request, correo_id: str, destino: str = Form(""), nota: str = Form("")):
     ok, detalle = await _en_hilo(agente_correo.reenviar, correo_id, destino, nota.strip(), _usuario(request))
     return _volver(request, "" if ok else correo_id, **({"ok": detalle} if ok else {"error": detalle}))
+
+
+@app.post("/inbox/descartar")
+async def inbox_descartar_varios(request: Request, ids: List[str] = Form(default=[])):
+    """Los elegidos en la lista dejan de esperar respuesta. No se borran: quedan en «Sin respuesta» y se pueden reabrir."""
+    ids = [i for i in ids if re.fullmatch(r"[0-9a-f]{24}", i)][:100]
+    hechos = await _en_hilo(agente_correo.descartar_varios, ids, _usuario(request))
+    return _volver(request, ok=f"{hechos} correo{'s' if hechos != 1 else ''} sin respuesta pendiente")
+
+
+@app.post("/inbox/rehacer")
+async def inbox_rehacer(request: Request):
+    """Vuelve a redactar los borradores que nadie del equipo tocó, con las FAQs y datos de hoy. Nada se envía."""
+    n = agente_db.marcar_para_rehacer()
+    if n:
+        agente_correo.rehacer_en_segundo_plano()
+    return _volver(request, ok=f"Rehaciendo {n} borradores: tarda unos segundos por correo y puedes seguir trabajando" if n else "",
+                   msg="" if n else "No hay borradores por rehacer")
 
 
 @app.post("/inbox/{correo_id}/descartar")

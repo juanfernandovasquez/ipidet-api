@@ -158,7 +158,7 @@ def registrar_recibido(msg: dict) -> str | None:
 def guardar_analisis(correo_id: str, campos: dict, estado: str, detalle: str = "") -> None:
     correos_col.update_one(
         {"_id": _oid(correo_id)},
-        {"$set": {**campos, "estado": estado, "updated_at": _ahora()},
+        {"$set": {**campos, "estado": estado, "preguntas_at": None, "updated_at": _ahora()},
          "$push": {"historial": _evento_historial(f"analizado → {estado}", detalle=detalle)}},
     )
     catalogos.invalidar()
@@ -258,6 +258,7 @@ def contar_uso_faqs(fuentes: list[str]) -> None:
 
 
 VISTAS = {"atender": tuple(catalogos.ESTADOS_CORREO_ABIERTOS),
+          "informativos": tuple(catalogos.ESTADOS_CORREO_ABIERTOS),
           "respondidos": ("enviado", "enviado_auto", "respondido_gmail", "reenviado"),
           "sin_respuesta": ("ignorado", "descartado")}
 # Lo que muestra una fila de la lista. El texto, el hilo, el chat y el borrador se leen al abrir el correo.
@@ -271,6 +272,8 @@ def _filtro_lista(vista: str, categoria: str, search: str, cuenta: str, principa
         q.update(_de_cuenta(cuenta, principal))
     if vista in VISTAS:
         q["estado"] = {"$in": list(VISTAS[vista])}
+    if vista in ("atender", "informativos"):
+        q["$expr"] = catalogos.CORREO_INFORMATIVO if vista == "informativos" else {"$not": [catalogos.CORREO_INFORMATIVO]}
     if categoria:
         q["categoria"] = categoria
     if search.strip():
@@ -291,17 +294,47 @@ def listar(vista: str = "atender", categoria: str = "", search: str = "", page: 
 
 def contar(vista: str = "atender") -> tuple[dict, dict]:
     """(correos por vista, correos por categoría de la vista elegida), en una sola consulta."""
-    por_vista = {v: 0 for v in (*VISTAS, "todos")}
+    por_vista = {v: 0 for v in (*VISTAS, "todos", "rehaciendo")}
     por_categoria: dict[str, int] = {}
-    de_estado = {e: v for v, estados in VISTAS.items() for e in estados}
-    for d in correos_col.aggregate([{"$group": {"_id": {"e": "$estado", "c": "$categoria"}, "n": {"$sum": 1}}}]):
+    de_estado = {e: v for v, estados in VISTAS.items() for e in estados if v != "informativos"}
+    for d in correos_col.aggregate([{"$group": {"_id": {"e": "$estado", "c": "$categoria", "i": catalogos.CORREO_INFORMATIVO},
+                                                "n": {"$sum": 1}, "rehacer": {"$sum": {"$cond": [{"$eq": ["$rehacer", True]}, 1, 0]}}}}]):
         suya = de_estado.get(d["_id"].get("e"))
+        if suya == "atender" and d["_id"].get("i"):
+            suya = "informativos"
         por_vista["todos"] += d["n"]
+        por_vista["rehaciendo"] += d["rehacer"] if d["_id"].get("e") == "pendiente" else 0
         if suya:
             por_vista[suya] += d["n"]
         if d["_id"].get("c") and vista in (suya, "todos"):
             por_categoria[d["_id"]["c"]] = por_categoria.get(d["_id"]["c"], 0) + d["n"]
     return por_vista, por_categoria
+
+
+# ── Rehacer borradores con lo que el agente sabe hoy ───────────────────────────
+
+_SIN_TRABAJO_DEL_EQUIPO = {"estado": "pendiente", "chat.0": {"$exists": False}, "datos_completados.0": {"$exists": False}}
+
+
+def marcar_para_rehacer(ids: list[str] | None = None) -> int:
+    """Marca los pendientes cuyo borrador nadie del equipo tocó. `ids`: solo esos."""
+    q = dict(_SIN_TRABAJO_DEL_EQUIPO)
+    if ids is not None:
+        q["_id"] = {"$in": [o for o in map(_oid, ids) if o]}
+    return correos_col.update_many(q, {"$set": {"rehacer": True}}).modified_count
+
+
+def tomar_para_rehacer() -> dict | None:
+    """El siguiente marcado (se desmarca al tomarlo: dos procesos no rehacen el mismo)."""
+    return correos_col.find_one_and_update({"estado": "pendiente", "rehacer": True},
+                                           {"$unset": {"rehacer": ""}, "$set": {"rehecho_at": _ahora()}},
+                                           sort=[("fecha", DESCENDING)])
+
+
+def tomar_turno_resumen(dia: str) -> bool:
+    """True una sola vez por día: el resumen de Telegram no se repite aunque coincidan dos revisiones."""
+    return _config.update_one({"_id": "agente_correo_estado", "resumen_telegram": {"$ne": dia}},
+                              {"$set": {"resumen_telegram": dia}}).modified_count == 1
 
 
 def resumen_uso(dias: int = 30) -> dict:

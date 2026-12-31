@@ -243,7 +243,7 @@ class TestPantallas(Base):
     def test_conteos(self):
         self.correo(1, estado="pendiente"); self.correo(2); self.correo(3, estado="ignorado", categoria="automatico")
         vistas, categorias = agente_db.contar("atender")
-        self.assertEqual(vistas, {"atender": 1, "respondidos": 1, "sin_respuesta": 1, "todos": 3})
+        self.assertEqual(vistas, {"atender": 1, "informativos": 0, "respondidos": 1, "sin_respuesta": 1, "todos": 3, "rehaciendo": 0})
         self.assertEqual(categorias, {"admision": 1})
         for n in range(4, 40):
             self.correo(n, estado="pendiente")

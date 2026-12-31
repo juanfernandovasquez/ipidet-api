@@ -8,6 +8,8 @@
     <span x-text="enviando ? 'Revisando…' : 'Revisar ahora'">Revisar ahora</span>
   </button>
 </form>
+{% if conteos.atender or conteos.informativos %}<form method="post" action="/inbox/rehacer" data-confirm="¿Volver a redactar los borradores con las FAQs y datos de hoy? No toca los que ya trabajaste ni envía nada.">
+  <button type="submit" class="btn-ghost" {% if rehaciendo %}disabled{% endif %}><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> {{ 'Rehaciendo ' ~ rehaciendo ~ '…' if rehaciendo else 'Rehacer borradores' }}</button></form>{% endif %}
 {% if ve('faqs') %}<a href="/faqs" class="btn-ghost"><i class="fa-solid fa-circle-question" aria-hidden="true"></i> FAQs{% if faqs_por_revisar %} <span class="badge badge-blue">{{ faqs_por_revisar }} por revisar</span>{% endif %}</a>{% endif %}
 <a href="/inbox/configuracion" class="btn-ghost"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Configuración</a>
 {% endblock %}
@@ -23,13 +25,31 @@
   <p class="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800"><strong>La última revisión falló.</strong> {{ agente_estado.ultimo_error }}</p>
   {% endif %}
 
+  {% if preguntas and ve('faqs') %}
+  <details class="mb-3 rounded-xl border border-amber-200 bg-amber-50">
+    <summary class="cursor-pointer px-4 py-2.5 text-sm text-amber-900"><strong>{{ preguntas | length }} pregunta{{ 's' if preguntas | length != 1 }} por decidir.</strong> Respóndela{{ 's' if preguntas | length != 1 }} una vez: queda la FAQ y se rehacen los borradores que la esperan.</summary>
+    <div class="divide-y divide-amber-200 border-t border-amber-200 bg-white rounded-b-xl">
+      {% for x in preguntas %}
+      <form method="post" action="/faqs/propuestas/{{ x._id }}" class="px-4 py-3 space-y-2">
+        <input type="hidden" name="volver" value="inbox"><input type="hidden" name="question" value="{{ x.pregunta }}"><input type="hidden" name="category" value="{{ x.categoria }}">
+        <p class="text-sm font-medium text-slate-900">{{ x.pregunta }}</p>
+        <p class="text-xs text-slate-500">{{ x.motivo }} · {% for cid in x.esperan[:6] %}<a href="/inbox?ver={{ cid }}" class="text-blue-600 hover:underline">correo {{ loop.index }}</a>{{ ', ' if not loop.last }}{% endfor %}{% if x.esperan | length > 6 %} y {{ x.esperan | length - 6 }} más{% endif %}</p>
+        <textarea name="answer" rows="2" required class="input w-full text-sm" aria-label="Respuesta" placeholder="La respuesta, como se la darías a cualquiera"></textarea>
+        <div class="flex flex-wrap gap-2"><button type="submit" class="btn-primary">Guardar y rehacer {{ x.esperan | length }} borrador{{ 'es' if x.esperan | length != 1 }}</button>
+          <button type="submit" name="accion" value="descartar" class="btn-ghost" formnovalidate>Descartar</button></div>
+      </form>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+
   <div class="lg:grid lg:grid-cols-[minmax(18rem,23rem)_minmax(0,1fr)] rounded-xl border border-slate-200 bg-white overflow-hidden lg:h-[calc(100vh-7.5rem)]">
     {# ─ Lista #}
     <div class="flex min-h-0 flex-col lg:border-r border-slate-200" :class="actual && 'hidden lg:flex'">
       <form method="get" x-ref="filtros" class="border-b border-slate-200 p-3 space-y-2">
         <input type="hidden" name="vista" value="{{ vista }}">
-        <div class="flex gap-1 overflow-x-auto" role="tablist">
-          {% for clave, nombre in [('atender', 'Por atender'), ('respondidos', 'Respondidos'), ('sin_respuesta', 'Sin respuesta')] %}
+        <div class="flex flex-wrap gap-1" role="tablist">
+          {% for clave, nombre in [('atender', 'Por responder'), ('informativos', 'Informativos'), ('respondidos', 'Respondidos'), ('sin_respuesta', 'Sin respuesta')] %}
           <a href="/inbox?vista={{ clave }}" role="tab" aria-selected="{{ 'true' if vista == clave else 'false' }}"
              class="whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs {{ 'bg-brand-50 text-brand-800 font-semibold' if vista == clave else 'text-slate-500 hover:bg-slate-50' }}">{{ nombre }} <span class="opacity-70">{{ conteos[clave] }}</span></a>
           {% endfor %}
@@ -50,11 +70,13 @@
           {% endif %}
         </div>
       </form>
+      {% set por_responder = vista in ('atender', 'informativos') %}
       <ul class="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100">
         {% for c in correos %}
         {% set cat = categorias.get(c.categoria) %}
-        <li><a href="/inbox?vista={{ vista }}&ver={{ c._id }}" data-correo="{{ c._id }}" @click.prevent="abrir($el.dataset.correo)"
-               class="block border-l-4 px-3 py-2.5 hover:bg-slate-50" :class="actual === $el.dataset.correo ? 'border-brand-700 bg-brand-50/60' : 'border-transparent'">
+        <li class="flex items-stretch">{% if por_responder %}<label class="flex items-center pl-3 pr-1" data-escribe><input type="checkbox" value="{{ c._id }}" x-model="elegidos" aria-label="Elegir el correo de {{ c.de_nombre or c.de_email }}"></label>{% endif %}
+        <a href="/inbox?vista={{ vista }}&ver={{ c._id }}" data-correo="{{ c._id }}" @click.prevent="abrir($el.dataset.correo)"
+               class="block min-w-0 flex-1 border-l-4 px-3 py-2.5 hover:bg-slate-50" :class="actual === $el.dataset.correo ? 'border-brand-700 bg-brand-50/60' : 'border-transparent'">
           <span class="flex items-baseline justify-between gap-2">
             <span class="truncate text-sm font-semibold text-slate-900">{{ c.de_nombre or c.de_email }}</span>
             <span class="shrink-0 text-[11px] text-slate-400">{{ (c.fecha | fecha_hora_lima)[:5] }}</span>
@@ -62,7 +84,7 @@
           <span class="block truncate text-sm text-slate-600">{{ c.asunto }}</span>
           <span class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
             {% if cat %}<span class="badge badge-{{ cat[1] }}">{{ cat[0] }}</span>{% endif %}
-            {% if vista == 'atender' %}
+            {% if por_responder %}
               {% if c.estado != 'pendiente' %}<span class="badge badge-{{ estados_correo[c.estado][1] }}">{{ estados_correo[c.estado][0] }}</span>{% endif %}
               {% if c.prioridad == 'alta' %}<span class="badge badge-red">Alta</span>{% endif %}
               {% if c.datos_faltantes %}<span class="text-amber-700">Faltan datos</span>{% endif %}
@@ -70,9 +92,14 @@
             {% if c.adjuntos %}<i class="fa-solid fa-paperclip ml-auto" title="Con adjuntos" aria-hidden="true"></i>{% endif %}
           </span></a></li>
         {% else %}
-        <li class="px-4 py-14 text-center text-sm text-slate-500">{{ 'Todo al día: nada por responder.' if vista == 'atender' and not (search or categoria or cuenta) else 'No hay correos con estos filtros.' }}</li>
+        <li class="px-4 py-14 text-center text-sm text-slate-500">{{ 'Proveedores, avisos y temas internos aparecen aquí.' if vista == 'informativos' and not (search or categoria or cuenta) else 'Todo al día: nada por responder.' if vista == 'atender' and not (search or categoria or cuenta) else 'No hay correos con estos filtros.' }}</li>
         {% endfor %}
       </ul>
+      <form method="post" action="/inbox/descartar" x-show="elegidos.length > 0" x-cloak class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2">
+        <template x-for="i in elegidos" :key="i"><input type="hidden" name="ids" :value="i"></template>
+        <span class="text-xs text-slate-600" x-text="elegidos.length + (elegidos.length === 1 ? ' elegido' : ' elegidos')"></span>
+        <button type="submit" class="btn-ghost text-xs" title="Pasan a «Sin respuesta»; no se borran">No necesitan respuesta</button>
+      </form>
       <div class="flex items-center justify-between gap-2 border-t border-slate-200 px-3 py-2 text-xs text-slate-500">
         <span class="truncate">Revisado {{ agente_estado.ultima_revision | fecha_hora_lima }}</span>
         {% if page > 1 or hay_mas %}
@@ -111,7 +138,7 @@
     // Lista a la izquierda, correo a la derecha. Cada correo se pide al abrirlo y queda en la página, así lo que se
     // estaba escribiendo no se pierde al mirar otro.
     Alpine.data('bandeja', () => ({
-      actual: '', abriendo: false,
+      actual: '', abriendo: false, elegidos: [],
       init() {
         const { ver, primero } = this.$el.dataset;
         if (ver) this.abrir(ver);

@@ -31,6 +31,7 @@ from datetime import datetime, timedelta, timezone
 from email.utils import formataddr, getaddresses
 
 import requests
+from bson import ObjectId
 
 from config import catalogos
 from config.settings import (
@@ -165,6 +166,13 @@ def ciclo(forzar: bool = False) -> dict:
         except Exception:
             logger.exception("Agente de correos: no se pudieron revisar los avisos de Niubiz")
 
+        try:  # borradores que se pidió rehacer y quedaron a medias (reinicio del servidor)
+            rehechos = rehacer_marcados(limite=10, clientes=clientes, cache=cache)
+            if rehechos:
+                resumen["rehechos"] = rehechos
+        except Exception:
+            logger.exception("Agente de correos: no se pudieron rehacer los borradores marcados")
+
         for cuenta, gmail in clientes.items():
             _verificar_respondidos_en_gmail(gmail, cuenta == cuenta_principal())
             try:
@@ -178,6 +186,18 @@ def ciclo(forzar: bool = False) -> dict:
                 resumen["faqs_propuestas"] = aprendido["propuestas"]
         except Exception:
             logger.exception("Agente de correos: no se pudo aprender de las respuestas del equipo")
+        try:  # lo que falta en varios borradores, en una sola pregunta para el equipo; y el resumen del día
+            if not cache.get("api_no_disponible"):
+                preguntas = agente_aprendizaje.preguntar_al_equipo()
+                if preguntas["preguntas"]:
+                    resumen["preguntas"] = preguntas["preguntas"]
+        except Exception:
+            logger.exception("Agente de correos: no se pudieron agrupar los datos que faltan")
+        try:
+            from webapp import agente_telegram
+            agente_telegram.resumen_si_toca(cfg)
+        except Exception:
+            logger.exception("Agente de correos: no se pudo enviar el resumen de Telegram")
         error = "; ".join(filter(None, [cache.get("api_no_disponible"), *errores]))[:500] or None
         agente_db.liberar_ciclo(ultima_revision=ahora, ultimo_error=error, ultimo_resumen=resumen,
                                 pendientes_en_inbox=pendientes)
@@ -386,9 +406,11 @@ def _hilo(gmail: GmailClient, doc: dict) -> list[dict]:
         return []
 
 
-def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, cache: dict) -> str:
+def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, cache: dict, rehacer: bool = False) -> str:
+    """`rehacer`: solo pone al día el borrador de un pendiente: ni avisa por Telegram ni sale solo."""
     correo_id = str(doc["_id"])
-    hilo = _hilo(gmail, doc)
+    # Si Gmail no contesta, vale la conversación que ya se había leído.
+    hilo = _hilo(gmail, doc) or [{"de": m.get("de"), "fecha": m.get("fecha"), "cuerpo": m.get("texto")} for m in doc.get("hilo_previo") or []]
     contexto, vinculos = agente_contexto.remitente(doc, hilo)
     _agregar_ejemplos(contexto, doc, cache)
     texto_conocimiento, fuentes = _conocimiento(cache)
@@ -403,10 +425,17 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
 
     respuesta = (analisis.get("respuesta") or "").strip()
     estado = "pendiente" if analisis.get("requiere_respuesta") and analisis.get("accion") != "ignorar" else "ignorado"
+    if estado == "ignorado" and analisis.get("categoria") == "critico":
+        estado = "pendiente"        # un reclamo nunca se da por cerrado sin que lo vea una persona
     evento_id = analisis.get("evento_id")
     if evento_id and not re.fullmatch(r"[0-9a-f]{24}", evento_id):
         evento_id = None
     propias = direcciones_propias()
+    # A veces cita como fuente algo que no lo es («VIGENTE HOY»): se quita, y ya no cuenta como respaldado del todo.
+    citadas = analisis.get("fuentes_usadas") or []
+    titulos = _titulos_de_fuentes(citadas, fuentes)
+    if len(titulos) < len(set(citadas)):
+        analisis["fuentes_usadas"], analisis["solo_fuentes_autorizadas"] = list(titulos), False
     campos = {
         **{k: analisis.get(k) for k in ("categoria", "prioridad", "requiere_respuesta", "accion",
                                          "fuentes_usadas", "solo_fuentes_autorizadas", "datos_sensibles",
@@ -416,7 +445,7 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
         "uso_cuenta_del_remitente": bool(vinculos.get("uso_cuenta_socio") and analisis.get("uso_cuenta_del_remitente")),
         "exasociado": bool(vinculos.get("exasociado")),
         "tramites_propios": bool(vinculos.get("tramites_propios")),
-        "fuentes_titulos": {f: fuentes[f]["titulo"] for f in analisis.get("fuentes_usadas") or [] if f in fuentes},
+        "fuentes_titulos": titulos,
         # Consultas de solo lectura a la plataforma: lo que salga de ahí siempre lo revisa el equipo.
         "consultas_usadas": consultas.usadas,
         "prioridad_orden": _PRIORIDAD_ORDEN.get(analisis.get("prioridad"), 1),
@@ -444,7 +473,9 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
     if not doc.get("cuenta_respuesta_manual"):
         campos["cuenta_respuesta"] = elegir_cuenta_respuesta(cfg, analisis.get("categoria"), cuenta_de(doc))
     motivos: list[str] = []
-    if estado == "pendiente":
+    if rehacer:
+        motivos = ["Se rehízo el borrador de un correo que ya esperaba al equipo"]
+    elif estado == "pendiente":
         motivos, verificacion, uso_verificacion = evaluar_envio_auto(cfg, {**doc, **campos}, fuentes)
         campos["verificacion"] = verificacion
         if uso_verificacion:
@@ -461,11 +492,20 @@ def _analizar(gmail: GmailClient, doc: dict, adjuntos: list[dict], cfg: dict, ca
             if va_a_telegram(doc, cfg):
                 avisar_telegram_enviado_solo(doc)
             return "enviados_solos"
-    if estado == "pendiente":
+    if estado == "pendiente" and not rehacer:
         doc = agente_db.get_correo(correo_id)
-        if va_a_telegram(doc, cfg):
+        if se_avisa_al_momento(doc, cfg):
             avisar_telegram(doc)
     return "analizados" if estado == "pendiente" else "sin_respuesta"
+
+
+def _titulos_de_fuentes(ids: list[str], autorizadas: dict) -> dict:
+    """{id: título} de lo que usó: fuentes autorizadas y FAQs de «solo borradores»."""
+    titulos = {f: autorizadas[f]["titulo"] for f in ids if f in autorizadas}
+    otras = [ObjectId(f[4:]) for f in ids if f not in titulos and re.fullmatch(r"faq:[0-9a-f]{24}", f)]
+    if otras:
+        titulos.update({f"faq:{f['_id']}": f.get("question", "") for f in agente_db.db.faqs.find({"_id": {"$in": otras}}, {"question": 1})})
+    return titulos
 
 
 # ── Público y Postulantes ──────────────────────────────────────────────────────
@@ -716,7 +756,60 @@ def probar(texto: str, asunto: str = "", de_email: str = "") -> dict:
     }
 
 
-def reprocesar(correo_id: str, gmail: GmailClient | None = None, cache: dict | None = None) -> str:
+def rehacer_marcados(limite: int = 200, clientes: dict | None = None, cache: dict | None = None) -> int:
+    """Vuelve a redactar los pendientes marcados (`agente_db.marcar_para_rehacer`) con lo que el agente sabe hoy.
+
+    Si algo falla, el correo conserva el borrador que tenía. Nunca envía ni avisa."""
+    cache, clientes, hechos = cache if cache is not None else {}, clientes or {}, 0
+    for _ in range(limite):
+        doc = agente_db.tomar_para_rehacer()
+        if not doc:
+            break
+        cid, cuenta = str(doc["_id"]), cuenta_de(doc)
+        if cuenta not in clientes:
+            clientes[cuenta] = _gmail(cuenta)
+        if reprocesar(cid, gmail=clientes[cuenta], cache=cache, rehacer=True) != "errores":
+            hechos += 1
+            continue
+        sin_api = bool(cache.get("api_no_disponible"))
+        agente_db.actualizar(cid, {"estado": "pendiente", "error": None, **({"rehacer": True} if sin_api else {})})
+        if sin_api:
+            break
+    return hechos
+
+
+def rehacer_en_segundo_plano() -> None:
+    def tarea():
+        try:
+            rehacer_marcados()
+            agente_aprendizaje.preguntar_al_equipo()
+        except Exception:
+            logger.exception("Agente de correos: no se pudieron rehacer los borradores")
+    threading.Thread(target=tarea, daemon=True).start()
+
+
+def destrabar(propuesta_id: str, usuario: str) -> list[str]:
+    """La respuesta del equipo a una pregunta rehace los borradores que la esperaban. Devuelve los correos rehechos."""
+    p = agente_aprendizaje.propuestas_col.find_one({"_id": ObjectId(propuesta_id), "estado": "aprobada"}) or {}
+    respuesta, _ = agente_saber.rellenar(p.get("respuesta_final") or "", agente_saber.marcadores())
+    hechos = []
+    for cid in (p.get("correo_ids") or []) if respuesta else []:
+        doc = agente_db.get_correo(cid)
+        if not doc or doc.get("estado") != "pendiente":
+            continue
+        ok, detalle, _ = reescribir(cid, "", usuario, [{"dato": p.get("pregunta_final") or p["pregunta"], "respuesta": respuesta}], ensena=False)
+        if ok:
+            hechos.append(cid)
+        else:
+            logger.warning("No se pudo rehacer %s con la respuesta del equipo: %s", cid, detalle)
+    return hechos
+
+
+def destrabar_en_segundo_plano(propuesta_id: str, usuario: str) -> None:
+    threading.Thread(target=destrabar, args=(propuesta_id, usuario), daemon=True).start()
+
+
+def reprocesar(correo_id: str, gmail: GmailClient | None = None, cache: dict | None = None, rehacer: bool = False) -> str:
     """Vuelve a analizar un correo (tras un error o a pedido del equipo)."""
     doc = agente_db.get_correo(correo_id)
     if not doc:
@@ -735,7 +828,7 @@ def reprocesar(correo_id: str, gmail: GmailClient | None = None, cache: dict | N
     agente_db.actualizar(correo_id, {"estado": "procesando"}, accion="reanálisis")
     try:
         return _analizar(gmail, agente_db.get_correo(correo_id), adjuntos, catalogos.get_agente_config(),
-                         cache if cache is not None else {})
+                         cache if cache is not None else {}, rehacer)
     except Exception as e:
         logger.exception("Agente de correos: error reanalizando %s", correo_id)
         agente_db.marcar_error(correo_id, f"Error inesperado: {e}")
@@ -1049,6 +1142,16 @@ def descartar(correo_id: str, usuario: str, bloquear: bool = False) -> None:
     _cerrar_telegram(doc, "🚫 Remitente bloqueado" if bloquear else f"❌ Descartado por {usuario}")
 
 
+def descartar_varios(ids: list[str], usuario: str) -> int:
+    """Solo lo que sigue por responder: si alguien lo atendió mientras tanto, no se toca."""
+    hechos = 0
+    for cid in ids:
+        if (agente_db.get_correo(cid) or {}).get("estado") in ("pendiente", "error"):
+            descartar(cid, usuario)
+            hechos += 1
+    return hechos
+
+
 def _texto_turno_equipo(instruccion: str, datos: list[dict]) -> str:
     partes = [f"{d['dato']}: {d['respuesta']}" for d in datos]
     if instruccion:
@@ -1057,11 +1160,12 @@ def _texto_turno_equipo(instruccion: str, datos: list[dict]) -> str:
 
 
 def reescribir(correo_id: str, instruccion: str, usuario: str,
-               datos: list[dict] | None = None) -> tuple[bool, str, str]:
+               datos: list[dict] | None = None, ensena: bool = True) -> tuple[bool, str, str]:
     """Un turno del chat con el agente sobre el borrador. Devuelve (ok, borrador o error, nota del agente).
 
     `datos`: lo que el equipo completó ([{dato, respuesta}]). Se acumula en `datos_completados` y queda
-    en `chat` para los turnos siguientes y para sugerir una FAQ al enviar.
+    en `chat` para los turnos siguientes y para sugerir una FAQ al enviar. `ensena=False`: lo dicho ya está en una FAQ o
+    es solo de forma («más breve»), así que no cuenta como aporte.
     """
     doc = agente_db.get_correo(correo_id)
     if not doc:
@@ -1071,7 +1175,8 @@ def reescribir(correo_id: str, instruccion: str, usuario: str,
              for d in (datos or []) if (d.get("respuesta") or "").strip()]
     if not instruccion and not datos:
         return False, "Escribe un dato o qué cambiar.", ""
-    completados = (doc.get("datos_completados") or []) + datos
+    marca = {} if ensena else {"sin_aporte": True}
+    completados = (doc.get("datos_completados") or []) + [{**d, **marca} for d in datos]
     try:
         contexto, _ = agente_contexto.remitente(doc, [])
         if doc.get("hilo_previo"):
@@ -1094,7 +1199,7 @@ def reescribir(correo_id: str, instruccion: str, usuario: str,
     agente_db.correos_col.update_one({"_id": doc["_id"]}, {
         "$inc": {"uso.costo_usd": uso["costo_usd"]},
         "$push": {"chat": {"$each": [
-            {"rol": "equipo", "texto": _texto_turno_equipo(instruccion, datos), "usuario": usuario, "fecha": ahora},
+            {"rol": "equipo", "texto": _texto_turno_equipo(instruccion, datos), "usuario": usuario, "fecha": ahora, **marca},
             {"rol": "agente", "texto": nota, "fecha": ahora},
         ]}},
     })
@@ -1110,8 +1215,8 @@ def aportes_del_equipo(doc: dict) -> list[str]:
     Datos completados en los [COMPLETAR], indicaciones en el chat o una edición a mano. Si el
     equipo envió el borrador tal cual, no hay nada nuevo que aprender.
     """
-    aportes = [f"{d['dato']}: {d['respuesta']}" for d in doc.get("datos_completados") or []]
-    aportes += [t["texto"] for t in doc.get("chat") or [] if t.get("rol") == "equipo" and t.get("texto")]
+    aportes = [f"{d['dato']}: {d['respuesta']}" for d in doc.get("datos_completados") or [] if not d.get("sin_aporte")]
+    aportes += [t["texto"] for t in doc.get("chat") or [] if t.get("rol") == "equipo" and t.get("texto") and not t.get("sin_aporte")]
     if doc.get("editado_por_equipo") and not aportes:
         aportes.append("El equipo editó a mano el borrador antes de enviarlo (compara con la respuesta enviada).")
     return aportes
@@ -1202,8 +1307,12 @@ def _teclado(doc: dict, linea_estado: str = "") -> dict:
         borrador = doc.get("respuesta_borrador") or ""
         if borrador and not _MARCADOR.search(borrador):
             botones.append({"text": "✅ Enviar", "callback_data": f"ag:enviar:{doc['_id']}"})
-        botones.append({"text": "❌ Descartar", "callback_data": f"ag:descartar:{doc['_id']}"})
-        filas.append(botones)
+        if borrador:
+            botones.append({"text": "✂️ Más breve", "callback_data": f"ag:breve:{doc['_id']}"})
+        if botones:
+            filas.append(botones)
+        filas.append([{"text": "⏰ Mañana", "callback_data": f"ag:manana:{doc['_id']}"},
+                      {"text": "No necesita respuesta", "callback_data": f"ag:descartar:{doc['_id']}"}])
     base = url_plataforma()
     if base.startswith("https://"):
         filas.append([{"text": "Abrir en la plataforma", "url": f"{base}/inbox?ver={doc['_id']}"}])
@@ -1219,6 +1328,14 @@ def va_a_telegram(doc: dict | None, cfg: dict | None = None) -> bool:
     publico = (doc.get("categoria") in catalogos.CATEGORIAS_PUBLICO_AUTO and not doc.get("member_id")
                and not doc.get("posible_member_id") and not doc.get("datos_sensibles"))
     return not publico or bool(cfg.get("telegram_consultas_publico"))
+
+
+def se_avisa_al_momento(doc: dict | None, cfg: dict | None = None) -> bool:
+    """Con «un resumen al día», solo lo urgente interrumpe; lo demás espera al resumen (`agente_telegram`)."""
+    cfg = cfg or catalogos.get_agente_config()
+    if not va_a_telegram(doc, cfg):
+        return False
+    return cfg.get("telegram_avisos") == "cada_correo" or doc.get("prioridad") == "alta" or doc.get("categoria") == "critico"
 
 
 def avisar_telegram(doc: dict | None) -> None:
@@ -1338,6 +1455,9 @@ def procesar_update_telegram(update: dict) -> None:
             return
         datos = callback.get("data", "")
         aviso = ""
+        lento = datos.startswith(("ag:breve:", "ag:enviar:", "fq:si:"))
+        if lento:     # Telegram deja de esperar a los pocos segundos: se contesta ya y el resultado llega como mensaje
+            _tg("answerCallbackQuery", callback_query_id=callback["id"], text="Un momento…")
         if datos.startswith("ag:"):
             _, accion, correo_id = (datos.split(":", 2) + ["", ""])[:3]
             usuario = f"Telegram ({callback.get('from', {}).get('first_name', 'admin')})"
@@ -1346,8 +1466,17 @@ def procesar_update_telegram(update: dict) -> None:
                 _, aviso = enviar_respuesta(correo_id, doc.get("respuesta_borrador") or "", usuario)
             elif accion == "descartar" and doc:
                 descartar(correo_id, usuario)
-                aviso = "Descartado."
-        _tg("answerCallbackQuery", callback_query_id=callback["id"], text=aviso[:190])
+                aviso = "Listo: queda sin respuesta."
+            elif doc:
+                from webapp import agente_telegram
+                aviso = agente_telegram.boton_correo(accion, doc, usuario)
+        elif datos.startswith("fq:"):
+            from webapp import agente_telegram
+            aviso = agente_telegram.boton_faqs(datos, f"Telegram ({callback.get('from', {}).get('first_name', 'admin')})")
+        if not lento:
+            _tg("answerCallbackQuery", callback_query_id=callback["id"], text=aviso[:190])
+        elif aviso:
+            _tg("sendMessage", chat_id=TELEGRAM_CHAT_ID, text=aviso[:1000])
         return
 
     msg = update.get("message") or {}
@@ -1358,10 +1487,15 @@ def procesar_update_telegram(update: dict) -> None:
     if msg.get("photo"):
         handle_command(texto, photo_data=_descargar_foto_tg(msg["photo"][-1]["file_id"]))
         return
-    if _comando_bloqueo(texto) or handle_command(texto):
-        return
+    from webapp import agente_telegram
     respondido = (msg.get("reply_to_message") or {}).get("message_id")
+    if texto.startswith("/"):
+        respondido = None
+    if respondido and texto and agente_telegram.respuesta_a_pregunta(respondido, texto):
+        return
     doc = agente_db.get_correo_por_telegram(respondido) if respondido else None
+    if not doc and (_comando_bloqueo(texto) or agente_telegram.comando(texto) or handle_command(texto)):
+        return
     if doc and texto:
         ok, resultado, _ = reescribir(str(doc["_id"]), texto, usuario="Telegram")
         if ok:

@@ -305,6 +305,22 @@ CATEGORIAS_CORREO_AUTO = ("evento", "admision")
 # desde la principal. Se cambia en /inbox/configuracion (`categorias_cuenta_2`) y en cada correo.
 CATEGORIAS_CUENTA_2_DEFECTO = ["consulta_socio", "pago", "proveedor", "critico"]
 
+# Modelos que se pueden elegir y su tarifa en US$ por millón de tokens (entrada, salida, caché lectura, caché escritura),
+# tomada de platform.claude.com/docs. Al elegir uno se guardan sus precios: solo estiman el costo que se muestra.
+MODELOS_AGENTE = {
+    "claude-haiku-5-5":  ("Haiku: el más barato, unos US$ 0,003 por correo", (0.10, 0.50, 0.01, 0.125)),
+    "claude-sonnet-5-6": ("Sonnet: escribe mejor y más corto, unos US$ 0,06 por correo", (2.0, 10.0, 0.10, 2.50)),
+}
+# Condición (expresión de MongoDB) de lo que casi nunca se responde: proveedores, avisos y temas internos. Va en su
+# propia pestaña de la cola para no tapar a las personas; lo urgente se queda siempre en «Por responder».
+CORREO_INFORMATIVO = {"$and": [
+    {"$ne": ["$prioridad", "alta"]},
+    {"$or": [{"$eq": ["$accion", "reenviar_admin"]}, {"$in": ["$categoria", ["proveedor", "interno", "automatico"]]}]}]}
+TELEGRAM_AVISOS = {
+    "resumen": "Un resumen al día; lo urgente, en el momento",
+    "cada_correo": "Un mensaje por cada correo",
+}
+
 _AGENTE_DEFECTO = {
     "activo": False,
     "modo": "borrador",
@@ -335,6 +351,8 @@ _AGENTE_DEFECTO = {
     # Consultas del público (evento, admisión, consulta general de quien no es socio) se atienden desde la cola,
     # sin aviso por Telegram (decisión del usuario, 2026-11-29). Lo sensible y lo de socios sí se avisa.
     "telegram_consultas_publico": False,
+    "telegram_avisos": "resumen",    # TELEGRAM_AVISOS (pedido del usuario, 2026-12-31: antes, un mensaje por correo)
+    "telegram_hora": 9,              # hora de Lima del resumen
     # El agente puede LEER la cuenta del socio que escribe (verificado) para el borrador; nunca escribe.
     "datos_socio_en_borradores": True,
     # USD por millón de tokens (tarifa de Haiku 5.5); solo para estimar el costo que se muestra.
@@ -596,7 +614,7 @@ def set_agente_config(campos: dict) -> None:
 
 def get_correos_por_atender() -> int:
     return _cached("correos_por_atender", lambda: db.correos.count_documents(
-        {"estado": {"$in": ["pendiente", "error"]}}))
+        {"estado": {"$in": ["pendiente", "error"]}, "$expr": {"$not": [CORREO_INFORMATIVO]}}))
 
 
 def get_faqs_por_revisar() -> int:

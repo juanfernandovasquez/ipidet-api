@@ -174,7 +174,7 @@ def _apoyo(valores: dict) -> dict:
     return {
         "descripcion_de_ipidet": catalogos.get_alianzas_config().get("perfil", ""),
         "informacion_del_equipo": cfg.get("informacion_adicional") or "",
-        "faqs_sin_autorizar": [{"pregunta": f.get("question"), "respuesta": _texto(agente_saber.rellenar(f.get("answer"), valores)[0], 2000),
+        "faqs_sin_autorizar": [{"id": f"faq:{f['_id']}", "pregunta": f.get("question"), "respuesta": _texto(agente_saber.rellenar(f.get("answer"), valores)[0], 2000),
                                 "actualizada": fecha_lima(f.get("updated_at"))}
                                for f in db.faqs.find({"active": True, "autorizada": {"$ne": True}}).limit(60)],
         "comunicaciones": _comunicaciones(),
@@ -219,12 +219,19 @@ def cuenta_del_socio(member_id: str) -> dict:
     periodos = set(catalogos.get_periodos_cobro()) | {catalogos.get_periodo_actual()}
     cache: dict = {}
     pagos = []
-    for p in pdb.payments_col.find({"member_id": member_id, "periodo": {"$in": sorted(periodos)}}).sort("periodo", -1):
+    docs = list(pdb.payments_col.find({"member_id": member_id, "periodo": {"$in": sorted(periodos)}}).sort("periodo", -1))
+    comprobantes = pdb.detalle_comprobantes_de_pagos(docs) if docs else {}
+    for p in docs:
         estado = p.get("estado") or ""
         fila = {"periodo": p.get("periodo"),
                 "estado": catalogos.ESTADOS_PAGO.get(estado, (estado,))[0],
                 "saldo_pendiente_soles": vc.saldo_de_pago(p, cache) if estado in vc.ESTADOS_CON_DEUDA else 0,
                 "tiene_comprobante": bool(p.get("comprobante_id") or p.get("num_comprobante"))}
+        emitidos = [f"{c.get('tipo') or 'comprobante'} {c['numero']} del {c.get('fecha_emision') or 's/f'}"
+                    for c in (e.get("comprobante") or {} for e in comprobantes.get(str(p["_id"]), []))
+                    if c.get("numero") and c.get("estado") == "emitido"]
+        if emitidos:
+            fila["comprobantes"] = sorted(set(emitidos))
         empresa = pdb.a_cargo_de_empresa(p)
         if empresa:   # la factura al crédito es de su empresa: el socio no tiene que pagar nada
             fila["a_cargo_de_su_empresa"] = (f"Lo paga {empresa['empresa'] or 'su empresa'}: factura al crédito "

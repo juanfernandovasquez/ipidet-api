@@ -228,30 +228,23 @@
     {# 4. Avisos y costos #}
     <section class="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
       <h2 class="text-sm font-semibold text-slate-800">Avisos y costos</h2>
-      <p class="text-sm text-slate-700">Cada correo que queda por atender se avisa por Telegram, con botones para enviar o descartar y la opción de pedir cambios respondiendo al mensaje. Lo sensible llega marcado con ⚠️.</p>
-      <div class="grid sm:grid-cols-5 gap-3">
-        <label class="block text-xs font-medium text-slate-600 sm:col-span-1">Modelo
-          <input name="modelo" value="{{ cfg.modelo }}" list="modelos-claude" class="input w-full mt-1 font-mono text-xs">
-          <datalist id="modelos-claude">
-            <option value="claude-haiku-5-5">Haiku: el más barato (recomendado)</option>
-            <option value="claude-sonnet-5-5">Sonnet: intermedio</option>
-            <option value="claude-opus-5-5">Opus: el más capaz</option>
-          </datalist>
-        </label>
-        <label class="block text-xs font-medium text-slate-600">US$/M entrada
-          <input type="number" step="0.01" name="precio_entrada" value="{{ cfg.precio_entrada }}" class="input w-full mt-1">
-        </label>
-        <label class="block text-xs font-medium text-slate-600">US$/M salida
-          <input type="number" step="0.01" name="precio_salida" value="{{ cfg.precio_salida }}" class="input w-full mt-1">
-        </label>
-        <label class="block text-xs font-medium text-slate-600">US$/M caché (lectura)
-          <input type="number" step="0.01" name="precio_cache_lectura" value="{{ cfg.precio_cache_lectura }}" class="input w-full mt-1">
-        </label>
-        <label class="block text-xs font-medium text-slate-600">US$/M caché (escritura)
-          <input type="number" step="0.01" name="precio_cache_escritura" value="{{ cfg.precio_cache_escritura }}" class="input w-full mt-1">
-        </label>
-      </div>
-      <p class="text-xs text-slate-500">Los precios solo sirven para estimar el costo que se muestra; el cobro real está en la consola de Anthropic. Si cambias de modelo, actualiza también sus precios (Haiku 5.5: 0,10 / 0,50 / 0,01 / 0,125).</p>
+      <fieldset class="space-y-2">
+        <legend class="text-xs font-medium text-slate-600 mb-1">Avisos por Telegram</legend>
+        {% for k, v in avisos_telegram.items() %}
+        <label class="flex items-start gap-2 text-sm text-slate-700"><input type="radio" name="telegram_avisos" value="{{ k }}" {% if cfg.telegram_avisos == k %}checked{% endif %} class="mt-0.5"> {{ v }}</label>
+        {% endfor %}
+        <label class="flex flex-wrap items-center gap-2 text-sm text-slate-700">Hora del resumen
+          <select name="telegram_hora" class="input w-auto">{% for h in range(6, 21) %}<option value="{{ h }}" {% if cfg.telegram_hora == h %}selected{% endif %}>{{ h }}:00</option>{% endfor %}</select></label>
+        <p class="text-xs text-slate-500">En el bot también puedes escribir /correos, /preguntas y /faqs cuando quieras.</p>
+      </fieldset>
+      <fieldset class="space-y-2">
+        <legend class="text-xs font-medium text-slate-600 mb-1">Quién redacta</legend>
+        {% for k, v in modelos.items() %}
+        <label class="flex items-start gap-2 text-sm text-slate-700"><input type="radio" name="modelo" value="{{ k }}" {% if cfg.modelo == k %}checked{% endif %} class="mt-0.5"> {{ v[0] }}</label>
+        {% endfor %}
+        {% if cfg.modelo not in modelos %}<label class="flex items-start gap-2 text-sm text-slate-700"><input type="radio" name="modelo" value="{{ cfg.modelo }}" checked class="mt-0.5"> {{ cfg.modelo }}</label>{% endif %}
+        <p class="text-xs text-slate-500">El costo es estimado; el cobro real está en la consola de Anthropic.</p>
+      </fieldset>
     </section>
 
     <div class="flex justify-end">

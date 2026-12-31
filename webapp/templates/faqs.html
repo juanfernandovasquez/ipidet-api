@@ -30,6 +30,7 @@
           <span class="min-w-0 flex-1">
             <span class="block text-sm font-medium text-slate-900">{{ x.pregunta }}</span>
             <span class="mt-0.5 block text-xs text-slate-500">{{ x.motivo }}</span>
+            {% if x.esperan %}<span class="mt-0.5 block text-xs text-amber-800">{{ x.esperan | length }} borrador{{ 'es esperan' if x.esperan | length != 1 else ' espera' }} esta respuesta: se rehace{{ 'n' if x.esperan | length != 1 }} al guardarla.</span>{% endif %}
           </span>
           <span class="shrink-0 badge badge-{{ {'nueva': 'green', 'mejora': 'blue', 'vacio': 'amber'}[x.tipo] }}">{{ tipos_propuesta[x.tipo] }}</span>
         </button>

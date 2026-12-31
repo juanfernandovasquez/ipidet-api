@@ -6,7 +6,9 @@
    propuestas: FAQ nueva, mejora de una que existe o «vacío» (algo que preguntan y nadie ha dejado escrito).
 3. Automejora (pedido del usuario, 2026-12-31): la mejora de una FAQ que solo sirve para borradores se aplica sola
    (`mejorar_sola`), con su versión anterior para deshacer. La de una FAQ que responde sola nunca: la aprueba una persona.
-4. `faqs_propuestas`: la bandeja con lo demás. Autorizar para que responda sola es otra decisión de una persona.
+4. `preguntar_al_equipo` (2026-12-31): lo que falta en varios borradores se junta en una sola pregunta («vacio») con los
+   correos que la esperan. Al responderla queda la FAQ y `agente_correo.destrabar` rehace esos borradores.
+5. `faqs_propuestas`: la bandeja con lo demás. Autorizar para que responda sola es otra decisión de una persona.
 """
 import json
 import logging
@@ -27,6 +29,7 @@ propuestas_col = db.faqs_propuestas
 TIPOS = {"nueva": "FAQ nueva", "mejora": "Mejora de una FAQ", "vacio": "Falta la respuesta"}
 MIN_RESPUESTAS = 4        # con menos, se espera al día siguiente
 MAX_RESPUESTAS = 30       # por llamada
+MAX_HUECOS = 40           # borradores con datos por completar que se agrupan de una vez
 DIAS_RECUPERAR = 60
 DIAS_RESPETO = 30         # lo que una persona escribió hace menos no se cambia solo: se propone
 _RE_OID = re.compile(r"[0-9a-f]{24}")
@@ -108,9 +111,59 @@ def proponer(tipo: str, pregunta: str, respuesta: str, categoria: str = "", moti
               "motivo": (motivo or "").strip()[:400], "veces": veces, "correo_ids": (correo_ids or [])[:20],
               "origen": origen, "estado": "pendiente", "updated_at": _ahora()}
     if previa and previa["estado"] == "pendiente":
+        if tipo == "vacio":     # la misma pregunta desde otros correos: se suman, no se reemplazan
+            campos["correo_ids"] = list(dict.fromkeys([*(previa.get("correo_ids") or []), *campos["correo_ids"]]))[:60]
+            campos["veces"] = max(veces, len(campos["correo_ids"]))
         propuestas_col.update_one({"_id": previa["_id"]}, {"$set": campos})
         return str(previa["_id"])
     return str(propuestas_col.insert_one({**campos, "created_at": _ahora()}).inserted_id)
+
+
+def preguntar_al_equipo() -> dict:
+    """Agrupa los datos que faltan en los borradores pendientes que aún no se miraron. {leidos, preguntas, por_rehacer}."""
+    docs = list(agente_db.correos_col.find(
+        {"estado": "pendiente", "datos_faltantes.0": {"$exists": True}, "preguntas_at": None,
+         "fecha": {"$gte": _ahora() - timedelta(days=45)}},
+        {"asunto": 1, "resumen": 1, "datos_faltantes": 1, "contacto": 1, "de_nombre": 1, "rehecho_at": 1}).sort("fecha", -1).limit(MAX_HUECOS))
+    if not docs:
+        return {"leidos": 0, "preguntas": 0, "por_rehacer": 0}
+    ids, huecos = {}, []
+    for n, d in enumerate(docs, 1):
+        ids[n] = d
+        nombres = agente_saber.nombres_de(d)
+        huecos.append({"n": n, "asunto": agente_saber.anonimo(d.get("asunto"), nombres)[:150],
+                       "resumen": agente_saber.anonimo(d.get("resumen"), nombres, True)[:300],
+                       "falta": [agente_saber.anonimo(x, nombres, True)[:200] for x in d["datos_faltantes"][:4]]})
+    abiertas = {str(p["_id"]): p for p in propuestas_col.find({"estado": "pendiente", "tipo": "vacio"}, {"pregunta": 1}).limit(30)}
+    valores = agente_saber.marcadores()
+    faqs = [{"categoria": f.get("category"), "pregunta": f.get("question"), "respuesta": agente_saber.rellenar(f.get("answer"), valores)[0][:1200]}
+            for f in db.faqs.find({"active": True}).limit(80)]
+    datos, uso = agente_ia.agrupar_preguntas(huecos, [{"id": k, "pregunta": p["pregunta"]} for k, p in abiertas.items()],
+                                             faqs, agente_saber.vigente(valores))
+    creadas = 0
+    for p in datos.get("preguntas") or []:
+        correos = [str(ids[n]["_id"]) for n in sorted(set(p.get("correos") or [])) if n in ids]
+        if not correos:
+            continue
+        if p.get("pregunta_id") in abiertas:
+            _sumar_correos(p["pregunta_id"], correos)
+        elif proponer("vacio", p.get("pregunta", ""), "", p.get("categoria", ""), p.get("motivo", ""), veces=len(correos),
+                      correo_ids=correos, origen="cola"):
+            creadas += 1
+    # El borrador es anterior a la FAQ que lo resuelve: se rehace una vez (si vuelve a faltar, lo completa una persona).
+    sabidos = [str(ids[n]["_id"]) for n in set(datos.get("ya_se_sabe") or []) if n in ids and not ids[n].get("rehecho_at")]
+    marcados = agente_db.marcar_para_rehacer(sabidos) if sabidos else 0
+    agente_db.correos_col.update_many({"_id": {"$in": [d["_id"] for d in docs]}}, {"$set": {"preguntas_at": _ahora()}})
+    agente_db.correos_col.update_one({"_id": docs[0]["_id"]}, {"$inc": {"uso.costo_usd": uso["costo_usd"]}})
+    catalogos.invalidar()
+    return {"leidos": len(docs), "preguntas": creadas, "por_rehacer": marcados}
+
+
+def _sumar_correos(propuesta_id: str, correos: list[str]) -> None:
+    p = propuestas_col.find_one_and_update({"_id": ObjectId(propuesta_id)}, {"$addToSet": {"correo_ids": {"$each": correos}}},
+                                           return_document=True)
+    if p:
+        propuestas_col.update_one({"_id": p["_id"]}, {"$set": {"veces": len(p["correo_ids"]), "updated_at": _ahora()}})
 
 
 def mejorar_sola(faq_id: str, pregunta: str, respuesta: str, motivo: str = "") -> bool:
@@ -136,18 +189,41 @@ def mejorar_sola(faq_id: str, pregunta: str, respuesta: str, motivo: str = "") -
     return True
 
 
+def _correos_abiertos(propuestas: list[dict]) -> set[str]:
+    ids = [ObjectId(i) for p in propuestas for i in p.get("correo_ids") or [] if _RE_OID.fullmatch(i)]
+    return {str(c["_id"]) for c in agente_db.correos_col.find({"_id": {"$in": ids}, "estado": "pendiente"}, {"_id": 1})} if ids else set()
+
+
 def pendientes() -> list[dict]:
     """Propuestas por revisar, primero lo que más preguntan. Cada mejora trae el texto que la FAQ tiene hoy."""
     filas = list(propuestas_col.find({"estado": "pendiente"}).sort([("veces", -1), ("created_at", -1)]).limit(60))
     ids = [ObjectId(f["faq_id"]) for f in filas if f.get("faq_id")]
     actuales = {str(f["_id"]): f for f in db.faqs.find({"_id": {"$in": ids}, "active": True})} if ids else {}
+    abiertos = _correos_abiertos(filas)
     vivas = []
     for f in filas:
         f["_id"] = str(f["_id"])
+        f["esperan"] = [i for i in f.get("correo_ids") or [] if i in abiertos]     # borradores que se rehacen al guardarla
         f["actual"] = actuales.get(f.get("faq_id") or "")
         if f["tipo"] != "mejora" or f["actual"]:
             vivas.append(f)
     return vivas
+
+
+def preguntas_con_correos() -> list[dict]:
+    """Las que, al responderlas, rehacen borradores que esperan hoy (franja de la cola). La que más destraba, primero."""
+    if not catalogos.get_faqs_por_revisar():
+        return []
+    filas = list(propuestas_col.find({"estado": "pendiente", "tipo": "vacio", "correo_ids.0": {"$exists": True}}).limit(30))
+    abiertos = _correos_abiertos(filas)
+    for p in filas:
+        p["_id"], p["esperan"] = str(p["_id"]), [i for i in p["correo_ids"] if i in abiertos]
+    return sorted((p for p in filas if p["esperan"]), key=lambda p: -len(p["esperan"]))
+
+
+def esperan_respuesta(propuesta_id: str) -> bool:
+    p = propuestas_col.find_one({"_id": ObjectId(propuesta_id)}, {"correo_ids": 1}) or {}
+    return bool(_correos_abiertos([p]))
 
 
 def aprobar(propuesta_id: str, pregunta: str, respuesta: str, categoria: str, autorizada: bool, usuario: str) -> str:
@@ -159,7 +235,8 @@ def aprobar(propuesta_id: str, pregunta: str, respuesta: str, categoria: str, au
     oid = ObjectId(propuesta_id) if _RE_OID.fullmatch(propuesta_id or "") else None
     # Se reclama primero: dos clics no crean dos FAQs.
     p = propuestas_col.find_one_and_update({"_id": oid, "estado": "pendiente"}, {"$set": {
-        "estado": "aprobada", "resuelta_por": usuario, "resuelta_at": _ahora()}}) if oid else None
+        "estado": "aprobada", "resuelta_por": usuario, "resuelta_at": _ahora(),
+        "pregunta_final": pregunta, "respuesta_final": respuesta}}) if oid else None
     if not p:
         raise ValueError("Esa propuesta ya fue atendida.")
     categoria = (categoria or "").strip() or p.get("categoria") or "Correos"
@@ -189,7 +266,7 @@ def por_aprender() -> int:
 def aprender() -> dict:
     """Una llamada con las respuestas nuevas del equipo y los datos que faltaron. {leidas, propuestas, mejoradas}."""
     docs = list(agente_db.correos_col.find(_POR_APRENDER, {
-        "asunto": 1, "cuerpo": 1, "respuesta_enviada": 1, "categoria": 1, "contacto": 1, "de_nombre": 1}
+        "asunto": 1, "cuerpo": 1, "respuesta_enviada": 1, "borrador_original": 1, "categoria": 1, "contacto": 1, "de_nombre": 1}
     ).sort("fecha", -1).limit(MAX_RESPUESTAS))
     if not docs:
         return {"leidas": 0, "propuestas": 0, "mejoradas": 0}
@@ -203,6 +280,7 @@ def aprender() -> dict:
         ids[n] = str(d["_id"])
         casos.append({"n": n, "tipo": d.get("categoria"), "asunto": agente_saber.anonimo(d.get("asunto"), nombres),
                       "consulta": agente_saber.anonimo(d.get("cuerpo"), nombres, montos)[:700],
+                      "borrador_del_agente": agente_saber.anonimo(d.get("borrador_original"), nombres, montos)[:900],
                       "respondio_el_equipo": agente_saber.anonimo(d.get("respuesta_enviada"), nombres, montos)[:1500]})
     huecos = []
     for d in faltantes:
