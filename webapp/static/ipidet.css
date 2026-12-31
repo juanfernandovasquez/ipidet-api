@@ -178,3 +178,79 @@ form.flex-wrap > div, .flex-wrap > label { max-width: 100%; min-width: 0; }
 
 /* Zona de arrastrar archivos con uno encima (ipidet.js) */
 .soltar-encima { border-color: #33703b !important; background: #f0f7f1 !important; box-shadow: 0 0 0 3px rgba(51, 112, 59, .15); }
+
+/* ── Ventanas (R11) ───────────────────────────────────────────
+   <div class="ventana"><div class="ventana-caja max-w-lg"> cabecera · cuerpo (se desplaza) · pie (fijo).
+   En el celular es una hoja que sube desde abajo, a todo el ancho, con las acciones siempre a la vista. */
+.ventana {
+  position: fixed; inset: 0; z-index: 50; padding: 16px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(18, 36, 26, .45);
+}
+.ventana-caja {
+  display: flex; flex-direction: column; width: 100%; max-height: 100%;
+  background: #fff; border-radius: 16px; overflow: hidden;
+  box-shadow: 0 20px 45px -12px rgba(18, 36, 26, .4);
+}
+.ventana-cabecera {
+  display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+  padding: 14px 24px; border-bottom: 1px solid var(--linea);
+}
+.ventana-cuerpo { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px; }
+.ventana-pie {
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+  padding: 14px 24px; border-top: 1px solid var(--linea); background: #fff;
+}
+.ventana-x {
+  flex-shrink: 0; width: 40px; height: 40px; margin-right: -10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px; color: var(--texto-2);
+}
+.ventana-x:hover { background: var(--papel); color: var(--texto); }
+.editor-comp-pie { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+
+@media (max-width: 640px) {
+  .ventana { padding: 0; align-items: flex-end; }
+  .ventana .ventana-caja { max-width: none; max-height: 94vh; max-height: 94dvh; border-radius: 16px 16px 0 0; }
+  .ventana-cabecera { padding: 10px 16px; }
+  .ventana-cuerpo { padding: 16px; }
+  .ventana-pie { padding: 12px 16px max(12px, env(safe-area-inset-bottom)); }
+  .ventana-pie button { min-height: 46px; }
+  /* Con letra menor de 16 px el iPhone acerca la página al tocar un campo y la deja movida. */
+  .ventana input, .ventana select, .ventana textarea,
+  .editor-comp input, .editor-comp select, .editor-comp textarea { font-size: 16px !important; }
+  .ventana input[type="checkbox"], .ventana input[type="radio"] { width: 20px; height: 20px; flex-shrink: 0; }
+  /* La página de atrás no se mueve con una ventana abierta. */
+  html:has(.ventana:not(.hidden):not([style*="none"]):not([x-cloak])), html:has(.editor-comp:not(.hidden)) { overflow: hidden; }
+}
+
+/* ── Lista de comprobantes en tarjetas (celular) ──────────── */
+@media (max-width: 767px) {
+  .tabla-tarjetas, .tabla-tarjetas tbody { display: block; }
+  .tabla-tarjetas thead { display: none; }
+  .tabla-tarjetas tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 14px;
+    grid-template-areas: "num monto" "cliente cliente" "estado emision" "forma banco" "acciones acciones";
+  }
+  .tabla-tarjetas td { display: block; padding: 0 !important; min-width: 0; max-width: none; }
+  .tabla-tarjetas td[data-c="abre"], .tabla-tarjetas td[data-c="pago"], .tabla-tarjetas td.vacia { display: none; }
+  .tabla-tarjetas td[data-c="num"] { grid-area: num; }
+  .tabla-tarjetas td[data-c="monto"] { grid-area: monto; font-size: 16px; }
+  .tabla-tarjetas td[data-c="cliente"] { grid-area: cliente; }
+  .tabla-tarjetas td[data-c="cliente"] .truncate { white-space: normal; }
+  .tabla-tarjetas td[data-c="estado"] { grid-area: estado; }
+  .tabla-tarjetas td[data-c="emision"] { grid-area: emision; text-align: right; }
+  .tabla-tarjetas td[data-c="forma"] { grid-area: forma; }
+  .tabla-tarjetas td[data-c="banco"] { grid-area: banco; text-align: right; }
+  .tabla-tarjetas td[data-c="acciones"] { grid-area: acciones; }
+  .tabla-tarjetas td[data-c="acciones"] > div:first-child { display: flex; gap: 8px; }
+  .tabla-tarjetas td[data-c="acciones"] > div:first-child > :first-child:not(:last-child) { flex: 1; justify-content: center; min-height: 42px; font-size: 14px; }
+  .tabla-tarjetas td[data-c="acciones"] button[aria-label="Más acciones"] { width: 48px; height: 42px; border-color: var(--linea-2); }
+  /* El menú «⋯» sube desde abajo, con opciones fáciles de tocar */
+  .menu-fila {
+    top: auto !important; left: 0 !important; right: 0; bottom: 0; width: auto !important; max-height: 80dvh; overflow-y: auto; white-space: normal;
+    border-radius: 16px 16px 0 0; padding-bottom: max(12px, env(safe-area-inset-bottom)); box-shadow: 0 0 0 100vmax rgba(18, 36, 26, .45) !important;
+  }
+  .menu-fila a, .menu-fila button { padding: 12px 18px; font-size: 15px; }
+  .menu-fila p { padding-left: 18px; }
+}

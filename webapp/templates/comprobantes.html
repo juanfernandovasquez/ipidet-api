@@ -3,19 +3,19 @@
 {% block heading %}Comprobantes{% endblock %}
 
 {% block header_actions %}
-<span id="comprobantes-total" class="text-sm text-slate-500">{{ total }} comprobante{% if total != 1 %}s{% endif %}</span>
-<a href="/comprobantes/numeracion" class="btn-ghost"><i class="fa-solid fa-table-list" aria-hidden="true"></i> Registro de ventas</a>
-<form method="get" action="/comprobantes/contabilidad" class="flex items-center gap-1 bg-white border border-slate-200 rounded-lg pl-2"
+<span id="comprobantes-total" class="text-sm text-slate-500 max-sm:hidden">{{ total }} comprobante{% if total != 1 %}s{% endif %}</span>
+<a href="/comprobantes/numeracion" class="btn-ghost max-md:hidden"><i class="fa-solid fa-table-list" aria-hidden="true"></i> Registro de ventas</a>
+<form method="get" action="/comprobantes/contabilidad" class="max-md:hidden flex items-center gap-1 bg-white border border-slate-200 rounded-lg pl-2"
       title="Excel del mes para contabilidad: comprobantes emitidos con forma, fecha y medio de pago y cruce con el banco">
   <i class="fa-solid fa-file-excel text-emerald-700 text-sm" aria-hidden="true"></i>
   <input type="month" name="mes" value="{{ request.state.mes_contabilidad or '' }}" required class="text-sm border-0 focus:ring-0 py-1.5 w-36" aria-label="Mes a exportar">
   <button class="btn-ghost text-sm border-0 border-l border-slate-200 rounded-none rounded-r-lg">Exportar mes</button>
 </form>
-<button type="button" class="btn-ghost" data-escribe onclick="document.getElementById('modal-xml').classList.remove('hidden')">
+<button type="button" class="btn-ghost max-md:hidden" data-escribe onclick="document.getElementById('modal-xml').classList.remove('hidden')">
   <i class="fa-solid fa-file-import" aria-hidden="true"></i> Importar XML
 </button>
 <button type="button" class="btn-primary" onclick="document.getElementById('modal-nuevo').classList.remove('hidden'); window.dispatchEvent(new CustomEvent('comp-nuevo'))">
-  <i class="fa-solid fa-plus" aria-hidden="true"></i> Nuevo comprobante
+  <i class="fa-solid fa-plus" aria-hidden="true"></i> <span>Nuevo<span class="max-sm:sr-only"> comprobante</span></span>
 </button>
 {% endblock %}
 
@@ -59,25 +59,25 @@
 <!-- Stats -->
 <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 mb-5">
   <!-- Comprobantes -->
-  <div class="bg-white rounded-xl border border-slate-200 p-4">
+  <div class="hidden md:block bg-white rounded-xl border border-slate-200 p-4">
     <div class="text-[10px] text-slate-400 uppercase tracking-wide mb-1">Total emitidos</div>
     <div class="text-2xl font-bold text-slate-800">{{ stats.total }}</div>
   </div>
-  <div class="bg-white rounded-xl border border-slate-200 p-4">
+  <div class="hidden md:block bg-white rounded-xl border border-slate-200 p-4">
     <div class="text-[10px] text-slate-400 uppercase tracking-wide mb-1">Boletas</div>
     <div class="text-2xl font-bold text-slate-800">{{ stats.boletas }}</div>
   </div>
-  <div class="bg-white rounded-xl border border-slate-200 p-4">
+  <div class="hidden md:block bg-white rounded-xl border border-slate-200 p-4">
     <div class="text-[10px] text-slate-400 uppercase tracking-wide mb-1">Facturas</div>
     <div class="text-2xl font-bold text-slate-800">{{ stats.facturas }}</div>
   </div>
   <!-- Crédito empresa -->
-  <div class="bg-amber-50 rounded-xl border border-amber-200 p-4">
+  <div class="bg-amber-50 rounded-xl border border-amber-200 p-3 md:p-4">
     <div class="text-[10px] text-amber-600 uppercase tracking-wide mb-1">Crédito pendiente</div>
     <div class="text-xl font-bold text-amber-800">{{ stats.credito_pendiente | soles(0) }}</div>
     <div class="text-[11px] text-amber-500 mt-0.5">{{ stats.credito_n_pendientes }} factura(s)</div>
   </div>
-  <div class="bg-red-50 rounded-xl border border-red-200 p-4">
+  <div class="bg-red-50 rounded-xl border border-red-200 p-3 md:p-4">
     <div class="text-[10px] text-red-500 uppercase tracking-wide mb-1">Crédito vencido</div>
     <div class="text-xl font-bold text-red-700">{{ stats.credito_vencido | soles(0) }}</div>
     <div class="text-[11px] text-red-400 mt-0.5">{{ stats.credito_n_vencidos }} factura(s)</div>
@@ -92,25 +92,29 @@
   </a>
   {% endif %}
   {% if stats.pre_registrados %}
-  <div class="bg-amber-50 rounded-xl border border-amber-200 p-4">
-    <div class="text-[10px] text-amber-600 uppercase tracking-wide mb-1">Pre-registrados</div>
-    <div class="text-2xl font-bold text-amber-800">{{ stats.pre_registrados }}</div>
-    <div class="text-[11px] text-amber-500 mt-0.5">Pendientes de XML</div>
-  </div>
+  <a href="/comprobantes?estado=borradores" class="max-md:col-span-2 max-md:flex max-md:items-center max-md:gap-2 bg-amber-50 rounded-xl border border-amber-200 hover:border-amber-300 p-3 md:p-4">
+    <div class="text-[10px] text-amber-700 uppercase tracking-wide md:mb-1">Borradores</div>
+    <div class="text-lg md:text-2xl font-bold text-amber-800">{{ stats.pre_registrados }}</div>
+    <div class="text-[11px] text-amber-700 md:mt-0.5">Sin emitir</div>
+  </a>
   {% endif %}
 </div>
 
 <!-- Filtros -->
-<div class="bg-white rounded-xl border border-slate-200 p-4 mb-5">
-  <form method="get" action="/comprobantes" class="flex flex-wrap gap-3 items-end">
-    <div class="flex-1 min-w-48">
+{% set n_filtros = [tipo, empresa, sunat, estado, origen, medio] | select | list | length %}
+<div class="bg-white rounded-xl border border-slate-200 p-3 md:p-4 mb-5" x-data="{ mas: false }">
+  <form method="get" action="/comprobantes" class="grid grid-cols-2 md:flex md:flex-wrap gap-3 md:items-end">
+    <div class="col-span-2 md:flex-1 md:min-w-48">
       <label class="block text-xs font-medium text-slate-600 mb-1">Buscar</label>
       <input type="text" name="search" value="{{ search }}" placeholder="N° comprobante, empresa, producto…"
         class="input text-sm w-full">
     </div>
-    <div>
+    <button type="button" class="md:hidden btn-ghost text-sm" @click="mas = !mas" :aria-expanded="mas ? 'true' : 'false'">
+      <i class="fa-solid fa-sliders text-xs"></i> Filtros{% if n_filtros %} ({{ n_filtros }}){% endif %}</button>
+    <button type="submit" class="md:hidden btn-primary text-sm">Buscar</button>
+    <div :class="mas ? '' : 'max-md:hidden'">
       <label class="block text-xs font-medium text-slate-600 mb-1">Tipo</label>
-      <select name="tipo" class="input text-sm">
+      <select name="tipo" class="input text-sm w-full md:w-auto">
         <option value="">Todos</option>
         <option value="boleta"  {% if tipo == 'boleta'  %}selected{% endif %}>Boleta</option>
         <option value="factura" {% if tipo == 'factura' %}selected{% endif %}>Factura</option>
@@ -119,50 +123,50 @@
         <option value="credito" {% if tipo == 'credito' %}selected{% endif %}>Solo crédito</option>
       </select>
     </div>
-    <div>
+    <div :class="mas ? '' : 'max-md:hidden'">
       <label class="block text-xs font-medium text-slate-600 mb-1">Empresa</label>
-      <select name="empresa" class="input text-sm w-44 xl:w-56">
+      <select name="empresa" class="input text-sm w-full md:w-44 xl:w-56">
         <option value="">Todas</option>
         {% for emp in empresas %}
         <option value="{{ emp.nombre }}" {% if emp.nombre == empresa %}selected{% endif %}>{{ emp.nombre }}</option>
         {% endfor %}
       </select>
     </div>
-    <div>
+    <div :class="mas ? '' : 'max-md:hidden'">
       <label class="block text-xs font-medium text-slate-600 mb-1">SUNAT</label>
-      <select name="sunat" class="input text-sm">
+      <select name="sunat" class="input text-sm w-full md:w-auto">
         <option value="">Todos</option>
         <option value="emitido"  {% if sunat == 'emitido'  %}selected{% endif %}>Emitido</option>
         <option value="pendiente"{% if sunat == 'pendiente'%}selected{% endif %}>Pendiente</option>
         <option value="error"    {% if sunat == 'error'    %}selected{% endif %}>Error o por verificar</option>
       </select>
     </div>
-    <div>
+    <div :class="mas ? '' : 'max-md:hidden'">
       <label class="block text-xs font-medium text-slate-600 mb-1">Estado</label>
-      <select name="estado" class="input text-sm">
+      <select name="estado" class="input text-sm w-full md:w-auto">
         <option value="">Todos</option>
         <option value="vigentes" {% if estado == 'vigentes' %}selected{% endif %}>Vigentes</option>
         <option value="anulados" {% if estado == 'anulados' %}selected{% endif %}>Anulados</option>
         <option value="borradores" {% if estado == 'borradores' %}selected{% endif %}>Borradores (sin emitir)</option>
       </select>
     </div>
-    <div>
+    <div :class="mas ? '' : 'max-md:hidden'">
       <label class="block text-xs font-medium text-slate-600 mb-1">Emitido en</label>
-      <select name="origen" class="input text-sm">
+      <select name="origen" class="input text-sm w-full md:w-auto">
         <option value="">Todos</option>
         {% for k, v in origenes.items() %}<option value="{{ k }}" {% if origen == k %}selected{% endif %}>{{ v[0] }}</option>{% endfor %}
         <option value="sin_definir" {% if origen == 'sin_definir' %}selected{% endif %}>Sin definir</option>
       </select>
     </div>
-    <div>
+    <div :class="mas ? '' : 'max-md:hidden'">
       <label class="block text-xs font-medium text-slate-600 mb-1">Método de pago</label>
-      <select name="medio" class="input text-sm">
+      <select name="medio" class="input text-sm w-full md:w-auto">
         <option value="">Todos</option>
         {% for m in medios_filtro %}<option value="{{ m }}" {% if medio == m %}selected{% endif %}>{{ m }}</option>{% endfor %}
         <option value="sin" {% if medio == 'sin' %}selected{% endif %}>Sin método</option>
       </select>
     </div>
-    <div class="flex gap-2 self-end">
+    <div class="col-span-2 gap-2 self-end md:flex" :class="mas ? 'flex' : 'max-md:hidden'">
       <button type="submit" class="btn-primary text-sm">Filtrar</button>
       <a href="/comprobantes" class="btn-ghost text-sm">Limpiar</a>
     </div>
@@ -173,7 +177,7 @@
 <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
   {% if comprobantes %}
   <div class="overflow-x-auto">
-    <table class="w-full text-sm">
+    <table class="w-full text-sm tabla-tarjetas">
       <thead class="bg-slate-50 border-b border-slate-200">
         <tr>
           <th class="w-8 px-3 py-3"></th>
@@ -197,7 +201,7 @@
       {% endmacro %}
       {% macro menu_inicio() %}
       <div x-show="menu" x-cloak @click.outside="menu = false" @scroll.window="menu = false" @keydown.escape.window="menu = false"
-           class="fixed z-50 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1 text-left text-sm"
+           class="menu-fila fixed z-50 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1 text-left text-sm"
            :style="'top:' + menuPos.top + 'px;left:' + menuPos.left + 'px'" @click.stop>
       {% endmacro %}
       {% macro menu_titulo(texto) %}<p class="px-3 pt-2 pb-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wide">{{ texto }}</p>{% endmacro %}
@@ -211,23 +215,23 @@
       {% if c._tipo_doc == 'comprobante' and c.tipo == 'nota_credito' %}
       <tbody x-data="{ {{ menu_js }} }">
       <tr class="border-t border-slate-100 hover:bg-slate-50 align-top">
-        <td class="px-3 py-3 text-center text-slate-300"><i class="fa-solid fa-file-circle-minus text-[11px]"></i></td>
-        <td class="px-3 py-3">
+        <td data-c="abre" class="px-3 py-3 text-center text-slate-300"><i class="fa-solid fa-file-circle-minus text-[11px]"></i></td>
+        <td data-c="num" class="px-3 py-3">
           <div class="font-mono text-slate-800 text-sm font-semibold">{{ c.numero or '—' }}</div>
           <span class="badge badge-red mt-1 whitespace-nowrap">Nota de crédito</span>
           <div class="text-[11px] text-slate-500 mt-0.5">Modifica <a href="/comprobantes?search={{ c.doc_ref_numero | urlencode }}" class="font-mono text-blue-600 hover:underline">{{ c.doc_ref_numero or '—' }}</a></div>
         </td>
-        <td class="px-3 py-3">
+        <td data-c="cliente" class="px-3 py-3">
           <div class="text-slate-700">{{ c.empresa or '—' }}</div>
           <div class="text-[11px] text-slate-500">{{ motivos_nc.get(c.motivo_codigo, c.motivo_codigo or '') }}</div>
           {% if c.motivo and c.motivo | upper != motivos_nc.get(c.motivo_codigo, '') | upper %}<div class="text-[11px] text-slate-400 truncate max-w-56" title="{{ c.motivo }}">{{ c.motivo }}</div>{% endif %}
           {% set si = c.socios_info %}{% if si %}<div class="text-[11px] text-slate-400">{% for s in si[:2] %}{{ s.nombre }}{% if not loop.last %}, {% endif %}{% endfor %}{% if si | length > 2 %}, +{{ si | length - 2 }}{% endif %}</div>{% endif %}
         </td>
-        <td class="px-3 py-3 text-slate-600 text-xs font-mono whitespace-nowrap">{% if c.fecha_emision %}{{ c.fecha_emision | format_fecha }}{% elif c.estado == 'pre_registrado' %}<span class="font-sans text-slate-400" title="La fecha de emisión se pone el día en que se emite">Al emitir</span>{% endif %}</td>
-        <td class="px-3 py-3 text-xs text-slate-300">—</td>
-        <td class="px-3 py-3 text-xs text-slate-300">—</td>
-        <td class="px-3 py-3 text-right font-semibold text-red-700 whitespace-nowrap">−{{ c.monto_total | soles }}</td>
-        <td class="px-3 py-3">
+        <td data-c="emision" class="px-3 py-3 text-slate-600 text-xs font-mono whitespace-nowrap">{% if c.fecha_emision %}{{ c.fecha_emision | format_fecha }}{% elif c.estado == 'pre_registrado' %}<span class="font-sans text-slate-400" title="La fecha de emisión se pone el día en que se emite">Al emitir</span>{% endif %}</td>
+        <td data-c="pago" class="px-3 py-3 text-xs text-slate-300 vacia">—</td>
+        <td data-c="forma" class="px-3 py-3 text-xs text-slate-300 vacia">—</td>
+        <td data-c="monto" class="px-3 py-3 text-right font-semibold text-red-700 whitespace-nowrap">−{{ c.monto_total | soles }}</td>
+        <td data-c="estado" class="px-3 py-3">
           <div class="flex flex-col items-start gap-1">
           {% if c.efecto_pago == 'devolucion' %}<span class="badge badge-red" title="{{ efectos_nc.devolucion[1] }}">Pago devuelto</span>
           {% elif c.efecto_pago == 'reemplazo' %}<span class="badge badge-amber" title="{{ efectos_nc.reemplazo[1] }}">Pago sin comprobante</span>
@@ -244,8 +248,8 @@
           {% if c.pagos_afectados %}<span class="text-[10px] text-slate-400">{{ c.pagos_afectados | length }} pago(s) cambiados</span>{% endif %}
           </div>
         </td>
-        <td class="px-3 py-3 text-xs text-slate-300">—</td>
-        <td class="px-3 py-3 text-right whitespace-nowrap" onclick="event.stopPropagation()">
+        <td data-c="banco" class="px-3 py-3 text-xs text-slate-300 vacia">—</td>
+        <td data-c="acciones" class="px-3 py-3 text-right whitespace-nowrap" onclick="event.stopPropagation()">
           {{ menu_boton() }}
           {{ menu_inicio() }}
             {% if c.sunat_estado == 'emitido' %}<a href="/comprobantes/{{ c._id }}/sunat/xml" class="{{ item }}"><i class="fa-solid fa-file-code w-4 text-sky-600"></i>Descargar XML</a>{% endif %}
@@ -330,11 +334,11 @@
       <tr class="border-t border-slate-100 hover:bg-slate-50 cursor-pointer align-top {{ 'opacity-60' if anulado }}"
           data-comp='{{ comp_data | tojson }}'
           onclick="window.dispatchEvent(new CustomEvent('comp-editar', {detail: JSON.parse(this.dataset.comp)}))">
-        <td class="px-3 py-3 text-center text-slate-400" title="Abrir el comprobante">
+        <td data-c="abre" class="px-3 py-3 text-center text-slate-400" title="Abrir el comprobante">
           <i class="fa-solid fa-up-right-from-square text-[10px]"></i>
         </td>
         {# Comprobante: N.º, tipo y dónde se emitió #}
-        <td class="px-3 py-3">
+        <td data-c="num" class="px-3 py-3">
           <div class="font-mono text-slate-800 text-sm font-semibold whitespace-nowrap">{{ c.numero or 'Borrador' }}</div>
           <div class="flex flex-wrap items-center gap-1 mt-1">
             {% if c.tipo == 'boleta' %}<span class="text-[10px] font-medium bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.5 rounded">Boleta</span>
@@ -344,7 +348,7 @@
           </div>
         </td>
         {# Cliente: empresa o persona, y sus socios #}
-        <td class="px-3 py-3 max-w-64">
+        <td data-c="cliente" class="px-3 py-3 max-w-64">
           <div class="text-slate-800 font-medium truncate" title="{{ c.empresa or c.destinatario_nombre or '' }}">{{ c.empresa or c.destinatario_nombre or '—' }}</div>
           {% set si = c.socios_info %}
           {% set pi = c.postulantes_info or [] %}
@@ -358,10 +362,10 @@
           {% set de_ingreso = c.lineas | selectattr('postulante_id', 'defined') | selectattr('postulante_id') | map(attribute='postulante_id') | unique | list %}
           {% if de_ingreso and ve('postulantes') %}<a href="{{ '/postulantes/' ~ de_ingreso[0] if de_ingreso | length == 1 else '/postulantes?etapa=aprobado' }}" class="text-[11px] text-blue-700 hover:underline" onclick="event.stopPropagation()">Pago de ingreso{% if de_ingreso | length > 1 %} de {{ de_ingreso | length }}{% endif %}</a>{% endif %}
         </td>
-        <td class="px-3 py-3 text-slate-700 text-xs font-mono whitespace-nowrap">{% if c.fecha_emision %}{{ c.fecha_emision | format_fecha }}{% elif c.estado == 'pre_registrado' %}<span class="font-sans text-slate-400" title="La fecha de emisión se pone el día en que se emite">Al emitir</span>{% endif %}</td>
-        <td class="px-3 py-3 text-xs font-mono whitespace-nowrap {{ 'text-slate-700' if c.fecha_pago else 'text-slate-300' }}">{{ c.fecha_pago | format_fecha if c.fecha_pago else '—' }}</td>
+        <td data-c="emision" class="px-3 py-3 text-slate-700 text-xs font-mono whitespace-nowrap">{% if c.fecha_emision %}{{ c.fecha_emision | format_fecha }}{% elif c.estado == 'pre_registrado' %}<span class="font-sans text-slate-400" title="La fecha de emisión se pone el día en que se emite">Al emitir</span>{% endif %}</td>
+        <td data-c="pago" class="px-3 py-3 text-xs font-mono whitespace-nowrap {{ 'text-slate-700' if c.fecha_pago else 'text-slate-300 vacia' }}">{{ c.fecha_pago | format_fecha if c.fecha_pago else '—' }}</td>
         {# Forma de pago; el vencimiento solo existe al crédito #}
-        <td class="px-3 py-3">
+        <td data-c="forma" class="px-3 py-3">
           {% if c.fecha_vencimiento %}
             {% set _pend = (c.cuotas_vista or []) | selectattr('estado', 'ne', 'pagado') | list %}
             <span class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full border whitespace-nowrap
@@ -378,7 +382,7 @@
           {% elif c.estado != 'anulado' and c.tipo != 'nota_credito' %}<div class="text-[11px] text-slate-300 mt-1">Sin método{% if c.banco_origen %} <span class="text-slate-600">· {{ c.banco_origen }}</span>{% endif %}</div>{% endif %}
           {% if c.orden_compra %}<div class="text-[10px] text-slate-400 mt-0.5 font-mono" title="Orden de compra del cliente">OC {{ c.orden_compra }}</div>{% endif %}
         </td>
-        <td class="px-3 py-3 text-right whitespace-nowrap">
+        <td data-c="monto" class="px-3 py-3 text-right whitespace-nowrap">
           <div class="font-semibold text-slate-800">{% if c.monto_total %}{{ c.monto_total | soles }}{% else %}—{% endif %}</div>
           {% if c.impuestos and c.estado != 'anulado' %}
             {% if c.impuestos.sin_definir %}<span class="badge badge-amber mt-0.5">IGV por definir</span>
@@ -386,7 +390,7 @@
           {% endif %}
         </td>
         {# Estado: del documento y en SUNAT, en una sola columna #}
-        <td class="px-3 py-3">
+        <td data-c="estado" class="px-3 py-3">
           <div class="flex flex-col items-start gap-1">
           {% if c.estado == 'pre_registrado' %}<span class="badge badge-amber whitespace-nowrap"><i class="fa-solid fa-pen-to-square text-[9px] mr-1"></i>Borrador</span>
           {% elif c.estado == 'anulado' %}<span class="badge badge-red whitespace-nowrap"><i class="fa-solid fa-ban text-[9px] mr-1"></i>Anulado</span>
@@ -401,7 +405,7 @@
           </div>
         </td>
         {# Banco: los mismos grupos que «Comprobantes y banco» #}
-        <td class="px-3 py-3" onclick="event.stopPropagation()">
+        <td data-c="banco" class="px-3 py-3" onclick="event.stopPropagation()">
           {% set be = c.banco_estado %}
           {% if be == 'conciliado' %}
           <a href="/bancos/{{ c.en_banco.estado_id }}" class="inline-flex flex-col group" title="Conciliado con el estado de cuenta {{ c.en_banco.banco }} {{ c.en_banco.cuenta }}">
@@ -412,7 +416,7 @@
           {% elif be == 'fuera' %}<span class="inline-flex items-center gap-1 text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full whitespace-nowrap" title="{{ c.cobro_fuera_banco.motivo }}{% if c.cobro_fuera_banco.nota %} · {{ c.cobro_fuera_banco.nota }}{% endif %}">Fuera del banco</span>
           {% elif be == 'sin_deposito' %}<button type="button" onclick="window.dispatchEvent(new CustomEvent('deposito-abrir', {detail: JSON.parse(this.closest('tbody').querySelector('[data-dep]').dataset.dep)}))" class="inline-flex items-center gap-1 text-xs font-medium text-slate-600 border border-dashed border-slate-300 px-2 py-0.5 rounded-full hover:border-brand-500 hover:text-brand-700 whitespace-nowrap" title="Cobrado según la plataforma, pero no aparece en el banco: elige su abono"><i class="fa-solid fa-link text-[9px]"></i> Ligar con el banco</button>
           {% elif be == 'sin_estado' %}<span class="text-[11px] text-slate-300" title="Ese mes aún no tiene estado de cuenta cargado en Bancos">Sin estado de cuenta</span>
-          {% else %}<span class="text-xs text-slate-300">—</span>{% endif %}
+          {% else %}<span class="text-xs text-slate-300 max-md:hidden">—</span>{% endif %}
           {% if not c.en_banco and not c.depositos and c.estado != 'anulado' %}{% for k in c.constancias or [] %}
           <div class="text-[11px] text-slate-500 mt-1 whitespace-nowrap" title="De la constancia de pago. Se liga solo cuando el banco muestre esta operación con el mismo monto."># Op. <span class="font-mono">{{ k.operacion }}</span> · por ver en el banco</div>
           {% endfor %}{% endif %}
@@ -424,7 +428,7 @@
           {% if c.depositos and c.por_depositar and c.por_depositar > 0.004 %}<div class="text-[10px] text-amber-700">Falta depositar {{ c.por_depositar | soles }}</div>{% endif %}
         </td>
         {# Acciones: una principal con texto y el resto en «⋯» #}
-        <td class="px-3 py-3 text-right whitespace-nowrap" onclick="event.stopPropagation()">
+        <td data-c="acciones" class="px-3 py-3 text-right whitespace-nowrap" onclick="event.stopPropagation()">
           <div class="inline-flex items-center gap-1">
           {% if puede_emitir and c.estado == 'pre_registrado' %}
             <button type="button" @click="emitirSunat()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-brand-700 hover:bg-brand-800 px-2.5 py-1.5 rounded-lg"><i class="fa-solid fa-stamp"></i>Emitir</button>
@@ -515,6 +519,17 @@
 
 
 </div>{# /comprobantes-lista #}
+
+{# En el celular la cabecera deja solo «Nuevo comprobante»; lo demás está aquí #}
+<div class="md:hidden mt-6 bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 text-sm">
+  <a href="/comprobantes/numeracion" class="flex items-center gap-3 px-4 py-3.5"><i class="fa-solid fa-table-list w-4 text-slate-500" aria-hidden="true"></i>Registro de ventas</a>
+  <button type="button" data-escribe class="w-full flex items-center gap-3 px-4 py-3.5 text-left" onclick="document.getElementById('modal-xml').classList.remove('hidden')"><i class="fa-solid fa-file-import w-4 text-slate-500" aria-hidden="true"></i>Importar XML</button>
+  <form method="get" action="/comprobantes/contabilidad" class="flex items-center gap-2 px-4 py-2.5">
+    <i class="fa-solid fa-file-excel w-4 text-emerald-700" aria-hidden="true"></i>
+    <input type="month" name="mes" value="{{ request.state.mes_contabilidad or '' }}" required class="input text-sm flex-1 min-w-0" aria-label="Mes a exportar">
+    <button class="btn-ghost text-sm">Exportar mes</button>
+  </form>
+</div>
 <script>
 // Trae de nuevo la lista con los mismos filtros y reemplaza solo contadores, tabla y paginación.
 // Los modales quedan como están; Alpine inicia solo las filas nuevas. Si algo falla, recarga sin ?emitir.
@@ -538,9 +553,13 @@ async function actualizarListaComprobantes() {
 }
 </script>
 
+{% endblock %}
+
+{# Ventanas y constructor: fuera de #contenido, que los dejaría debajo de la cabecera y del menú #}
+{% block fuera_del_contenido %}
 <!-- Modal: Importar XML -->
-<div id="modal-xml" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col"
+<div id="modal-xml" class="hidden ventana">
+  <div class="ventana-caja max-w-4xl"
        x-data="{
          archivos: [],
          previews: [],
@@ -759,7 +778,7 @@ async function actualizarListaComprobantes() {
        data-productos='{{ productos_json | tojson }}'>
 
     <!-- Cabecera -->
-    <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
+    <div class="ventana-cabecera">
       <div class="flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center text-white shrink-0">
           <i class="fa-solid fa-file-import text-sm"></i>
@@ -770,7 +789,7 @@ async function actualizarListaComprobantes() {
         </div>
       </div>
       <button @click="cerrar()"
-        class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors text-xl leading-none">&times;</button>
+        class="ventana-x" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
     </div>
 
     <!-- Input de archivos compartido (fuera de las fases para evitar ref duplicada) -->
@@ -778,7 +797,7 @@ async function actualizarListaComprobantes() {
            @change="onFileChange($event)" class="hidden">
 
     <!-- Cuerpo -->
-    <div class="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+    <div class="ventana-cuerpo space-y-4">
 
       <!-- FASE A: Drop zone (sin archivos) -->
       <div x-show="!hayArchivos && !listo">
@@ -789,7 +808,7 @@ async function actualizarListaComprobantes() {
              class="border-2 border-dashed rounded-xl p-10 text-center transition-colors cursor-pointer"
              @click="$refs.fileInput.click()">
           <i class="fa-solid fa-cloud-arrow-up text-4xl text-slate-300 mb-3 block"></i>
-          <p class="text-sm font-medium text-slate-600">Arrastra los archivos XML aquí</p>
+          <p class="text-sm font-medium text-slate-600">Elige o arrastra los archivos XML</p>
           <p class="text-xs text-slate-400 mt-1">o haz clic para seleccionar — puedes subir varios a la vez</p>
         </div>
       </div>
@@ -950,7 +969,7 @@ async function actualizarListaComprobantes() {
                               </span>
                             </div>
                             <!-- Fila 2: Socio + Producto + Monto + X -->
-                            <div class="grid items-start gap-2" style="grid-template-columns: 1fr 1fr 5rem 1.5rem">
+                            <div class="grid items-start gap-2 grid-cols-[1fr_1.5rem] sm:grid-cols-[1fr_1fr_5rem_1.5rem]">
 
                               <!-- Socio autocomplete -->
                               <div class="relative">
@@ -1215,7 +1234,7 @@ async function actualizarListaComprobantes() {
     </div>
 
     <!-- Footer -->
-    <div class="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-2xl shrink-0">
+    <div class="ventana-pie justify-between">
 
       <!-- Botón izquierdo: siempre Cancelar / Cerrar -->
       <button type="button" @click="cerrar()"
@@ -1269,13 +1288,13 @@ async function actualizarListaComprobantes() {
 
 <!-- ── Modal: Enviar comprobante por email ─────────────────────────────────── -->
 <div x-data="sendCompModal()" x-show="open" x-cloak
-     class="fixed inset-0 bg-black/40 z-50 flex items-start justify-center p-4 pt-10 overflow-y-auto"
+     class="ventana"
      @comp-enviar.window="abrir($event.detail)"
      @keydown.escape.window="open && cerrar()">
-  <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg" @click.stop>
+  <div class="ventana-caja max-w-lg" @click.stop>
 
     <!-- Header -->
-    <div class="flex items-center gap-3 px-6 py-4 border-b border-slate-200">
+    <div class="ventana-cabecera">
       <div class="w-9 h-9 rounded-xl bg-emerald-100 flex items-center justify-center shrink-0">
         <i class="fa-solid fa-envelope text-emerald-600"></i>
       </div>
@@ -1284,11 +1303,11 @@ async function actualizarListaComprobantes() {
         <p class="text-xs text-slate-400 mt-0.5" x-show="info"
            x-text="(info ? ({boleta:'Boleta de Venta',factura:'Factura',recibo:'Recibo'}[info.tipo] || info.tipo) : '') + '  ·  S/ ' + (info ? info.monto_total.toLocaleString('es-PE', {minimumFractionDigits:2}) : '')"></p>
       </div>
-      <button @click="cerrar()" class="text-slate-400 hover:text-slate-600 p-1"><i class="fa-solid fa-xmark"></i></button>
+      <button @click="cerrar()" class="ventana-x" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
     </div>
 
     <!-- Body -->
-    <div class="px-6 py-5 space-y-4">
+    <div class="ventana-cuerpo space-y-4">
       <div x-show="loading" class="flex items-center justify-center py-8 text-slate-400">
         <i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Cargando info…
       </div>
@@ -1314,8 +1333,8 @@ async function actualizarListaComprobantes() {
                      @keydown.tab.prevent="toInput.trim() && addTo()"
                      @keydown.comma.prevent="addTo()"
                      @blur="toInput.trim() && addTo()"
-                     placeholder="email@ejemplo.com — Enter para agregar"
-                     class="flex-1 min-w-32 outline-none text-sm bg-transparent">
+                     placeholder="correo@ejemplo.com" inputmode="email" enterkeyhint="done"
+                     class="flex-1 min-w-[10rem] py-1 outline-none text-sm bg-transparent">
             </div>
             <p class="text-[11px] mt-1" x-show="info.para_label"
                x-text="'Sugerido: ' + info.para_label + (info.para_sugerido ? ' <' + info.para_sugerido + '>' : '')"
@@ -1343,7 +1362,7 @@ async function actualizarListaComprobantes() {
                      @keydown.comma.prevent="addCc()"
                      @blur="ccInput.trim() && addCc()"
                      placeholder="Copiar a…"
-                     class="flex-1 min-w-32 outline-none text-sm bg-transparent">
+                     class="flex-1 min-w-[10rem] py-1 outline-none text-sm bg-transparent">
             </div>
           </div>
 
@@ -1398,7 +1417,7 @@ async function actualizarListaComprobantes() {
     </div>
 
     <!-- Footer -->
-    <div class="flex items-center justify-between px-6 py-4 border-t border-slate-200 bg-slate-50 rounded-b-2xl">
+    <div class="ventana-pie justify-between">
       <button type="button" @click="cerrar()" class="text-sm text-slate-600 hover:text-slate-800 px-4 py-2 rounded-lg hover:bg-slate-200 transition-colors">
         Cerrar
       </button>
@@ -1509,6 +1528,7 @@ function sendCompModal() {
   resultado: null,
   enviarPdf: true,
   enviarXml: true,
+  celular: window.matchMedia('(max-width: 640px)').matches,
   envio: { para: [], cc: [], copiaFija: '', paraInput: '', ccInput: '', error: '', cargando: false },
 
   // Destinatarios sugeridos (asociados en «Para»; la empresa registrada en copia) y editables antes de emitir
@@ -1625,13 +1645,13 @@ x-init="const e = new URLSearchParams(location.search).get('emitir'); if (e && /
 x-show="abierto"
 x-cloak
 x-effect="$refs.emitBtn && ($refs.emitBtn.disabled = !puedeEmitir || emitiendo || !!(resultado && resultado.ok))"
-class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+class="ventana">
 
   <div @click.outside="cerrar()"
-       class="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+       class="ventana-caja max-w-lg">
 
     <!-- Header -->
-    <div class="flex items-center gap-3 px-6 py-4 border-b border-slate-100 bg-emerald-50">
+    <div class="ventana-cabecera bg-emerald-50">
       <div class="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center flex-shrink-0">
         <i class="fa-solid fa-stamp text-white text-sm"></i>
       </div>
@@ -1639,13 +1659,13 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
         <p class="font-semibold text-slate-800 text-sm">Emitir a SUNAT</p>
         <p class="text-xs text-slate-500" x-text="preflight?.resumen?.numero || '...'"></p>
       </div>
-      <button @click="cerrar()" class="text-slate-400 hover:text-slate-600 p-1">
+      <button @click="cerrar()" class="ventana-x" aria-label="Cerrar">
         <i class="fa-solid fa-xmark"></i>
       </button>
     </div>
 
     <!-- Body -->
-    <div class="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+    <div class="ventana-cuerpo space-y-4">
 
       <!-- Loading -->
       <div x-show="cargando" class="flex items-center justify-center py-8 gap-3 text-slate-400">
@@ -1681,19 +1701,21 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
         <div class="space-y-4">
 
           <!-- Vista previa: el PDF tal como saldrá (número y fecha que tendrá al emitirlo hoy) -->
-          <details class="rounded-xl border border-slate-200 overflow-hidden" open>
+          <a x-show="celular" :href="'/comprobantes/' + compId + '/pdf?previa=1'" target="_blank" class="btn-ghost w-full min-h-[46px]">
+            <i class="fa-solid fa-file-pdf text-rose-600" aria-hidden="true"></i> Ver cómo saldrá (PDF)</a>
+          <template x-if="!celular"><details class="rounded-xl border border-slate-200 overflow-hidden" open>
             <summary class="px-4 py-2 bg-slate-50 text-xs font-semibold text-slate-600 uppercase tracking-wide cursor-pointer flex items-center gap-2">
               <i class="fa-solid fa-eye text-slate-400" aria-hidden="true"></i> Vista previa
               <a :href="'/comprobantes/' + compId + '/pdf?previa=1'" target="_blank" class="ml-auto normal-case font-normal text-blue-700 hover:underline" @click.stop>Abrir en otra pestaña</a>
             </summary>
             <iframe :src="'/comprobantes/' + compId + '/pdf?previa=1'" class="w-full h-[28rem] bg-slate-100" title="Vista previa del comprobante"></iframe>
             <p class="px-4 py-2 text-[11px] text-slate-500">Revisa cliente, montos, IGV y cuotas. Si algo está mal, cierra y corrige el comprobante antes de emitir: lo aceptado por SUNAT solo se corrige con nota de crédito.</p>
-          </details>
+          </details></template>
 
           <!-- Resumen del documento -->
           <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
             <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Documento a emitir</p>
-            <div class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+            <div class="grid grid-cols-[6.5rem_1fr] sm:grid-cols-2 gap-x-4 gap-y-1.5 text-sm sm:text-xs">
               <span class="text-slate-400">Número</span>
               <span class="font-mono font-semibold text-slate-700" x-text="preflight.resumen?.numero || '—'"></span>
               <span class="text-slate-400">Tipo</span>
@@ -1701,15 +1723,15 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
               <span class="text-slate-400">Monto</span>
               <span class="font-mono text-slate-700" x-text="'S/ ' + (preflight.resumen?.monto || 0).toFixed(2)"></span>
               <template x-for="r in [['Op. gravadas', 'gravadas'], ['Op. exoneradas', 'exoneradas'], ['Op. inafectas', 'inafectas'], ['IGV', 'igv']].filter(r => preflight.resumen?.impuestos?.[r[1]])" :key="r[1]">
-                <div class="col-span-2 grid grid-cols-2 gap-x-4">
+                <div class="col-span-2 grid grid-cols-[6.5rem_1fr] sm:grid-cols-2 gap-x-4">
                   <span class="text-slate-400" x-text="r[0]"></span>
                   <span class="font-mono text-slate-700" x-text="'S/ ' + preflight.resumen.impuestos[r[1]].toFixed(2)"></span>
                 </div>
               </template>
               <span class="text-slate-400">Fecha</span>
-              <span class="font-mono text-slate-700" x-text="preflight.resumen?.fecha_emision || '—'"></span>
+              <span class="font-mono text-slate-700" x-text="fechaPe(preflight.resumen?.fecha_emision) || '—'"></span>
               <span class="text-slate-400">Destinatario</span>
-              <span class="text-slate-700 break-all" x-text="preflight.resumen?.destinatario || '—'"></span>
+              <span class="text-slate-700 break-words" x-text="preflight.resumen?.destinatario || '—'"></span>
             </div>
           </div>
 
@@ -1810,8 +1832,8 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
                         <button type="button" class="text-slate-400 hover:text-red-600" @click="_quitarCorreo(campo, e)" title="Quitar">&times;</button>
                       </span>
                     </template>
-                    <input type="text" class="input text-xs py-1 flex-1 min-w-[12rem]" x-model="envio[campo + 'Input']"
-                           :placeholder="campo === 'para' ? 'Agregar destinatario y Enter' : 'Agregar a alguien en copia y Enter'"
+                    <input type="text" inputmode="email" enterkeyhint="done" class="input text-xs py-1 flex-1 min-w-full sm:min-w-[12rem]" x-model="envio[campo + 'Input']"
+                           :placeholder="campo === 'para' ? 'Agregar un correo' : 'Agregar a alguien en copia'"
                            @keydown.enter.prevent="_agregarCorreo(campo)" @blur="envio[campo + 'Input'] && _agregarCorreo(campo)">
                   </div>
                 </div>
@@ -1847,7 +1869,7 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
     </div>
 
     <!-- Footer -->
-    <div class="px-6 py-5 border-t border-slate-100 flex gap-3">
+    <div class="ventana-pie">
       <button @click="cerrar()"
               class="flex-1 text-sm font-medium text-slate-600 hover:text-slate-800 px-4 py-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition-colors">
         Cancelar
@@ -1876,14 +1898,14 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
     if (d.ok) { this.abierto = false; actualizarListaComprobantes(); } else avisar(d.error || 'No se pudo anular', 'error');
   } }"
   @comp-anular.window="abrir($event.detail)" x-show="abierto" x-cloak
-  class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
-  <div @click.outside="abierto = false" class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
-    <div class="flex items-center gap-3 px-6 py-4 border-b border-slate-100">
+  class="ventana">
+  <div @click.outside="abierto = false" class="ventana-caja max-w-md">
+    <div class="ventana-cabecera">
       <i class="fa-solid fa-ban text-slate-400"></i>
       <p class="flex-1 font-semibold text-slate-800 text-sm">Anular <span class="font-mono" x-text="numero"></span> en la plataforma</p>
-      <button @click="abierto = false" class="text-slate-400 hover:text-slate-600 p-1" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      <button @click="abierto = false" class="ventana-x" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
     </div>
-    <div class="px-6 py-5 space-y-4 text-sm">
+    <div class="ventana-cuerpo space-y-4 text-sm">
       <p class="text-xs text-slate-500">Esto no lo anula en SUNAT. Si sigue vigente allá, anúlalo en el portal SOL (nota de crédito o baja) y registra la nota aquí.</p>
       <fieldset>
         <legend class="block text-xs font-medium text-slate-600 mb-1">¿Por qué se anula?</legend>
@@ -1902,7 +1924,7 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
         <input type="text" x-model="nota" maxlength="300" class="input w-full mt-1 text-sm font-normal" placeholder="Ej.: repetido con E001-1360">
       </label>
     </div>
-    <div class="px-6 py-4 border-t border-slate-100 flex justify-end gap-2">
+    <div class="ventana-pie justify-end">
       <button type="button" class="btn-ghost" @click="abierto = false">Cancelar</button>
       <button type="button" class="btn-danger" :disabled="guardando" @click="guardar()">
         <i class="fa-solid" :class="guardando ? 'fa-circle-notch fa-spin' : 'fa-ban'"></i> Anular en la plataforma</button>
@@ -1949,13 +1971,13 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
 @sunat-anular.window="abrir($event.detail)"
 x-show="abierto"
 x-cloak
-class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+class="ventana">
 
   <div @click.outside="cerrar()"
-       class="bg-white rounded-2xl shadow-2xl w-full max-w-md flex flex-col overflow-hidden">
+       class="ventana-caja max-w-md">
 
     <!-- Header -->
-    <div class="flex items-center gap-3 px-6 py-4 border-b border-slate-100 bg-red-50">
+    <div class="ventana-cabecera bg-red-50">
       <div class="w-9 h-9 rounded-xl bg-red-600 flex items-center justify-center flex-shrink-0">
         <i class="fa-solid fa-ban text-white text-sm"></i>
       </div>
@@ -1963,13 +1985,13 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
         <p class="font-semibold text-slate-800 text-sm">Dar de baja la factura en SUNAT</p>
         <p class="text-xs text-red-500">Esta acción es irreversible ante SUNAT</p>
       </div>
-      <button @click="cerrar()" class="text-slate-400 hover:text-slate-600 p-1">
+      <button @click="cerrar()" class="ventana-x" aria-label="Cerrar">
         <i class="fa-solid fa-xmark"></i>
       </button>
     </div>
 
     <!-- Body -->
-    <div class="px-6 py-5 space-y-4">
+    <div class="ventana-cuerpo space-y-4">
 
       <template x-if="!resultado">
         <div class="space-y-4">
@@ -2017,7 +2039,7 @@ class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backd
     </div>
 
     <!-- Footer -->
-    <div class="px-6 py-4 border-t border-slate-100 flex gap-3">
+    <div class="ventana-pie">
       <button @click="cerrar()" :disabled="anulando"
               class="flex-1 text-sm font-medium text-slate-600 hover:text-slate-800 px-4 py-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition-colors disabled:opacity-40">
         Cancelar
@@ -2153,10 +2175,10 @@ function notaCreditoModal() {
 </script>
 <div x-data="notaCreditoModal()" @nc-abrir.window="abrir($event.detail)" x-show="abierto" x-cloak
      @keydown.escape.window="abierto && cerrar()"
-     class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
-  <div @click.outside="cerrar()" class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+     class="ventana">
+  <div @click.outside="cerrar()" class="ventana-caja max-w-2xl">
 
-    <div class="flex items-center gap-3 px-6 py-4 border-b border-slate-200">
+    <div class="ventana-cabecera">
       <i class="fa-solid fa-file-circle-minus text-slate-500"></i>
       <div class="flex-1 min-w-0">
         <p class="font-semibold text-slate-800" x-text="modo === 'efecto' ? 'Nota de crédito ' + (nota ? nota.numero : '') : 'Nueva nota de crédito'"></p>
@@ -2167,10 +2189,10 @@ function notaCreditoModal() {
           <span x-show="original && original.saldo < original.monto_total" x-text="original ? '· queda por acreditar ' + sol(original.saldo) : ''"></span>
         </p>
       </div>
-      <button type="button" @click="cerrar()" class="text-slate-400 hover:text-slate-600 p-1" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      <button type="button" @click="cerrar()" class="ventana-x" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
     </div>
 
-    <div class="overflow-y-auto px-6 py-5 space-y-6 flex-1">
+    <div class="ventana-cuerpo space-y-6">
       <div x-show="cargando" class="text-sm text-slate-400"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Cargando…</div>
 
       <!-- Resultado -->
@@ -2307,7 +2329,8 @@ function notaCreditoModal() {
       <p x-show="error" class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2" x-text="error"></p>
     </div>
 
-    <div class="px-6 py-4 border-t border-slate-200 flex items-center justify-between gap-3">
+    <div class="ventana-pie flex-wrap justify-between">
+      <p class="w-full text-xs text-slate-600 sm:hidden" x-show="!hecho && original && !cargando && problema" x-text="problema"></p>
       <button type="button" @click="cerrar()" :disabled="guardando" class="btn-ghost" x-text="hecho ? 'Cerrar' : 'Cancelar'"></button>
       <div class="flex items-center gap-3" x-show="!hecho && original && !cargando">
         <span class="text-xs text-slate-500 hidden sm:inline" x-show="problema" x-text="problema"></span>
@@ -2336,12 +2359,13 @@ function notaCreditoModal() {
                  actualizarListaComprobantes();
                } }"
      @credito-cobrar.window="abrir($event.detail)" x-show="abierto" x-cloak
-     class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" @click.self="abierto = false" @keydown.escape.window="abierto = false">
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-5">
-    <div class="flex items-center justify-between mb-3">
-      <h2 class="font-semibold text-slate-800">Cobro · <span x-text="comp && comp.numero"></span></h2>
-      <button type="button" class="text-slate-400 hover:text-slate-700" @click="abierto = false"><i class="fa-solid fa-xmark"></i></button>
+     class="ventana" @click.self="abierto = false" @keydown.escape.window="abierto = false">
+  <div class="ventana-caja max-w-lg">
+    <div class="ventana-cabecera">
+      <h2 class="flex-1 font-semibold text-slate-800">Cobro · <span x-text="comp && comp.numero"></span></h2>
+      <button type="button" class="ventana-x" @click="abierto = false" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
     </div>
+    <div class="ventana-cuerpo">
     <div class="rounded-xl border border-brand-200 bg-brand-50/60 p-3 mb-4" x-show="comp && comp.dep">
       <p class="text-sm text-slate-700">Si el dinero ya está en el banco, elige el abono: la cuota queda cobrada con esa fecha y ligada en Bancos.</p>
       <button type="button" class="btn-primary text-sm mt-2" @click="abierto = false; window.dispatchEvent(new CustomEvent('deposito-abrir', {detail: comp.dep}))">
@@ -2351,19 +2375,18 @@ function notaCreditoModal() {
       <input type="date" x-model="fecha" class="input text-sm w-full sm:w-48"></label>
     <div class="divide-y divide-slate-100 text-sm">
       <template x-for="c in (comp ? comp.cuotas_credito : [])" :key="c.numero">
-        <div class="flex items-center justify-between gap-2 py-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 py-3">
           <span><span class="font-medium" x-text="'Cuota ' + c.numero"></span> · vence <span x-text="fechaPe(c.fecha_venc)"></span></span>
           <span class="font-mono" x-text="'S/ ' + Number(c.monto).toFixed(2)"></span>
           <span x-show="c.estado === 'pagado'" class="badge badge-green" x-text="'Pagada' + (c.fecha_pago ? ' ' + fechaPe(c.fecha_pago) : '')"></span>
-          <button type="button" x-show="c.estado !== 'pagado'" class="btn-primary text-xs" :disabled="guardando || !fecha" @click="pagar(c.numero)">Marcar pagada</button>
+          <button type="button" x-show="c.estado !== 'pagado'" class="btn-primary text-sm" :disabled="guardando || !fecha" @click="pagar(c.numero)">Marcar pagada</button>
         </div>
       </template>
     </div>
     <p class="text-xs text-red-600 mt-2" x-show="error" x-text="error"></p>
     <p class="text-xs text-slate-500 mt-3">Cuando todas las cuotas estén pagadas, la factura queda cobrada y sus socios pasan a «Pagado» en Cobranzas.</p>
+    </div>
   </div>
 </div>
-{% endblock %}
-
 {# Constructor de comprobantes (crear y editar): reemplaza a «Preparar comprobante» y al antiguo modal #}
-{% block fuera_del_contenido %}{% include "_comprobante_editor.html" %}{% include "_deposito_ingreso.html" %}{% endblock %}
+{% include "_comprobante_editor.html" %}{% include "_deposito_ingreso.html" %}{% endblock %}

@@ -10,7 +10,7 @@
                 /comprobantes?nuevo=1   (la antigua /comprobantes/preparar redirige aquí)
   Necesita en el contexto: productos_json, tasa_igv, afectaciones, motivos_descuento, medios_pago.
 #}
-<div id="modal-nuevo" class="hidden fixed inset-0 z-50 bg-black/40 overflow-y-auto px-0 sm:px-4">
+<div id="modal-nuevo" class="editor-comp hidden fixed inset-0 z-50 bg-black/40 overflow-y-auto px-0 sm:px-4">
 <div x-data="editorComprobante()"
      @comp-nuevo.window="resetForm()"
      @comp-editar.window="cargarEdicion($event.detail)"
@@ -26,11 +26,12 @@
       </div>
       <div class="min-w-0">
         <h2 class="text-sm font-semibold text-slate-800" x-text="editId ? 'Editar comprobante' : 'Nuevo comprobante'"></h2>
-        <p class="text-xs text-slate-400 truncate" x-text="editId ? (form.numero || 'Borrador sin número') : 'Arma el comprobante, revisa la vista previa y regístralo o emítelo'"></p>
+        <p class="text-xs text-slate-400 truncate" x-text="editId ? (form.numero || 'Borrador sin número') : 'Nada se envía a SUNAT hasta que lo confirmes'"></p>
       </div>
     </div>
     <button type="button" @click="cerrar()" title="Cerrar (Esc)"
-            class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 text-xl leading-none">&times;</button>
+            aria-label="Cerrar"
+            class="w-10 h-10 -mr-2 shrink-0 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 text-2xl leading-none">&times;</button>
   </div>
 
   <template x-if="ingreso">
@@ -49,31 +50,31 @@
       <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
         <h3 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2">
           <span class="w-5 h-5 inline-flex items-center justify-center bg-slate-200 text-slate-500 rounded-full text-[10px] font-bold">1</span>
-          Comprobante
+          Para quién
         </h3>
 
-        <div class="flex items-start gap-2.5 flex-wrap">
+        <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-start gap-2.5">
           <!-- Tipo -->
-          <div class="inline-flex bg-slate-100 rounded-lg p-0.5 shrink-0">
+          <div class="grid grid-cols-3 sm:inline-flex bg-slate-100 rounded-lg p-0.5 shrink-0">
             <button type="button" @click="cambiarTipo('boleta')"
                     :class="form.tipo === 'boleta' ? 'bg-white shadow text-sky-600 font-semibold' : 'text-slate-500 hover:text-slate-700'"
-                    class="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm whitespace-nowrap">
+                    class="flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-md text-sm whitespace-nowrap">
               <i class="fa-solid fa-file-lines text-xs"></i> Boleta
             </button>
             <button type="button" @click="cambiarTipo('factura')"
                     :class="form.tipo === 'factura' ? 'bg-white shadow text-violet-600 font-semibold' : 'text-slate-500 hover:text-slate-700'"
-                    class="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm whitespace-nowrap">
+                    class="flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-md text-sm whitespace-nowrap">
               <i class="fa-solid fa-file-invoice text-xs"></i> Factura
             </button>
             <button type="button" @click="cambiarTipo('recibo')"
                     :class="form.tipo === 'recibo' ? 'bg-white shadow text-slate-700 font-semibold' : 'text-slate-500 hover:text-slate-700'"
-                    class="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm whitespace-nowrap">
+                    class="flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-md text-sm whitespace-nowrap">
               <i class="fa-solid fa-file text-xs"></i> Recibo
             </button>
           </div>
 
           <!-- Buscador de empresa o socio -->
-          <div x-show="!form.empresa && !destinatario.member_id && !(editId && form.tipo === 'boleta' && destinatario.nombre)" class="flex-1 relative min-w-[12rem]">
+          <div x-show="!form.empresa && !destinatario.member_id && !(editId && form.tipo === 'boleta' && destinatario.nombre)" class="w-full sm:w-auto sm:flex-1 relative sm:min-w-[12rem]">
             <input type="text" x-model="recipSearch"
                    @input.debounce.250ms="buscarDestinatario()"
                    @blur.debounce.200ms="empSearchRes = []; socSearchRes = []"
@@ -129,39 +130,39 @@
 
           <!-- Empresa elegida -->
           <div x-show="form.empresa" x-cloak
-               class="flex-1 flex items-center gap-2 bg-violet-50 border border-violet-200 rounded-lg px-2.5 py-1.5 min-w-0">
+               class="w-full sm:w-auto sm:flex-1 flex items-center gap-2 bg-violet-50 border border-violet-200 rounded-lg px-3 py-2 min-w-0">
             <i class="fa-solid fa-building text-violet-500 text-xs shrink-0"></i>
             <div class="flex-1 min-w-0 truncate">
               <span class="text-sm font-semibold text-slate-800" x-text="form.empresa"></span>
               <span x-show="form.ruc" class="ml-1.5 text-xs text-violet-700 font-mono" x-text="form.ruc"></span>
             </div>
-            <button type="button" @click="quitarEmpresa()" title="Quitar empresa" class="text-slate-400 hover:text-red-500 shrink-0">
-              <i class="fa-solid fa-xmark text-xs"></i>
+            <button type="button" @click="quitarEmpresa()" title="Quitar empresa" class="text-slate-400 hover:text-red-500 shrink-0 p-2 -m-1">
+              <i class="fa-solid fa-xmark text-sm"></i>
             </button>
           </div>
 
           <!-- Socio destinatario elegido (boleta o recibo) -->
           <div x-show="form.tipo !== 'factura' && !form.empresa && (destinatario.member_id || (editId && destinatario.nombre && !externo))" x-cloak
-               :class="destinatario.dni ? 'bg-sky-50 border-sky-200 flex-1' : 'bg-amber-50 border-amber-200 shrink-0'"
-               class="flex items-center gap-2 border rounded-lg px-2.5 py-1.5 min-w-0">
+               :class="destinatario.dni ? 'bg-sky-50 border-sky-200' : 'bg-amber-50 border-amber-200'"
+               class="w-full sm:w-auto sm:flex-1 flex items-center gap-2 border rounded-lg px-3 py-2 min-w-0">
             <i class="fa-solid fa-user text-xs shrink-0" :class="destinatario.dni ? 'text-sky-500' : 'text-amber-500'"></i>
-            <div class="min-w-0" :class="destinatario.dni ? 'flex-1 truncate' : ''">
-              <span class="text-sm font-semibold text-slate-800 whitespace-nowrap" x-text="destinatario.nombre"></span>
-              <span x-show="destinatario.dni" class="ml-1.5 text-xs text-sky-700 font-mono" x-text="'DNI ' + destinatario.dni"></span>
-              <span x-show="!destinatario.dni" class="ml-1 text-xs text-amber-600"><i class="fa-solid fa-triangle-exclamation text-[10px]"></i></span>
+            <div class="flex-1 min-w-0">
+              <span class="block text-sm font-semibold text-slate-800" x-text="destinatario.nombre"></span>
+              <span x-show="destinatario.dni" class="block text-xs text-sky-700 font-mono" x-text="'DNI ' + destinatario.dni"></span>
+              <span x-show="!destinatario.dni" class="block text-xs text-amber-700">Sin DNI en su ficha</span>
             </div>
-            <button type="button" x-show="!editId" @click="quitarDestinatario()" title="Quitar destinatario" class="text-slate-400 hover:text-red-500 shrink-0">
-              <i class="fa-solid fa-xmark text-xs"></i>
+            <button type="button" x-show="!editId" @click="quitarDestinatario()" title="Quitar destinatario" class="text-slate-400 hover:text-red-500 shrink-0 p-2 -m-1">
+              <i class="fa-solid fa-xmark text-sm"></i>
             </button>
           </div>
 
           <!-- Comprador que no es socio -->
           <button type="button" x-show="!editId && form.tipo !== 'factura' && !destinatario.member_id && !externo && !form.empresa" x-cloak
                   @click="externo = true; destinatario.nombre = ''; destinatario.dni = ''"
-                  class="btn-ghost text-xs shrink-0 whitespace-nowrap"><i class="fa-solid fa-user-plus mr-1"></i>No es socio</button>
-          <div x-show="!editId && form.tipo !== 'factura' && externo && !destinatario.member_id" x-cloak class="flex items-center gap-2 flex-wrap">
+                  class="btn-ghost text-sm sm:text-xs shrink-0 whitespace-nowrap"><i class="fa-solid fa-user-plus mr-1"></i>No es socio</button>
+          <div x-show="!editId && form.tipo !== 'factura' && externo && !destinatario.member_id" x-cloak class="w-full sm:w-auto flex items-center gap-2 flex-wrap">
             <input type="text" x-model="destinatario.dni" @input="consultarDni(destinatario.dni, 'externo')" maxlength="8" inputmode="numeric" placeholder="DNI" aria-label="DNI del comprador" class="input text-sm font-mono w-28">
-            <input type="text" x-model="destinatario.nombre" maxlength="120" placeholder="Nombre del comprador" aria-label="Nombre del comprador" class="input text-sm w-52">
+            <input type="text" x-model="destinatario.nombre" maxlength="120" placeholder="Nombre del comprador" aria-label="Nombre del comprador" class="input text-sm w-full order-last sm:order-none sm:w-52">
             <button type="button" @click="externo = false; destinatario.nombre = ''; destinatario.dni = ''" class="text-slate-400 hover:text-red-500" title="Quitar comprador">
               <i class="fa-solid fa-xmark text-xs"></i></button>
           </div>
@@ -170,7 +171,7 @@
           <input type="text" x-model="dniInput" @input="consultarDni(dniInput, 'socio')" maxlength="8" inputmode="numeric"
                  x-show="!editId && destinatario.member_id && !destinatario.dni && !form.empresa" x-cloak
                  @keydown.enter.prevent="guardarDni()"
-                 placeholder="DNI (8 dígitos)" class="input text-sm font-mono shrink-0 w-32">
+                 placeholder="DNI (8 dígitos)" aria-label="DNI del asociado" class="input text-sm font-mono shrink-0 w-full sm:w-36">
           <button type="button" x-show="!editId && destinatario.member_id && !destinatario.dni && !form.empresa" x-cloak
                   @click="guardarDni()" :disabled="dniInput.length !== 8 || dniGuardando"
                   class="btn-ghost text-xs shrink-0 whitespace-nowrap">
@@ -186,11 +187,6 @@
             <i class="fa-solid text-[10px]" :class="empNewForm.show ? 'fa-xmark' : 'fa-plus'"></i> Nueva empresa
           </button>
 
-          <!-- Fecha de emisión -->
-          <label class="shrink-0">
-            <span class="sr-only">Fecha de emisión</span>
-            <input type="date" x-model="form.fecha" title="Fecha de emisión" class="input text-sm w-36">
-          </label>
         </div>
 
         <p x-show="consulta.texto && !empNewForm.show && !form.empresa" x-cloak role="status" class="text-xs mt-2"
@@ -198,7 +194,7 @@
 
         <!-- Formulario de nueva empresa -->
         <div x-show="empNewForm.show" x-cloak class="mt-3 space-y-2 border border-slate-200 rounded-xl p-3 bg-slate-50">
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <label for="emp-nueva-ruc" class="block text-[10px] font-medium text-slate-500 mb-0.5">RUC</label>
               <input id="emp-nueva-ruc" type="text" x-model="empNewForm.ruc" @input="consultarRuc()" maxlength="11" inputmode="numeric" placeholder="20XXXXXXXXX" class="input w-full text-xs py-1.5 font-mono">
@@ -207,13 +203,13 @@
               <label for="emp-nueva-nombre" class="block text-[10px] font-medium text-slate-500 mb-0.5">Nombre <span class="text-red-500">*</span></label>
               <input id="emp-nueva-nombre" type="text" x-model="empNewForm.nombre" placeholder="Nombre comercial" class="input w-full text-xs py-1.5">
             </div>
-            <p x-show="consulta.texto" x-cloak role="status" class="col-span-2 text-xs"
+            <p x-show="consulta.texto" x-cloak role="status" class="sm:col-span-2 text-xs"
                :class="consulta.alerta ? 'text-amber-700' : 'text-slate-500'" x-text="consulta.texto"></p>
-            <div class="col-span-2">
+            <div class="sm:col-span-2">
               <label class="block text-[10px] font-medium text-slate-500 mb-0.5">Razón social</label>
               <input type="text" x-model="empNewForm.razon_social" placeholder="Razón social completa" class="input w-full text-xs py-1.5">
             </div>
-            <div class="col-span-2">
+            <div class="sm:col-span-2">
               <label for="emp-nueva-dir" class="block text-[10px] font-medium text-slate-500 mb-0.5">Dirección fiscal</label>
               <input id="emp-nueva-dir" type="text" x-model="empNewForm.direccion" maxlength="300" class="input w-full text-xs py-1.5">
             </div>
@@ -233,18 +229,71 @@
         <div class="flex items-center justify-between mb-4">
           <h3 class="text-xs font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2">
             <span class="w-5 h-5 inline-flex items-center justify-center bg-slate-200 text-slate-500 rounded-full text-[10px] font-bold">2</span>
-            Líneas de detalle
+            Qué paga
           </h3>
-          <button @click="agregarLinea()" type="button" class="btn-ghost text-xs">
-            <i class="fa-solid fa-plus text-[10px]"></i> Agregar línea
-          </button>
         </div>
+
+        <p x-show="faltaPersona && lineas.every(l => enEspera(l))" class="text-sm text-slate-600">Elige arriba a la persona: aquí verás lo que debe para agregarlo con un toque.</p>
+
+        <!-- Lo que debe cada asociado elegido: se agrega con un toque, ya ligado a su pago -->
+        <template x-for="d in conDeuda" :key="d.sid">
+          <div class="mb-4">
+            <p class="text-sm text-slate-700 mb-2">
+              <span class="font-semibold text-slate-900" x-text="d.nombre"></span>
+              <span x-show="d.categoria" class="text-slate-500" x-text="'· ' + d.categoria"></span>
+              <span x-show="d.cargando" class="text-slate-500"><i class="fa-solid fa-circle-notch fa-spin ml-1"></i> Viendo qué debe…</span>
+            </p>
+            <template x-for="g in d.grupos" :key="g.titulo">
+              <div class="mb-2">
+                <p class="text-xs font-medium text-slate-500 mb-1.5" x-text="g.titulo"></p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <template x-for="o in g.opciones" :key="o.clave">
+                    <div>
+                      <button type="button" x-show="!o.impide" @click="alternar(d.sid, d.nombre, o)" :aria-pressed="puesta(o) ? 'true' : 'false'"
+                              class="w-full min-h-[52px] flex items-center gap-3 text-left border rounded-xl px-3 py-2"
+                              :class="puesta(o) ? 'border-brand-700 bg-brand-50' : 'border-slate-300 bg-white hover:border-brand-500'">
+                        <i class="text-lg shrink-0" :class="puesta(o) ? 'fa-solid fa-circle-check text-brand-700' : 'fa-regular fa-circle text-slate-400'"></i>
+                        <span class="flex-1 min-w-0">
+                          <span class="block text-sm font-medium text-slate-900" x-text="o.titulo"></span>
+                          <span class="block text-xs text-slate-500" x-show="o.detalle" x-text="o.detalle"></span>
+                          <span class="block text-xs text-amber-700" x-show="o.nota" x-text="o.nota"></span>
+                        </span>
+                        <span class="text-sm font-semibold text-slate-900 whitespace-nowrap tabular-nums" x-text="'S/ ' + Number(o.monto).toFixed(2)"></span>
+                      </button>
+                      <div x-show="o.impide" class="w-full min-h-[52px] border border-dashed border-slate-300 bg-slate-50 rounded-xl px-3 py-2">
+                        <span class="block text-sm text-slate-600" x-text="o.titulo + ' · S/ ' + Number(o.monto).toFixed(2)"></span>
+                        <span class="block text-xs text-slate-500"><span x-text="o.impide"></span>. <a x-show="o.enlace" :href="o.enlace" class="text-blue-700 underline">Ver</a></span>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+            <p x-show="d.listo && !d.grupos.length && !d.error" class="text-sm text-slate-600">No debe ninguna cuota.</p>
+            <p x-show="d.error" class="text-sm text-amber-700">No se pudo ver qué debe. Elige el producto a mano.</p>
+            <template x-for="a in d.avisos" :key="a"><p class="text-xs text-slate-600 mt-1"><i class="fa-solid fa-circle-info mr-1 text-slate-400"></i><span x-text="a"></span></p></template>
+          </div>
+        </template>
 
         <div class="space-y-3">
           <template x-for="(ln, i) in lineas" :key="i">
-            <div class="border rounded-xl p-3 space-y-2" :class="ln.pid ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200'">
+            <div class="border rounded-xl p-3 space-y-2" x-show="!enEspera(ln)" :class="ln.pid ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200'">
+              <!-- Ya elegida de lo que debe: resumida; «Editar» muestra todos sus campos -->
+              <div x-show="resumida(ln)" class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div class="flex-1 min-w-[9rem]">
+                  <p class="text-sm font-medium text-slate-900" x-text="ln.pnombre"></p>
+                  <p class="text-xs text-slate-500" x-text="ln.snombre"></p>
+                </div>
+                <div class="flex items-center gap-1 ml-auto">
+                  <span class="text-xs text-slate-500">S/</span>
+                  <input type="number" step="0.01" min="0" inputmode="decimal" x-model="ln.monto" aria-label="Monto" class="input text-sm font-mono text-right w-28">
+                  <button type="button" @click="ln.abierta = true" class="text-slate-500 hover:text-slate-800 p-2.5" title="Editar la línea" aria-label="Editar la línea"><i class="fa-solid fa-pen text-xs"></i></button>
+                  <button type="button" @click="quitarLinea(ln)" class="text-slate-500 hover:text-red-600 p-2.5" title="Quitar" aria-label="Quitar la línea"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+              </div>
+              <div x-show="!resumida(ln)" class="space-y-2">
               <div class="flex items-center justify-between">
-                <span class="text-[11px] font-bold text-slate-400" x-text="'Línea ' + (i + 1)"></span>
+                <span class="text-xs font-semibold text-slate-500" x-text="'Línea ' + (i + 1)"></span>
                 <div class="flex items-center gap-2">
                   <span x-show="ln.postulante" x-cloak class="text-[10px] text-emerald-700" title="El pago queda registrado en su postulación">
                     <i class="fa-solid fa-user-clock mr-0.5"></i><span x-text="ln.pquien ? 'Ingreso de ' + ln.pquien : 'Pago de ingreso'"></span></span>
@@ -252,8 +301,8 @@
                     <i class="fa-solid fa-link mr-0.5"></i>Vinculado a su pago</span>
                   <span x-show="!ln.payment_id && ln.sid && ln.pid && ln.cuota" x-cloak class="text-[10px] text-amber-600" title="Se crea o vincula al guardar">
                     <i class="fa-solid fa-link-slash mr-0.5"></i>Sin pago encontrado</span>
-                  <button @click="lineas.splice(i, 1)" type="button" x-show="lineas.length > 1" title="Quitar línea"
-                          class="text-slate-300 hover:text-red-500 text-xs"><i class="fa-solid fa-xmark"></i></button>
+                  <button @click="quitarLinea(ln)" type="button" x-show="lineas.length > 1 || ln.abierta" title="Quitar línea" aria-label="Quitar la línea"
+                          class="text-slate-500 hover:text-red-600 p-2 -m-1"><i class="fa-solid fa-xmark text-sm"></i></button>
                 </div>
               </div>
 
@@ -337,17 +386,7 @@
                 </div>
                 <div>
                   <label class="block text-[10px] font-medium text-slate-500 mb-0.5">Precio final S/ (con IGV si lo lleva)</label>
-                  <input type="number" step="0.01" min="0" x-model="ln.monto" placeholder="0.00" class="input w-full text-sm font-mono">
-                </div>
-                <div x-show="ln.precio > 0 && parseFloat(ln.monto) > 0 && parseFloat(ln.monto) < ln.precio" x-cloak
-                     class="sm:col-span-2 flex flex-wrap items-center gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
-                  <i class="fa-solid fa-tag" aria-hidden="true"></i>
-                  <span>Descuento de <strong x-text="'S/ ' + (ln.precio - (parseFloat(ln.monto) || 0)).toFixed(2)"></strong> sobre el precio de <span x-text="'S/ ' + ln.precio.toFixed(2)"></span></span>
-                  <select x-model="ln.dmotivo" class="input text-xs py-0.5" :class="!ln.dmotivo && 'border-amber-400'">
-                    <option value="">Motivo…</option>
-                    {% for m in motivos_descuento %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
-                  </select>
-                  <span class="text-amber-700">Queda registrado en el pago del socio.</span>
+                  <input type="number" step="0.01" min="0" inputmode="decimal" x-model="ln.monto" placeholder="0.00" class="input w-full text-sm font-mono">
                 </div>
               </div>
               <div x-show="ln.pid || ln.pnombre" x-cloak class="flex flex-wrap items-center gap-2">
@@ -359,16 +398,30 @@
                 <span x-show="ln.afect === '10' && ln.monto > 0" class="text-[11px] text-slate-500 font-mono"
                       x-text="(() => { const d = desgloseIgv([ln], tasa); return 'base ' + d.gravadas.toFixed(2) + ' + IGV ' + d.igv.toFixed(2); })()"></span>
               </div>
+              </div>
+              <div x-show="ln.precio > 0 && parseFloat(ln.monto) > 0 && parseFloat(ln.monto) < ln.precio" x-cloak
+                   class="flex flex-wrap items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
+                <i class="fa-solid fa-tag" aria-hidden="true"></i>
+                <span>Descuento de <strong x-text="'S/ ' + (ln.precio - (parseFloat(ln.monto) || 0)).toFixed(2)"></strong> sobre el precio de <span x-text="'S/ ' + ln.precio.toFixed(2)"></span></span>
+                <select x-model="ln.dmotivo" class="input text-xs py-0.5" :class="!ln.dmotivo && 'border-amber-400'">
+                  <option value="">Motivo…</option>
+                  {% for m in motivos_descuento %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+                </select>
+                <span class="text-amber-700">Queda registrado en el pago del socio.</span>
+              </div>
             </div>
           </template>
         </div>
+        <button @click="otroConcepto()" type="button" class="btn-ghost text-sm mt-3 w-full sm:w-auto">
+          <i class="fa-solid fa-plus text-xs"></i> <span x-text="form.tipo === 'factura' ? 'Agregar asociado o concepto' : 'Agregar otro concepto'"></span>
+        </button>
 
-        <div class="flex flex-wrap items-center justify-end gap-y-1 mt-4 pt-3 border-t border-slate-100">
+        <div class="flex flex-wrap items-center justify-end gap-y-1 mt-3 xl:mt-4 xl:pt-3 xl:border-t border-slate-100">
           <span class="text-xs text-slate-500 mr-4" x-show="impuestos.igv > 0" x-cloak
                 x-text="'Valor de venta S/ ' + (impuestos.total - impuestos.igv).toFixed(2) + ' · IGV S/ ' + impuestos.igv.toFixed(2)"></span>
           <span class="text-xs text-amber-700 mr-4" x-show="faltaIgv" x-cloak>Elige el IGV de cada línea</span>
-          <span class="text-xs text-slate-500 mr-3">Total</span>
-          <span class="text-lg font-bold text-green-700 font-mono" x-text="'S/ ' + total.toFixed(2)"></span>
+          <span class="hidden xl:inline text-xs text-slate-500 mr-3">Total</span>
+          <span class="hidden xl:inline text-lg font-bold text-green-700 font-mono" x-text="'S/ ' + total.toFixed(2)"></span>
         </div>
       </div>
 
@@ -378,8 +431,8 @@
           <span class="w-5 h-5 inline-flex items-center justify-center bg-slate-200 text-slate-500 rounded-full text-[10px] font-bold">3</span>
           Pago
         </h3>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div class="col-span-2 sm:col-span-1">
             <label class="block text-xs font-medium text-slate-600 mb-1">Medio de pago</label>
             <select x-model="form.medio_pago" class="input w-full text-sm">
               <option value="" :selected="!form.medio_pago">— Sin especificar —</option>
@@ -388,12 +441,12 @@
               </template>
             </select>
           </div>
-          <div>
+          <div class="col-span-2 sm:col-span-1">
             <label class="block text-xs font-medium text-slate-600 mb-1">Fecha de pago</label>
             <input type="date" x-model="form.fecha_pago" class="input w-full text-sm">
             <p class="text-[11px] text-slate-400 mt-0.5">Vacía = la de emisión.</p>
           </div>
-          <div x-show="form.tipo === 'factura'" x-cloak>
+          <div x-show="form.tipo === 'factura'" x-cloak class="col-span-2 sm:col-span-1">
             <label class="block text-xs font-medium text-slate-600 mb-1">Forma de pago</label>
             <div class="flex rounded-lg border border-slate-200 overflow-hidden h-[38px]">
               <button type="button" @click="form.modalidad = 'contado'"
@@ -476,20 +529,21 @@
     </div>
 
     <!-- ──────────── Derecha: vista previa y registrar ──────────── -->
-    <div class="xl:col-span-2 space-y-4 min-w-0">
+    <div class="xl:col-span-2 flex flex-col gap-4 min-w-0">
 
       <!-- Vista previa -->
-      <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div class="order-2 xl:order-1 bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
           <h3 class="text-xs font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2">
             <i class="fa-solid fa-eye text-slate-400"></i> Vista previa
           </h3>
-          <button @click="copiarPreview()" type="button" class="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-blue-600 px-2 py-1 rounded hover:bg-blue-50">
+          <button type="button" class="xl:hidden btn-ghost text-xs" @click="previa = !previa" :aria-expanded="previa ? 'true' : 'false'" x-text="previa ? 'Ocultar' : 'Mostrar'"></button>
+          <button @click="copiarPreview()" type="button" class="hidden xl:inline-flex items-center gap-1 text-xs text-slate-500 hover:text-blue-600 px-2 py-1 rounded hover:bg-blue-50">
             <i class="fa-solid fa-copy text-[10px]"></i>
             <span x-text="copied === 'preview' ? '¡Copiado!' : 'Copiar todo'"></span>
           </button>
         </div>
-        <div class="p-4 sm:p-5 font-mono text-xs text-slate-700 space-y-3">
+        <div class="p-4 sm:p-5 font-mono text-xs text-slate-700 space-y-3" :class="previa ? '' : 'hidden xl:block'">
           <div class="border-b-2 border-slate-800 pb-2">
             <div class="text-center font-bold text-slate-900 text-sm" x-text="({factura: 'FACTURA DE VENTA', boleta: 'BOLETA DE VENTA', recibo: 'RECIBO'})[form.tipo]"></div>
             <div class="text-center text-[11px] text-slate-500 mt-0.5">IPIDET — Fecha: <span x-text="fechaPe(form.fecha)"></span></div>
@@ -588,15 +642,15 @@
           </template>
           <div x-show="!lineas.some(l => l.sid || l.pid || l.pnombre)" x-cloak class="text-center py-6 text-slate-300">
             <i class="fa-solid fa-file-lines text-3xl block mb-2"></i>
-            <div class="text-[11px]">Agrega socios y productos para ver la vista previa</div>
+            <div class="text-[11px]">Elige qué paga para ver la vista previa</div>
           </div>
         </div>
       </div>
 
-      <!-- Registrar -->
-      <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
+      <!-- Emisión -->
+      <div class="order-1 xl:order-2 bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
         <h3 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2">
-          <i class="fa-solid fa-check-circle text-slate-400"></i> <span x-text="editId ? 'Guardar' : 'Registrar'"></span>
+          <span class="w-5 h-5 inline-flex items-center justify-center bg-slate-200 text-slate-500 rounded-full text-[10px] font-bold">4</span> Emisión
         </h3>
         <div class="space-y-3">
           <div x-show="!editId && form.tipo !== 'recibo'">
@@ -604,12 +658,18 @@
             <div class="flex rounded-xl border border-slate-200 overflow-hidden text-sm">
               <button type="button" @click="form.origen = 'plataforma'; form.numero = ''"
                       :class="form.origen === 'plataforma' ? 'bg-brand-700 text-white font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'"
-                      class="flex-1 px-3 py-2">Plataforma (SUNAT)</button>
+                      class="flex-1 px-2 py-2.5">Plataforma (SUNAT)</button>
               <button type="button" @click="form.origen = 'sol'"
                       :class="form.origen === 'sol' ? 'bg-slate-700 text-white font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'"
-                      class="flex-1 px-3 py-2 border-l border-slate-200">Portal SOL</button>
+                      class="flex-1 px-2 py-2.5 border-l border-slate-200">Portal SOL</button>
             </div>
           </div>
+
+          <!-- La plataforma emite siempre con la fecha del día; solo se escribe si ya se emitió en otro lado -->
+          <label class="block" x-show="fechaEditable">
+            <span class="block text-xs font-medium text-slate-600 mb-1">Fecha de emisión</span>
+            <input type="date" x-model="form.fecha" class="input w-full text-sm">
+          </label>
 
           <div x-show="numeroEditable">
             <label class="block text-xs font-medium text-slate-600 mb-1"
@@ -622,21 +682,21 @@
             N.º <span class="font-mono font-semibold text-slate-700" x-text="form.numero || '(lo pone la plataforma al emitir)'"></span>
           </div>
           <div x-show="!editId && form.tipo !== 'recibo' && form.origen === 'plataforma'" x-cloak
-               class="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-[11px] text-emerald-800">
-            <i class="fa-solid fa-stamp mr-1"></i>La plataforma lo envía a SUNAT y le pone el número
+               class="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800">
+            <i class="fa-solid fa-stamp mr-1"></i>Sale con la fecha de hoy. La plataforma lo envía a SUNAT y le pone el número
             <span class="font-mono" x-show="siguienteInfo && siguienteInfo.numero" x-text="'(sería ' + ((siguienteInfo && siguienteInfo.numero) || '') + ')'"></span>.
             Los pagos se marcan cuando SUNAT lo acepta.
           </div>
 
           <button @click="guardar()" :disabled="!canGuardar || guardando" type="button"
-                  class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold"
+                  class="w-full hidden xl:inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold"
                   :class="(canGuardar && !guardando)
                     ? ((editId || form.tipo === 'recibo' || form.numero.trim() || form.origen === 'plataforma') ? 'bg-brand-700 hover:bg-brand-800 text-white shadow-sm' : 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm')
                     : 'bg-slate-200 text-slate-400 cursor-not-allowed'">
             <i class="fa-solid" :class="guardando ? 'fa-circle-notch fa-spin' : iconoBoton"></i>
             <span x-text="guardando ? 'Guardando…' : textoBoton"></span>
           </button>
-          <p x-show="!canGuardar && !guardando && falta" x-cloak class="text-[11px] text-slate-500 flex items-start gap-1">
+          <p x-show="!canGuardar && !guardando && falta" x-cloak class="text-xs text-slate-500 hidden xl:block">
             <i class="fa-solid fa-circle-info text-[10px] mt-0.5"></i><span x-text="falta"></span>
           </p>
           <p x-show="canGuardar && !editId && form.tipo !== 'recibo' && form.origen === 'sol' && !form.numero.trim()" x-cloak class="text-[11px] text-amber-600 flex items-center gap-1">
@@ -686,6 +746,21 @@
       </div>
     </div>
   </div>
+
+  <!-- Celular y tableta: el total y la acción, siempre a la vista -->
+  <div class="xl:hidden sticky bottom-0 z-20 bg-white border-t border-slate-200 px-4 pt-3 editor-comp-pie">
+    <p x-show="!canGuardar && !guardando && falta" x-cloak class="text-xs text-slate-600 mb-2" x-text="falta"></p>
+    <div class="flex items-center gap-3">
+      <div class="shrink-0">
+        <p class="text-xs text-slate-500 leading-tight">Total</p>
+        <p class="text-lg leading-tight font-bold text-slate-900 tabular-nums" x-text="'S/ ' + total.toFixed(2)"></p>
+      </div>
+      <button @click="guardar()" :disabled="!canGuardar || guardando" type="button" class="btn-primary flex-1 min-h-[46px] whitespace-normal">
+        <i class="fa-solid" :class="guardando ? 'fa-circle-notch fa-spin' : iconoBoton"></i>
+        <span x-text="guardando ? 'Guardando…' : textoBoton"></span>
+      </button>
+    </div>
+  </div>
 </div>
 </div>
 
@@ -720,6 +795,8 @@ function editorComprobante() {
     llenado: [],
     dniInput: '', dniGuardando: false,
     siguienteInfo: null,
+    deudas: {},             // {member_id: {cargando, listo, error, categoria, lineas, avisos}} (/api/facturacion/por-facturar)
+    previa: false,          // vista previa abierta en el celular
     ingreso: null,          // admitidos cuyo pago de ingreso se está registrando (/comprobantes?nuevo=1&postulante=…)
 
     init() {
@@ -784,6 +861,7 @@ function editorComprobante() {
       this.destinatario = { member_id: '', nombre: '', dni: '' };
       this.externo = false;
       this.lineas = [];
+      this.deudas = {}; this.previa = false;
       this.agregarLinea();
       this.resultado = null;
       this.recipSearch = ''; this.empSearchRes = []; this.socSearchRes = [];
@@ -887,7 +965,7 @@ function editorComprobante() {
     get falta() {
       if (this.resultado && this.resultado.ok) return 'Ya quedó registrado. Usa «Crear otro» para uno nuevo.';
       if (!this.form.fecha) return 'Falta la fecha de emisión.';
-      if (!this.lineas.some(l => this.lineaValida(l))) return 'Agrega al menos una línea con su producto.';
+      if (!this.lineas.some(l => this.lineaValida(l))) return 'Elige qué paga.';
       if (this.faltaIgv) return 'Elige el IGV de cada línea.';
       if (this.lineas.some(l => !this.lineaValida(l) && parseFloat(l.monto) > 0)) return 'Hay una línea con monto pero sin producto.';
       if (this.problemaCuotas) return this.problemaCuotas;
@@ -901,6 +979,7 @@ function editorComprobante() {
       return '';
     },
     get canGuardar() { return !this.falta; },
+    get fechaEditable() { return !!this.editId || this.form.tipo === 'recibo' || this.form.origen === 'sol'; },
     get numeroEditable() {
       if (this.form.tipo === 'recibo') return true;
       if (!this.editId) return this.form.origen === 'sol';
@@ -924,9 +1003,75 @@ function editorComprobante() {
                pid: '', pnombre: '', pcode: '', pSearchQ: '', pSearchRes: [],
                monto: '', afect: '', precio: 0, dmotivo: '',
                payment_id: null, tipo_pago: 'principal', cuota: false, orig: null, postulante: '', pquien: '',
-               cuotas: [], cuota_numero: null };
+               cuotas: [], cuota_numero: null, abierta: false, propuesta: false };
     },
     agregarLinea() { this.lineas.push(this.lineaVacia()); },
+
+    // ── Lo que debe cada asociado ───────────────────────────────
+    // La plataforma propone; qué paga lo elige la persona. Cada opción trae las llaves de su pago.
+    async verDeuda(sid) {
+      if (!sid || this.deudas[sid]) return;
+      this.deudas[sid] = { cargando: true, listo: false, error: false, categoria: '', lineas: [], avisos: [] };
+      let d = null;
+      try {
+        const r = await fetch('/api/facturacion/por-facturar?member_id=' + encodeURIComponent(sid) + (this.editId ? '&excluir=' + this.editId : ''));
+        if (r.ok) d = await r.json();
+      } catch (e) { /* se elige el producto a mano */ }
+      if (!this.deudas[sid]) return;           // se empezó otro comprobante mientras tanto
+      this.deudas[sid] = { cargando: false, listo: true, error: !d, categoria: (d && d.categoria) || '', lineas: (d && d.lineas) || [], avisos: (d && d.avisos) || [] };
+    },
+    get conDeuda() {
+      const vistos = new Map();
+      if (this.destinatario.member_id && this.form.tipo !== 'factura') vistos.set(this.destinatario.member_id, this.destinatario.nombre);
+      this.lineas.forEach(l => { if (l.sid && !vistos.has(l.sid)) vistos.set(l.sid, l.snombre); });
+      return [...vistos].filter(([sid]) => this.deudas[sid]).map(([sid, nombre]) => {
+        const d = this.deudas[sid];
+        const grupos = [['debe', 'Debe (toca lo que paga)'], ['sin_comprobante', 'Ya lo pagó y no tiene comprobante']]
+          .map(([g, titulo]) => ({ titulo, opciones: d.lineas.filter(o => o.grupo === g) })).filter(g => g.opciones.length);
+        return { sid, nombre, grupos, categoria: d.categoria, avisos: d.avisos, cargando: d.cargando, listo: d.listo, error: d.error };
+      });
+    },
+    lineaDe(o) {
+      return this.lineas.find(l => l.pid && l.payment_id === o.payment_id && (l.tipo_pago || 'principal') === o.tipo_pago
+                                   && String(l.cuota_numero || '') === String(o.cuota_numero || ''));
+    },
+    puesta(o) { return !!this.lineaDe(o); },
+    alternar(sid, nombre, o) {
+      const ya = this.lineaDe(o);
+      if (ya) { this.quitarLinea(ya); return; }
+      const datos = { ...this.lineaVacia(), sid, snombre: nombre, sSearch: nombre, pid: o.producto_id, pnombre: o.producto_nombre,
+                      pSearchQ: o.producto_nombre, pcode: o.codigo_sunat, afect: o.tipo_afectacion, monto: o.monto, precio: o.precio,
+                      dmotivo: o.descuento_motivo || '', payment_id: o.payment_id, tipo_pago: o.tipo_pago, cuota_numero: o.cuota_numero,
+                      cuota: o.tipo_pago === 'principal', propuesta: true };
+      const libre = this.lineas.findIndex(l => !l.pid && !l.abierta && !l.postulante && !(parseFloat(l.monto) > 0) && (!l.sid || l.sid === sid));
+      if (libre >= 0) this.lineas.splice(libre, 1, datos); else this.lineas.push(datos);
+    },
+    // Al quitar lo elegido, el asociado sigue ahí con lo que debe
+    quitarLinea(ln) {
+      const sid = ln.sid, nombre = ln.snombre, propuesta = ln.propuesta;
+      this.lineas = this.lineas.filter(l => l !== ln);
+      if (propuesta && !this.lineas.some(l => l.sid === sid)) this.lineas.push({ ...this.lineaVacia(), sid, snombre: nombre, sSearch: nombre });
+      if (!this.lineas.length) this.agregarLinea();
+    },
+    // Línea del asociado todavía sin producto: mientras tenga qué elegir arriba, no se muestra vacía
+    enEspera(l) {
+      if (this.faltaPersona && !l.sid && !l.pid && !l.abierta) return true;
+      const d = this.deudas[l.sid];
+      return !!l.sid && !l.pid && !l.abierta && !(l.orig && l.pnombre) && !!d && (d.cargando || d.lineas.some(o => !o.impide));
+    },
+    // Boleta o recibo nuevo sin decir todavía a quién va: primero la persona, luego qué paga
+    get faltaPersona() { return !this.editId && this.form.tipo !== 'factura' && !this.destinatario.member_id && !this.externo && !this.form.empresa; },
+    resumida(l) { return l.propuesta && !l.abierta && !!l.pid && !!l.afect; },
+    otroConcepto() {
+      const l = this.lineas.find(x => this.enEspera(x));
+      if (l) { l.abierta = true; return; }
+      // Sin asociado queda a la espera: al elegirlo se ve lo que debe. Con el de la boleta, se abre para otro producto.
+      const nueva = { ...this.lineaVacia(), abierta: this.form.tipo !== 'factura' };
+      if (this.form.tipo !== 'factura' && this.destinatario.member_id) {
+        nueva.sid = this.destinatario.member_id; nueva.snombre = nueva.sSearch = this.destinatario.nombre;
+      }
+      this.lineas.push(nueva);
+    },
     async buscarSocio(ln) {
       if (ln.sSearch.length < 2) { ln.sResults = []; return; }
       const r = await fetch('/api/members?estado=todos&search=' + encodeURIComponent(ln.sSearch));
@@ -938,6 +1083,7 @@ function editorComprobante() {
       ln.snombre = ((s.apellidos || '') + ' ' + (s.nombres || '')).trim() || s.member_id;
       ln.sSearch = ln.snombre;
       ln.sResults = [];
+      this.verDeuda(ln.sid);
       this.precioSocio(ln);
       this.resolverPago(ln);
     },
@@ -1087,10 +1233,15 @@ function editorComprobante() {
       // Lo usual: el socio paga su propia cuota. La primera línea vacía queda con él.
       const ln = this.lineas[0];
       if (ln && !ln.sid) this.elegirSocio(ln, s);
+      this.verDeuda(s.member_id);
     },
     quitarDestinatario() {
+      const sid = this.destinatario.member_id;
       this.destinatario = { member_id: '', nombre: '', dni: '' };
       this.recipSearch = ''; this.empSearchRes = []; this.socSearchRes = []; this.dniInput = '';
+      // Lo suyo se va con él: no queda la cuota de una persona en la boleta de otra
+      if (sid) this.lineas = this.lineas.filter(l => l.sid !== sid);
+      if (!this.lineas.length) this.agregarLinea();
     },
     async guardarDni() {
       const dni = this.dniInput.trim();

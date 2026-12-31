@@ -1506,6 +1506,13 @@ def api_consulta_documento(request: Request, datos: dict = Body(...)):
     return consulta_documento.desde_el_panel(datos.get("numero"), request.session.get("user_email"))
 
 
+@app.get("/api/facturacion/por-facturar")
+def api_por_facturar(member_id: str = "", excluir: str = ""):
+    """Lo que debe un socio y lo que pagó sin comprobante, listo para agregarlo al comprobante con un toque (solo lee)."""
+    from webapp import por_facturar
+    return por_facturar.de_socio(member_id.strip()[:30], excluir.strip()[:24])
+
+
 @app.get("/api/facturacion/precio-socio")
 def api_precio_socio(member_id: str = "", producto_id: str = ""):
     """Precio del producto y descuento ya registrado en el pago de ese socio (para el constructor de comprobantes)."""
