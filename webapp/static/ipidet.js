@@ -176,11 +176,8 @@
     ['gravadas', 'exoneradas', 'inafectas', 'igv', 'total'].forEach((k) => { r[k] /= 100; });
     return r;
   };
-  // Fecha de hoy del navegador: toISOString() da la de UTC y en Lima, desde las 7 p. m., ya es mañana.
-  window.hoyLocal = () => {
-    const d = new Date();
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  };
+  // Hoy en Perú (UTC−5, sin horario de verano), sin depender de la zona del equipo ni de la fecha UTC.
+  window.hoyLocal = () => new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
 
   document.addEventListener('alpine:initialized', () => {
     const flash = document.body.dataset.flash;

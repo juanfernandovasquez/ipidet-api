@@ -60,12 +60,13 @@ class Envios(Base):
         self.assertEqual((len(lista), error), (2, ""))
 
     def test_reparte_en_dias_y_conserva_todo(self):
-        manana = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
+        manana = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT09:00")
         ev = str(db.eventos_ipidet.insert_one({"titulo": "Foro", "fecha": _dia(9), "estado": "activo"}).inserted_id)
-        datos = {"asunto": "Hola", "cuerpo": "<p>Hola {{nombre_corto}}</p>", "fecha_envio": manana, "por_dia": 2, "cc_secundario": True, "evento_id": ev,
+        datos = {"asunto": "Hola", "cuerpo": "<p>Hola {{nombre_corto}}</p>", "fecha_peru": manana, "por_dia": 2, "cc_secundario": True, "evento_id": ev,
                  "attachments": [{"filename": "a.pdf", "data_b64": "eA==", "mime": "application/pdf"}], "plantilla_corporativa": False}
         tandas = envios.programar(datos, self.destino(1, 2, 3, 4, 5), "panel@example.com")
         self.assertEqual([t["destinatarios"] for t in tandas], [2, 2, 1])
+        self.assertEqual(tandas[0]["fecha_envio"], manana[:10] + "T14:00:00")   # las 9:00 de Perú, en UTC
         self.assertEqual(len({t["fecha_envio"][:10] for t in tandas}), 3)
         db.comunicaciones_programadas.update_one({"parte": 1}, {"$set": {"fecha_envio": "2026-01-01T00:00:00"}})
         db.members.update_one({"member_id": "IPIDET-9002"}, {"$set": {"estado": "retirar"}})   # se retiró después de programarlo

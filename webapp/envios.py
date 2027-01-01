@@ -159,11 +159,11 @@ _FECHA = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$")
 
 
 def programar(datos: dict, destinatarios: list[dict], usuario: str) -> list[dict]:
-    """Deja el envío para `fecha_envio` (UTC). Con `por_dia`, lo reparte: la misma hora en días seguidos, en orden de la lista."""
-    fecha = (datos.get("fecha_envio") or "").strip()
+    """Deja el envío para `fecha_peru`, siempre hora de Perú (se guarda en UTC). Con `por_dia`, lo reparte: la misma hora en días seguidos, en orden de la lista."""
+    fecha = (datos.get("fecha_peru") or "").strip()
     if not _FECHA.match(fecha):
         raise ValueError("Elige la fecha y la hora del envío.")
-    inicio = datetime.fromisoformat(fecha)
+    inicio = datetime.fromisoformat(fecha) + timedelta(hours=5)   # Perú (UTC−5) → UTC; no depende del equipo de quien programa
     if inicio < datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=10):
         raise ValueError("Esa fecha ya pasó. Elige una que esté por venir.")
     try:

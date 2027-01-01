@@ -270,7 +270,7 @@
           <label class="flex items-center gap-2"><input type="radio" value="dias" x-model="cuando" class="accent-brand-700">Repartido en varios días</label>
         </div>
         <div x-show="cuando !== 'ahora'" x-cloak class="space-y-3">
-          <label class="block text-sm text-slate-700"><span x-text="cuando === 'dias' ? 'Primer envío' : 'Fecha y hora'"></span><input type="datetime-local" x-model="fechaProgramada" :min="fechaMinima()" class="input w-full mt-1"></label>
+          <label class="block text-sm text-slate-700"><span x-text="cuando === 'dias' ? 'Primer envío' : 'Fecha y hora'"></span> (hora de Perú)<input type="datetime-local" x-model="fechaProgramada" :min="fechaMinima()" class="input w-full mt-1"></label>
           <label x-show="cuando === 'dias'" class="block text-sm text-slate-700">Personas por día<input type="number" min="1" max="1000" x-model.number="porDia" class="input w-full mt-1"></label>
           <p x-show="cuando === 'dias'" class="text-sm text-slate-600" x-text="textoReparto()"></p>
         </div>
@@ -695,11 +695,13 @@ function comunicaciones() {
       } catch (e) { avisar('Sin conexión: la prueba no salió.', 'error'); }
       this.enviandoPrueba = false;
     },
-    fechaMinima() { const d = new Date(Date.now() + 5 * 60000 - new Date().getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); },
+    // Siempre hora de Perú (UTC−5, sin horario de verano), sin mirar la zona del equipo; el servidor la convierte
+    horaPeru(ms) { return new Date(ms - 5 * 3600000).toISOString().slice(0, 16); },
+    fechaMinima() { return this.horaPeru(Date.now() + 5 * 60000); },
     get noAlcanza() { return !!this.cupo && this.cuando === 'ahora' && this.seleccionados.length > this.cupo.restantes; },
     repartirSegunCupo() {
       this.cuando = 'dias'; this.porDia = Math.max(1, Math.min(this.cupo.diario ? this.cupo.diario - 50 : 250, 1000));   // deja margen para comprobantes y códigos de ingreso
-      if (!this.fechaProgramada) { const d = new Date(Date.now() + 86400000); d.setHours(9, 0, 0, 0); this.fechaProgramada = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
+      if (!this.fechaProgramada) this.fechaProgramada = this.horaPeru(Date.now() + 86400000).slice(0, 10) + 'T09:00';
     },
     textoReparto() {
       const n = this.seleccionados.length, d = Math.ceil(n / Math.max(1, this.porDia || 1));
@@ -710,14 +712,14 @@ function comunicaciones() {
       const n = this.seleccionados.length, ahora = this.cuando === 'ahora', publico = this.filtros.modo === 'publico';
       if (!ahora && !this.fechaProgramada) { this.errorMsg = 'Elige la fecha y la hora.'; return; }
       if (!await confirmar(ahora ? '¿Enviar ahora «' + this.asunto + '» a ' + this.personas(n) + '?'
-        : '¿Programar «' + this.asunto + '» para ' + this.personas(n) + '? ' + (this.cuando === 'dias' ? this.textoReparto() : '') + ' Puedes cancelarlo antes de que salga.')) return;
+        : '¿Programar «' + this.asunto + '» para ' + this.personas(n) + (this.cuando === 'dias' ? ' desde el ' : ' el ') + this.fechaProgramada.slice(0, 10).split('-').reverse().join('/') + ' a las ' + this.fechaProgramada.slice(11, 16) + ', hora de Perú? ' + (this.cuando === 'dias' ? this.textoReparto() : '') + ' Puedes cancelarlo antes de que salga.')) return;
       this.enviando = true;
       try {
         const r = await fetch(ahora ? '/api/comunicaciones/enviar' : '/api/comunicaciones/programar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ asunto: this.asunto, cuerpo: this.cuerpo, plantilla: this.plantilla, evento_id: this.eventoMsj, disclaimer: this.disclaimer, plantilla_corporativa: this.plantillaCorporativa,
             cc_secundario: this.ccSecundario, destinatarios: this.seleccionados, filtros: publico ? { ...this.filtrosPublico, modo: 'publico' } : { ...this.filtros, periodo: this._periodo() },
             attachments: this.adjuntos, imagenesInline: this.imagenesInline,
-            ...(ahora ? {} : { fecha_envio: new Date(this.fechaProgramada).toISOString().slice(0, 19), por_dia: this.cuando === 'dias' ? this.porDia : 0 }) }) });
+            ...(ahora ? {} : { fecha_peru: this.fechaProgramada, por_dia: this.cuando === 'dias' ? this.porDia : 0 }) }) });
         const d = await r.json();
         if (!r.ok) { this.errorMsg = d.error || 'No se pudo enviar.'; }
         else {

@@ -411,11 +411,12 @@ def _base_html(contenido: str, disclaimer: bool = True) -> str:
     return f"""
 <!DOCTYPE html>
 <html lang="es">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>@media (max-width:480px) {{ .marco {{ padding:12px 8px !important }} .cuerpo {{ padding:20px 16px !important }} }}</style></head>
 <body style="margin:0;padding:0;background:#f8fafc;font-family:Arial,sans-serif">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;padding:32px 16px">
+  <table class="marco" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;padding:32px 16px">
     <tr><td align="center">
-      <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0">
+      <table width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0">
         <!-- Barra de color superior -->
         <tr><td style="background:#1e3a5f;height:6px;font-size:0;line-height:0">&nbsp;</td></tr>
         <!-- Header con logo -->
@@ -424,7 +425,7 @@ def _base_html(contenido: str, disclaimer: bool = True) -> str:
                style="display:block;border:0;outline:none;max-width:200px">
         </td></tr>
         <!-- Body -->
-        <tr><td style="padding:32px">
+        <tr><td class="cuerpo" style="padding:32px">
           {contenido}
         </td></tr>
         <!-- Footer -->

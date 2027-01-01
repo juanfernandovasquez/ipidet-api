@@ -119,28 +119,27 @@ def guardar(datos: dict, metodo_id: str = "") -> dict:
     return m
 
 
-def texto_cuentas(solo_activas: bool = True) -> list[str]:
-    """Una línea por cuenta: «BCP · Cuenta corriente en soles N.º … · CCI … · Titular: …». Para correos y el agente."""
-    lineas = []
+def datos_cuentas() -> list[dict]:
+    """Cuentas activas para mostrar: {titulo, titular, filas: [(etiqueta, valor)]}. Única lectura para correos y el agente."""
+    salida = []
     for m in todos():
-        if solo_activas and not m.get("activo"):
+        if not m.get("activo"):
             continue
-        partes = [m.get("nombre") or TIPOS.get(m.get("tipo"), "")]
-        if m.get("banco") and m["banco"].lower() not in partes[0].lower():
-            partes.append(m["banco"])
+        titulo, filas = m.get("nombre") or TIPOS.get(m.get("tipo"), ""), []
         if m.get("tipo") == "recaudacion":
-            partes += [f"Empresas varias: {m.get('convenio', '')}", f"Cuenta: {m.get('servicio', '')}",
-                       "Código de usuario: DNI (para boleta) o RUC (para factura)"]
-        if m.get("numero"):
-            partes.append(("Celular " if m.get("tipo") in BILLETERAS else "N.º ") + m["numero"])
-        if m.get("cci"):
-            partes.append("CCI " + m["cci"])
-        if m.get("titular"):
-            partes.append("Titular: " + m["titular"])
-        if m.get("moneda") == "USD":
-            partes.append("en dólares")
-        lineas.append(" · ".join(p for p in partes if p))
-    return lineas
+            filas += [("Empresas varias", m.get("convenio")), ("Cuenta", m.get("servicio")),
+                      ("Código de usuario", "DNI (para boleta) o RUC (para factura)")]
+        filas += [("Banco", m.get("banco") if (m.get("banco") or "").lower() not in titulo.lower() else ""), ("Celular" if m.get("tipo") in BILLETERAS else "N.º de cuenta", m.get("numero")), ("CCI", m.get("cci")),
+                  ("Moneda", "Dólares" if m.get("moneda") == "USD" else "")]
+        salida.append({"titulo": titulo, "titular": m.get("titular") or "",
+                       "filas": [(k, v) for k, v in filas if v]})
+    return salida
+
+
+def texto_cuentas() -> list[str]:
+    """Las mismas cuentas, una línea por cuenta (para el agente de correos)."""
+    return [" · ".join([c["titulo"]] + [f"{k}: {v}" for k, v in c["filas"] + ([("Titular", c["titular"])] if c["titular"] else [])])
+            for c in datos_cuentas()]
 
 
 def eliminar(metodo_id: str) -> None:

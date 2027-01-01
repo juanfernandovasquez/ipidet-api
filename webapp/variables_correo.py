@@ -32,7 +32,7 @@ VARIABLES: list[tuple[str, str]] = [
     ("enlace_web",         "Dirección para ingresar a su cuenta de la página web"),
     ("correo_ingreso",     "El correo del socio con el que ingresa a la página web"),
     ("medios_pago",        "Medios de pago (catálogo de Configuración)"),
-    ("cuentas_pago",       "Cuentas de IPIDET para pagar, una por línea (IPIDET y consejo → Cuentas)"),
+    ("cuentas_pago",       "Cuentas de IPIDET para pagar, un recuadro por cuenta (IPIDET y consejo → Cuentas)"),
     ("org_email",          "Email de contacto de la organización"),
     ("org_telefono",       "Teléfono de la organización"),
     ("org_web",            "Sitio web de la organización"),
@@ -72,9 +72,9 @@ def _soles(monto: float) -> str:
     return f"S/ {monto:,.2f}"  # mismo formato que el filtro `soles` de la web
 
 
-def _cuentas() -> list[str]:
+def _cuentas() -> list[dict]:
     from webapp.sitio import pagos
-    return pagos.texto_cuentas()
+    return pagos.datos_cuentas()
 
 
 def _esc(texto: str) -> str:
@@ -147,7 +147,7 @@ def _detalle_html(c: dict) -> str:
     th = 'style="padding:6px 14px 6px 0;color:#64748b;font-weight:600;border-bottom:2px solid #cbd5e1"'
     total = (f'<tr><td colspan="2" style="padding:9px 14px 7px 0"><strong>Total pendiente</strong></td>'
              f'<td style="padding:9px 0 7px" align="right"><strong>{_soles(c["total"])}</strong></td></tr>')
-    return ('<table style="border-collapse:collapse;margin:12px 0;font-size:14px;color:#1e293b;min-width:320px">'
+    return ('<table style="border-collapse:collapse;margin:12px 0;font-size:14px;color:#1e293b;width:100%">'
             f'<tr><th align="left" {th}>Período</th><th align="left" {th}>Concepto</th><th align="right" {th}>Pendiente</th></tr>'
             + "".join(filas) + total + "</table>")
 
@@ -163,24 +163,48 @@ def enlace_pago() -> str:
     return _url_web("/cuenta#cuotas")
 
 
-def _como_pagar(org: dict, cuentas: list[str]) -> str:
+_CAJA = ('<table role="presentation" width="100%" style="border-collapse:separate;border:1px solid #e2e8f0;border-radius:8px;'
+         'margin:10px 0;background:#f8fafc;font-size:14px;color:#1e293b"><tr><td style="padding:12px 16px">{}</td></tr></table>')
+
+
+def _cuentas_html(cuentas: list[dict], numero: int = 0) -> str:
+    """Un recuadro por cuenta, con cada dato en su fila. El titular va una sola vez si todas son del mismo.
+    Con `numero`, los títulos siguen esa numeración."""
+    titulares = {c["titular"] for c in cuentas if c["titular"]}
+    comun = titulares.pop() if len(titulares) == 1 and all(c["titular"] for c in cuentas) else ""
+    partes = []
+    for n, c in enumerate(cuentas):
+        filas = c["filas"] + ([("Titular", c["titular"])] if c["titular"] and not comun else [])
+        titulo = (f"{numero + n}. " if numero else "") + c["titulo"]
+        partes.append(_CAJA.format(
+            f'<strong>{_esc(titulo)}</strong><table role="presentation" style="border-collapse:collapse;margin-top:6px;font-size:14px">'
+            + "".join(f'<tr><td style="padding:3px 14px 3px 0;color:#64748b;vertical-align:top;width:105px">{_esc(k)}</td>'
+                      f'<td style="padding:3px 0;vertical-align:top;word-break:break-word">{_esc(v)}</td></tr>' for k, v in filas)
+            + "</table>"))
+    if comun:
+        partes.append(f'<p style="margin:4px 0 12px;font-size:13px;color:#64748b">Titular: {_esc(comun)}</p>')
+    return "".join(partes)
+
+
+def _como_pagar(org: dict, cuentas: list[dict]) -> str:
     email = _esc(org.get("email", ""))
-    partes = ['<p style="margin:16px 0 6px"><strong>¿Cómo pagar?</strong></p>']
+    varias = bool(cuentas)
+    partes = ['<p style="margin:18px 0 4px;font-size:16px"><strong>¿Cómo pagar?</strong></p>']
     url = enlace_pago()
     if url:
-        partes.append(f'<p style="margin:8px 0"><a href="{url}" style="display:inline-block;background:#1f5130;color:#ffffff;'
-                      'padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Ver y pagar mi deuda</a>'
-                      '<br><span style="color:#64748b;font-size:12px">Ingrese con su correo: verá lo que debe y podrá '
-                      'pagarlo o informar su depósito.</span></p>')
+        partes.append(_CAJA.format(
+            f'<strong>{"1. " if varias else ""}En la página web</strong>'
+            '<br><span style="color:#64748b">Ingrese con su correo: verá lo que debe y podrá pagarlo o informar su depósito.</span>'
+            f'<br><a href="{url}" style="display:inline-block;margin-top:10px;background:#1f5130;color:#ffffff;'
+            'padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Ver y pagar mi deuda</a>'))
     if cuentas:
-        partes.append('<p style="margin:8px 0">También puede depositar o transferir a:<br>'
-                      + "<br>".join(_esc(x) for x in cuentas) + "</p>")
+        partes.append(_cuentas_html(cuentas, 2 if url else 1))
     else:
         partes.append(f'<p style="margin:8px 0">Si prefiere depositar o transferir, escríbanos a {email} y le '
                       'enviamos los datos de la cuenta.</p>')
-    partes.append(f'<p style="margin:8px 0">Después de pagar, envíenos la constancia a {email}'
-                  + (" o infórmela desde su cuenta en la página web" if url else "")
-                  + " para registrarlo y emitir su comprobante.</p>")
+    partes.append('<p style="margin:12px 0"><strong>Después de pagar</strong>, envíenos la constancia a '
+                  f'{email}' + (" o infórmela desde su cuenta en la página web" if url else "")
+                  + ". Con ella registramos su pago y emitimos su comprobante.</p>")
     return "".join(partes)
 
 
@@ -194,7 +218,7 @@ def contexto(member_ids: list[str], periodo: str | None) -> dict[str, dict]:
     comunes = {
         "periodo":        periodo,
         "medios_pago":    _lista(catalogos.get_catalogo("medios_pago")),
-        "cuentas_pago":   "<br>".join(_esc(x) for x in cuentas),
+        "cuentas_pago":   _cuentas_html(cuentas),
         "org_email":      org.get("email", ""),
         "org_telefono":   org.get("telefono", ""),
         "org_web":        org.get("web", ""),

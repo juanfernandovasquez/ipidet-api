@@ -8,7 +8,7 @@ from tests import db
 from tests.test_sitio import _limpiar_cache
 from fastapi.testclient import TestClient
 
-from webapp import app as panel, fraccionamiento
+from webapp import app as panel, fraccionamiento, variables_correo
 from webapp.sitio import cuentas, pagos
 
 DATOS = {"tipo": "recaudacion", "nombre": "Cuenta recaudadora", "banco": "Banco Ejemplo", "titular": "INSTITUTO DE EJEMPLO",
@@ -28,6 +28,9 @@ class Recaudacion(unittest.TestCase):
             pagos.guardar({**DATOS, "convenio": ""})
         m = pagos.guardar(DATOS)
         self.assertIn("Empresas varias: EMPRESA-X", pagos.texto_cuentas()[0])
+        html = variables_correo._como_pagar({"email": "x@ejemplo.com"}, pagos.datos_cuentas())   # cada dato en su fila
+        self.assertIn(">Empresas varias</td>", html)
+        self.assertEqual(html.count("INSTITUTO DE EJEMPLO"), 1)
         self.assertEqual(pagos.medio_de_catalogo("recaudacion"), "Recaudación - Banco")
         self.assertTrue(fraccionamiento.medio_permitido_web({"tipo": "cuota", "cuota_numero": 1}, m))
 
