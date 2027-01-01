@@ -120,11 +120,10 @@ def _calcular() -> dict:
                            "nombre": f"{(m.get('nombres') or '').title()} {(m.get('apellidos') or '').title()}".strip()})
     cumple.sort(key=lambda c: c["dia"])
 
-    # Cuotas: período de trabajo y el anterior
+    # Cuotas: los mismos años que Cobranzas
     actual = catalogos.get_periodo_actual()
-    anterior = str(int(actual) - 1) if actual.isdigit() else ""
     ids = [m["member_id"] for m in socios]
-    estados = {p: Counter() for p in (anterior, actual) if p}
+    estados = {p: Counter() for p in catalogos.get_periodos_cobranza()}
     for p in pdb.payments_col.find({"member_id": {"$in": ids}, "periodo": {"$in": list(estados)}}, {"periodo": 1, "estado": 1}):
         estados[p["periodo"]][p.get("estado") or "sin"] += 1
     cuotas = []

@@ -49,7 +49,7 @@
 {% set puestos = [("tipo_socio","Categoría",tipo_socio,ops_categoria),("email_est","Correo principal",email_est,ops_correo),
                   ("alt_email_est","Correo alterno",alt_email_est,ops_alt),("tiene_dni","DNI",tiene_dni,ops_dni),
                   ("tiene_celular","Celular",tiene_celular,ops_cel),("ubicacion","Lugar",ubicacion,ops_lugar),
-                  ("pago","Cuota " ~ periodo_actual,pago,ops_pago),("ingreso_web","Página web",ingreso_web,ops_web)] %}
+                  ("pago","Cuota " ~ anio,pago,ops_pago),("ingreso_web","Página web",ingreso_web,ops_web)] %}
 {% set any_filter = search or (puestos | selectattr(2) | list) %}
 
 {% macro menu(campo, titulo, valor, opciones) %}
@@ -92,6 +92,8 @@
              @input="clearTimeout(t); t = setTimeout(() => $el.closest('form').submit(), 450)"
              x-init="if ($el.value) { $el.focus(); $el.setSelectionRange($el.value.length, $el.value.length) }">
     </div>
+    <label class="flex items-center gap-2 text-sm text-slate-600 shrink-0">Cuota
+      <select name="anio" class="input w-auto text-sm" onchange="this.form.submit()">{% for a in anios_cuota %}<option {% if a == anio %}selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
     {% if any_filter %}
     <a href="/members" class="flex items-center gap-1 text-sm text-slate-400 hover:text-slate-600">
       <i class="fa-solid fa-xmark text-[11px]"></i> Limpiar
@@ -141,7 +143,7 @@
           <th class="px-3 py-3">{{ menu("alt_email_est", "Alterno", alt_email_est, ops_alt) }}</th>
           <th class="px-3 py-3"><div class="flex items-center gap-2">{{ menu("tiene_celular", "Celular", tiene_celular, ops_cel) }}{{ menu("tiene_dni", "DNI", tiene_dni, ops_dni) }}</div></th>
           <th class="px-3 py-3">{{ menu("ubicacion", "Lugar", ubicacion, ops_lugar) }}</th>
-          <th class="px-3 py-3">{{ menu("pago", "Cuota " ~ periodo_actual, pago, ops_pago) }}</th>
+          <th class="px-3 py-3">{{ menu("pago", "Cuota " ~ anio, pago, ops_pago) }}</th>
           <th class="px-3 py-3">{{ menu("ingreso_web", "Página web", ingreso_web, ops_web) }}</th>
 
         </tr>
@@ -435,7 +437,7 @@
         <input type="checkbox" x-model="cols.tipo_socio" class="rounded border-slate-300 text-blue-600">Categoría
       </label>
       <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-        <input type="checkbox" x-model="cols.pago_actual" class="rounded border-slate-300 text-blue-600">Pago {{ periodo_actual }}
+        <input type="checkbox" x-model="cols.pago_actual" class="rounded border-slate-300 text-blue-600">Cuota {{ anio }}
       </label>
       <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
         <input type="checkbox" x-model="cols.ingreso_web" class="rounded border-slate-300 text-blue-600">Página web

@@ -677,6 +677,17 @@ def get_periodos() -> list[str]:
     return _cached("periodos", _load)
 
 
+def get_periodos_cobranza() -> list[str]:
+    """Los años que muestran a la vez Cobranzas y las estadísticas, del más viejo al más nuevo: los cuatro últimos con cobros.
+    No depende del período de trabajo: al empezar un año, los anteriores siguen a la vista."""
+    return _cached("periodos_cobranza", lambda: _periodos_con_cobros()[:4][::-1], al_dia=True)
+
+
+def periodo_valido(valor: str | None) -> str:
+    """El año pedido si tiene cobros; si no, el período de trabajo."""
+    return valor if valor and valor in get_periodos_cobranza() else get_periodo_actual()
+
+
 def get_periodos_cobro() -> list[str]:
     """Períodos que se pueden cobrar hoy: los que tienen un producto de cuota activo."""
     def _load():

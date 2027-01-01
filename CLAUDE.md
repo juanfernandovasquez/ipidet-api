@@ -1185,7 +1185,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `base.html` | — | Layout base: menú, barra superior, búsqueda global (Ctrl+K), diálogos, avisos, modal picker |
 | `_head.html` | — | Fuentes, Tailwind y estilos; lo incluyen `base.html` y `login.html` |
 | `_tabs_cobranzas.html` · `_que_toca_hoy.html` · `_pago_modal.html` | — | Pestañas, «Qué toca hoy» (se pide aparte a `/api/cobranza/hoy`) y ventana del pago, compartidas (sección 20) |
-| `dashboard.html` | `/` | Inicio para la dirección (`webapp/inicio.py`, caché de 2 min que se refresca en segundo plano): caja en el banco y meses de egresos que cubre, cobranza del período (vs. el cierre del anterior), por cobrar, socios; **ingresos y egresos por mes y «En qué se fue el dinero» salen solo de los estados de cuenta de Bancos** (abonos y cargos; cada cargo repartido por la categoría de los egresos con que se concilió, o «Por conciliar»; decisión del usuario, 2026-12-22); cobranza y fraccionamientos; Público interesado (no socios, por canal y formularios), la última convocatoria (embudo con entrevistados: requisito «entrevista» marcado), eventos y socios; próximas fechas. Sin lista de pendientes, calidad de datos ni agente (pedido del usuario). Cada bloque con `ve('seccion')` |
+| `dashboard.html` | `/` | Inicio para la dirección (`webapp/inicio.py`, caché de 2 min que se refresca en segundo plano): caja en el banco y meses de egresos que cubre, cobranza del período (vs. el cierre del anterior), por cobrar, socios; **ingresos y egresos por mes y «En qué se fue el dinero» salen solo de los estados de cuenta de Bancos** (abonos y cargos; cada cargo repartido por la categoría de los egresos con que se concilió, o «Por conciliar»; decisión del usuario, 2026-12-22); cobranza y fraccionamientos; Público interesado (no socios, por canal y formularios), la última convocatoria (embudo con entrevistados: requisito «entrevista» marcado), eventos y socios; próximas fechas. Sin lista de pendientes, calidad de datos ni agente (pedido del usuario). Cada bloque con `ve('seccion')` **Selector de año** (pedido del usuario, 2027-01-01; `/?anio=`): caja, cobranza, dinero, fraccionamientos, admisión, eventos e incorporaciones son del año elegido; Público, socios activos y próximas fechas, de hoy. Si a la mayoría aún no se le crea la cuota del año, lo dice (`sin_cobro`) |
 | `members.html` | `/members` | Padrón paginado. Cada columna filtra **lo que muestra** y todas se combinan (`db._FILTRO_CORREO` para el correo principal, `_FILTRO_CORREO_ALT` para los alternos; `sin_valido` = ningún correo funciona); los filtros puestos se ven arriba y se quitan uno por uno. Un filtro nuevo entra a `puestos` y usa el macro `menu`. Pruebas: `tests/test_padron_filtros.py` |
 | `members_graficos.html` | `/members?vista=graficos` | Estadísticas del padrón (`webapp/estadisticas_socios.py`, caché 2 min): año de ingreso (barras) y crecimiento acumulado, antigüedad, edad, profesión, centros de trabajo, dónde ejercen, cuotas por estado, cumpleaños del mes y qué tan completo está el padrón |
 | `member.html` | `/members/{id}` | Ficha del socio (rediseño, 2026-12-30): qué le falta, cuatro tarjetas (cuotas, página web, eventos, último correo) y pestañas que van en la dirección (`#eventos`): Pagos, Eventos (`db.eventos_de_socio`, por `member_id`), Correos (enviados y recibidos, `app._contactos_de_socio`; cada parte solo con su sección: Comunicaciones o Cola), Página web y Comentarios. A la derecha, sus correos y sus datos. Las lecturas van en paralelo (`app._a_la_vez`): un bloque nuevo entra ahí. Cada período se despliega con el pago y sus comprobantes (`db.detalle_comprobantes_de_pagos`, solo por FK) |
@@ -1232,7 +1232,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | Método | Ruta | Descripción |
 |--------|------|-------------|
 | `GET` | `/` | Dashboard con stats |
-| `GET` | `/members` | Padrón paginado; filtros: search, estado, pago, ubicacion |
+| `GET` | `/members` | Padrón paginado; filtros: search, estado, pago (cuota de `anio`), ubicacion |
 | `POST` | `/members/nuevo` | Crear socio nuevo (LinkedIn opcional) |
 | `POST` | `/members/{id}/update` | Editar la ficha; 400 si el LinkedIn no es un enlace de perfil |
 | `GET` | `/members/{id}` | Detalle de socio |
@@ -1253,8 +1253,8 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/billing` | Una fila por socio con el período anterior, el de trabajo y, si ya tiene cobros, el siguiente (`db.periodo_siguiente_con_cobros`: quien ingresa a fin de año solo tiene ese y antes no aparecía; filtros `estado_sig`, `comprobante_sig`). «Comprobante en borrador» enlaza al que está por emitir. En la ventana del pago, «Guardar» guarda también la cuota o el parcial abierto, y elegir un comprobante trae su fecha y método de pago. Filtros combinables: `estado_ant` / `estado` (un estado, `con_deuda` o `sin_registro`), `comprobante_ant` / `comprobante_emitido` (`pendiente` = pagado sin comprobante, `emitido`), `empresa` (en cualquiera de los dos períodos), `estado_socio`, `search`. `periodo=<anterior>` manda `estado` a la columna anterior (enlaces de otras pantallas) |
-| `GET` | `/billing/export` | Excel con las mismas filas y filtros, columnas de los dos períodos |
+| `GET` | `/billing` | Una fila por socio con una columna por año (`catalogos.get_periodos_cobranza`: los cuatro últimos años con cobros, sin importar el de trabajo). «Comprobante en borrador» enlaza al que está por emitir. En la ventana del pago, «Guardar» guarda también la cuota o el parcial abierto, y elegir un comprobante trae su fecha y método de pago. Filtros combinables, cada año los suyos: `estado_<año>` (un estado, `con_deuda`, `a_cargo_empresa` o `sin_registro`) y `comprobante_<año>` (`pendiente` = pagado sin comprobante, `emitido`), más `empresa`, `estado_socio` y `search`. Un enlace de otra pantalla usa `estado=` con `periodo=` |
+| `GET` | `/billing/export` | Excel con las mismas filas y filtros, columnas de todos los años que muestra |
 | `POST` | `/billing/generar-periodo` | Genera registros de pago para todos los socios activos de un período |
 | `POST` | `/api/billing/{id}/update` | Corrige el pago principal (solo los campos que cambiaron, R17) |
 | `GET` | `/api/cobranza/pago/{id}` · `/api/cobranza/hoy` | La ventana de un pago (recorrido, cuotas, datos) · «Qué toca hoy» (HTML) |
@@ -1489,9 +1489,10 @@ auto_set_wp_user_id(member_id, wp_user_id)
 
 ```python
 generar_cobros_periodo(periodo: str) → dict  # {"creados": n, "existentes": n}
-get_payments_grouped(estado, empresa, search, comprobante_emitido, page, per_page,
-                     estado_ant, comprobante_ant, estado_socio) → (filas[], total)  # vista /billing y su Excel
-get_conteos_cobranza() → {periodo: {estado: n, con_deuda, sin_comprobante}}  # período anterior y de trabajo
+get_payments_grouped(estados={año: filtro}, comprobantes={año: filtro}, empresa, search,
+                     estado_socio, page, per_page) → (filas[], total)  # fila["pagos"][año]
+                      # vista /billing y su Excel
+get_conteos_cobranza() → {periodo: {estado: n, con_deuda, sin_comprobante}}  # cada año de get_periodos_cobranza()
 detalle_comprobantes_de_pagos(payments) → {payment_id: [entradas]}  # ficha del socio
 update_payment(payment_id: str, estado: str, empresa=None, fecha_pago=None,
                medio=None, pagado_por=None, num_comprobante=None,
@@ -1895,6 +1896,7 @@ Normalización que aplica:
 - **Paginación por defecto:** `per_page=50` en `get_members`; `page_size=50` implícito en la mayoría de endpoints paginados. El parámetro se llama `page` (1-indexed).
 - **Catálogos editables:** medios de pago, bancos, tipos de socio y de empresa, checklists de eventos, cargos del consejo y tratamiento por título están en la colección `config` y se editan en `/configuracion`. Un catálogo con `inicial` en `CATALOGOS` usa esos valores solo mientras no exista su documento (así uno nuevo funciona sin migración). → ver R10.
 - **Período de trabajo:** `catalogos.get_periodo_actual()` usa el valor fijado en `/configuracion`; si no hay, el año en curso cuando ya tiene cobros y, si no, el último período con cobros. Así el cambio de año ocurre al generar los cobros del año nuevo.
+- **Ver otro año no cambia el período de trabajo** (pedido del usuario, 2027-01-01: «no se ve el año 2025»): el 1 de enero la plataforma pasa sola al año nuevo si ya tiene cobros, y las pantallas que solo mostraban «este año y el anterior» perdían uno. Una pantalla con cifras de un año usa `catalogos.get_periodos_cobranza()` para ofrecerlos y `periodo_valido(anio)` para leer el elegido (Inicio, Cobranzas, padrón con su Excel y estadísticas). El período de trabajo lo siguen usando correos, página web y agente. Pruebas: `tests/test_elegir_anio.py`.
 - **`fecha_pago` vs `fecha_emision` en comprobantes:** Son tres fechas distintas — `fecha_emision` (fecha del documento tributario), `fecha_pago` (fecha en que se recibió el dinero, puede ser anterior o posterior), `fecha_carga` (fecha de registro en la plataforma). El sync a `payments` usa `fecha_pago or fecha_emision` para rellenar la fecha del pago en cobranzas.
 - **Vista de fraccionamientos agrupada por socio:** `fraccionamientos.html` usa `miembros` (no `fraccionamientos`) como variable principal. Cada socio aparece como cabecera `<tr>` de color gris que agrupa sus períodos fraccionados como sub-filas indentadas. El filtro de período es opcional (default vacío = todos). Los modales de cuotas se generan en un loop anidado `{% for m in miembros %}{% for f in m.fraccionamientos %}`. → Ver `get_fraccionamientos_agrupados()` y `_enrich_fracc_doc()`.
 - **Recordatorios de fraccionamientos:** el correo lo arma `fraccionamiento._correo_recordatorio` (un correo por fraccionamiento, tono según el atraso: ≤ 7 días, 8–30, > 30; dice qué años cubre el plan). El modal lo muestra en `iframe srcdoc` con `sandbox` (sin scripts).

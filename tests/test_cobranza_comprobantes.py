@@ -92,12 +92,12 @@ class CobranzaYComprobantes(unittest.TestCase):
         filas, total = pdb.get_payments_grouped()
         self.assertEqual(total, 2)
         fila = next(f for f in filas if f["member_id"] == mid)
-        self.assertEqual((fila["pago_actual"], fila["pago_siguiente"]["periodo"], fila["pago_siguiente"]["estado"],
-                          fila["pago_siguiente"]["medio_pago"]), (None, "2027", "pagado", "Transferencia bancaria"))
-        self.assertEqual([f["member_id"] for f in pdb.get_payments_grouped(estado_sig="pagado")[0]], [mid])
-        self.assertEqual([f["member_id"] for f in pdb.get_payments_grouped(estado="debe")[0]], ["IPIDET-0001"])
-        self.assertEqual(pdb.get_conteos_cobranza("2027")["2027"]["pagado"], 1)
-        for q in ("", "?estado_sig=pagado", "?search=PRUEBA"):
+        self.assertEqual((fila["pagos"]["2026"], fila["pagos"]["2027"]["periodo"], fila["pagos"]["2027"]["estado"],
+                          fila["pagos"]["2027"]["medio_pago"]), (None, "2027", "pagado", "Transferencia bancaria"))
+        self.assertEqual([f["member_id"] for f in pdb.get_payments_grouped(estados={"2027": "pagado"})[0]], [mid])
+        self.assertEqual([f["member_id"] for f in pdb.get_payments_grouped(estados={"2026": "debe"})[0]], ["IPIDET-0001"])
+        self.assertEqual(pdb.get_conteos_cobranza()["2027"]["pagado"], 1)
+        for q in ("", "?estado_2027=pagado", "?estado=pagado&periodo=2027", "?search=PRUEBA"):
             r = self.c.get("/billing" + q)
             self.assertEqual(r.status_code, 200)
             self.assertIn(mid, r.text)

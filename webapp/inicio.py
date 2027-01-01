@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from config import catalogos
 from webapp import db as pdb
+from webapp.paralelo import a_la_vez
 
 _cache: dict = {}
 _candado = threading.Lock()
@@ -27,47 +28,49 @@ def _hoy() -> date:
     return datetime.now(timezone(timedelta(hours=-5))).date()
 
 
-def _seguro(fn, defecto):
+def _seguro(fn, defecto, nombre="bloque"):
     """Un bloque que falla no tumba el Inicio: queda vacío y el error va al registro."""
     try:
         return fn()
     except Exception as e:  # noqa: BLE001
-        print(f"[inicio] {getattr(fn, '__name__', 'bloque')} falló: {e}")
+        print(f"[inicio] {nombre} falló: {e}")
         return defecto
 
 
-def calcular(fresco: bool = False) -> dict:
-    """Datos del Inicio. Si los guardados tienen más de 2 minutos, se devuelven igual y se recalculan en segundo
-    plano: así nadie espera los ~20 conteos (solo la primera visita tras reiniciar el servidor)."""
-    if not fresco and "datos" in _cache:
-        if _cache["t"] < time.monotonic() - _FRESCO_SEG and _candado.acquire(blocking=False):
+def calcular(fresco: bool = False, anio: str = "") -> dict:
+    """Datos del Inicio en el año elegido (sin elegir, el período de trabajo). Si los guardados tienen más de 2 minutos, se
+    devuelven igual y se recalculan en segundo plano: así nadie espera los ~20 conteos (solo la primera visita tras reiniciar el servidor)."""
+    anio = catalogos.periodo_valido(anio)
+    guardado = _cache.get(anio)
+    if not fresco and guardado:
+        if guardado["t"] < time.monotonic() - _FRESCO_SEG and _candado.acquire(blocking=False):
             def _refrescar():
                 try:
-                    _calcular()
+                    _calcular(anio)
                 finally:
                     _candado.release()
             threading.Thread(target=_refrescar, daemon=True).start()
-        return _cache["datos"]
-    return _calcular()
+        return guardado["datos"]
+    return _calcular(anio)
 
 
-def _calcular() -> dict:
-    hoy = _hoy()
-    datos = {"hoy": hoy.isoformat(), "fecha_larga": _fecha_larga(hoy)}
-    datos["cobranza"] = _seguro(_cobranza, {})
-    datos["dinero"] = _seguro(_dinero, {})
-    datos["banco"] = _seguro(lambda: _banco(hoy), {})
+def _calcular(anio: str) -> dict:
+    """Caja, cobranza, dinero, fraccionamientos, admisión, eventos e incorporaciones son del año elegido. Público, el total
+    de socios, el crédito a empresas y las próximas fechas son siempre los de hoy."""
+    hoy, en_curso = _hoy(), anio == catalogos.get_periodo_actual()
+    datos = {"hoy": hoy.isoformat(), "fecha_larga": _fecha_larga(hoy), "anio": anio, "en_curso": en_curso,
+             "anios": sorted({*catalogos.get_periodos_cobranza(), anio})}
+    bloques = {
+        "cobranza": (lambda: _cobranza(anio), {}), "dinero": (lambda: _dinero("" if en_curso else anio), {}),
+        "banco": (lambda: _banco("" if en_curso else anio), {}),
+        "fracc": (lambda: pdb.get_fraccionamientos_agrupados(periodo="" if en_curso else anio, per_page=1)[2], {}),
+        "credito": (_credito, {}), "publico": (_publico, {}), "convocatoria": (lambda: _convocatoria(hoy, "" if en_curso else anio), {}),
+        "eventos": (lambda: _eventos(hoy, anio), {}), "socios": (lambda: _socios(hoy, anio), {}), "fechas": (lambda: _fechas(hoy), [])}
+    datos |= a_la_vez({k: (lambda k=k, fn=fn, defecto=defecto: _seguro(fn, defecto, k)) for k, (fn, defecto) in bloques.items()})
     gasto_mes = (datos["dinero"].get("gasto_promedio") or 0)
-    if datos["banco"].get("saldo") is not None and gasto_mes:
+    if en_curso and datos["banco"].get("saldo") is not None and gasto_mes:
         datos["banco"]["cobertura"] = round(datos["banco"]["saldo"] / gasto_mes, 1)
-    datos["fracc"] = _seguro(lambda: pdb.get_fraccionamientos_agrupados(per_page=1)[2], {})
-    datos["credito"] = _seguro(_credito, {})
-    datos["publico"] = _seguro(_publico, {})
-    datos["convocatoria"] = _seguro(lambda: _convocatoria(hoy), {})
-    datos["eventos"] = _seguro(lambda: _eventos(hoy), {})
-    datos["socios"] = _seguro(lambda: _socios(hoy), {})
-    datos["fechas"] = _seguro(lambda: _fechas(hoy), [])
-    _cache.update(t=time.monotonic(), datos=datos)
+    _cache[anio] = {"t": time.monotonic(), "datos": datos}
     return datos
 
 
@@ -76,16 +79,16 @@ def _fecha_larga(d: date) -> str:
     return f"{dias[d.weekday()].capitalize()} {d.day} de {_MESES[d.month - 1]} de {d.year}"
 
 
-# ── Cobranza del período de trabajo ───────────────────────────────────────────
+# ── Cobranza del año elegido ──────────────────────────────────────────────────
 
-def _cobranza() -> dict:
-    periodo = catalogos.get_periodo_actual()
+def _cobranza(periodo: str) -> dict:
     anterior = str(int(periodo) - 1) if periodo.isdigit() else ""
     por_estado: dict = defaultdict(int)
     por_estado_ant: dict = defaultdict(int)
     esperado = cobrado = 0.0
     con_fecha = con_comprobante = pagados = 0
     cache: dict = {}
+    con_cobro: set = set()
     campos = {"periodo": 1, "estado": 1, "producto_id": 1, "descuento": 1, "monto_total": 1, "member_id": 1,
               "cuotas.monto": 1, "cuotas.estado": 1, "pagos_parciales.monto": 1, "fecha_pago": 1,
               "comprobante_emitido": 1, "comprobante_id": 1}
@@ -95,6 +98,7 @@ def _cobranza() -> dict:
             por_estado_ant[est] += 1
             continue
         por_estado[est] += 1
+        con_cobro.add(p.get("member_id"))
         if est in _FUERA_DE_COBRO:
             continue
         monto = pdb.monto_a_cobrar(p, cache)
@@ -115,6 +119,11 @@ def _cobranza() -> dict:
     faltan = None
     if avance_ant is not None and cobrables:
         faltan = max(0, math.ceil(avance_ant / 100 * cobrables) - pagados)
+    # Socios activos a los que aún no se les crea la cuota de ese año: sin esto, 8 de 8 pagados parecía «100 % al día».
+    sin_cobro = sum(1 for m in pdb.members_col.find({"estado": "activo"}, {"member_id": 1, "cuota_desde": 1})
+                    if m["member_id"] not in con_cobro and not pdb.primera_cuota_posterior(m, periodo))
+    if sin_cobro > cobrables:      # casi nadie tiene su cuota creada: compararse con el año anterior no dice nada
+        faltan = avance_ant = None
     segmentos = []
     for clave, color in (("pagado", "#33703b"), ("fraccionamiento", "#c79a3e"), ("parcial", "#6d9dd6"),
                          ("debe", "#c8503f")):
@@ -127,7 +136,7 @@ def _cobranza() -> dict:
         "cobrables": cobrables, "pagados": pagados, "avance": avance, "avance_ant": avance_ant, "faltan": faltan,
         "esperado": round(esperado, 2), "cobrado": round(cobrado, 2), "por_cobrar": round(max(0.0, esperado - cobrado), 2),
         "pct_monto": round(cobrado * 100 / esperado) if esperado else 0,
-        "con_deuda": cobrables - pagados,
+        "con_deuda": cobrables - pagados, "sin_cobro": sin_cobro,
         "fuera": sum(por_estado.get(e, 0) for e in _FUERA_DE_COBRO),
         "segmentos": segmentos,
         "con_fecha": con_fecha, "con_comprobante": con_comprobante, "sin_comprobante": pagados - con_comprobante,
@@ -136,13 +145,13 @@ def _cobranza() -> dict:
 
 # ── Ingresos y egresos: de los estados de cuenta cargados en Bancos ──────────
 
-def _dinero() -> dict:
+def _dinero(anio: str = "") -> dict:
     """Abonos y cargos por mes según los estados de cuenta (y movimientos descargados) que se suben a Bancos, y en
     qué se fue lo que salió según la conciliación de cada cargo: egresos ligados (su categoría), gastos del banco
-    (la categoría de la conciliación) o «Por conciliar». Los totales salen solo del banco."""
+    (la categoría de la conciliación) o «Por conciliar». Los totales salen solo del banco. Sin `anio`, los 12 últimos meses."""
     from webapp import bancos as bc
     from webapp import egresos as eg
-    movs = list(bc.movimientos_col.find({"no_en_estado": {"$ne": True}},
+    movs = list(bc.movimientos_col.find({"no_en_estado": {"$ne": True}, **({"fecha": {"$regex": f"^{anio}-"}} if anio else {})},
                                         {"fecha": 1, "monto": 1, "conciliacion": 1, "previo": 1}))
     if not movs:
         return {}
@@ -247,16 +256,17 @@ def _paso_eje(tope: float) -> int:
 
 # ── Banco ─────────────────────────────────────────────────────────────────────
 
-def _banco(hoy: date) -> dict:
+def _banco(anio: str = "") -> dict:
+    """La caja de hoy o, con `anio`, la del último mes cargado de ese año."""
     from webapp import bancos as bc
-    estados = list(bc.estados_col.find({}, {"periodo": 1, "previo": 1, "resumen": 1, "hasta": 1, "cuenta": 1})
+    estados = list(bc.estados_col.find({"periodo": {"$regex": f"^{anio}"}} if anio else {}, {"periodo": 1, "previo": 1, "resumen": 1, "hasta": 1, "cuenta": 1})
                    .sort([("periodo", -1), ("hasta", -1)]).limit(2))
     if not estados:
         return {}
     ult = estados[0]
     saldo = round(pdb._sf((ult.get("resumen") or {}).get("saldo_final")), 2)
     out = {"saldo": saldo, "periodo": ult.get("periodo") or "", "previo": bool(ult.get("previo")),
-           "hasta": ult.get("hasta") or "", "id": str(ult["_id"])}
+           "hasta": ult.get("hasta") or "", "id": str(ult["_id"]), "cierre": bool(anio)}
     if len(estados) > 1:
         ant = estados[1]
         out["saldo_ant"] = round(pdb._sf((ant.get("resumen") or {}).get("saldo_final")), 2)
@@ -306,9 +316,10 @@ def _publico() -> dict:
 
 # ── Última convocatoria de admisión ───────────────────────────────────────────
 
-def _convocatoria(hoy: date) -> dict:
+def _convocatoria(hoy: date, anio: str = "") -> dict:
     from webapp import convocatorias
-    conv = convocatorias.actual(solo_publicadas=False)
+    conv = (convocatorias.actual(solo_publicadas=False) if not anio else
+            max((c for c in convocatorias.listar() if str(c.get("anio")) == anio and c.get("hitos")), key=convocatorias._fin, default=None))
     if not conv:
         return {}
     cid, hoy_s = str(conv["_id"]), hoy.isoformat()
@@ -345,14 +356,14 @@ def _convocatoria(hoy: date) -> dict:
             break
     sin_conv = pdb.postulantes_col.count_documents({"convocatoria_id": {"$in": ["", None]}, "etapa": {"$in": list(abiertas)}})
     return {"id": cid, "nombre": conv.get("nombre", ""), "pasos": pasos, "entrevistados": c["entrevistados"],
-            "programadas": c["programadas"], "admitidos": admitidos, "expediente": expediente,
+            "programadas": c["programadas"], "admitidos": admitidos, "en_proceso": c["evaluacion"] + c["aprobado"],
+            "anio_ingreso": str(conv.get("fecha_ingreso") or conv.get("anio") or "")[:4],
             "en_evaluacion": c["evaluacion"], "proximo": proximo, "sin_convocatoria": sin_conv}
 
 
 # ── Eventos del año ───────────────────────────────────────────────────────────
 
-def _eventos(hoy: date) -> dict:
-    anio = str(hoy.year)
+def _eventos(hoy: date, anio: str) -> dict:
     st = pdb.estadisticas_eventos(anio=anio)
     por_mes = st.get("por_periodo") or {}
     valores = [int(por_mes.get(f"{anio}-{m:02d}", 0) or 0) for m in range(1, 13)]
@@ -370,7 +381,7 @@ def _eventos(hoy: date) -> dict:
 
 # ── Socios ────────────────────────────────────────────────────────────────────
 
-def _socios(hoy: date) -> dict:
+def _socios(hoy: date, anio: str) -> dict:
     from webapp import bajas
     activos = list(pdb.members_col.find({"estado": "activo"}, {"ubicacion": 1, "fecha_ingreso": 1}))
     sedes: dict = defaultdict(int)
@@ -381,7 +392,7 @@ def _socios(hoy: date) -> dict:
                "Sin ubicación": "Sin ubicación en la ficha"}
     regiones = [{"nombre": nombres[k], "n": sedes[k], "pct": round(sedes[k] * 100 / total) if total else 0}
                 for k in ("Lima", "Provincia", "Extranjero", "Sin ubicación") if sedes.get(k)]
-    anios = [str(hoy.year - i) for i in range(3, -1, -1)]
+    anios = [str(int(anio) - i) for i in range(3, -1, -1)]
     altas = {a: 0 for a in anios}
     for d in pdb.members_col.aggregate([
             {"$match": {"fecha_ingreso": {"$type": "date"}}},
@@ -389,7 +400,7 @@ def _socios(hoy: date) -> dict:
         if str(d["_id"]) in altas:
             altas[str(d["_id"])] = d["n"]
     return {"activos": total, "total": pdb.members_col.count_documents({"estado": "activo"}), "regiones": regiones,
-            "altas": [{"anio": a, "n": altas[a]} for a in anios], "bajas": bajas.por_anio().get(str(hoy.year), 0)}
+            "altas": [{"anio": a, "n": altas[a]} for a in anios], "bajas": bajas.por_anio().get(anio, 0)}
 
 
 # ── Próximas fechas ───────────────────────────────────────────────────────────

@@ -44,15 +44,12 @@ class PrimeraCuota(unittest.TestCase):
 
     def test_cobranzas_muestra_aun_no_era_socio(self):
         db.payments.insert_one({"member_id": "IPIDET-9100", "periodo": "2026", "estado": "debe"})
-        from unittest import mock
+        db.payments.insert_one({"member_id": "IPIDET-9199", "periodo": "2025", "estado": "debe"})   # para que 2025 se muestre
         from config import catalogos
-        for nombre, valor in (("get_periodo_actual", lambda: "2026"), ("get_periodo_anterior", lambda p=None: "2025")):
-            parche = mock.patch.object(catalogos, nombre, valor)
-            parche.start()
-            self.addCleanup(parche.stop)
-        filas, _ = pdb.get_payments_grouped()
-        self.assertTrue(filas[0]["no_socio_anterior"])
-        self.assertEqual(pdb.get_payments_grouped(estado_ant="sin_registro")[1], 0)   # no es «sin registro»
+        catalogos.invalidar()
+        fila = next(f for f in pdb.get_payments_grouped()[0] if f["member_id"] == "IPIDET-9100")
+        self.assertTrue(fila["no_socio"]["2025"])
+        self.assertEqual(pdb.get_payments_grouped(estados={"2025": "sin_registro"})[1], 0)   # no es «sin registro»
 
 
 if __name__ == "__main__":

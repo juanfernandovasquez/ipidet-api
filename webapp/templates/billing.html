@@ -38,18 +38,13 @@
       <a href="/billing/export?{{ filtros_qs }}" title="Descarga las filas filtradas, con todos los años" class="btn-ghost text-sm sm:ml-auto">Excel</a>
       <button type="submit" class="sr-only">Filtrar</button>
     </div>
-    <div x-show="mas" x-cloak class="bg-white rounded-xl border border-slate-200 p-4 mt-3 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-      <div><label class="block text-xs text-slate-600 mb-1" for="f-ea">Estado {{ periodo_anterior }}</label>
-        <select id="f-ea" name="estado_ant" class="input w-full" @change="$refs.filterForm.submit()">{{ opciones_estado(f.estado_ant) }}</select></div>
-      <div><label class="block text-xs text-slate-600 mb-1" for="f-e">Estado {{ periodo_actual }}</label>
-        <select id="f-e" name="estado" class="input w-full" @change="$refs.filterForm.submit()">{{ opciones_estado(f.estado) }}</select></div>
-      {% if periodo_siguiente %}<div><label class="block text-xs text-slate-600 mb-1" for="f-es">Estado {{ periodo_siguiente }}</label>
-        <select id="f-es" name="estado_sig" class="input w-full" @change="$refs.filterForm.submit()">{{ opciones_estado(f.estado_sig) }}</select></div>{% endif %}
-      <div><label class="block text-xs text-slate-600 mb-1" for="f-ca">Comprobante {{ periodo_anterior }}</label>
-        <select id="f-ca" name="comprobante_ant" class="input w-full" @change="$refs.filterForm.submit()">{{ opciones_comprobante(f.comprobante_ant) }}</select></div>
-      <div><label class="block text-xs text-slate-600 mb-1" for="f-c">Comprobante {{ periodo_actual }}</label>
-        <select id="f-c" name="comprobante_emitido" class="input w-full" @change="$refs.filterForm.submit()">{{ opciones_comprobante(f.comprobante_emitido) }}</select></div>
-      {% if f.comprobante_sig %}<input type="hidden" name="comprobante_sig" value="{{ f.comprobante_sig }}">{% endif %}
+    <div x-show="mas" x-cloak class="bg-white rounded-xl border border-slate-200 p-4 mt-3 grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      {% for a in anios %}
+      <div><label class="block text-xs text-slate-600 mb-1" for="f-e{{ a }}">Estado {{ a }}</label>
+        <select id="f-e{{ a }}" name="estado_{{ a }}" class="input w-full" @change="$refs.filterForm.submit()">{{ opciones_estado(f['estado_' ~ a]) }}</select></div>
+      <div><label class="block text-xs text-slate-600 mb-1" for="f-c{{ a }}">Comprobante {{ a }}</label>
+        <select id="f-c{{ a }}" name="comprobante_{{ a }}" class="input w-full" @change="$refs.filterForm.submit()">{{ opciones_comprobante(f['comprobante_' ~ a]) }}</select></div>
+      {% endfor %}
       <div><label class="block text-xs text-slate-600 mb-1" for="f-em">Empresa que paga</label>
         <input id="f-em" name="empresa" value="{{ f.empresa }}" list="empresas-cobranza" class="input w-full" @change="$refs.filterForm.submit()">
         <datalist id="empresas-cobranza">{% for e in empresas_lista %}<option value="{{ e }}">{% endfor %}</datalist></div>
@@ -68,9 +63,7 @@
                   ('fraccionamiento', 'Fraccionamiento', 'amber'), ('parcial', 'Parciales', 'blue'),
                   ('exonerado', 'Exonerados', 'gray')] %}
   <div class="space-y-1.5 mb-4">
-    {% for per, clave, clave_comp, cont in [(periodo_anterior, 'estado_ant', 'comprobante_ant', conteos_ant),
-                                            (periodo_actual, 'estado', 'comprobante_emitido', conteos),
-                                            (periodo_siguiente, 'estado_sig', 'comprobante_sig', conteos_sig)] if per %}
+    {% for per in anios %}{% set clave, clave_comp, cont = 'estado_' ~ per, 'comprobante_' ~ per, conteos.get(per, {}) %}
     <div class="flex items-center gap-2 overflow-x-auto md:flex-wrap py-0.5 [&>*]:shrink-0">
       <span class="text-xs font-semibold text-slate-600 w-10">{{ per }}</span>
       {% for val, lbl, color in chips %}
@@ -119,7 +112,7 @@
       <thead>
         <tr class="bg-slate-50 border-b border-slate-200 text-left text-xs font-semibold text-slate-600">
           <th class="px-4 py-3">Asociado</th>
-          {% for per in (periodo_anterior, periodo_actual, periodo_siguiente) if per %}<th class="px-2 py-3 w-56">{{ per }}</th>{% endfor %}
+          {% for per in anios %}<th class="px-2 py-3 w-56">{{ per }}</th>{% endfor %}
         </tr>
       </thead>
       <tbody class="divide-y divide-slate-100">
@@ -131,12 +124,10 @@
             <div class="text-xs text-slate-500 mt-0.5"><span class="font-mono">{{ row.member_id }}</span>{% if row.centro_trabajo %} · {{ row.centro_trabajo }}{% endif %}</div>
             <div class="text-xs text-slate-400 mt-0.5 break-all">{{ row.email_principal or 'Sin correo habilitado' }}</div>
           </td>
-          <td class="px-2 py-2" data-c="anio" data-anio="{{ periodo_anterior }}">{{ celda(row.pago_anterior, row.no_socio_anterior, row.cuota_desde) }}</td>
-          <td class="px-2 py-2" data-c="anio" data-anio="{{ periodo_actual }}">{{ celda(row.pago_actual, row.no_socio_actual, row.cuota_desde) }}</td>
-          {% if periodo_siguiente %}<td class="px-2 py-2" data-c="anio" data-anio="{{ periodo_siguiente }}">{{ celda(row.pago_siguiente, false, '') }}</td>{% endif %}
+          {% for per in anios %}<td class="px-2 py-2" data-c="anio" data-anio="{{ per }}">{{ celda(row.pagos[per], row.no_socio[per], row.cuota_desde) }}</td>{% endfor %}
         </tr>
       {% else %}
-        <tr><td colspan="4" class="px-4 py-12 text-center text-slate-500">Nadie coincide con estos filtros.{% if filtros_qs %} <a href="/billing" class="text-blue-700 underline">Quitar filtros</a>{% endif %}</td></tr>
+        <tr><td colspan="{{ anios | length + 1 }}" class="px-4 py-12 text-center text-slate-500">Nadie coincide con estos filtros.{% if filtros_qs %} <a href="/billing" class="text-blue-700 underline">Quitar filtros</a>{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

@@ -430,7 +430,7 @@ _SECTION_PATHS = [
 ]
 
 @app.get("/", response_class=HTMLResponse)
-def dashboard(request: Request):
+def dashboard(request: Request, anio: str = ""):
     _a = auth.acceso(request.session.get("user_email")) or {"role": "viewer", "permisos": {}}
     role, permisos = _a["role"], _a["permisos"]
     if role != "admin" and "dashboard" not in permisos:
@@ -441,7 +441,7 @@ def dashboard(request: Request):
     # Cada bloque solo con su permiso (la plantilla usa ve): sin Cobranzas no se ven cifras de cobranza ni morosos.
     ve = lambda s: role == "admin" or s in permisos  # noqa: E731
     from webapp import inicio
-    d = inicio.calcular()
+    d = inicio.calcular(anio=anio)
     return templates.TemplateResponse(request, "dashboard.html", _ctx(
         request, d=d, ia=_asistente.para_inicio(_a), fechas=[f for f in d.get("fechas") or [] if ve(f.get("seccion", ""))],
     ))
@@ -466,8 +466,10 @@ def members_list(
     sort:          str = "nombre",
     sort_dir:      str = "asc",
     vista:         str = "",
+    anio:          str = "",
 ):
     from webapp import conexion_web
+    anio = catalogos.periodo_valido(anio)
     if vista == "graficos":
         from webapp import estadisticas_socios
         return templates.TemplateResponse(request, "members_graficos.html", _ctx(request, st=estadisticas_socios.calcular()))
@@ -476,10 +478,10 @@ def members_list(
         sort=sort, sort_dir=sort_dir,
         email_est=email_est, tipo_socio=tipo_socio,
         tiene_dni=tiene_dni, tiene_celular=tiene_celular,
-        alt_email_est=alt_email_est, ingreso_web=ingreso_web,
+        alt_email_est=alt_email_est, ingreso_web=ingreso_web, anio=anio,
     )
     return templates.TemplateResponse(request, "members.html", _ctx(request,
-        members=docs, total=total,
+        members=docs, total=total, anio=anio, anios_cuota=sorted({*catalogos.get_periodos_cobranza(), anio}, reverse=True),
         search=search, estado=estado, pago=pago, ubicacion=ubicacion,
         tipo_socio=tipo_socio, email_est=email_est,
         tiene_dni=tiene_dni, tiene_celular=tiene_celular,
@@ -490,7 +492,8 @@ def members_list(
         ubicaciones=pdb.get_member_ubicaciones(),
         filtros_url=urlencode({"search": search, "estado": estado, "pago": pago, "ubicacion": ubicacion, "tipo_socio": tipo_socio,
                                "email_est": email_est, "tiene_dni": tiene_dni, "tiene_celular": tiene_celular,
-                               "alt_email_est": alt_email_est, "ingreso_web": ingreso_web}),
+                               "alt_email_est": alt_email_est, "ingreso_web": ingreso_web,
+                               "anio": anio if anio != catalogos.get_periodo_actual() else ""}),
         ops_web=list(conexion_web.FILTROS.items()),
         titulos=pdb.get_member_titulos(),
         departamentos=pdb.DEPARTAMENTOS_PERU,
@@ -529,13 +532,14 @@ def members_export(
     alt_email_est: str = "",
     ingreso_web:   str = "",
     cols:          str = "",
+    anio:          str = "",
 ):
     selected = [c.strip() for c in cols.split(",") if c.strip()] if cols else [k for k, _ in MEMBERS_COLS]
     docs = pdb.get_members_export(
         search=search, estado=estado, pago=pago, ubicacion=ubicacion,
         tipo_socio=tipo_socio, email_est=email_est,
         tiene_dni=tiene_dni, tiene_celular=tiene_celular,
-        alt_email_est=alt_email_est, ingreso_web=ingreso_web,
+        alt_email_est=alt_email_est, ingreso_web=ingreso_web, anio=anio,
     )
 
     wb = openpyxl.Workbook()
@@ -543,7 +547,7 @@ def members_export(
     ws.title = "Socios"
 
     col_labels = {k: lbl for k, lbl in MEMBERS_COLS}
-    col_labels["pago_actual"] = f"Pago {catalogos.get_periodo_actual()}"
+    col_labels["pago_actual"] = f"Cuota {catalogos.periodo_valido(anio)}"
     headers = [col_labels[c] for c in selected if c in col_labels]
     header_fill = PatternFill("solid", fgColor="1E3A5F")
     header_font = Font(bold=True, color="FFFFFF")
@@ -1026,71 +1030,52 @@ def facturacion_empresa():
     return RedirectResponse("/comprobantes?nuevo=1", status_code=302)
 
 
-_FILTROS_COBRANZA = ("search", "estado_ant", "estado", "comprobante_ant", "comprobante_emitido",
-                     "empresa", "estado_socio", "estado_sig", "comprobante_sig")
-
-
-def _filtros_cobranza(request: Request) -> dict:
-    """Filtros de /billing desde la URL. `periodo` (enlaces de Fraccionamientos y Facturación) decide a
-    qué columna va `estado`: si es el período anterior, filtra esa columna."""
+def _filtros_cobranza(request: Request) -> tuple[dict, dict]:
+    """(filtros de /billing como van en la URL, los mismos para `get_payments_grouped`). Cada año tiene los suyos:
+    `estado_2025`, `comprobante_2025`. Un enlace de otra pantalla manda `estado` y, si no es el de trabajo, `periodo`."""
     q = request.query_params
-    f = {k: (q.get(k) or "").strip() for k in _FILTROS_COBRANZA}
-    periodo = (q.get("periodo") or "").strip()
-    if periodo and periodo == catalogos.get_periodo_anterior():
-        f["estado_ant"] = f["estado_ant"] or f["estado"]
-        f["estado"] = ""
-    return f
+    anios = catalogos.get_periodos_cobranza()
+    f = {k: (q.get(k) or "").strip() for k in ["search", "empresa", "estado_socio", *(f"{t}_{a}" for a in anios for t in ("estado", "comprobante"))]}
+    suelto, periodo = (q.get("estado") or "").strip(), catalogos.periodo_valido((q.get("periodo") or "").strip())
+    if suelto and periodo in anios and not f[f"estado_{periodo}"]:
+        f[f"estado_{periodo}"] = suelto
+    return f, {"search": f["search"], "empresa": f["empresa"], "estado_socio": f["estado_socio"],
+               "estados": {a: f[f"estado_{a}"] for a in anios}, "comprobantes": {a: f[f"comprobante_{a}"] for a in anios}}
 
 
 @app.get("/billing", response_class=HTMLResponse)
 def billing(request: Request, page: str = "1"):
     page = int(page) if page.isdigit() and int(page) > 0 else 1   # un enlace con «page=» vacío no debe dar error
-    f = _filtros_cobranza(request)
-    rows, total = pdb.get_payments_grouped(
-        f["estado"], f["empresa"], f["search"], f["comprobante_emitido"], page,
-        estado_ant=f["estado_ant"], comprobante_ant=f["comprobante_ant"], estado_socio=f["estado_socio"],
-        estado_sig=f["estado_sig"], comprobante_sig=f["comprobante_sig"])
+    f, filtros = _filtros_cobranza(request)
+    rows, total = pdb.get_payments_grouped(**filtros, page=page)
     from webapp import recorrido
-    pagos = [p for r in rows for p in (r.get("pago_anterior"), r.get("pago_actual"), r.get("pago_siguiente")) if p]
-    periodo_anterior = catalogos.get_periodo_anterior()
-    periodo_siguiente = pdb.periodo_siguiente_con_cobros()
-    lecturas = _a_la_vez({"recorridos": lambda: recorrido.de_pagos(pagos), "conteos": lambda: pdb.get_conteos_cobranza(periodo_siguiente),
+    pagos = [p for r in rows for p in r["pagos"].values() if p]
+    lecturas = _a_la_vez({"recorridos": lambda: recorrido.de_pagos(pagos), "conteos": pdb.get_conteos_cobranza,
                           "empresas_lista": lambda: [c.get("nombre") for c in pdb.get_all_companies() if c.get("nombre")]})
-    conteos = lecturas.pop("conteos")
     activos = {k: v for k, v in f.items() if v}
     return templates.TemplateResponse(request, "billing.html", _ctx(request,
         payments=rows, total=total, motivos_descuento=catalogos.get_catalogo("motivos_descuento"),
         f=f, filtros_activos=len([k for k in activos if k != "search"]),
         filtros_qs=urlencode(activos), page=page, total_pages=max(1, (total + 49) // 50), **lecturas,
-        periodo_anterior=periodo_anterior, periodo_siguiente=periodo_siguiente,
-        conteos_sig=conteos.get(periodo_siguiente, {}),
-        conteos_ant=conteos.get(periodo_anterior, {}),
-        conteos=conteos.get(catalogos.get_periodo_actual(), {}),
+        anios=catalogos.get_periodos_cobranza(),
     ))
 
 
 @app.get("/billing/export")
 def billing_export(request: Request):
-    """Excel con las mismas filas y filtros que la pantalla: una fila por socio, los dos períodos."""
-    f = _filtros_cobranza(request)
-    rows, _ = pdb.get_payments_grouped(
-        f["estado"], f["empresa"], f["search"], f["comprobante_emitido"], 1, per_page=100000,
-        estado_ant=f["estado_ant"], comprobante_ant=f["comprobante_ant"], estado_socio=f["estado_socio"],
-        estado_sig=f["estado_sig"], comprobante_sig=f["comprobante_sig"])
-    periodo_actual = catalogos.get_periodo_actual()
-    periodo_siguiente = pdb.periodo_siguiente_con_cobros()
-    periodo_anterior = catalogos.get_periodo_anterior(periodo_actual)
-    periodo = periodo_actual
+    """Excel con las mismas filas y filtros que la pantalla: una fila por socio, todos los años que muestra."""
+    f, filtros = _filtros_cobranza(request)
+    rows, _ = pdb.get_payments_grouped(**filtros, per_page=100000)
+    anios = catalogos.get_periodos_cobranza()
+    rango = "-".join(dict.fromkeys(anios[:1] + anios[-1:]))
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = f"Cobranzas {periodo_anterior}-{periodo_actual}"
+    ws.title = f"Cobranzas {rango}"
 
     por_periodo = ["Estado", "Empresa", "Pagado por", "Fecha pago", "Medio pago", "Comprobante", "Cuotas"]
     headers = (["ID Socio", "Socio", "Estado del socio", "Centro de Trabajo", "Email"]
-               + [f"{h} {periodo_anterior}" for h in por_periodo]
-               + [f"{h} {periodo_actual}" for h in por_periodo]
-               + ([f"{h} {periodo_siguiente}" for h in por_periodo] if periodo_siguiente else []))
+               + [f"{h} {a}" for a in anios for h in por_periodo])
     header_fill = PatternFill("solid", fgColor="1E3A5F")
     header_font = Font(bold=True, color="FFFFFF")
     for col, h in enumerate(headers, 1):
@@ -1111,8 +1096,7 @@ def billing_export(request: Request):
     for row, r in enumerate(rows, 2):
         valores = ([r.get("member_id", ""), r.get("nombre_completo", ""), r.get("estado_socio", ""),
                     r.get("centro_trabajo", ""), r.get("email_principal", "")]
-                   + _celdas_pago(r.get("pago_anterior")) + _celdas_pago(r.get("pago_actual"))
-                   + (_celdas_pago(r.get("pago_siguiente")) if periodo_siguiente else []))
+                   + [c for a in anios for c in _celdas_pago(r["pagos"][a])])
         for col, v in enumerate(valores, 1):
             ws.cell(row=row, column=col, value=v)
 
@@ -1124,12 +1108,7 @@ def billing_export(request: Request):
     wb.save(buf)
     buf.seek(0)
 
-    filename = f"cobranzas_{periodo_anterior}-{periodo}"
-    if f["estado_ant"]:
-        filename += f"_{periodo_anterior}-{f['estado_ant']}"
-    if f["estado"]:
-        filename += f"_{periodo}-{f['estado']}"
-    filename += ".xlsx"
+    filename = f"cobranzas_{rango}" + "".join(f"_{a}-{e}" for a, e in filtros["estados"].items() if re.fullmatch(r"\w+", e)) + ".xlsx"
 
     return StreamingResponse(
         buf,
@@ -3857,6 +3836,7 @@ def comunicaciones(
     tiene_celular: str = "",
     alt_email_est: str = "",
     ingreso_web:   str = "",
+    anio:          str = "",   # de qué año es la cuota de `pago`: sin él, «debe 2025» traía a quienes deben el de trabajo
     reusar:        str = "",
 ):
     titulos     = pdb.get_member_titulos()
@@ -3872,7 +3852,7 @@ def comunicaciones(
             search=search, estado=estado, pago=pago, ubicacion=ubicacion,
             tipo_socio=tipo_socio, email_est=email_est,
             tiene_dni=tiene_dni, tiene_celular=tiene_celular,
-            alt_email_est=alt_email_est, ingreso_web=ingreso_web,
+            alt_email_est=alt_email_est, ingreso_web=ingreso_web, anio=anio,
         )
         for m in docs:
             emails = m.get("emails", [])

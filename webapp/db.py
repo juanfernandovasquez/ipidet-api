@@ -159,7 +159,8 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
                 ubicacion: str = "", wp: str = "", page: int = 1, per_page: int = 50,
                 sort: str = "nombre", sort_dir: str = "asc",
                 email_est: str = "", tiene_dni: str = "", tiene_celular: str = "",
-                tipo_socio: str = "", alt_email_est: str = "", ingreso_web: str = ""):
+                tipo_socio: str = "", alt_email_est: str = "", ingreso_web: str = "", anio: str = ""):
+    """`anio` = de qué año es la cuota que se muestra y filtra (`pago`); vacío, el período de trabajo."""
     from pymongo import ASCENDING, DESCENDING
     query = {}
     if search:
@@ -190,13 +191,13 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
     elif wp == "sin":
         query["wp_user_id"] = {"$exists": False}
 
-    periodo_actual = catalogos.get_periodo_actual()
+    periodo = catalogos.periodo_valido(anio)
 
-    # Filtro por estado de pago del período de trabajo
+    # Filtro por estado de la cuota del año elegido
     if pago:
         paying_ids = [
             p["member_id"] for p in
-            payments_col.find({"periodo": periodo_actual, "estado": pago}, {"member_id": 1})
+            payments_col.find({"periodo": periodo, "estado": pago}, {"member_id": 1})
         ]
         if paying_ids:
             query["member_id"] = {"$in": paying_ids}
@@ -235,11 +236,11 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
     skip = (page - 1) * per_page
     docs = list(members_col.find(query).sort(sort_key, sort_order).skip(skip).limit(per_page))
 
-    # Estado de pago del período de trabajo
+    # Cuota del año elegido
     member_ids = [d["member_id"] for d in docs]
     pago_map = {
         p["member_id"]: p
-        for p in payments_col.find({"member_id": {"$in": member_ids}, "periodo": periodo_actual})
+        for p in payments_col.find({"member_id": {"$in": member_ids}, "periodo": periodo})
     }
     for d in docs:
         d["pago_actual"] = pago_map.get(d["member_id"], {})
@@ -253,13 +254,13 @@ def get_members(search: str = "", estado: str = "", pago: str = "",
 def get_members_export(search: str = "", estado: str = "", pago: str = "",
                        ubicacion: str = "", tipo_socio: str = "",
                        email_est: str = "", tiene_dni: str = "",
-                       tiene_celular: str = "", alt_email_est: str = "", ingreso_web: str = "") -> list:
+                       tiene_celular: str = "", alt_email_est: str = "", ingreso_web: str = "", anio: str = "") -> list:
     """Igual que get_members pero sin paginación — devuelve todos los docs."""
     docs, _ = get_members(
         search=search, estado=estado, pago=pago, ubicacion=ubicacion,
         tipo_socio=tipo_socio, email_est=email_est,
         tiene_dni=tiene_dni, tiene_celular=tiene_celular,
-        alt_email_est=alt_email_est, ingreso_web=ingreso_web,
+        alt_email_est=alt_email_est, ingreso_web=ingreso_web, anio=anio,
         page=1, per_page=9999,
     )
     return docs
@@ -1239,19 +1240,9 @@ def _cumple_comprobante(pago: dict | None, filtro: str) -> bool:
     return _tiene_comprobante(pago)
 
 
-def periodo_siguiente_con_cobros() -> str:
-    """El período posterior al de trabajo que ya tiene cobros («» si ninguno): la primera cuota de quien ingresa a fin
-    de año y lo pagado por adelantado. Sin él, un socio nuevo ya pagado no aparecía en Cobranzas."""
-    def leer():
-        d = payments_col.find_one({"periodo": {"$gt": catalogos.get_periodo_actual()}}, {"periodo": 1}, sort=[("periodo", 1)])
-        return str((d or {}).get("periodo") or "")
-    return catalogos._cached("periodo_siguiente_con_cobros", leer, al_dia=True)
-
-
-def get_conteos_cobranza(periodo_siguiente: str = "") -> dict[str, dict[str, int]]:
-    """Registros por estado en el período anterior, el de trabajo y el siguiente (sin filtros), con «con_deuda»."""
-    periodo_actual = catalogos.get_periodo_actual()
-    periodos = [catalogos.get_periodo_anterior(periodo_actual), periodo_actual] + ([periodo_siguiente] if periodo_siguiente else [])
+def get_conteos_cobranza() -> dict[str, dict[str, int]]:
+    """Registros por estado en cada año que muestra Cobranzas (sin filtros), con «con_deuda»."""
+    periodos = catalogos.get_periodos_cobranza()
     out: dict[str, dict[str, int]] = {per: {} for per in periodos}
     sin_comprobante = dict.fromkeys(periodos, 0)
     for d in payments_col.aggregate([
@@ -1274,22 +1265,15 @@ def get_conteos_cobranza(periodo_siguiente: str = "") -> dict[str, dict[str, int
     return out
 
 
-def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
-                         comprobante_emitido: str = "", page: int = 1, per_page: int = 50,
-                         estado_ant: str = "", comprobante_ant: str = "", estado_socio: str = "",
-                         estado_sig: str = "", comprobante_sig: str = ""):
-    """Una fila por socio, con el pago del período de trabajo, el del anterior y, si ya tiene cobros, el del siguiente
-    (`periodo_siguiente_con_cobros`; `estado_sig` / `comprobante_sig`): quien recién ingresa solo tiene ese.
+def get_payments_grouped(estados: dict | None = None, comprobantes: dict | None = None, empresa: str = "", search: str = "",
+                         estado_socio: str = "", page: int = 1, per_page: int = 50):
+    """Una fila por socio con su pago de cada año que muestra Cobranzas (`catalogos.get_periodos_cobranza`):
+    `pagos` {año: pago o None} y `no_socio` {año: bool}.
 
-    Cada período se filtra por separado y los filtros se combinan (p. ej. debe el anterior y pagó el
-    actual). `estado` / `comprobante_emitido` son del período de trabajo; `estado_ant` /
-    `comprobante_ant`, del anterior. La empresa elige al socio si pagó por ella en alguno de los dos
-    períodos, pero la fila siempre muestra los dos pagos."""
-    periodo_actual = catalogos.get_periodo_actual()
-    periodo_anterior = catalogos.get_periodo_anterior(periodo_actual)
-    periodo_siguiente = periodo_siguiente_con_cobros()
-    YEARS = [periodo_anterior, periodo_actual] + ([periodo_siguiente] if periodo_siguiente else [])
-    columna = {periodo_anterior: "pago_anterior", periodo_actual: "pago_actual", periodo_siguiente: "pago_siguiente"}
+    `estados` y `comprobantes` son {año: filtro}: cada año se filtra por separado y los filtros se combinan (p. ej. debe
+    2025 y pagó 2026). La empresa elige al socio si pagó por ella en alguno de esos años, pero la fila los muestra todos."""
+    YEARS = catalogos.get_periodos_cobranza()
+    estados, comprobantes = estados or {}, comprobantes or {}
 
     # 1. Pagos de esos períodos
     from webapp.sitio import ordenes as _ordenes   # pagos informados en la página web, por verificar
@@ -1305,8 +1289,8 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
     for p in all_pays:
         mid = p["member_id"]
         if mid not in by_mid:
-            by_mid[mid] = {"pago_anterior": None, "pago_actual": None, "pago_siguiente": None}
-        by_mid[mid][columna[p["periodo"]]] = p
+            by_mid[mid] = dict.fromkeys(YEARS)
+        by_mid[mid][p["periodo"]] = p
 
     # 3. Filtros por período (se combinan). Un año antes de su primera cuota no es «sin registro»: aún no era socio.
     a_cargo = lecturas["a_cargo"]
@@ -1315,14 +1299,10 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
     def _no_socio(mid, per):
         return primera_cuota_posterior(desde.get(mid), per)
     by_mid = {mid: v for mid, v in by_mid.items()
-              if (_cumple_estado(v["pago_actual"], estado, a_cargo) and not (estado == "sin_registro" and _no_socio(mid, periodo_actual)))
-              and (_cumple_estado(v["pago_anterior"], estado_ant, a_cargo) and not (estado_ant == "sin_registro" and _no_socio(mid, periodo_anterior)))
-              and _cumple_comprobante(v["pago_actual"], comprobante_emitido)
-              and _cumple_comprobante(v["pago_anterior"], comprobante_ant)
-              and _cumple_estado(v["pago_siguiente"], estado_sig, a_cargo)
-              and _cumple_comprobante(v["pago_siguiente"], comprobante_sig)}
+              if all(_cumple_estado(v[per], estados.get(per, ""), a_cargo) and _cumple_comprobante(v[per], comprobantes.get(per, ""))
+                     and not (estados.get(per) == "sin_registro" and _no_socio(mid, per)) for per in YEARS)}
 
-    # 4. Empresa pagadora en cualquiera de los dos períodos
+    # 4. Empresa pagadora en cualquiera de esos años
     if empresa:
         con_empresa = {p["member_id"] for p in payments_col.find(
             {"periodo": {"$in": YEARS}, **_build_empresa_filter(empresa)}, {"member_id": 1})}
@@ -1398,11 +1378,8 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
             "email_principal": ep,
             "centro_trabajo":  mi.get("centro_trabajo", ""),
             "estado_socio":    mi.get("estado", "activo"),
-            "pago_anterior": _enrich_pay(pays["pago_anterior"], mi) if pays["pago_anterior"] else None,
-            "pago_actual":   _enrich_pay(pays["pago_actual"], mi) if pays["pago_actual"] else None,
-            "pago_siguiente": _enrich_pay(pays["pago_siguiente"], mi) if pays["pago_siguiente"] else None,
-            "no_socio_anterior": _no_socio(mid, periodo_anterior),
-            "no_socio_actual":   _no_socio(mid, periodo_actual),
+            "pagos":    {per: _enrich_pay(pays[per], mi) if pays[per] else None for per in YEARS},
+            "no_socio": {per: _no_socio(mid, per) for per in YEARS},
             "cuota_desde":       (desde.get(mid) or {}).get("cuota_desde") or "",
         }
         rows.append(row)
