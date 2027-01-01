@@ -1537,23 +1537,6 @@ def _detectar_descuento(payment_id: str, cobrado: float, producto_id: str, compr
         "fecha": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")}}})
 
 
-def get_nombre_producto_fraccionamiento() -> str:
-    """Nombre del producto usado para cuotas de fraccionamiento sin producto propio."""
-    prod = productos_col.find_one({"tipo": "fraccionamiento", "activo": True}, {"nombre": 1})
-    return (prod or {}).get("nombre") or "Cuota de fraccionamiento"
-
-
-def get_payment_with_member(payment_id: str) -> dict | None:
-    """Devuelve un pago enriquecido con nombre_completo y email_principal del socio."""
-    p = payments_col.find_one({"_id": ObjectId(payment_id)})
-    if not p:
-        return None
-    m = members_col.find_one({"member_id": p["member_id"]}) or {}
-    p["nombre_completo"] = f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip()
-    p["email_principal"] = correo_principal(m)
-    return _clean(p)
-
-
 def update_payment(payment_id: str, estado: str, empresa: str = None,
                    fecha_pago: str = None, medio: str = None, pagado_por: str = None,
                    num_comprobante: str = None, tipo_comprobante: str = None,
@@ -1862,10 +1845,10 @@ def comprobante_vigente_de(payment_id: str, tipo: str = "principal", numero: int
     if tipo == "cuota":
         linea["cuota_numero"] = numero
     q = {"items": {"$elemMatch": linea}, "estado": {"$ne": "anulado"}, "tipo": {"$ne": "nota_credito"}}
-    if tipo == "parcial":     # la línea no dice cuál parcial: lo dice el parcial con su comprobante_id
-        if not ObjectId.is_valid(str(parcial_comprobante_id or "")):
-            return None
-        q["_id"] = ObjectId(str(parcial_comprobante_id))
+    if tipo == "parcial":     # lo dice el parcial con su comprobante_id o, si ya estaba registrado, la línea con su número
+        con_numero = {"items": {"$elemMatch": {**linea, "cuota_numero": numero}}}
+        q["$or"] = [con_numero] + ([{"_id": ObjectId(str(parcial_comprobante_id))}]
+                                   if ObjectId.is_valid(str(parcial_comprobante_id or "")) else [])
     return comprobantes_col.find_one(q, {"numero": 1, "estado": 1})
 
 
@@ -2135,7 +2118,9 @@ def get_fraccionamientos_agrupados(search: str = "", alerta: str = "",
                 for d in docs]
 
     if alerta:
-        enriched = [d for d in enriched if d.get("alerta") == alerta]
+        # «Vence esta semana» incluye a quien además tiene otra cuota vencida: es lo que cuenta «Qué toca hoy»
+        enriched = [d for d in enriched if d.get("alerta") == alerta
+                    or (alerta == "proxima_7d" and d.get("proxima_cuota_dias") is not None and d["proxima_cuota_dias"] <= 7)]
 
     groups: dict[str, list] = {}
     for d in enriched:
@@ -2391,102 +2376,6 @@ def get_socios_por_empresa(empresa_id: str, periodo: str) -> list:
 
 # ── Facturación ───────────────────────────────────────────────────────────────
 
-def get_comprobantes_pendientes(periodo: str | None = None, search: str = "") -> list:
-    """Devuelve todos los comprobantes pendientes de emitir para el período."""
-    periodo = _periodo_o_actual(periodo)
-    q: dict = {"periodo": periodo}
-    payments = list(payments_col.find(q))
-
-    member_ids = [p["member_id"] for p in payments]
-    member_map = {m["member_id"]: m for m in members_col.find({"member_id": {"$in": member_ids}})}
-
-    result = []
-    srx = search.strip().lower() if search.strip() else None
-
-    for p in payments:
-        m   = member_map.get(p["member_id"], {})
-        nombre = f"{m.get('apellidos','').strip()} {m.get('nombres','').strip()}".strip()
-        email  = correo_principal(m)
-        if srx and srx not in nombre.lower() and srx not in p["member_id"].lower() and srx not in email.lower():
-            continue
-
-        pid = str(p["_id"])
-        base = dict(payment_id=pid, member_id=p["member_id"], nombre=nombre,
-                    email=email, empresa_pagadora=p.get("empresa_pagadora"), periodo=periodo)
-
-        # 1) Pago principal pagado sin comprobante
-        if p.get("estado") == "pagado" and not p.get("num_comprobante"):
-            # monto: no hay campo fijo en el schema para cuota anual; usar monto_total si existe
-            monto_principal = p.get("monto") or p.get("monto_total") or None
-            tiene_datos = p.get("fecha_pago") or p.get("medio_pago") or p.get("empresa_pagadora")
-            result.append({**base, "tipo": "principal", "numero": None,
-                           "monto": monto_principal,
-                           "fecha_pago": p.get("fecha_pago"),
-                           "tipo_comprobante": p.get("tipo_comprobante", ""),
-                           "medio_pago": p.get("medio_pago", ""),
-                           "sin_datos_pago": not tiene_datos})
-
-        # 2) Cuotas pagadas sin comprobante
-        for c in p.get("cuotas", []):
-            if c.get("estado") == "pagado" and not c.get("num_comprobante"):
-                tiene_datos = c.get("fecha_pago") or c.get("medio_pago") or p.get("empresa_pagadora")
-                result.append({**base, "tipo": "cuota", "numero": c.get("numero"),
-                               "monto": c.get("monto"), "fecha_pago": c.get("fecha_pago"),
-                               "tipo_comprobante": c.get("tipo_comprobante", ""),
-                               "medio_pago": c.get("medio_pago", ""),
-                               "sin_datos_pago": not tiene_datos})
-
-        # 3) Pagos parciales sin comprobante
-        for pp in p.get("pagos_parciales", []):
-            if pp.get("monto") and not pp.get("num_comprobante"):
-                tiene_datos = pp.get("fecha_pago") or pp.get("medio_pago") or p.get("empresa_pagadora")
-                result.append({**base, "tipo": "parcial", "numero": pp.get("numero"),
-                               "monto": pp.get("monto"), "fecha_pago": pp.get("fecha_pago"),
-                               "tipo_comprobante": pp.get("tipo_comprobante", ""),
-                               "medio_pago": pp.get("medio_pago", ""),
-                               "sin_datos_pago": not tiene_datos})
-
-    return sorted(result, key=lambda x: x["nombre"])
-
-
-def emitir_comprobante(payment_id: str, tipo: str, numero: int | None,
-                       num_comprobante: str, tipo_comprobante: str,
-                       fecha_emision: str = "", comprobante_id: str = None):
-    pid = ObjectId(payment_id)
-    fe = fecha_emision.strip() or None
-    cid = comprobante_id or None
-    if tipo == "principal":
-        upd = {
-            "num_comprobante": num_comprobante,
-            "tipo_comprobante": tipo_comprobante or None,
-            "fecha_emision_comprobante": fe,
-            "comprobante_emitido": True,
-        }
-        if cid:
-            upd["comprobante_id"] = cid
-        payments_col.update_one({"_id": pid}, {"$set": upd})
-    elif tipo == "cuota":
-        upd = {"cuotas.$.num_comprobante": num_comprobante,
-               "cuotas.$.tipo_comprobante": tipo_comprobante or None,
-               "cuotas.$.fecha_emision_comprobante": fe}
-        if cid:
-            upd["cuotas.$.comprobante_id"] = cid
-        payments_col.update_one(
-            {"_id": pid, "cuotas.numero": numero},
-            {"$set": upd},
-        )
-    elif tipo == "parcial":
-        upd = {"pagos_parciales.$.num_comprobante": num_comprobante,
-               "pagos_parciales.$.tipo_comprobante": tipo_comprobante or None,
-               "pagos_parciales.$.fecha_emision_comprobante": fe}
-        if cid:
-            upd["pagos_parciales.$.comprobante_id"] = cid
-        payments_col.update_one(
-            {"_id": pid, "pagos_parciales.numero": numero},
-            {"$set": upd},
-        )
-
-
 def get_or_create_payment(member_id: str, periodo: str) -> str:
     """Devuelve el payment_id del socio para el período; lo crea si no existe.
     Usa upsert atómico para evitar duplicados bajo concurrencia."""
@@ -2635,7 +2524,8 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
             seen.add(key)
             try:
                 pay = payments_col.find_one({"_id": ObjectId(direct_pid)},
-                                            {"estado": 1, "cuotas": 1, "fecha_pago": 1, "medio_pago": 1})
+                                            {"estado": 1, "cuotas": 1, "fecha_pago": 1, "medio_pago": 1,
+                                             "pagos_parciales.numero": 1, "monto_total": 1, "producto_id": 1, "descuento": 1})
             except Exception:
                 results.append(_res(item, "error", "payment_id inválido (FK directa)"))
                 continue
@@ -2720,8 +2610,14 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
                     {"_id": ObjectId(direct_pid), "pagos_parciales.comprobante_id": comprobante_id},
                     {"pagos_parciales.$": 1},
                 ) if comprobante_id else None
-                if existing_pay and existing_pay.get("pagos_parciales"):
-                    existing_num = existing_pay["pagos_parciales"][0].get("numero")
+                existing_num = ((existing_pay or {}).get("pagos_parciales") or [{}])[0].get("numero")
+                if existing_num is None and direct_cuota is not None:
+                    # Comprobante de un pago parcial que ya estaba registrado: la línea dice cuál es (no se suma otro)
+                    if direct_cuota not in [p.get("numero") for p in pay.get("pagos_parciales") or []]:
+                        results.append(_res(item, "cuota_no_existe", f"Pago parcial #{direct_cuota} no existe"))
+                        continue
+                    existing_num = direct_cuota
+                if existing_num is not None:
                     update_pago_parcial(direct_pid, existing_num, monto=monto,
                                         fecha_pago=fecha_pago or fecha_emision or None,
                                         num_comprobante=numero, tipo_comprobante=tipo,
@@ -2729,6 +2625,8 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
                                         comprobante_id=comprobante_id)
                     results.append(_res(item, "ok", f"Pago parcial #{existing_num} actualizado"))
                 else:
+                    if not pay.get("monto_total") and monto_a_cobrar(pay) > 0:
+                        set_monto_total(direct_pid, monto_a_cobrar(pay))   # para saber cuánto falta y cuándo está completo
                     add_pago_parcial(direct_pid, monto=monto,
                                      fecha_pago=fecha_pago or fecha_emision or None,
                                      num_comprobante=numero, tipo_comprobante=tipo,
@@ -2742,28 +2640,6 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
             "Sin payment_id + tipo_pago — vincula el comprobante desde Cobranzas"))
 
     return results
-
-
-def mark_payment_empresa(payment_id: str, empresa: str, num_comprobante: str,
-                          tipo_comprobante: str, fecha_emision: str,
-                          comprobante_id: str | None = None, empresa_id: str | None = None):
-    """Marca el pago principal como pagado por empresa y registra el comprobante."""
-    from bson import ObjectId
-    emp_doc = empresa_de(empresa_id=empresa_id or "", campos={"_id": 1})
-    empresa_id = str(emp_doc["_id"]) if emp_doc else None
-    payments_col.update_one(
-        {"_id": ObjectId(payment_id)},
-        {"$set": {
-            "estado":             "pagado",
-            "empresa_pagadora":   empresa,
-            "empresa_id":         empresa_id,
-            "num_comprobante":    num_comprobante or None,
-            "comprobante_id":     comprobante_id or None,
-            "tipo_comprobante":   tipo_comprobante or None,
-            "fecha_emision_comprobante": fecha_emision or None,
-            "comprobante_emitido": bool(num_comprobante),
-        }},
-    )
 
 
 # ── Marketing ─────────────────────────────────────────────────────────────────
@@ -4317,18 +4193,6 @@ def get_comprobante_stats() -> dict:
 SIN_XML = {"xml_raw": 0, "sunat_xml": 0}
 
 
-def borradores_de_pagos(payment_ids: list[str]) -> dict[str, str]:
-    """{payment_id: comprobante_id} de los pagos (o cuotas) que ya tienen su comprobante preparado y sin emitir (FK)."""
-    if not payment_ids:
-        return {}
-    pedidos, res = set(payment_ids), {}
-    for c in comprobantes_col.find({"estado": "pre_registrado"}, {"items.payment_id": 1}):
-        for it in c.get("items") or []:
-            if it.get("payment_id") in pedidos:
-                res[it["payment_id"]] = str(c["_id"])
-    return res
-
-
 def cuotas_por_facturar(member_id: str) -> list[dict]:
     """Cuotas de los fraccionamientos de ese socio que aún no tienen comprobante, para elegir cuál cobra una línea."""
     return [{"payment_id": str(p["_id"]), "periodo": p.get("periodo") or "", "numero": c.get("numero"),
@@ -5342,16 +5206,16 @@ def pagos_ya_facturados(items: list, excluir_id: str | None = None) -> list[dict
     excluir = ObjectId(excluir_id) if excluir_id and ObjectId.is_valid(str(excluir_id)) else None
     for it in items or []:
         pid, tipo = str(it.get("payment_id") or ""), it.get("tipo_pago")
-        if not pid or tipo not in ("principal", "cuota") or not ObjectId.is_valid(pid):
+        if not pid or tipo not in ("principal", "cuota", "parcial") or not ObjectId.is_valid(pid):
             continue
-        if tipo == "cuota" and it.get("cuota_numero") is None:
+        if tipo != "principal" and it.get("cuota_numero") is None:
             continue
         clave = (pid, tipo, it.get("cuota_numero"))
         if clave in vistos:
             continue
         vistos.add(clave)
         linea = {"payment_id": pid, "tipo_pago": tipo, "nc_id": None}
-        if tipo == "cuota":
+        if tipo != "principal":
             linea["cuota_numero"] = it.get("cuota_numero")
         q: dict = {"items": {"$elemMatch": linea}, "estado": {"$ne": "anulado"},
                    "tipo": {"$in": ["boleta", "factura", "recibo"]}}
@@ -5359,12 +5223,12 @@ def pagos_ya_facturados(items: list, excluir_id: str | None = None) -> list[dict
             q["_id"] = {"$ne": excluir}
         otro = comprobantes_col.find_one(q, {"numero": 1, "estado": 1, "created_at": 1})
         pago = payments_col.find_one({"_id": ObjectId(pid)}, {"member_id": 1, "periodo": 1, "comprobante_id": 1,
-                                                             "cuotas": 1})
+                                                             "cuotas": 1, "pagos_parciales": 1})
         if not otro and pago:
             # El pago apunta a un comprobante aunque sus líneas no lo digan (registros anteriores).
             ref = pago.get("comprobante_id") if tipo == "principal" else next(
-                (c.get("comprobante_id") for c in pago.get("cuotas") or [] if c.get("numero") == it.get("cuota_numero")),
-                None)
+                (c.get("comprobante_id") for c in pago.get("cuotas" if tipo == "cuota" else "pagos_parciales") or []
+                 if c.get("numero") == it.get("cuota_numero")), None)
             if ref and ObjectId.is_valid(str(ref)) and ObjectId(str(ref)) != excluir:
                 otro = comprobantes_col.find_one({"_id": ObjectId(str(ref)), "estado": {"$ne": "anulado"},
                                                   "tipo": {"$in": ["boleta", "factura", "recibo"]}},

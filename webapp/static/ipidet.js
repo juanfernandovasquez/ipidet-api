@@ -119,6 +119,17 @@
   window.avisar = (mensaje, tipo) => Alpine.store('avisos').agregar(mensaje, tipo);
   // alert() bloquea la página y se ve ajeno a la plataforma; todos los usos son errores.
   window.alert = mensaje => window.avisar(String(mensaje), 'error');
+  // Un bloque de la pantalla que tarda más se pide aparte (HTML de nuestro servidor), así lo demás no lo espera
+  window.cargarAparte = async (el, url) => {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(r.status);
+      el.innerHTML = await r.text();
+    } catch (e) {
+      el.innerHTML = '<p class="text-sm text-slate-500 p-5">No se pudo leer este resumen. Recarga la página.</p>';
+    }
+    el.removeAttribute('aria-busy');
+  };
   window.confirmar = mensaje => Alpine.store('dialogo').abrir({ mensaje, peligro: PELIGRO.test(mensaje) });
   window.solicitar = (mensaje, valor) => Alpine.store('dialogo').abrir({ mensaje, pideTexto: true, valor });
 

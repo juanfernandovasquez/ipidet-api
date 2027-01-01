@@ -1,188 +1,43 @@
 {% extends "base.html" %}
-{% block title %}Sin Comprobante — IPIDET{% endblock %}
-{% block heading %}Cobranzas{% endblock %}
-
-{% block header_actions %}
-{% if total > 0 %}
-<span class="inline-flex items-center gap-1.5 text-sm font-medium text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full">
-  <i class="fa-solid fa-triangle-exclamation text-xs"></i>
-  {{ total }} sin comprobante SUNAT
-</span>
-{% else %}
-<span class="inline-flex items-center gap-1.5 text-sm font-medium text-green-700 bg-green-50 border border-green-200 px-3 py-1 rounded-full">
-  <i class="fa-solid fa-circle-check text-xs"></i> Al día
-</span>
-{% endif %}
-{% endblock %}
+{% block title %}Sin comprobante — IPIDET{% endblock %}
+{% block heading %}Cobrado sin comprobante{% endblock %}
 
 {% block content %}
-
 {% include "_tabs_cobranzas.html" %}
 
-<!-- Aviso de flujo -->
-<div class="flex items-start gap-3 bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 mb-5 text-sm text-blue-800">
-  <i class="fa-solid fa-circle-info mt-0.5 flex-shrink-0"></i>
-  <span>Estos pagos fueron recibidos pero aún no tienen comprobante registrado.
-  Emite el comprobante en <strong>SUNAT</strong> y luego regresa aquí para registrar el número.</span>
-</div>
-
-<!-- Filtros -->
-<div class="bg-white rounded-xl border border-slate-200 p-4 mb-5">
-  <form method="get" action="/billing/facturacion" class="flex flex-wrap gap-3 items-end" x-data="{ t: null }">
-    <div>
-      <label class="block text-xs font-medium text-slate-600 mb-1">Buscar socio</label>
-      <input name="search" value="{{ search }}" placeholder="Nombre, ID, email…" class="input w-64"
-             x-ref="q" @input="clearTimeout(t); t = setTimeout(() => $refs.q.form.submit(), 450)"
-             x-init="if ($el.value) { $el.focus(); $el.setSelectionRange($el.value.length, $el.value.length) }">
-    </div>
-    <div>
-      <label class="block text-xs font-medium text-slate-600 mb-1">Período</label>
-      <select name="periodo" class="input" @change="$el.form.submit()">
-        {% for yr in periodos %}
-        <option value="{{ yr }}" {% if periodo == yr %}selected{% endif %}>{{ yr }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    {% if search %}
-    <a href="/billing/facturacion?periodo={{ periodo }}" class="btn-ghost text-sm self-end">Limpiar</a>
-    {% endif %}
+<div x-data="{ t: null, elegidos: [], base: '/comprobantes?nuevo=1&cobrar=' }">
+  <form x-ref="f" method="get" action="/billing/facturacion" class="flex flex-wrap items-center gap-2 mb-4">
+    {% if antiguos %}<input type="hidden" name="ver" value="antiguos">{% endif %}
+    <input name="search" value="{{ search }}" placeholder="Buscar asociado, N.º, empresa o correo" aria-label="Buscar" class="input flex-1 min-w-[12rem] sm:max-w-sm"
+           @input="clearTimeout(t); t = setTimeout(() => $refs.f.submit(), 450)"
+           x-init="if ($el.value) { $el.focus(); $el.setSelectionRange($el.value.length, $el.value.length) }">
+    <a href="/billing/facturacion{{ '' if antiguos else '?ver=antiguos' }}" class="btn-ghost text-sm">{{ 'Ver los recientes' if antiguos else 'Ver los anteriores al ' ~ (inicio | format_fecha) }}</a>
   </form>
+  <p class="text-sm text-slate-600 mb-3">{{ filas | length }} {{ 'pagos' if filas | length != 1 else 'pago' }} {{ 'anteriores al ' ~ (inicio | format_fecha) ~ ' o sin fecha: se muestran como referencia, no hace falta corregirlos.' if antiguos else 'por facturar. Elige varios para hacer un solo comprobante, por ejemplo la factura de una empresa.' }}</p>
+
+  {% if filas %}
+  <ul class="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
+    {% for x in filas %}
+    <li class="p-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <label class="flex items-start gap-3 flex-1 min-w-[14rem] cursor-pointer">
+        <input type="checkbox" value="{{ x.clave }}" x-model="elegidos" class="mt-1 w-5 h-5 shrink-0">
+        <span class="min-w-0"><span class="block font-medium text-slate-900">{{ x.nombre }}</span>
+          <span class="block text-sm text-slate-500">Cuota {{ x.periodo }}{{ ' · ' ~ x.titulo | lower if x.tipo != 'principal' }}{{ ' · pagó ' ~ x.empresa if x.empresa }}</span>
+          <span class="block text-sm text-slate-500">{{ 'Pagado el ' ~ (x.fecha_pago | format_fecha) if x.fecha_pago else 'Pagado, sin fecha' }}{{ ' · ' ~ x.medio if x.medio }}</span></span>
+      </label>
+      <span class="font-semibold tabular-nums text-slate-900">{{ x.monto | soles }}</span>
+      <button type="button" class="text-sm text-blue-700 hover:underline px-2 py-2" data-id="{{ x.payment_id }}" @click="$dispatch('pago-abrir', { id: $el.dataset.id })">Ver pago</button>
+      <a href="{{ x.cobrar }}" class="btn-ghost text-sm" data-escribe>Hacer comprobante</a>
+    </li>
+    {% endfor %}
+  </ul>
+  <div x-show="elegidos.length > 0" x-cloak class="sticky bottom-0 mt-3 bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 shadow-lg" data-escribe>
+    <span class="text-sm text-slate-700" x-text="elegidos.length + (elegidos.length === 1 ? ' elegido' : ' elegidos')"></span>
+    <a :href="base + elegidos.join(',')" class="btn-primary text-sm">Hacer un solo comprobante</a>
+  </div>
+  {% else %}
+  <div class="bg-white rounded-xl border border-slate-200 py-12 px-4 text-center text-sm text-slate-500">{{ 'Nada coincide con la búsqueda.' if search else 'Todo lo cobrado tiene su comprobante.' }}</div>
+  {% endif %}
 </div>
-
-<!-- Tabla -->
-{% if pendientes %}
-<div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-  <table class="w-full text-sm">
-    <thead class="bg-slate-50 border-b border-slate-200">
-      <tr>
-        <th class="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Socio</th>
-        <th class="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Concepto</th>
-        <th class="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Monto</th>
-        <th class="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Fecha pago</th>
-        <th class="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Medio</th>
-        <th class="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Empresa</th>
-        <th class="px-4 py-3"></th>
-      </tr>
-    </thead>
-      {% for item in pendientes %}
-      <tbody x-data="{ emitir: false }">
-      <tr class="border-t border-slate-100 hover:bg-slate-50">
-
-        <!-- Socio -->
-        <td class="px-4 py-3">
-          <a href="/members/{{ item.member_id }}" class="font-medium text-slate-800 hover:text-blue-600">{{ item.nombre }}</a>
-          {% if item.email %}
-          <div class="text-xs text-slate-400 font-mono mt-0.5">{{ item.email }}</div>
-          {% endif %}
-        </td>
-
-        <!-- Concepto -->
-        <td class="px-4 py-3">
-          {% if item.tipo == 'principal' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-circle-dollar-to-slot text-[10px]"></i> Cuota anual {{ item.periodo }}
-          </span>
-          {% elif item.tipo == 'cuota' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-calendar-check text-[10px]"></i> Fraccionamiento cuota {{ item.numero }}
-          </span>
-          {% elif item.tipo == 'parcial' %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium bg-purple-50 text-purple-700 px-2 py-0.5 rounded-full">
-            <i class="fa-solid fa-layer-group text-[10px]"></i> Pago parcial {{ item.numero }}
-          </span>
-          {% endif %}
-        </td>
-
-        <!-- Monto -->
-        <td class="px-4 py-3 font-medium text-slate-700">
-          {% if item.monto %}{{ item.monto | soles }}
-          {% elif item.tipo == 'principal' %}<span class="text-xs text-slate-400">Cuota fija</span>
-          {% else %}—{% endif %}
-        </td>
-
-        <!-- Fecha -->
-        <td class="px-4 py-3 text-slate-500">{{ item.fecha_pago | format_fecha }}</td>
-
-        <!-- Medio -->
-        <td class="px-4 py-3 text-slate-500 text-xs">{{ item.medio_pago or '—' }}</td>
-
-        <!-- Empresa -->
-        <td class="px-4 py-3 text-xs">
-          <span class="text-slate-500">{{ item.empresa_pagadora or '—' }}</span>
-          {% if item.sin_datos_pago %}
-          <div class="mt-0.5">
-            <a href="/billing?search={{ item.member_id }}&periodo={{ item.periodo }}"
-               class="inline-flex items-center gap-1 text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5 hover:bg-amber-100 transition-colors"
-               title="Faltan datos de pago. Clic para completarlos en Cobranzas.">
-              <i class="fa-solid fa-triangle-exclamation text-[10px]"></i> Completar datos
-            </a>
-          </div>
-          {% endif %}
-        </td>
-
-        <!-- Acción -->
-        <td class="px-4 py-3 text-right">
-          <button @click="emitir = !emitir"
-            class="text-xs text-blue-600 hover:text-blue-800 font-medium px-3 py-1.5 rounded-lg hover:bg-blue-50 transition-colors whitespace-nowrap">
-            <i class="fa-solid fa-pen-to-square mr-1"></i> Registrar
-          </button>
-        </td>
-      </tr>
-
-      <!-- Fila inline para registrar comprobante -->
-      <tr x-show="emitir" x-cloak class="border-t border-blue-100 bg-blue-50">
-        <td colspan="7" class="px-4 py-3">
-          <form method="post" action="/billing/{{ item.payment_id }}/emitir-comprobante"
-                class="flex flex-wrap items-end gap-3">
-            <input type="hidden" name="tipo"    value="{{ item.tipo }}">
-            <input type="hidden" name="numero"  value="{{ item.numero or '' }}">
-            <input type="hidden" name="periodo" value="{{ periodo }}">
-            <input type="hidden" name="search"  value="{{ search }}">
-
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">N° comprobante SUNAT</label>
-              <input type="text" name="num_comprobante" required placeholder="Ej: B001-00123"
-                class="input text-sm w-48" autofocus>
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">Tipo de comprobante <span class="text-red-500">*</span></label>
-              <select name="tipo_comprobante" required class="input text-sm">
-                <option value="">— Seleccionar —</option>
-                <option value="boleta">Boleta de venta</option>
-                <option value="factura">Factura</option>
-                <option value="recibo">Recibo por honorarios</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">Fecha de emisión SUNAT <span class="text-red-500">*</span></label>
-              <input type="date" name="fecha_emision" required class="input text-sm w-40">
-            </div>
-            <div class="flex flex-col gap-2 self-end">
-              <label class="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
-                <input type="checkbox" name="enviar_email" class="rounded accent-brand-700">
-                Enviar comprobante por email al socio
-              </label>
-              <div class="flex gap-2">
-                <button type="submit" class="btn-primary text-xs py-2">
-                  <i class="fa-solid fa-check mr-1"></i> Guardar
-                </button>
-                <button type="button" @click="emitir = false" class="btn-ghost text-xs py-2">Cancelar</button>
-              </div>
-            </div>
-          </form>
-        </td>
-      </tr>
-      </tbody>
-      {% endfor %}
-  </table>
-</div>
-
-{% else %}
-<div class="bg-white rounded-xl border border-slate-200 py-16 text-center">
-  <i class="fa-solid fa-circle-check text-4xl text-green-400 mb-3"></i>
-  <p class="text-slate-600 font-medium">Sin comprobantes pendientes</p>
-  <p class="text-slate-400 text-sm mt-1">Todos los pagos del período {{ periodo }} tienen comprobante registrado.</p>
-</div>
-{% endif %}
-
 {% endblock %}
+{% block fuera_del_contenido %}{% include "_pago_modal.html" %}{% endblock %}

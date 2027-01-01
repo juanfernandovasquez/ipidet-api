@@ -767,6 +767,7 @@
 <script id="editor-productos" type="application/json">{{ productos_json | tojson }}</script>
 <script id="editor-medios" type="application/json">{{ medios_pago | tojson }}</script>
 <script id="editor-ingreso" type="application/json">{{ ingreso_precarga | tojson }}</script>
+<script id="editor-cobro" type="application/json">{{ cobro_precarga | tojson }}</script>
 <script>
 function editorComprobante() {
   const nuevoForm = () => ({
@@ -828,6 +829,15 @@ function editorComprobante() {
           if (!pre.personas.length) return;
           this.cargarIngreso(pre.personas);
         }
+        // Desde Cobranzas, Fraccionamientos o la ficha: el pago que se va a registrar, ya elegido
+        const cobro = JSON.parse(document.getElementById('editor-cobro').textContent);
+        if (cobro) {
+          u.searchParams.delete('cobrar'); u.searchParams.delete('parte');
+          history.replaceState(null, '', u);
+          this.$nextTick(() => cobro.avisos.forEach(a => avisar(a, 'error')));
+          if (!cobro.personas.length) return;
+          this.cargarCobro(cobro);
+        }
         this.abrir();
       }
     },
@@ -848,6 +858,20 @@ function editorComprobante() {
         else { this.externo = true; this.destinatario = { member_id: '', nombre: uno.nombre, dni: uno.dni }; }
         if (uno.dni) this.consultarDni(uno.dni, uno.member_id ? 'socio' : 'externo');
       }
+    },
+
+    // Si lo paga su empresa (o son varios asociados), factura; si no, boleta a su nombre. Lo que ya se anotó del pago se propone.
+    cargarCobro(c) {
+      const varias = c.personas.length > 1, una = c.personas[0];
+      this.form.tipo = c.empresa || varias ? 'factura' : 'boleta';
+      c.personas.forEach(p => p.lineas.forEach(o => this.alternar(p.member_id, p.nombre, o)));
+      if (c.empresa) this.elegirEmpresa(c.empresa);
+      else if (!varias) this.destinatario = { member_id: una.member_id, nombre: una.nombre, dni: una.dni };
+      c.personas.forEach(p => this.verDeuda(p.member_id));
+      const g = c.pagado;
+      this.form.fecha_pago = g.fecha_pago || ''; this.form.medio_pago = g.medio_pago || ''; this.form.banco_origen = g.banco_origen || '';
+      this.form.constancias[0].operacion = g.operacion || '';
+      if (this.form.tipo === 'factura') this.cargarSiguienteCorrelativo();
     },
 
     // ── Abrir y cerrar ──────────────────────────────────────────
@@ -1039,6 +1063,8 @@ function editorComprobante() {
     alternar(sid, nombre, o) {
       const ya = this.lineaDe(o);
       if (ya) { this.quitarLinea(ya); return; }
+      // Todo el pago reemplaza a «una parte» del mismo pago: no se cobra dos veces
+      if (o.tipo_pago === 'principal') this.lineas = this.lineas.filter(l => !(l.payment_id === o.payment_id && l.tipo_pago === 'parcial' && !l.cuota_numero));
       const datos = { ...this.lineaVacia(), sid, snombre: nombre, sSearch: nombre, pid: o.producto_id, pnombre: o.producto_nombre,
                       pSearchQ: o.producto_nombre, pcode: o.codigo_sunat, afect: o.tipo_afectacion, monto: o.monto, precio: o.precio,
                       dmotivo: o.descuento_motivo || '', payment_id: o.payment_id, tipo_pago: o.tipo_pago, cuota_numero: o.cuota_numero,

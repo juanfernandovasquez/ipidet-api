@@ -687,6 +687,10 @@ def _cuotas_y_comprobantes(p: dict) -> tuple[list[dict], list[dict], list[dict],
                                   "descargar": False, "_id": "", "empresa": ""})
             periodos.append({"periodo": x.get("periodo", ""), "estado": x.get("estado", ""),
                              "etiqueta": catalogos.ESTADOS_PAGO.get(x.get("estado"), (x.get("estado", ""),))[0],
+                             # Su plan de cuotas completo, pagadas y por pagar (fraccionamiento o acuerdo)
+                             "plan": [{"numero": c.get("numero"), "monto": c.get("monto") or 0, "pagada": c.get("estado") == "pagado",
+                                       "vence": c.get("fecha_venc") or "", "pago": c.get("fecha_pago") or ""}
+                                      for c in sorted(x.get("cuotas") or [], key=lambda c: c.get("numero") or 0)],
                              "fecha_pago": x.get("fecha_pago") or "", "empresa": x.get("empresa_pagadora") or "",
                              "comprobantes": comps})
         pago_por_id = {str(x["_id"]): x for x in pagos_socio}

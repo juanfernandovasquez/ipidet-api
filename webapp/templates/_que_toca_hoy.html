@@ -1,0 +1,20 @@
+{# Lo que se debe y lo que toca hacer hoy (recorrido.tablero): igual en Cobranzas y en Fraccionamientos. Cada línea abre lo que cuenta. #}
+<section class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 mb-5 lg:flex lg:gap-8">
+  <div class="lg:w-64 shrink-0">
+    <p class="text-sm text-slate-500">Por cobrar a los asociados</p>
+    <p class="text-3xl font-bold text-slate-900 tabular-nums">{{ tablero.por_cobrar | soles(0) }}</p>
+    <p class="text-sm text-slate-500 mt-1">{{ tablero.socios }} asociado{{ 's' if tablero.socios != 1 }}{% if tablero.vencido %} · <span class="text-red-700">{{ tablero.vencido | soles(0) }} ya vencido</span>{% endif %}</p>
+  </div>
+  <div class="flex-1 min-w-0 mt-4 lg:mt-0">
+    <h2 class="text-sm font-semibold text-slate-800 mb-1">Qué toca hoy</h2>
+    {% if tablero.tareas %}
+    <ul class="grid sm:grid-cols-2 gap-x-6">
+      {% for t in tablero.tareas %}
+      <li><a href="{{ t.url }}" class="flex items-center gap-3 py-2 min-h-[44px] text-sm text-slate-700 hover:text-brand-800 border-b border-slate-100">
+        <span class="w-9 text-right text-base font-semibold tabular-nums {{ 'text-red-700' if t.clave == 'vencidas' else 'text-slate-900' }}">{{ t.n }}</span>
+        <span class="flex-1 min-w-0">{{ t.texto }}</span><i class="fa-solid fa-chevron-right text-xs text-slate-300" aria-hidden="true"></i></a></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="text-sm text-slate-500 py-2"><i class="fa-solid fa-circle-check text-green-700 mr-1"></i>Nada pendiente.</p>{% endif %}
+  </div>
+</section>

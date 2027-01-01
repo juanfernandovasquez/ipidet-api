@@ -69,7 +69,9 @@ class PorFacturar(unittest.TestCase):
     def test_descuento_y_saldo(self):
         self.pago("2025", descuento={"monto": 50.0, "motivo": "Pronto pago", "origen": "manual"})
         self.pago("2026", "parcial", monto_total=350.0, pagos_parciales=[{"numero": 1, "monto": 100.0}])
-        a, b = self.ver()["lineas"]
+        a, b = [x for x in self.ver()["lineas"] if x["grupo"] == "debe"]
+        cuenta = next(x for x in self.ver()["lineas"] if x["grupo"] == "sin_comprobante")   # lo que ya pagó a cuenta
+        self.assertEqual((cuenta["tipo_pago"], cuenta["cuota_numero"], cuenta["monto"]), ("parcial", 1, 100.0))
         self.assertEqual((a["monto"], a["precio"], a["descuento_motivo"]), (300.0, 350.0, "Pronto pago"))
         self.assertEqual((b["monto"], b["precio"]), (250.0, 0))     # el saldo no es un descuento
         self.assertEqual(self.emitir(b).status_code, 200)

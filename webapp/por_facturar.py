@@ -1,12 +1,17 @@
 """Qué se le puede facturar a un socio: lo que debe y lo que ya pagó sin comprobante. Lo muestra el constructor de
 comprobantes al elegir al asociado, para agregarlo con un toque. Solo lee: qué cobra el comprobante lo elige la persona,
-y cada opción ya trae las llaves de su pago (`payment_id`, `tipo_pago`, `cuota_numero`, `producto_id`; R8 y R16)."""
+y cada opción ya trae las llaves de su pago (`payment_id`, `tipo_pago`, `cuota_numero`, `producto_id`; R8 y R16).
+`precarga` abre el constructor ya lleno desde Cobranzas, Fraccionamientos o la ficha del socio: es el único camino para
+registrar un pago (`enlace`)."""
+from bson import ObjectId
+
 from config import catalogos
 from webapp import db as pdb, fraccionamiento, tributos, variables_correo
 
 _CAMPOS = {"periodo": 1, "estado": 1, "producto_id": 1, "cuotas": 1, "monto_objetivo": 1, "monto_total": 1,
            "pagos_parciales": 1, "descuento": 1, "acuerdo": 1, "en_acuerdo": 1, "comprobante_id": 1,
-           "comprobante_emitido": 1, "num_comprobante": 1, "fecha_pago": 1, "medio_pago": 1}
+           "comprobante_emitido": 1, "num_comprobante": 1, "fecha_pago": 1, "medio_pago": 1, "operacion": 1,
+           "banco_origen": 1, "empresa_id": 1}
 
 
 def _ya_en_comprobante(pagos: list[dict], excluir: str) -> dict[tuple, dict]:
@@ -22,7 +27,7 @@ def _ya_en_comprobante(pagos: list[dict], excluir: str) -> dict[tuple, dict]:
             continue
         for it in c.get("items") or []:
             if it.get("payment_id") in pids and not it.get("nc_id"):
-                cuota = it.get("cuota_numero") if it.get("tipo_pago") == "cuota" else None
+                cuota = it.get("cuota_numero") if it.get("tipo_pago") in ("cuota", "parcial") else None
                 out[(it["payment_id"], it.get("tipo_pago"), cuota)] = {
                     "id": str(c["_id"]), "numero": c.get("numero") or "", "borrador": c.get("estado") == "pre_registrado"}
     return out
@@ -67,9 +72,14 @@ def de_socio(member_id: str, excluir: str = "") -> dict:
                 and pdb.CATEGORIA_CUOTA[socio["tipo_socio"]] != prod["tipo"]:
             nota = f"Es asociado {socio['tipo_socio']} y este cobro tiene la cuota de {'filial' if filial else 'ordinario'}: revísalo en Cobranzas."
 
-        def agregar(grupo, tipo_pago, monto, titulo, nombre, detalle="", cuota=None, precio=0.0, motivo=""):
+        def agregar(grupo, tipo_pago, monto, titulo, nombre, detalle="", cuota=None, precio=0.0, motivo="", parte=None):
+            """`parte`: la cuota o el pago parcial ya cobrado, de donde salen su fecha y su medio."""
             impide, enlace = "", ""
-            otro = ocupados.get((pid, tipo_pago, cuota)) or (ocupados.get((pid, "principal", None)) if cuota else None)
+            otro = ocupados.get((pid, tipo_pago, cuota)) or (ocupados.get((pid, "principal", None)) if tipo_pago == "cuota" else None)
+            una_parte = ocupados.get((pid, "parcial", None)) or {}
+            if not otro and tipo_pago == "principal" and una_parte.get("borrador"):
+                otro = una_parte          # hay un borrador por una parte: al emitirlo cambia lo que falta
+            pagado = {k: (parte or p).get(k) or "" for k in ("fecha_pago", "medio_pago", "operacion", "banco_origen")}
             if otro:
                 impide = "Ya tiene un borrador por emitir" if otro["borrador"] else f"Ya tiene el comprobante {otro['numero']}"
                 enlace = (f"/comprobantes?estado=borradores&ver={otro['id']}" if otro["borrador"]
@@ -80,7 +90,8 @@ def de_socio(member_id: str, excluir: str = "") -> dict:
             lineas.append({
                 "clave": f"{pid}|{tipo_pago}|{cuota or ''}", "grupo": grupo, "titulo": titulo, "detalle": detalle, "nota": nota,
                 "impide": impide, "enlace": enlace, "monto": round(float(monto or 0), 2), "precio": round(precio, 2),
-                "descuento_motivo": motivo, "periodo": per, "payment_id": pid, "tipo_pago": tipo_pago, "cuota_numero": cuota,
+                "descuento_motivo": motivo, "periodo": per, "empresa_id": p.get("empresa_id") or "",
+                "pagado": pagado if grupo == "sin_comprobante" else {}, "payment_id": pid, "tipo_pago": tipo_pago, "cuota_numero": cuota,
                 "producto_id": prod_id, "producto_nombre": nombre, "codigo_sunat": prod.get("codigo_sunat") or "",
                 "tipo_afectacion": tributos.por_defecto({"producto_id": prod_id}, tipos) if prod_id else ""})
 
@@ -105,7 +116,7 @@ def de_socio(member_id: str, excluir: str = "") -> dict:
                         f"{nombre} — cuota {c.get('numero')} de {n}",
                         ("Pagada" + (f" el {_fecha(c.get('fecha_pago'))}" if c.get("fecha_pago") else "")) if pagada
                         else (f"Vence el {vence}" if vence else "Fraccionamiento") + (f" · {plan}" if plan.startswith("cuotas") else ""),
-                        cuota=c.get("numero"))
+                        cuota=c.get("numero"), parte=c)
             continue
         if p.get("en_acuerdo"):
             avisos.append(f"La cuota {per} está dentro de su acuerdo de pago: elige la cuota del acuerdo.")
@@ -120,6 +131,10 @@ def de_socio(member_id: str, excluir: str = "") -> dict:
                     f" el {_fecha(p['fecha_pago'])}" if p.get("fecha_pago") else ""), precio=precios.get(prod_id, 0.0),
                     motivo=(p.get("descuento") or {}).get("motivo") or "")
             continue
+        for c in p.get("pagos_parciales") or []:
+            if c.get("monto") and not c.get("comprobante_id") and not c.get("num_comprobante"):
+                agregar("sin_comprobante", "parcial", c["monto"], f"{titulo} · pago parcial {c.get('numero')}", f"{nombre} — pago a cuenta",
+                        "Pagado" + (f" el {_fecha(c.get('fecha_pago'))}" if c.get("fecha_pago") else ""), cuota=c.get("numero"), parte=c)
         saldo = variables_correo.saldo_de_pago(pago, precios)
         if saldo <= 0 and precios.get(prod_id):
             continue
@@ -138,3 +153,64 @@ def de_socio(member_id: str, excluir: str = "") -> dict:
 def _fecha(f) -> str:
     f = str(f or "")[:10]
     return f"{f[8:10]}/{f[5:7]}/{f[:4]}" if len(f) == 10 else ""
+
+
+# ── Un solo camino para registrar un pago: el constructor de comprobantes, ya lleno ──────────────
+
+def clave(payment_id: str, tipo: str = "principal", numero=None) -> str:
+    return f"{payment_id}-{tipo}" + (f"-{numero}" if numero not in (None, "") else "")
+
+
+def enlace(*claves: str, parte: float | None = None) -> str:
+    """Abre el constructor con esos pagos ya puestos. `parte`: solo se paga ese monto a cuenta del pago."""
+    return "/comprobantes?nuevo=1&cobrar=" + ",".join(claves) + (f"&parte={parte:g}" if parte else "")
+
+
+def precarga(texto: str, parte: str = "") -> dict:
+    """{personas: [{member_id, nombre, dni, lineas}], empresa, pagado, avisos} de `?cobrar=<pago>-<tipo>[-<n>],…`.
+    Cada clave se busca en lo que ese socio tiene por facturar hoy: lo que ya tiene comprobante o no existe solo se avisa."""
+    pedidas = []
+    for x in dict.fromkeys(texto.split(",")):
+        p = x.strip().split("-")
+        if len(p) in (2, 3) and ObjectId.is_valid(p[0]) and p[1] in ("principal", "cuota", "parcial") and (len(p) == 2 or p[2].isdigit()):
+            pedidas.append((p[0], p[1], int(p[2]) if len(p) == 3 else None))
+    pedidas = pedidas[:60]
+    pagos = {str(p["_id"]): p for p in pdb.payments_col.find(
+        {"_id": {"$in": [ObjectId(x[0]) for x in pedidas]}}, {"member_id": 1, "empresa_id": 1})}
+    socios = {m["member_id"]: m for m in pdb.members_col.find(
+        {"member_id": {"$in": [p["member_id"] for p in pagos.values()]}}, {"member_id": 1, "nombres": 1, "apellidos": 1, "dni": 1})}
+    personas, avisos, empresas, pagado = [], [], set(), None
+    try:
+        monto_parte = round(float(parte or 0), 2)
+    except ValueError:
+        monto_parte = 0.0
+    for mid in dict.fromkeys(pagos[x[0]]["member_id"] for x in pedidas if x[0] in pagos):
+        m = socios.get(mid)
+        if not m:
+            continue
+        nombre = f"{m.get('apellidos') or ''} {m.get('nombres') or ''}".strip() or mid
+        opciones = {(o["payment_id"], o["tipo_pago"], o["cuota_numero"]): o for o in de_socio(mid)["lineas"]}
+        lineas = []
+        for pid, tipo, n in (x for x in pedidas if x[0] in pagos and pagos[x[0]]["member_id"] == mid):
+            o = opciones.get((pid, tipo, n))
+            if not o or o["impide"]:
+                avisos.append(f"{nombre}: " + (o["impide"] if o else "ese pago ya no está por registrar") + ".")
+                continue
+            if monto_parte and len(pedidas) == 1 and tipo == "principal" and o["grupo"] == "debe":
+                if monto_parte >= o["monto"]:
+                    avisos.append(f"Le falta pagar S/ {o['monto']:,.2f}: se puso ese monto.")
+                else:
+                    o = {**o, "clave": f"{pid}|parcial|", "tipo_pago": "parcial", "monto": monto_parte, "precio": 0, "descuento_motivo": "",
+                         "titulo": f"{o['titulo']} · una parte", "producto_nombre": f"{o['producto_nombre']} — pago a cuenta",
+                         "detalle": f"Paga una parte; le quedarán S/ {o['monto'] - monto_parte:,.2f}"}
+            lineas.append(o)
+            empresas.add(o["empresa_id"])
+            pagado = o["pagado"] if pagado in (None, o["pagado"]) else {}     # solo si todos dicen lo mismo
+        if lineas:
+            personas.append({"member_id": mid, "nombre": nombre, "dni": m.get("dni") or "", "lineas": lineas})
+    empresa = None
+    if len(empresas) == 1 and ObjectId.is_valid(next(iter(empresas))):
+        e = pdb.companies_col.find_one({"_id": ObjectId(next(iter(empresas)))}, {"nombre": 1, "razon_social": 1, "ruc": 1})
+        if e and (e.get("ruc") or "").strip():
+            empresa = {"_id": str(e["_id"]), "nombre": e.get("razon_social") or e.get("nombre") or "", "ruc": e["ruc"]}
+    return {"personas": personas, "empresa": empresa, "pagado": pagado or {}, "avisos": list(dict.fromkeys(avisos))}

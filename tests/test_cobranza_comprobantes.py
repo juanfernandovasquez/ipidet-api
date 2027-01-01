@@ -140,7 +140,7 @@ class CobranzaYComprobantes(unittest.TestCase):
     def test_editar_un_borrador_o_un_credito_no_marca_pagado(self):
         pid = self.socio("IPIDET-0001")
         cid = self.registrar([self.linea_socio("IPIDET-0001")], numero="").json()["id"]
-        self.assertIn("Comprobante en borrador", self.c.get("/billing").text)
+        self.assertIn("Emitir su comprobante", self.c.get("/billing").text)   # el pago dice que falta emitirlo
         comp = db.comprobantes.find_one({"_id": ObjectId(cid)})
         cuerpo = {k: comp.get(k) for k in ("numero", "tipo", "fecha_emision", "monto_total", "items")}
         self.assertEqual(self.c.post(f"/comprobantes/{cid}/update", json={**cuerpo, "medio_pago": "Niubiz"}).status_code, 200)

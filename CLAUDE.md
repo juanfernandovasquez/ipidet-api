@@ -387,8 +387,8 @@ La web pública, el panel, los socios y los pagos comparten servidor y dominio: 
 - **Nunca probar contra APISPERU ni emitir sin autorización expresa del usuario.** Las pruebas sustituyen `sunat_client.httpx`. `/invoice/xml` y `/note/xml` generan el XML sin enviarlo a SUNAT; la consulta `/invoice/status` respondió contra producción aunque el usuario indicó beta (2026-11-27), así que no se usó `/send` en pruebas.
 - **Forma de pago** (`webapp/forma_pago.py`): una factura al crédito guarda `cuotas_credito` [{numero, monto, fecha_venc, estado, fecha_pago}] y se informa a SUNAT con el monto neto pendiente y cada cuota (RS 193-2020). Cada cuota vence después de la emisión y las cuotas suman el pendiente (hoy el total: sin detracción ni pago inicial). El estado (pendiente, vencido, cobrado) se calcula de las cuotas; se cobra por cuota (`POST /comprobantes/{id}/credito/cobrar` con `numero`). Un comprobante antiguo con solo `fecha_vencimiento` es una cuota.
 - **PDF al crédito** (2026-12-20): la cabecera dice «Forma de pago: Crédito - vence …» (o el n.º de cuotas) en vez de «Fecha pago», y debajo del total va «CONDICIONES DE PAGO»: forma, monto neto pendiente (`forma_pago.pendiente`), vencimiento y cada cuota con su estado. El constructor lista las cuotas en la vista previa.
-- **Fecha y método de pago en los correos** (2026-12-20): `forma_pago.fecha_y_medio(comp)` da la fecha real (la del comprobante, sus cuotas cobradas o el depósito conciliado; nunca la del pago del socio, que copia la emisión) y el método (el del comprobante o el de los pagos que salda, por FK). La usan `mailer.tpl_comprobante_pago` (Forma de pago · Fecha de pago · Método de pago; al crédito sin cobrar dice «Pendiente» y el correo se titula «Comprobante emitido» en vez de «Confirmación de pago») y `tpl_comprobante` (envíos desde Cobranzas y Facturación por empresa). Mismas reglas que el Excel de contabilidad.
-- **El correo del comprobante dice de quién es la cuota** (pedido del usuario, 2026-12-23: «no se ve en ningún lugar cuál es el asociado»): `mailer.tpl_comprobante_pago` saluda siempre a la persona (`variables_correo.trato_de`: «Estimado(a) C.P.C. Juan Pérez»; varios = «Estimados asociados»; solo empresa sin asociado = «Estimados señores de …»), dice en una frase quién pagó qué («CANDALL S.A.C. pagó las cuotas de asociado 2025 y 2026 de …») y lista cada asociado con su N.º y cada línea con su asociado. El asunto también (`mailer.asunto_comprobante`: «Factura N° … — Cuota 2026 de Juan Pérez — IPIDET»). **También nombra a quien pagó su ingreso y aún no es socio** (2026-12-28: su factura se emite antes del alta y el correo no decía de quién era): `socios_info` incluye a los admitidos por `postulante_id` (sin `member_id`, con `paga_ingreso`), y el texto dice «la cuota de ingreso y la cuota de asociado 2027 de …». Sin DNI ni celular en el cuerpo (el PDF los lleva). `db.get_comprobante_email_info` arma los datos: socios por FK de las líneas, período por FK al pago, empresa por `empresa_id` (o nombre) y destinatarios sugeridos: **asociados en «Para» y, si paga una empresa con correo registrado (Empresas → contacto), la empresa en copia**; si ningún asociado tiene correo, la empresa en «Para». La ventana «Emitir a SUNAT» muestra esos destinatarios antes de emitir («Para» y «Copia» editables: se quitan con ✕ y se agregan escribiendo el correo y Enter, varios separados por comas; la copia a administración se indica aparte) y manda `to`/`cc` a `/enviar-sunat-docs`, que solo acepta direcciones válidas (`app._re_email`, máx. 15) y, sin ellas, usa las sugeridas. Lo usan el envío al emitir (`/enviar-sunat-docs`), la ventana «Enviar por correo» y, con `tpl_comprobante(…, empresa=)` + `app._correo_de_empresa`, Cobranzas y Facturación por empresa.
+- **Fecha y método de pago en los correos** (2026-12-20): `forma_pago.fecha_y_medio(comp)` da la fecha real (la del comprobante, sus cuotas cobradas o el depósito conciliado; nunca la del pago del socio, que copia la emisión) y el método (el del comprobante o el de los pagos que salda, por FK). La usan `mailer.tpl_comprobante_pago` (Forma de pago · Fecha de pago · Método de pago; al crédito sin cobrar dice «Pendiente» y el correo se titula «Comprobante emitido» en vez de «Confirmación de pago»). Mismas reglas que el Excel de contabilidad.
+- **El correo del comprobante dice de quién es la cuota** (pedido del usuario, 2026-12-23: «no se ve en ningún lugar cuál es el asociado»): `mailer.tpl_comprobante_pago` saluda siempre a la persona (`variables_correo.trato_de`: «Estimado(a) C.P.C. Juan Pérez»; varios = «Estimados asociados»; solo empresa sin asociado = «Estimados señores de …»), dice en una frase quién pagó qué («CANDALL S.A.C. pagó las cuotas de asociado 2025 y 2026 de …») y lista cada asociado con su N.º y cada línea con su asociado. El asunto también (`mailer.asunto_comprobante`: «Factura N° … — Cuota 2026 de Juan Pérez — IPIDET»). **También nombra a quien pagó su ingreso y aún no es socio** (2026-12-28: su factura se emite antes del alta y el correo no decía de quién era): `socios_info` incluye a los admitidos por `postulante_id` (sin `member_id`, con `paga_ingreso`), y el texto dice «la cuota de ingreso y la cuota de asociado 2027 de …». Sin DNI ni celular en el cuerpo (el PDF los lleva). `db.get_comprobante_email_info` arma los datos: socios por FK de las líneas, período por FK al pago, empresa por `empresa_id` (o nombre) y destinatarios sugeridos: **asociados en «Para» y, si paga una empresa con correo registrado (Empresas → contacto), la empresa en copia**; si ningún asociado tiene correo, la empresa en «Para». La ventana «Emitir a SUNAT» muestra esos destinatarios antes de emitir («Para» y «Copia» editables: se quitan con ✕ y se agregan escribiendo el correo y Enter, varios separados por comas; la copia a administración se indica aparte) y manda `to`/`cc` a `/enviar-sunat-docs`, que solo acepta direcciones válidas (`app._re_email`, máx. 15) y, sin ellas, usa las sugeridas. Lo usan el envío al emitir (`/enviar-sunat-docs`), la ventana «Enviar por correo».
 - **Copia:** todo correo con un comprobante lleva copia a `catalogos.copia_comprobantes()` (Configuración → Facturación; vacío = email de la organización). Usar `app._copias()` en cualquier envío nuevo de comprobantes.
 
 ### R15 — Permisos al día: el panel está en desarrollo
@@ -456,7 +456,7 @@ El 90 % de las tareas toca estos archivos:
 |---------|-------------|
 | `webapp/app.py` | Todas las rutas FastAPI (~60 rutas) |
 | `webapp/db.py` | Todas las queries MongoDB para la web (~2300 líneas) |
-| `webapp/templates/billing.html` | Vista de cobranzas: la más compleja, con cuotas y parciales |
+| `webapp/templates/_pago_modal.html` | La ventana de un pago: la misma en Cobranzas, Fraccionamientos, «Sin comprobante» y la ficha del socio (sección 20, «Un pago, un recorrido») |
 | `webapp/templates/fraccionamientos.html` | Vista de fraccionamientos: creación, calendario, emitir comprobante |
 | `webapp/templates/base.html` | Layout, menú, búsqueda global, diálogos, avisos, modal picker |
 | `webapp/static/ipidet.css` / `ipidet.js` | Sistema de diseño y componentes compartidos (ver R11) |
@@ -468,7 +468,7 @@ El 90 % de las tareas toca estos archivos:
 
 | Tarea | Archivos a modificar (en orden) |
 |-------|---------------------------------|
-| Nuevo campo en `payments` | `webapp/db.py` (schema + update_payment) → `webapp/app.py` (ruta POST) → `billing.html` (formulario) |
+| Nuevo campo en `payments` | `webapp/db.py` (schema + update_payment) → `webapp/app.py` (`/api/billing/{id}/update`) → `recorrido.ficha` → `_pago_modal.html` |
 | Nuevo campo en `members` | `webapp/db.py` → `webapp/app.py` → `member.html` + `members.html` |
 | Nueva ruta web | `webapp/app.py` → `webapp/templates/<nuevo>.html` (extiende `base.html`) → su sección en `auth._PATH_MAP` (R15) |
 | Nueva sección del panel | `auth.SECCIONES` + `_PATH_MAP` + menú de `base.html` (+ `ACCIONES` si tiene acciones delicadas) — ver R15 |
@@ -479,8 +479,8 @@ El 90 % de las tareas toca estos archivos:
 | Nuevo período o producto WooCommerce | Solo datos: crear el producto en `/productos` con su ID de WC. **No requiere código** |
 | Nuevo catálogo editable | `config/catalogos.py` (`CATALOGOS`) → se edita solo en `/configuracion` |
 | Nueva integración WooCommerce | `webapp/portal_db.py` + `webapp/portal_router.py` → `webapp/app.py` (webhook route) |
-| Crear/emitir comprobante desde payment | Crear comprobante primero → pasar `comp_id` a `emitir_comprobante()` / `update_cuota()` — ver R7 |
-| Nuevo fraccionamiento | `webapp/app.py` (`POST /fraccionamientos/nuevo`) → `fraccionamientos.html` (modal) |
+| Registrar un pago desde otra pantalla | Enlace al constructor ya lleno: `por_facturar.enlace(clave, …)` (sección 20, «Un pago, un recorrido») |
+| Nuevo fraccionamiento | `fraccionamiento.crear_plan` (`POST /api/fraccionamientos/{id}/plan`) → `_pago_modal.html` |
 
 ---
 
@@ -612,7 +612,7 @@ Para vincular en un formulario:
   }"
 ```
 
-Ya integrado en: `billing.html` (bloque pagos principales y bloque cuotas), `fraccionamientos.html` (cuotas de fraccionamiento).
+Ya integrado en: `_pago_modal.html` («Corregir datos a mano»).
 
 ---
 
@@ -1178,18 +1178,17 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 |----------|---------------|-------------|
 | `base.html` | — | Layout base: menú, barra superior, búsqueda global (Ctrl+K), diálogos, avisos, modal picker |
 | `_head.html` | — | Fuentes, Tailwind y estilos; lo incluyen `base.html` y `login.html` |
-| `_tabs_cobranzas.html` | — | Pestañas compartidas de cobranzas |
+| `_tabs_cobranzas.html` · `_que_toca_hoy.html` · `_pago_modal.html` | — | Pestañas, «Qué toca hoy» (se pide aparte a `/api/cobranza/hoy`) y ventana del pago, compartidas (sección 20) |
 | `dashboard.html` | `/` | Inicio para la dirección (`webapp/inicio.py`, caché de 2 min que se refresca en segundo plano): caja en el banco y meses de egresos que cubre, cobranza del período (vs. el cierre del anterior), por cobrar, socios; **ingresos y egresos por mes y «En qué se fue el dinero» salen solo de los estados de cuenta de Bancos** (abonos y cargos; cada cargo repartido por la categoría de los egresos con que se concilió, o «Por conciliar»; decisión del usuario, 2026-12-22); cobranza y fraccionamientos; Público interesado (no socios, por canal y formularios), la última convocatoria (embudo con entrevistados: requisito «entrevista» marcado), eventos y socios; próximas fechas. Sin lista de pendientes, calidad de datos ni agente (pedido del usuario). Cada bloque con `ve('seccion')` |
 | `members.html` | `/members` | Padrón paginado. Cada columna filtra **lo que muestra** y todas se combinan (`db._FILTRO_CORREO` para el correo principal, `_FILTRO_CORREO_ALT` para los alternos; `sin_valido` = ningún correo funciona); los filtros puestos se ven arriba y se quitan uno por uno. Un filtro nuevo entra a `puestos` y usa el macro `menu`. Pruebas: `tests/test_padron_filtros.py` |
 | `members_graficos.html` | `/members?vista=graficos` | Estadísticas del padrón (`webapp/estadisticas_socios.py`, caché 2 min): año de ingreso (barras) y crecimiento acumulado, antigüedad, edad, profesión, centros de trabajo, dónde ejercen, cuotas por estado, cumpleaños del mes y qué tan completo está el padrón |
 | `member.html` | `/members/{id}` | Ficha del socio (rediseño, 2026-12-30): qué le falta, cuatro tarjetas (cuotas, página web, eventos, último correo) y pestañas que van en la dirección (`#eventos`): Pagos, Eventos (`db.eventos_de_socio`, por `member_id`), Correos (enviados y recibidos, `app._contactos_de_socio`; cada parte solo con su sección: Comunicaciones o Cola), Página web y Comentarios. A la derecha, sus correos y sus datos. Las lecturas van en paralelo (`app._a_la_vez`): un bloque nuevo entra ahí. Cada período se despliega con el pago y sus comprobantes (`db.detalle_comprobantes_de_pagos`, solo por FK) |
-| `billing.html` | `/billing` | Cobranzas: tabla, edición inline, cuotas, parciales |
-| `fraccionamientos.html` | `/fraccionamientos` | Fraccionamientos agrupados por socio; períodos como sub-filas; modal de cuotas por período |
+| `billing.html` | `/billing` | Cobranzas: una fila por socio (tarjetas en el celular); cada año abre la ventana del pago |
+| `fraccionamientos.html` | `/fraccionamientos` | Quién paga en cuotas y cada cuota con su estado; nuevo fraccionamiento y recordatorios |
 | `comprobantes.html` | `/comprobantes` | Comprobantes emitidos (boletas/facturas) |
 | `egresos_reembolsos.html` | `/egresos/reembolsos` | Reembolsos hechos y por hacer a cada persona (sección 30) |
 | `ingresos.html` | `/billing/ingresos` | Dashboard de ingresos por período/fecha |
-| `facturacion.html` | `/billing/facturacion` | Emisión de comprobantes pendientes por socio |
-| `facturacion_empresa.html` | `/billing/facturacion/empresa` | Emisión batch para empresas |
+| `facturacion.html` | `/billing/facturacion` | «Sin comprobante»: lo cobrado que falta facturar; se eligen varios para un solo comprobante |
 | `faqs.html` | `/faqs` | FAQs del agente de email |
 | `marketing.html` | `/marketing` | Stats de marketing: activos, deben, por ubicación |
 | `comunicaciones.html` | `/comunicaciones` | Envío de emails masivos + historial |
@@ -1253,21 +1252,14 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `GET` | `/billing` | Una fila por socio con el período anterior, el de trabajo y, si ya tiene cobros, el siguiente (`db.periodo_siguiente_con_cobros`: quien ingresa a fin de año solo tiene ese y antes no aparecía; filtros `estado_sig`, `comprobante_sig`). «Comprobante en borrador» enlaza al que está por emitir. En la ventana del pago, «Guardar» guarda también la cuota o el parcial abierto, y elegir un comprobante trae su fecha y método de pago. Filtros combinables: `estado_ant` / `estado` (un estado, `con_deuda` o `sin_registro`), `comprobante_ant` / `comprobante_emitido` (`pendiente` = pagado sin comprobante, `emitido`), `empresa` (en cualquiera de los dos períodos), `estado_socio`, `search`. `periodo=<anterior>` manda `estado` a la columna anterior (enlaces de otras pantallas) |
 | `GET` | `/billing/export` | Excel con las mismas filas y filtros, columnas de los dos períodos |
 | `POST` | `/billing/generar-periodo` | Genera registros de pago para todos los socios activos de un período |
-| `POST` | `/billing/{id}/update` | Actualiza pago principal |
-| `POST` | `/billing/{id}/emitir-comprobante` | Marca el comprobante como emitido y registra número |
-| `POST` | `/billing/{id}/cuotas/objetivo` | Define monto objetivo del fraccionamiento |
-| `POST` | `/billing/{id}/cuotas/add` | Agrega cuota |
-| `POST` | `/billing/{id}/cuotas/{n}/update` | Actualiza cuota |
-| `POST` | `/billing/{id}/cuotas/{n}/delete` | Elimina cuota |
+| `POST` | `/api/billing/{id}/update` | Corrige el pago principal (solo los campos que cambiaron, R17) |
+| `GET` | `/api/cobranza/pago/{id}` · `/api/cobranza/hoy` | La ventana de un pago (recorrido, cuotas, datos) · «Qué toca hoy» (HTML) |
+| `POST` | `/api/billing/{id}/descuento` · `/cuotas/…` · `/parciales/…` | Descuento, cuotas y pagos a cuenta (JSON; «Corregir datos a mano») |
 | `GET` | `/billing/ingresos` | Dashboard de ingresos; filtros: fecha_desde, fecha_hasta, medio, empresa, modalidad |
 | `GET` | `/billing/facturacion` | Socios con pago pero sin comprobante emitido |
-| `GET` | `/billing/facturacion/empresa` | Pendientes de facturación para empresas |
-| `POST` | `/billing/facturacion/empresa/guardar` | Emite comprobante batch para una empresa |
-| `GET` | `/api/facturacion/socio-info` | JSON con info del socio para modal de facturación |
 | `GET` | `/fraccionamientos` | Vista agrupada por socio; filtros: search, alerta, periodo (opcional — default = todos) |
-| `POST` | `/fraccionamientos/nuevo` | Crea fraccionamiento + cuotas en batch desde el wizard del modal |
-| `POST` | `/fraccionamientos/{id}/cuotas/generar` | Genera calendario de cuotas automático para un fraccionamiento existente |
-| `POST` | `/fraccionamientos/{id}/cuotas/{n}/emitir-comprobante` | Crea comprobante formal + marca cuota como pagada (atómico) |
+| `GET` | `/api/fraccionamientos/opciones` · `/api/fraccionamientos/{id}/calendario` | Qué puede fraccionar un socio · vista previa de las cuotas (no guarda) |
+| `POST` | `/api/fraccionamientos/{id}/plan` | Crea las cuotas `{cuotas, primera, meses}` o quita el plan `{quitar: true}` (409 si ya se empezó a pagar) |
 | `GET` | `/api/fraccionamientos/recordatorios` | Correos que se podrían enviar hoy (uno por fraccionamiento), con su HTML para revisarlos; no envía nada |
 | `POST` | `/fraccionamientos/enviar-recordatorios` | Envía solo los aprobados; body: `{payment_ids: [...]}` |
 
@@ -1539,18 +1531,7 @@ delete_pago_parcial(payment_id: str, numero: int)
 
 ### Facturación
 
-```python
-get_comprobantes_pendientes(periodo: str, search: str = "") → docs[]
-emitir_comprobante(payment_id: str, tipo: str,  # tipo: "principal"|"cuota"|"parcial"
-                   numero: int | None, num_comprobante: str,
-                   tipo_comprobante: str, fecha_emision: str = "",
-                   comprobante_id: str = None)   # ← FK a comprobantes._id (ver R7)
-  # ORDEN REQUERIDO: crear comprobante primero → pasar comp_id → llamar emitir_comprobante
-emitir_comprobante_batch(items: list, num_comprobante: str,
-                         tipo_comprobante: str, fecha_emision: str)
-mark_payment_empresa(payment_id: str, empresa: str, num_comprobante: str,
-                     tipo_comprobante: str, fecha_emision: str)
-```
+Un pago se factura solo desde el constructor de Comprobantes (`create_comprobante` → `sync_comprobante_to_payments`, por FK). Ver «Un pago, un recorrido» (sección 20).
 
 ### Comprobantes
 
@@ -1862,7 +1843,6 @@ Normalización que aplica:
 
 ## 16. Decisiones de diseño relevantes {#diseno}
 
-- **Múltiples `<tbody>` por tabla:** En `billing.html` cada pago usa su propio `<tbody x-data='billingRow(...)'>` para compartir estado Alpine.js entre el `<tr>` de datos y el `<tr>` de edición. En `fraccionamientos.html` cada socio usa su propio `<tbody>` que agrupa sus filas de período. Múltiples `<tbody>` por tabla es HTML5 válido. → ver R2.
 - **`_sync_estado_from_cuotas` nunca cambia a `"pagado"`:** Ese cambio es siempre manual. → ver sección 7.2 para la máquina de estados completa.
 - **Soft delete en FAQs:** `active: false` desactiva sin borrar, para mantener historial de aprendizaje del agente.
 - **Soft delete en comprobantes:** `estado: "anulado"` en lugar de borrar físicamente.
@@ -1870,7 +1850,7 @@ Normalización que aplica:
 - **`payments.num_comprobante` vs `payments.comprobante_id`:** `num_comprobante` es el número de texto para display (legacy, mantenido por compatibilidad). `comprobante_id` es la FK ObjectId a `comprobantes._id` — úsalo para joins. Ambos se escriben juntos. → ver R7 y sección 7.5.
 - **FK pattern — comprobantes ↔ payments ↔ companies:** Todas las relaciones entre colecciones usan ObjectId FKs (`comprobante_id`, `empresa_id`, `payment_id`) almacenados como strings. Los campos de texto (`empresa_pagadora`, `num_comprobante`) se mantienen como fallback de display pero no deben usarse como join key.
 - **Auto-resolución de `empresa_id`:** `update_payment` y `create_comprobante` resuelven `empresa_id` automáticamente cuando se pasa `empresa` (nombre). El llamador no necesita pasar `empresa_id` explícitamente.
-- **`comprobante_id` debe pasarse explícitamente:** A diferencia de `empresa_id`, `comprobante_id` no se puede auto-resolver en el momento de escribir el pago (el comprobante se crea en la misma request). Orden obligatorio: (1) crear comprobante con `create_comprobante()` → obtener `comp_id`, (2) pasar `comp_id` a `emitir_comprobante()` o `update_cuota()`. → ver R7.
+- **`comprobante_id` debe pasarse explícitamente:** A diferencia de `empresa_id`, `comprobante_id` no se puede auto-resolver en el momento de escribir el pago (el comprobante se crea en la misma request). Orden obligatorio: (1) crear comprobante con `create_comprobante()` → obtener `comp_id`, (2) pasar `comp_id` a `update_payment()` o `update_cuota()`. → ver R7.
 - **`sync_comprobante_to_payments` — fast vs slow path:** Si `items[].payment_id` + `items[].tipo_pago` presentes → FK directa O(1). Si no → inferencia por nombre de producto (frágil, solo para documentos históricos). El fast path es el único camino correcto para documentos nuevos.
 - **Auto-sync en `update_comprobante`:** Editar un comprobante propaga los cambios a los `payments` vinculados automáticamente. No hay botón "Sincronizar" en la UI.
 - **`migrate_fks.py` para datos históricos:** Backfill idempotente de todos los campos FK en documentos pre-existentes. Corre solo cuando hay datos sin migrar; no toca estados ni montos.
@@ -2148,9 +2128,19 @@ get_webinar_registrants(webinar_id) → list # registrantes (nombre, email, ¿as
 ---
 
 ### Fraccionamiento (`webapp/fraccionamiento.py`, decisiones del usuario 2026-12-20)
-Plan con total fijo = `monto_a_cobrar` del pago, en 2 o 3 cuotas iguales (`config.fraccionamiento_config`: max_cuotas, min_cuotas, tipos_producto = solo la cuota anual de Lima). `crear_plan` es el único camino (panel: «Nuevo fraccionamiento» y «Generar»; web: Mi cuenta → Cuotas → «N cuotas de S/ X», solo el período actual). `add_cuota`/`add_cuotas_batch` rechazan pasar el tope o el total. Cada cuota se cobra en Fraccionamientos → «Registrar cobro y preparar comprobante» (`POST /fraccionamientos/{id}/cuotas/{n}/cobrar`: fecha, medio, N.º de operación) → borrador de plataforma de SU comprobante (boleta al socio o factura si la paga su empresa) y se abre su emisión. En la web una cuota de fraccionamiento se paga con tarjeta (decisión del usuario, 2026-12-27), depósito o transferencia (`medio_permitido_web`). WooCommerce (se retira, pero aún recibe pagos): un pago de cuota marca la siguiente cuota pendiente del mismo monto en vez de agregar otra; si no coincide, la agrega con `revisar`. **Tablero** en Fraccionamientos («Qué toca hoy», `fraccionamiento.tablero`): vencen en 7 días, vencidas, cobradas sin comprobante, comprobantes por emitir y sin conciliar en el banco. **Recordatorios al socio: siempre con aprobación** (decisión del usuario, 2026-12-22: «yo manualmente tengo que aprobar el envío y poder ver qué se les enviaría»). No hay envío automático ni interruptor para encenderlo: no agregarlo. Botón «Recordatorios» → `fraccionamiento.propuestas_recordatorio()`: un correo por fraccionamiento con sus cuotas pendientes vencidas o que vencen en `config.fraccionamiento_config.dias_antes` días (editable en la misma pantalla), el correo exacto (`_correo_recordatorio`), el destinatario y cuándo se avisó cada cuota (`cuotas[].avisado_el`). Nada viene marcado; el equipo marca, ve el correo y confirma. `enviar_recordatorios(payment_ids)` envía solo esos, con el mismo contenido, marca `avisado_el` y deja constancia en `payments.recordatorios` [{fecha, usuario, email, cuotas, asunto}]. Nunca a una deuda a cargo de su empresa.
+Plan con total fijo = `monto_a_cobrar` del pago, en 2 o 3 cuotas iguales (`config.fraccionamiento_config`: max_cuotas, min_cuotas, tipos_producto = solo la cuota anual de Lima). `crear_plan` es el único camino (panel: «Pagar en cuotas» en la ventana del pago, con vista previa; web: Mi cuenta → Cuotas → «N cuotas de S/ X», solo el período actual); `deshacer_plan` lo quita mientras ninguna cuota se haya pagado ni facturado. `add_cuota`/`add_cuotas_batch` rechazan pasar el tope o el total. Cada cuota se cobra con su comprobante, en el constructor. En la web una cuota de fraccionamiento se paga con tarjeta (decisión del usuario, 2026-12-27), depósito o transferencia (`medio_permitido_web`). WooCommerce (se retira, pero aún recibe pagos): un pago de cuota marca la siguiente cuota pendiente del mismo monto en vez de agregar otra; si no coincide, la agrega con `revisar`. **Recordatorios al socio: siempre con aprobación** (decisión del usuario, 2026-12-22: «yo manualmente tengo que aprobar el envío y poder ver qué se les enviaría»). No hay envío automático ni interruptor para encenderlo: no agregarlo. Botón «Recordatorios» → `fraccionamiento.propuestas_recordatorio()`: un correo por fraccionamiento con sus cuotas pendientes vencidas o que vencen en `config.fraccionamiento_config.dias_antes` días (editable en la misma pantalla), el correo exacto (`_correo_recordatorio`), el destinatario y cuándo se avisó cada cuota (`cuotas[].avisado_el`). Nada viene marcado; el equipo marca, ve el correo y confirma. `enviar_recordatorios(payment_ids)` envía solo esos, con el mismo contenido, marca `avisado_el` y deja constancia en `payments.recordatorios` [{fecha, usuario, email, cuotas, asunto}]. Nunca a una deuda a cargo de su empresa.
 
 **Acuerdos de pago de varios años** (decisión del usuario, 2026-12-22; pocos casos heredados, no se crean desde pantalla): la plataforma no tiene años anteriores a 2025, así que el acuerdo se guarda en el pago del **último año que cubre** con todas sus cuotas reales (el socio ve «cuota 7 de 9»), `monto_objetivo` = total acordado y `acuerdo` = {cubre: [{periodo, monto, payment_id?}] en orden del más antiguo al más nuevo, nota, registrado_por}. Los años anteriores a la plataforma van solo como `periodo` + `monto` (sin `payment_id`). Cada otro año de la plataforma que cubre lleva `en_acuerdo` = FK al pago del acuerdo, no tiene cuotas propias, no sale aparte en Fraccionamientos ni se cobra en Mi cuenta (saldo 0) y pasa a «pagado» solo (`db._sync_acuerdo`) cuando lo cobrado alcanza su parte. El tope de cuotas (`max_cuotas`) no aplica a un acuerdo; el total sí. `fraccionamiento.descripcion_plan` da «cuotas 2023, 2024 y 2025» para correos y la página web. Los acuerdos vigentes se cargaron una vez con lo pactado por correo (script fuera del repositorio: tiene datos de socios); un año que no entra en el acuerdo se cobra aparte.
+
+### Un pago, un recorrido (`webapp/recorrido.py`, pedido del usuario, 2026-12-31: «quiero todo, como un ecosistema… e incluso el frontend»)
+
+Cobranzas, Fraccionamientos, «Sin comprobante», la ficha del socio y «Qué toca hoy» leen lo mismo: `recorrido.de_pagos` calcula, solo por FK, en qué paso está cada pago (**pago → comprobante → banco**), cada una de sus partes (pago completo, cuota o pago a cuenta) y qué sigue. Nada se guarda.
+- **Un pago se registra en un solo lugar: el constructor de Comprobantes.** Las demás pantallas lo abren ya lleno con `por_facturar.enlace(clave, …)` → `/comprobantes?nuevo=1&cobrar=<payment_id>-<principal|cuota|parcial>[-n][,…]` (`&parte=100` = pagó solo una parte). No volver a poner formularios de «marcar pagado» ni a escribir el número a mano en otra pantalla. Por eso cobrar una cuota pide permiso de Cobranzas; armar el plan, el de Fraccionamientos.
+- **Pago a cuenta:** su línea lleva `tipo_pago: "parcial"`; con `cuota_numero` liga el pago a cuenta que ya existe (no agrega otro).
+- **La ventana del pago** (`_pago_modal.html`, evento `pago-abrir` {id, seccion} o `?pago=<id>`): recorrido, registrar, pagar una parte, armar o quitar cuotas, descuento y «Corregir datos a mano» (solo para arreglar, exonerar o dejar de cobrar; manda solo lo que cambió).
+- **«Qué toca hoy»** (`recorrido.tablero`): cada línea abre exactamente lo que cuenta y solo se ve con permiso de esa sección. Comprobantes y banco se miran desde `recorrido.INICIO` (nov. 2026); lo anterior se ve en «Ver los anteriores», sin pedir que se corrija.
+- **Mi cuenta** muestra cuánto debe, el próximo vencimiento y su plan de cuotas completo.
+- Pruebas: `tests/test_recorrido.py`, `tests/test_por_facturar.py`.
 
 ## 21. Campañas y envíos programados {#campanias}
 

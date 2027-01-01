@@ -85,8 +85,6 @@ class GuardarNoBorra(unittest.TestCase):
         pid = self.pago(estado="fraccionamiento", cuotas=self.cuotas(), monto_objetivo=300)
         self.comprobante({"payment_id": pid, "tipo_pago": "cuota", "cuota_numero": 3})
         self.assertEqual(self.c.post(f"/api/billing/{pid}/cuotas/3/delete").status_code, 409)
-        r = self.c.post(f"/billing/{pid}/cuotas/3/delete", data={"redirect_to": "/fraccionamientos"})
-        self.assertIn("error=", r.headers["location"])
         r = self.c.post(f"/api/billing/{pid}/cuotas/1/delete").json()
         self.assertEqual([q["numero"] for q in r["cuotas"]], [2, 3])      # la 3 tiene comprobante: no se renumera
         db.comprobantes.delete_many({})

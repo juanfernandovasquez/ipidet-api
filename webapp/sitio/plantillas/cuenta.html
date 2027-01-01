@@ -97,7 +97,8 @@
         {% call renglon('micro', e.titulo, (e.fecha | fecha).larga) %}<a class="btn btn--borde btn--chico" href="{{ B }}/eventos/{{ e._id }}">Ver</a>{% endcall %}
       {% endfor %}
       {% if persona.socio and por_pagar %}
-        {% call renglon('calendario', 'Tienes cuotas pendientes', por_pagar | length ~ ' por pagar') %}<button class="btn btn--borde btn--chico" type="button" data-ir-pestana="p-cuotas">Ver cuotas</button>{% endcall %}
+        {% set debe_total = por_pagar | selectattr('monto') | sum(attribute='monto') %}{% set vences = por_pagar | selectattr('vence') | map(attribute='vence') | sort | list %}
+        {% call renglon('calendario', ('Tienes ' ~ (debe_total | soles) ~ ' por pagar') if debe_total else 'Tienes cuotas pendientes', ((('Venció el ' if vences[0] < hoy else 'Próximo vencimiento: ') ~ (vences[0] | fecha).larga) if vences else ('1 cuota pendiente' if por_pagar | length == 1 else por_pagar | length ~ ' cuotas pendientes'))) %}<button class="btn btn--borde btn--chico" type="button" data-ir-pestana="p-cuotas">Ver cuotas</button>{% endcall %}
       {% elif persona.socio %}
         {{ renglon('check', 'No tienes cuotas pendientes') }}
       {% endif %}
@@ -190,6 +191,11 @@
       {% for p in periodos %}
         {% set detalle = [('Pagada el ' ~ (p.fecha_pago | fecha).larga) if p.fecha_pago and p.estado == 'pagado' else '', ('Pagó ' ~ p.empresa) if p.empresa else ''] | select | join(' · ') %}
         {% call renglon('recibo', 'Cuota ' ~ p.periodo, detalle) %}<span class="estado {% if p.estado not in ('pagado', 'exonerado', 'no_aplica') %}estado--pendiente{% endif %}">{{ p.etiqueta }}</span>{% endcall %}
+        {% if p.plan %}
+        <ol class="plan-cuotas" aria-label="Tus cuotas de {{ p.periodo }}">
+          {% for c in p.plan %}<li class="{{ 'plan-cuotas__ok' if c.pagada }}"><strong class="num">{{ c.monto | soles }}</strong> <span>{% if c.pagada %}{{ i('check') }} Pagada{% if c.pago %} el {{ (c.pago | fecha).larga }}{% endif %}{% elif c.vence %}{{ 'Venció' if c.vence < hoy else 'Vence' }} el {{ (c.vence | fecha).larga }}{% else %}Por pagar{% endif %}</span></li>{% endfor %}
+        </ol>
+        {% endif %}
         {% for k in p.comprobantes %}
         <div class="comprobante-cuota">
           <span>{{ i('recibo') }} {{ (k.tipo or 'comprobante') | capitalize }} <strong class="num">{{ k.numero }}</strong>{% if k.fecha %} · emitida el {{ (k.fecha | fecha).larga }}{% endif %}{% if k.parte and k.parte != 'Pago' %} · {{ k.parte }}{% endif %}{% if k.empresa %} · a nombre de {{ k.empresa }}{% endif %}</span>

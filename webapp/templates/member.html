@@ -275,10 +275,7 @@
         <h2 class="font-semibold text-slate-800 flex items-center gap-2">
           <i class="fa-solid fa-money-bill-wave text-slate-500"></i> Historial de pagos
         </h2>
-        {% if ve('billing') %}<a href="/billing?search={{ member.member_id }}"
-           class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-lg transition-colors">
-          <i class="fa-solid fa-pen-to-square text-[11px]"></i> Editar en Cobranzas
-        </a>{% endif %}
+        {% if ve('billing') %}<a href="/billing?search={{ member.member_id }}" class="text-sm text-blue-700 hover:underline">Ver en Cobranzas</a>{% endif %}
       </div>
 
       {% if member.payments %}
@@ -298,11 +295,7 @@
           <span class="font-semibold text-slate-700 text-sm w-10 shrink-0">{{ p.periodo }}</span>
           <div class="flex-1 min-w-0">
             {% if p.estado == 'fraccionamiento' and cuotas_total_count > 0 %}
-              <a href="/fraccionamientos?search={{ p.get('member_id','') }}&periodo={{ p.periodo }}"
-                 class="badge badge-amber hover:bg-amber-200 transition-colors">
-                Fracc. {{ cuotas_pagadas_count }}/{{ cuotas_total_count }}
-                <i class="fa-solid fa-arrow-up-right-from-square text-[8px] ml-0.5"></i>
-              </a>
+              <span class="badge badge-amber">En cuotas · {{ cuotas_pagadas_count }} de {{ cuotas_total_count }}</span>
             {% elif p.estado == 'parcial' and p.get('monto_total') %}
               <span class="badge badge-blue">Parcial {{ monto_pagado_sum | soles(0) }}/{{ p.monto_total | int }}</span>
             {% else %}
@@ -321,6 +314,13 @@
 
         {# ── Desplegable: detalle del pago y de su comprobante ── #}
         <div x-show="abierto" x-cloak x-transition.opacity class="border-t border-slate-200 bg-white px-4 py-3 space-y-3 text-sm">
+          {% set rc = recorridos.get(p._id | string) %}
+          {% if rc %}
+          <div class="flex flex-wrap items-center gap-2">
+            {% if rc.siguiente.url and rc.siguiente.clase in ('cobrar', 'hacer') and ve('billing') %}<a href="{{ rc.siguiente.url }}" class="btn-primary text-sm" data-escribe>{{ rc.siguiente.texto }}</a>{% elif rc.siguiente.clase == 'espera' %}<span class="text-sm text-slate-600">{{ rc.siguiente.texto }}</span>{% endif %}
+            <button type="button" class="btn-ghost text-sm" data-id="{{ p._id | string }}" @click="$dispatch('pago-abrir', { id: $el.dataset.id })">Abrir el pago</button>
+          </div>
+          {% endif %}
           {# Datos del pago #}
           <dl class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
             <div><dt class="text-slate-400">Concepto</dt>
@@ -436,7 +436,6 @@
           {% else %}
           <p class="text-xs text-slate-400">
             <i class="fa-solid fa-file-circle-xmark mr-1"></i> Este período no tiene comprobante registrado.
-            <a href="/billing?search={{ member.member_id }}" class="text-blue-600 hover:underline ml-1">Vincular en Cobranzas</a>
           </p>
           {% endfor %}
         </div>
@@ -1232,4 +1231,4 @@ function memberPage() {
 {% endif %}
 
 {% endblock %}
-{% block fuera_del_contenido %}{% include "_baja_modal.html" %}{% endblock %}
+{% block fuera_del_contenido %}{% include "_baja_modal.html" %}{% include "_pago_modal.html" %}{% endblock %}

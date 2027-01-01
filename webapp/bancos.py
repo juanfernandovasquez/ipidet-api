@@ -2229,10 +2229,12 @@ def estado_cobro(d: dict, meses: list) -> str:
     return "sin_deposito" if any(a <= fecha <= b for a, b in meses) else "sin_estado"
 
 
-def control_comprobantes(anio: str = "") -> dict:
+def control_comprobantes(anio: str = "", desde: str = "") -> dict:
     """Cada comprobante vigente del año en un solo grupo (GRUPOS_COBRO). Meta: «Sin depósito» en cero.
-    Solo lectura: lo marcan las personas (ligar en el banco, «por cobrar» o «cobrado fuera del banco»)."""
+    Solo lectura: lo marcan las personas (ligar en el banco, «por cobrar» o «cobrado fuera del banco»).
+    `desde`: solo lo cobrado desde esa fecha («Qué toca hoy» de Cobranzas mira desde nov. 2026)."""
     from webapp import db as pdb, forma_pago
+    desde = desde if re.fullmatch(r"\d{4}-\d{2}-\d{2}", desde or "") else ""
     anio = anio if re.fullmatch(r"\d{4}", anio or "") else _ahora().strftime("%Y")
     meses = [(e["desde"], e["hasta"], str(e["_id"])) for e in estados_col.find({}, {"desde": 1, "hasta": 1})]
     docs = list(pdb.comprobantes_col.find(
@@ -2247,6 +2249,8 @@ def control_comprobantes(anio: str = "") -> dict:
     grupos = {k: [] for k in GRUPOS_COBRO}
     for d in docs:
         fecha = _fecha_cobro(d)
+        if desde and fecha < desde:
+            continue
         credito_pendiente = forma_pago.es_credito(d) and any(c["estado"] != "pagado" for c in forma_pago.cuotas_de(d))
         mes = next((m for m in meses if m[0] <= fecha <= m[1]), None)
         if d.get("en_banco"):
@@ -2269,7 +2273,7 @@ def control_comprobantes(anio: str = "") -> dict:
     for filas in grupos.values():
         filas.sort(key=lambda f: f["fecha"])
     anios = sorted({str(e["desde"])[:4] for e in estados_col.find({}, {"desde": 1})} | {anio}, reverse=True)
-    return {"anio": anio, "grupos": grupos, "info": GRUPOS_COBRO, "total": len(docs), "anios": anios,
+    return {"anio": anio, "grupos": grupos, "info": GRUPOS_COBRO, "total": sum(map(len, grupos.values())), "anios": anios, "desde": desde,
             "totales": {k: {"n": len(v), "monto": round(sum(f["monto"] for f in v), 2)} for k, v in grupos.items()}}
 
 
@@ -2293,10 +2297,10 @@ def quitar_marca_cobro(comp_id: str) -> None:
 
 
 @router.get("/bancos/comprobantes", response_class=HTMLResponse)
-def ver_control_comprobantes(request: Request, anio: str = ""):
+def ver_control_comprobantes(request: Request, anio: str = "", desde: str = ""):
     from webapp.app import templates, _ctx
     return templates.TemplateResponse(request, "bancos_comprobantes.html", _ctx(
-        request, ctl=control_comprobantes(anio), motivos=catalogos.get_catalogo("motivos_cobro_fuera_banco")))
+        request, ctl=control_comprobantes(anio, desde), motivos=catalogos.get_catalogo("motivos_cobro_fuera_banco")))
 
 
 @router.post("/bancos/comprobantes/{comp_id}/marcar")

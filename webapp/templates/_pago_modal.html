@@ -1,0 +1,339 @@
+{# La ventana de un pago: la misma en Cobranzas, Fraccionamientos y la ficha del socio.
+   Se abre con  $dispatch('pago-abrir', { id })  o con ?pago=<id> en la dirección. Lee todo al abrirse (webapp/recorrido.py).
+   Un pago se registra SIEMPRE con su comprobante (el constructor, ya lleno); «Corregir a mano» es solo para arreglar datos.
+   Va dentro de {% block fuera_del_contenido %}. Necesita `motivos_descuento`. #}
+<div id="ventana-pago" class="ventana" x-data="ventanaPago()" x-show="abierta" x-cloak
+     data-estados='{{ status_labels | tojson }}' data-medios='{{ medios_pago | tojson }}' data-bancos='{{ bancos | tojson }}'
+     @pago-abrir.window="abrir($event.detail.id, $event.detail.seccion)" @comprobante-picked.window="elegido($event.detail)"
+     @keydown.escape.window="if (abierta && !$store.picker.open && !$store.dialogo.abierto) cerrar()" @click.self="cerrar()">
+  <div class="ventana-caja max-w-2xl" role="dialog" aria-modal="true" aria-labelledby="pago-titulo">
+    <div class="ventana-cabecera">
+      <div class="flex-1 min-w-0">
+        <h2 id="pago-titulo" class="font-semibold text-slate-900 truncate" x-text="p ? p.nombre : 'Pago'"></h2>
+        <p class="text-sm text-slate-500" x-show="p"><span x-text="p && 'Cuota ' + p.periodo"></span> · <span class="font-mono text-xs" x-text="p && p.member_id"></span></p>
+      </div>
+      <button type="button" class="ventana-x" @click="cerrar()" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+
+    <div class="ventana-cuerpo">
+      <p x-show="!p && !error" class="py-10 text-center text-sm text-slate-500"><i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Leyendo el pago…</p>
+      <p x-show="error" class="py-10 text-center text-sm text-red-700" x-text="error"></p>
+
+      <template x-if="p">
+        <div class="space-y-5">
+          <!-- Cuánto y en qué paso está -->
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p class="text-2xl font-bold text-slate-900 tabular-nums" x-text="soles(p.saldo > 0 && !p.a_cargo ? p.saldo : p.vale)"></p>
+              <p class="text-sm text-slate-500" x-text="resumenMonto()"></p>
+            </div>
+            <span class="badge" :class="'badge-' + p.etiqueta[1]" x-text="p.etiqueta[0] + (esPlan ? ' · ' + p.pagadas + ' de ' + p.partes.length : '')"></span>
+          </div>
+          <ol class="grid grid-cols-3 gap-2" x-show="p.pasos.length">
+            <template x-for="s in p.pasos" :key="s.nombre">
+              <li class="rounded-lg border px-2 sm:px-3 py-2 text-xs sm:text-sm whitespace-nowrap" :class="s.estado === 'listo' ? 'border-green-200 bg-green-50 text-green-800' : 'border-slate-200 text-slate-600'">
+                <i class="mr-1" :class="s.estado === 'listo' ? 'fa-solid fa-circle-check' : (s.estado === 'parte' ? 'fa-solid fa-circle-half-stroke' : 'fa-regular fa-circle')"></i><span x-text="s.nombre"></span>
+                <span class="sr-only" x-text="{ listo: 'listo', parte: 'en parte', falta: 'falta' }[s.estado]"></span>
+              </li>
+            </template>
+          </ol>
+
+          <!-- Lo que cambia cómo se cobra -->
+          <div class="space-y-2 text-sm" x-show="p.a_cargo || p.por_verificar || p.credito_sin_cobrar || p.en_acuerdo || p.acuerdo.length || p.socio_retirado || (p.descuento && !p.descuento.confirmado)">
+            <p x-show="p.a_cargo" class="rounded-lg bg-blue-50 text-blue-900 px-3 py-2">Lo debe <strong x-text="p.a_cargo && (p.a_cargo.empresa || 'su empresa')"></strong> por la factura al crédito <span class="font-mono" x-text="p.a_cargo && p.a_cargo.numero"></span>. Al asociado no se le cobra ni se le avisa.</p>
+            <p x-show="p.por_verificar" class="rounded-lg bg-blue-50 text-blue-900 px-3 py-2">Informó este pago en la página web. Verifícalo en Pagos web: se registra solo al confirmarlo.</p>
+            <p x-show="p.credito_sin_cobrar" class="rounded-lg bg-amber-50 text-amber-900 px-3 py-2">Figura pagado, pero su factura al crédito <span class="font-mono" x-text="p.credito_sin_cobrar && p.credito_sin_cobrar.numero"></span> sigue por cobrar.</p>
+            <p x-show="p.en_acuerdo" class="rounded-lg bg-slate-100 text-slate-700 px-3 py-2">Este año se paga dentro de un acuerdo de varios años.</p>
+            <p x-show="p.acuerdo.length" class="rounded-lg bg-slate-100 text-slate-700 px-3 py-2">Acuerdo de pago que cubre <span x-text="p.acuerdo.join(', ')"></span>.</p>
+            <p x-show="p.socio_retirado" class="rounded-lg bg-slate-100 text-slate-700 px-3 py-2">Ya no es asociado: fue retirado del padrón.</p>
+            <p x-show="p.descuento && !p.descuento.confirmado" class="rounded-lg bg-amber-50 text-amber-900 px-3 py-2">Su comprobante cobró <span x-text="p.descuento && soles(p.descuento.monto)"></span> menos que el precio. Confirma el motivo en «Descuento» o quítalo.</p>
+          </div>
+
+          <!-- Lo que toca ahora, cuando no es de una parte en especial -->
+          <a x-show="p.siguiente.url && !p.partes.some(x => x.sigue.url === p.siguiente.url)" :href="p.siguiente.url" class="btn-primary w-full min-h-[46px]" x-text="p.siguiente.texto"></a>
+
+          <!-- El pago o sus cuotas, cada una con su recorrido -->
+          <section x-show="p.partes.length">
+            <div class="flex items-center justify-between gap-2 mb-2" x-show="esPlan">
+              <h3 class="text-sm font-semibold text-slate-800">Cuotas</h3>
+              <span x-show="p.vencidas" class="badge badge-red" x-text="p.vencidas + (p.vencidas === 1 ? ' vencida' : ' vencidas')"></span>
+            </div>
+            <ul class="border border-slate-200 rounded-xl divide-y divide-slate-100">
+              <template x-for="x in p.partes" :key="x.clave">
+                <li class="p-3">
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <div class="flex-1 min-w-[10rem]">
+                      <p class="text-sm font-medium text-slate-900"><span x-text="x.titulo"></span> · <span class="tabular-nums" x-text="soles(x.monto)"></span></p>
+                      <p class="text-xs" :class="x.vencida ? 'text-red-700' : 'text-slate-500'" x-text="cuando(x)"></p>
+                      <p class="text-xs text-slate-500 mt-0.5" x-show="x.comprobante">
+                        <a x-show="x.comprobante && x.comprobante.url" :href="x.comprobante && x.comprobante.url" class="text-blue-700 hover:underline" x-text="comprobante(x)"></a>
+                        <span x-show="x.comprobante && !x.comprobante.url" x-text="comprobante(x)"></span>
+                        <span x-show="x.comprobante && x.comprobante.banco" x-text="x.comprobante && ' · ' + banco(x.comprobante)"></span>
+                      </p>
+                    </div>
+                    <template x-if="p.puede.cobrar && x.sigue.url && !bloqueado">
+                      <a :href="x.sigue.url" class="w-full sm:w-auto" :class="x.clave === principal ? 'btn-primary' : 'btn-ghost'" x-text="x.sigue.clase === 'listo' ? 'Hacer comprobante' : x.sigue.texto"></a>
+                    </template>
+                    <span x-show="!x.sigue.url && x.sigue.clase === 'listo'" class="text-green-700 text-sm"><i class="fa-solid fa-circle-check"></i> Completo</span>
+                  </div>
+                </li>
+              </template>
+            </ul>
+            <!-- Pagó solo una parte -->
+            <div x-show="p.puede.cobrar && porCobrar && !bloqueado" class="mt-2">
+              <button type="button" x-show="!verParte" @click="verParte = true" class="text-sm text-blue-700 hover:underline py-1">Pagó solo una parte</button>
+              <form x-show="verParte" class="flex flex-wrap items-end gap-2" @submit.prevent="pagarParte()">
+                <div><label class="block text-xs text-slate-600 mb-1" for="pago-parte">Cuánto pagó (S/)</label>
+                  <input id="pago-parte" type="number" step="0.01" min="0.01" inputmode="decimal" x-model="parte" class="input w-36"></div>
+                <button type="submit" class="btn-ghost" :disabled="!(parseFloat(parte) > 0)">Registrar esa parte</button>
+              </form>
+            </div>
+          </section>
+
+          <!-- Pagar en cuotas -->
+          <section x-show="p.fraccionable && p.puede.plan && !p.por_verificar && !p.partes.some(x => x.comprobante)" class="border border-slate-200 rounded-xl">
+            <button type="button" class="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-slate-800" @click="verPlan = !verPlan; if (verPlan) calcularPlan()" :aria-expanded="verPlan ? 'true' : 'false'">
+              <span><i class="fa-solid fa-calendar-days text-slate-400 mr-2"></i>Pagar en cuotas</span><i class="fa-solid fa-chevron-down text-xs text-slate-400" :class="verPlan && 'rotate-180'"></i></button>
+            <div x-show="verPlan" class="px-4 pb-4 space-y-3">
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div><label class="block text-xs text-slate-600 mb-1" for="plan-n">Cuotas</label>
+                  <select id="plan-n" class="input w-full" x-model="plan.cuotas" @change="calcularPlan()">
+                    <template x-for="n in nCuotas" :key="n"><option :value="n" x-text="n + ' cuotas'" :selected="String(n) === plan.cuotas"></option></template></select></div>
+                <div><label class="block text-xs text-slate-600 mb-1" for="plan-f">La primera vence</label>
+                  <input id="plan-f" type="date" class="input w-full" x-model="plan.primera" @change="calcularPlan()"></div>
+                <div><label class="block text-xs text-slate-600 mb-1" for="plan-m">Cada</label>
+                  <select id="plan-m" class="input w-full" x-model="plan.meses" @change="calcularPlan()">
+                    <option value="1">1 mes</option><option value="2">2 meses</option><option value="3">3 meses</option></select></div>
+              </div>
+              <p x-show="planError" class="text-sm text-red-700" x-text="planError"></p>
+              <ul class="text-sm text-slate-700 space-y-1">
+                <template x-for="(c, i) in planCuotas" :key="i"><li class="flex justify-between"><span x-text="'Cuota ' + (i + 1) + ' · vence ' + fechaPe(c.fecha_venc)"></span><span class="tabular-nums font-medium" x-text="soles(c.monto)"></span></li></template>
+              </ul>
+              <button type="button" class="btn-primary w-full sm:w-auto" :disabled="!planCuotas.length || ocupado" @click="crearPlan()">Crear las cuotas</button>
+            </div>
+          </section>
+          <button type="button" x-show="p.estado === 'fraccionamiento' && p.puede.plan && !p.pagadas && !p.acuerdo.length && !p.en_acuerdo && !p.partes.some(x => x.comprobante)"
+                  class="text-sm text-red-700 hover:underline" @click="quitarPlan()">Quitar el fraccionamiento</button>
+
+          <!-- Descuento -->
+          <details x-show="p.puede.cobrar && (p.precio > 0 || p.descuento)" class="border border-slate-200 rounded-xl" :open="!!(p.descuento && !p.descuento.confirmado)">
+            <summary class="px-4 py-3 text-sm font-medium text-slate-800 cursor-pointer">Descuento <span x-show="p.descuento" class="text-slate-500 font-normal" x-text="p.descuento && '· ' + soles(p.descuento.monto) + (p.descuento.motivo ? ' · ' + p.descuento.motivo : '')"></span></summary>
+            <div class="px-4 pb-4 space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div><label class="block text-xs text-slate-600 mb-1" for="dsc-m">Monto (S/)</label><input id="dsc-m" type="number" step="0.01" min="0" inputmode="decimal" x-model="dsc.monto" class="input w-full"></div>
+                <div class="sm:col-span-2"><label class="block text-xs text-slate-600 mb-1" for="dsc-t">Motivo</label>
+                  <select id="dsc-t" x-model="dsc.motivo" class="input w-full"><option value="">Elige…</option>{% for m in motivos_descuento %}<option value="{{ m }}">{{ m }}</option>{% endfor %}</select></div>
+                <div class="sm:col-span-3"><label class="block text-xs text-slate-600 mb-1" for="dsc-n">Nota (opcional)</label><input id="dsc-n" type="text" maxlength="300" x-model="dsc.nota" class="input w-full" placeholder="Quién lo aprobó, condición…"></div>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" class="btn-ghost" :disabled="ocupado" @click="guardarDescuento(false)" x-text="p.descuento && !p.descuento.confirmado ? 'Confirmar descuento' : 'Guardar descuento'"></button>
+                <button type="button" x-show="p.descuento" class="text-sm text-red-700 px-3" :disabled="ocupado" @click="guardarDescuento(true)">Quitar</button>
+              </div>
+            </div>
+          </details>
+
+          <!-- Corregir a mano -->
+          <details x-show="p.puede.cobrar" class="border border-slate-200 rounded-xl">
+            <summary class="px-4 py-3 text-sm font-medium text-slate-800 cursor-pointer">Corregir datos a mano</summary>
+            <div class="px-4 pb-4 space-y-3">
+              <p class="text-xs text-slate-500">Solo para arreglar algo mal anotado, exonerar o dejar de cobrar. Un pago nuevo se registra con su comprobante.</p>
+              <div x-show="corregibles.length > 1"><label class="block text-xs text-slate-600 mb-1" for="cor-que">Qué corriges</label>
+                <select id="cor-que" class="input w-full" x-model="que" @change="cargarForm()"><template x-for="o in corregibles" :key="o.clave"><option :value="o.clave" x-text="o.nombre" :selected="o.clave === que"></option></template></select></div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div x-show="tiene('estado')"><label class="block text-xs text-slate-600 mb-1" for="cor-e">Estado</label>
+                  <select id="cor-e" class="input w-full" x-model="form.estado"><template x-for="o in estados" :key="o[0]"><option :value="o[0]" x-text="o[1]" :selected="o[0] === form.estado"></option></template></select></div>
+                <div x-show="tiene('monto')"><label class="block text-xs text-slate-600 mb-1" for="cor-m">Monto (S/)</label><input id="cor-m" type="number" step="0.01" min="0" inputmode="decimal" class="input w-full" x-model="form.monto"></div>
+                <div x-show="tiene('fecha_venc')"><label class="block text-xs text-slate-600 mb-1" for="cor-v">Vence</label><input id="cor-v" type="date" class="input w-full" x-model="form.fecha_venc"></div>
+                <div><label class="block text-xs text-slate-600 mb-1" for="cor-f">Fecha de pago</label><input id="cor-f" type="date" class="input w-full" x-model="form.fecha_pago"></div>
+                <div><label class="block text-xs text-slate-600 mb-1" for="cor-md">Medio de pago</label>
+                  <select id="cor-md" class="input w-full" x-model="form.medio"><option value="">Sin medio</option><template x-for="m in con(medios, form.medio)" :key="m"><option :value="m" x-text="m" :selected="m === form.medio"></option></template></select></div>
+                <div><label class="block text-xs text-slate-600 mb-1" for="cor-b">Banco de origen</label>
+                  <select id="cor-b" class="input w-full" x-model="form.banco_origen"><option value="">Sin banco</option><template x-for="m in con(bancos, form.banco_origen)" :key="m"><option :value="m" x-text="m" :selected="m === form.banco_origen"></option></template></select></div>
+                <div x-show="!form.comprobante_id"><label class="block text-xs text-slate-600 mb-1" for="cor-o">N.º de operación</label><input id="cor-o" type="text" maxlength="40" class="input w-full font-mono" x-model="form.operacion"></div>
+                <div x-show="tiene('empresa')" class="relative" @click.outside="empresas = []"><label class="block text-xs text-slate-600 mb-1" for="cor-em">Empresa que paga (vacío: el asociado)</label>
+                  <input id="cor-em" type="text" autocomplete="off" class="input w-full" x-model="form.empresa" @input="form.empresa_id = ''" @input.debounce.300ms="buscarEmpresa()">
+                  <div x-show="empresas.length" class="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                    <template x-for="e in empresas" :key="e._id"><button type="button" class="block w-full text-left px-3 py-2.5 text-sm hover:bg-slate-50" @click="form.empresa = e.nombre; form.empresa_id = e._id; empresas = []"><span x-text="e.nombre"></span> <span class="text-xs text-slate-500" x-text="e.ruc ? 'RUC ' + e.ruc : ''"></span></button></template></div></div>
+                <div class="sm:col-span-2"><label class="block text-xs text-slate-600 mb-1" for="cor-n">N.º de comprobante</label>
+                  <div class="flex gap-2"><input id="cor-n" type="text" class="input flex-1 min-w-0 font-mono" x-model="form.num_comprobante">
+                    <button type="button" class="btn-ghost shrink-0" @click="$store.picker.abrir('ventana-pago')">Buscar</button></div></div>
+                <div><label class="block text-xs text-slate-600 mb-1" for="cor-t">Tipo de comprobante</label>
+                  <select id="cor-t" class="input w-full" x-model="form.tipo_comprobante"><option value="">Sin tipo</option><option value="boleta">Boleta</option><option value="factura">Factura</option><option value="recibo">Recibo</option></select></div>
+                <div x-show="tiene('fecha_emision_comprobante')"><label class="block text-xs text-slate-600 mb-1" for="cor-fe">Fecha del comprobante</label><input id="cor-fe" type="date" class="input w-full" x-model="form.fecha_emision_comprobante"></div>
+                <div class="sm:col-span-2"><label class="block text-xs text-slate-600 mb-1" for="cor-l">Enlace a la constancia</label><input id="cor-l" type="url" class="input w-full" placeholder="https://…" x-model="form.link_constancia"></div>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" class="btn-ghost" :disabled="ocupado || !cambios" @click="corregir()">Guardar corrección</button>
+                <button type="button" x-show="que !== 'pago'" class="text-sm text-red-700 px-3" :disabled="ocupado" @click="eliminar()" x-text="que.startsWith('cuota') ? 'Eliminar esta cuota' : 'Eliminar este pago a cuenta'"></button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </template>
+    </div>
+
+    <div class="ventana-pie justify-between">
+      <a :href="p ? '/members/' + p.member_id : '#'" class="text-sm text-blue-700 hover:underline" x-show="p">Ficha del asociado</a>
+      <button type="button" class="btn-ghost" @click="cerrar()">Cerrar</button>
+    </div>
+  </div>
+</div>
+<script>
+function ventanaPago() {
+  const COMUNES = { fecha_pago: 'fecha_pago', medio: 'medio_pago', operacion: 'operacion', banco_origen: 'banco_origen', num_comprobante: 'num_comprobante',
+                    tipo_comprobante: 'tipo_comprobante', comprobante_id: 'comprobante_id', link_constancia: 'link_constancia' };
+  const CAMPOS = { pago: { estado: 'estado', empresa: 'empresa_pagadora', empresa_id: 'empresa_id', fecha_emision_comprobante: 'fecha_emision_comprobante', ...COMUNES },
+                   cuota: { estado: 'estado', monto: 'monto', fecha_venc: 'fecha_venc', ...COMUNES }, parcial: { monto: 'monto', ...COMUNES } };
+  return {
+    abierta: false, p: null, error: '', ocupado: false, tocado: false, pedido: 0,
+    verParte: false, parte: '', verPlan: false, plan: {}, planCuotas: [], planError: '',
+    dsc: {}, que: 'pago', form: {}, inicial: {}, empresas: [], medios: [], bancos: [], etiquetas: {},
+
+    init() {
+      const d = this.$el.dataset;
+      this.medios = JSON.parse(d.medios); this.bancos = JSON.parse(d.bancos); this.etiquetas = JSON.parse(d.estados);
+      const u = new URL(location.href), id = u.searchParams.get('pago');
+      if (id && /^[0-9a-f]{24}$/.test(id)) {
+        u.searchParams.delete('pago'); history.replaceState(null, '', u);
+        this.$nextTick(() => this.abrir(id));
+      }
+    },
+    async abrir(id, seccion) {
+      this.abierta = true; this.p = null; this.error = ''; this.verParte = false; this.parte = '';
+      this.verPlan = false; this.tocado = false; this.que = 'pago';
+      await this.leer(id);
+      if (this.p && this.p.fraccionable && (seccion === 'plan' || this.p.estado === 'fraccionamiento')) { this.verPlan = true; this.calcularPlan(); }
+    },
+    async leer(id) {
+      const n = ++this.pedido;
+      let d = null, error = 'No se pudo leer el pago. Revisa tu conexión y vuelve a abrirlo.';
+      try {
+        const r = await fetch('/api/cobranza/pago/' + id);
+        if (r.ok) d = await r.json(); else error = (await r.json().catch(() => ({}))).error || error;
+      } catch (e) { /* queda el aviso */ }
+      if (n !== this.pedido) return;          // se abrió otro mientras tanto
+      this.p = d; this.error = d ? '' : error;
+      if (!d) return;
+      this.plan = { cuotas: String(d.reglas.max_cuotas), primera: hoyLocal(), meses: String(d.reglas.frecuencia_meses) };
+      this.planCuotas = []; this.planError = '';
+      this.dsc = { monto: d.descuento ? d.descuento.monto : '', motivo: (d.descuento || {}).motivo || '', nota: (d.descuento || {}).nota || '' };
+      if (!this.corregibles.some(o => o.clave === this.que)) this.que = 'pago';
+      this.cargarForm();
+    },
+    cerrar() {
+      this.abierta = false; this.pedido++;
+      if (this.tocado) location.reload();     // la lista de atrás muestra lo que se guardó
+    },
+
+    // ── Lo que se ve ──
+    soles(n) { return 'S/ ' + Number(n || 0).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); },
+    get esPlan() { return !!(this.p && this.p.partes.some(x => x.tipo === 'cuota')); },
+    get bloqueado() { return !!(this.p.a_cargo || this.p.por_verificar || this.p.en_acuerdo); },
+    get porCobrar() { return this.p.partes.find(x => x.tipo === 'principal' && !x.pagada && !x.comprobante); },
+    get principal() { const x = this.p.partes.find(x => x.sigue.url === this.p.siguiente.url); return x ? x.clave : ''; },
+    get nCuotas() { const r = this.p.reglas, l = []; for (let n = r.min_cuotas; n <= r.max_cuotas; n++) l.push(n); return l; },
+    resumenMonto() {
+      const p = this.p, dsc = p.descuento && p.descuento.monto ? ' (precio ' + this.soles(p.precio) + ' menos descuento)' : '';
+      if (p.estado === 'exonerado' || p.estado === 'retirar') return 'No se cobra';
+      if (p.estado === 'pagado') return 'Pagado' + dsc;
+      if (p.a_cargo) return 'Lo debe su empresa';
+      if (p.en_acuerdo) return 'Se paga en su acuerdo';
+      return p.cobrado > 0 ? 'por cobrar; ya pagó ' + this.soles(p.cobrado) + ' de ' + this.soles(p.vale) : 'por cobrar' + dsc;
+    },
+    cuando(x) {
+      if (x.pagada) return 'Pagado' + (x.fecha_pago ? ' el ' + fechaPe(x.fecha_pago) : '') + (x.medio ? ' · ' + x.medio : '');
+      if (x.fecha_venc) return (x.vencida ? 'Venció el ' : 'Vence el ') + fechaPe(x.fecha_venc);
+      return 'Sin pagar';
+    },
+    comprobante(x) {
+      const c = x.comprobante;
+      if (!c) return '';
+      if (c.borrador) return 'Comprobante preparado, falta emitirlo';
+      return (c.tipo ? c.tipo[0].toUpperCase() + c.tipo.slice(1) + ' ' : 'Comprobante ') + c.numero;
+    },
+    banco(c) { return c.banco_texto + (c.banco_fecha ? ' el ' + fechaPe(c.banco_fecha) : '') + (c.operaciones.length ? ' (op. ' + c.operaciones.join(', ') + ')' : ''); },
+    pagarParte() {
+      const m = parseFloat(this.parte);
+      if (m > 0) location.href = this.porCobrar.cobrar + '&parte=' + m.toFixed(2);
+    },
+
+    // ── Guardar: siempre vuelve a leer el pago ──
+    async enviar(url, datos, listo) {
+      if (this.ocupado) return false;
+      this.ocupado = true;
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify(datos) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || d.ok === false) { avisar(d.error || 'No se pudo guardar. Vuelve a intentarlo.', 'error'); return false; }
+        this.tocado = true;
+        await this.leer(this.p.id);
+        avisar(listo);
+        return true;
+      } catch (e) {
+        avisar('No se pudo guardar: revisa tu conexión y vuelve a intentarlo.', 'error');
+        return false;
+      } finally { this.ocupado = false; }
+    },
+    async calcularPlan() {
+      const q = new URLSearchParams(this.plan), id = this.p.id;
+      try {
+        const d = await (await fetch('/api/fraccionamientos/' + id + '/calendario?' + q)).json();
+        if (!this.p || this.p.id !== id || q.toString() !== new URLSearchParams(this.plan).toString()) return;
+        this.planCuotas = d.ok ? d.cuotas : []; this.planError = d.ok ? '' : d.error;
+      } catch (e) { this.planCuotas = []; this.planError = 'No se pudo calcular. Vuelve a intentarlo.'; }
+    },
+    async crearPlan() { if (await this.enviar('/api/fraccionamientos/' + this.p.id + '/plan', { ...this.plan }, 'Cuotas creadas')) this.verPlan = false; },
+    async quitarPlan() {
+      if (await confirmar('¿Quitar el fraccionamiento? El pago vuelve a figurar como deuda completa.'))
+        this.enviar('/api/fraccionamientos/' + this.p.id + '/plan', { quitar: true }, 'Fraccionamiento quitado');
+    },
+    async guardarDescuento(quitar) {
+      if (quitar && !(await confirmar('¿Quitar el descuento de este pago?'))) return;
+      this.enviar('/api/billing/' + this.p.id + '/descuento', quitar ? { accion: 'quitar' } : { ...this.dsc, monto: parseFloat(this.dsc.monto) || 0 },
+                  quitar ? 'Descuento quitado' : 'Descuento guardado');
+    },
+
+    // ── Corregir a mano ──
+    get corregibles() {
+      if (!this.p) return [];
+      return [{ clave: 'pago', nombre: 'El pago ' + this.p.periodo },
+              ...this.p.cuotas.map(c => ({ clave: 'cuota-' + c.numero, nombre: 'Cuota ' + c.numero })),
+              ...this.p.parciales.map(c => ({ clave: 'parcial-' + c.numero, nombre: 'Pago a cuenta ' + c.numero }))];
+    },
+    get tipoQue() { return this.que.split('-')[0]; },
+    get estados() {
+      return this.tipoQue === 'cuota' ? [['pendiente', 'Por pagar'], ['pagado', 'Pagada']] : Object.entries(this.etiquetas).map(([k, v]) => [k, v[0]]);
+    },
+    get cambios() { return Object.keys(soloCambios(this.inicial, this.form)).length > 0; },
+    tiene(campo) { return campo in CAMPOS[this.tipoQue]; },
+    con(lista, valor) { return valor && !lista.includes(valor) ? [...lista, valor] : lista; },
+    cargarForm() {
+      const n = Number(this.que.split('-')[1] || 0), t = this.tipoQue;
+      const de = t === 'pago' ? this.p.datos : (t === 'cuota' ? this.p.cuotas : this.p.parciales).find(c => c.numero === n) || {};
+      const f = Object.fromEntries(Object.entries(CAMPOS[t]).map(([k, origen]) => [k, de[origen] === undefined || de[origen] === null ? '' : de[origen]]));
+      this.inicial = { ...f }; this.form = f; this.empresas = [];
+    },
+    async buscarEmpresa() {
+      const q = (this.form.empresa || '').trim();
+      if (!q) { this.empresas = []; return; }
+      try { this.empresas = (await (await fetch('/api/companies?q=' + encodeURIComponent(q))).json()).slice(0, 8); } catch (e) { this.empresas = []; }
+    },
+    elegido({ formKey, c }) {
+      if (formKey !== 'ventana-pago') return;
+      Object.assign(this.form, { num_comprobante: c.numero || '', tipo_comprobante: c.tipo || '', comprobante_id: c._id || '',
+                                 fecha_pago: c.fecha_pago || this.form.fecha_pago || c.fecha_emision || '', medio: c.medio_pago || this.form.medio });
+      if (this.tiene('fecha_emision_comprobante')) this.form.fecha_emision_comprobante = c.fecha_emision || '';
+    },
+    rutaQue() { const [t, n] = this.que.split('-'); return '/api/billing/' + this.p.id + (t === 'pago' ? '' : (t === 'cuota' ? '/cuotas/' : '/parciales/') + n); },
+    async corregir() {
+      const c = soloCambios(this.inicial, this.form);
+      if ('empresa' in c || 'empresa_id' in c) { c.empresa = this.form.empresa; c.empresa_id = this.form.empresa_id; }   // el nombre y su llave van juntos
+      if ('num_comprobante' in c && this.tipoQue === 'pago') c.comprobante_emitido = !!c.num_comprobante;
+      this.enviar(this.rutaQue() + '/update', c, 'Corrección guardada');
+    },
+    async eliminar() {
+      if (await confirmar(this.tipoQue === 'cuota' ? '¿Eliminar esta cuota?' : '¿Eliminar este pago a cuenta?')) this.enviar(this.rutaQue() + '/delete', {}, 'Eliminado');
+    },
+  };
+}
+</script>

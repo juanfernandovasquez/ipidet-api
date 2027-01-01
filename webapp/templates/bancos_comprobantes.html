@@ -2,6 +2,7 @@
 {% block title %}Comprobantes y banco — IPIDET{% endblock %}
 {% block heading %}Comprobantes y banco{% endblock %}
 {% block header_actions %}
+{% if ctl.desde %}<a href="/bancos/comprobantes?anio={{ ctl.anio }}" class="badge badge-blue" title="Ver todo el año">Desde el {{ ctl.desde | format_fecha }} <i class="fa-solid fa-xmark text-[9px]"></i></a>{% endif %}
 <a href="/bancos" class="btn-ghost flex items-center gap-2"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> Bancos</a>
 <form method="get" class="flex items-center gap-2">
   <label class="text-sm text-slate-500" for="anio">Año</label>

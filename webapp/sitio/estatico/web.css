@@ -138,6 +138,13 @@ a.evento, a.cartel { color: inherit; text-decoration: none; }
 .comprobante-cuota { display: flex; flex-wrap: wrap; gap: .25rem .75rem; justify-content: space-between; align-items: center; font-size: .85rem; color: #475569; margin: -.25rem 0 .6rem 2.75rem; }
 .comprobante-cuota svg { width: .9rem; height: .9rem; vertical-align: -2px; }
 
+/* Plan de cuotas en Mi cuenta: una casilla por cuota */
+.plan-cuotas { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .5rem; margin: .6rem 0 .9rem; padding: 0; }
+.plan-cuotas li { border: 1px solid var(--linea); border-radius: .5rem; padding: .5rem .7rem; font-size: .85rem; color: #475569; }
+.plan-cuotas strong { display: block; font-size: 1rem; color: #1f2937; }
+.plan-cuotas__ok { background: #f0f7f1; }
+.plan-cuotas svg { width: .85rem; height: .85rem; vertical-align: -2px; }
+
 /* QR de Yape o Plin en la página de pago */
 .medio__qr { display: block; width: 150px; height: 150px; object-fit: contain; background: #fff; border: 1px solid #e5e7eb; border-radius: .5rem; margin-top: .5rem; }
 .copiar { margin-left: 6px; font: inherit; font-size: .75rem; padding: 1px 8px; border: 1px solid var(--linea); border-radius: 999px; background: #fff; color: var(--verde-700); cursor: pointer; }

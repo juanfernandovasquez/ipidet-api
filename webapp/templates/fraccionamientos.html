@@ -3,1093 +3,118 @@
 {% block heading %}Fraccionamientos{% endblock %}
 
 {% block header_actions %}
-<span class="text-sm text-slate-500">{{ total }} activo{% if total != 1 %}s{% endif %}</span>
-<button type="button" class="btn-primary" onclick="document.getElementById('modal-nuevo-fracc').classList.remove('hidden')">
-  <i class="fa-solid fa-calendar-plus" aria-hidden="true"></i> Nuevo fraccionamiento
-</button>
+<button type="button" class="btn-ghost text-sm" onclick="window.dispatchEvent(new CustomEvent('recordatorios-abrir'))">Recordatorios</button>
+<button type="button" class="btn-primary text-sm" data-escribe onclick="window.dispatchEvent(new CustomEvent('fracc-nuevo'))">Nuevo fraccionamiento</button>
 {% endblock %}
 
 {% block content %}
+{% include "_tabs_cobranzas.html" %}
+<div class="min-h-[12rem] lg:min-h-[9rem]" aria-busy="true" x-data x-init="cargarAparte($el, '/api/cobranza/hoy')"><p class="text-sm text-slate-500 p-5"><i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Viendo qué toca hoy…</p></div>
+
 <div x-data="{ t: null }">
+  <form x-ref="filterForm" method="get" action="/fraccionamientos" class="flex flex-wrap items-center gap-2 mb-4">
+    <input name="search" value="{{ search }}" placeholder="Buscar asociado, N.º o correo" aria-label="Buscar" class="input flex-1 min-w-[12rem] sm:max-w-sm"
+           @input="clearTimeout(t); t = setTimeout(() => $refs.filterForm.submit(), 450)"
+           x-init="if ($el.value) { $el.focus(); $el.setSelectionRange($el.value.length, $el.value.length) }">
+    <select name="alerta" class="input" aria-label="Situación de sus cuotas" @change="$refs.filterForm.submit()">
+      {% for v, n in (('', 'Todas las cuotas'), ('vencida', 'Con cuota vencida'), ('proxima_7d', 'Vence esta semana'), ('proxima_30d', 'Vence este mes'), ('al_dia', 'Al día'), ('sin_fechas', 'Sin fechas')) %}
+      <option value="{{ v }}" {% if alerta == v %}selected{% endif %}>{{ n }}</option>{% endfor %}
+    </select>
+    <select name="periodo" class="input" aria-label="Año" @change="$refs.filterForm.submit()">
+      <option value="">Todos los años</option>{% for yr in periodos %}<option {% if periodo == yr %}selected{% endif %}>{{ yr }}</option>{% endfor %}
+    </select>
+    {% if search or alerta or periodo %}<a href="/fraccionamientos" class="btn-ghost text-sm">Limpiar</a>{% endif %}
+    <button type="submit" class="sr-only">Filtrar</button>
+  </form>
 
-  <!-- Stats cards -->
-  <div class="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
-    <div class="bg-white rounded-xl border border-slate-200 p-4">
-      <div class="text-xs text-slate-500 uppercase tracking-wide mb-1">Fraccionamientos activos</div>
-      <div class="text-2xl font-bold text-slate-800">{{ stats.total }}</div>
-    </div>
-    <div class="bg-white rounded-xl border {% if stats.cuotas_vencidas > 0 %}border-red-300 bg-red-50{% else %}border-slate-200{% endif %} p-4">
-      <div class="text-xs {% if stats.cuotas_vencidas > 0 %}text-red-600{% else %}text-slate-500{% endif %} uppercase tracking-wide mb-1">Cuotas vencidas</div>
-      <div class="text-2xl font-bold {% if stats.cuotas_vencidas > 0 %}text-red-700{% else %}text-slate-800{% endif %}">
-        {{ stats.cuotas_vencidas }}
-        {% if stats.cuotas_vencidas > 0 %}<i class="fa-solid fa-triangle-exclamation text-lg ml-1"></i>{% endif %}
+  {% if miembros %}
+  <p class="text-sm text-slate-600 mb-3">{{ total }} asociado{{ 's' if total != 1 }} pagando en cuotas · cobrado {{ stats.total_cobrado | soles }} · falta {{ stats.total_pendiente | soles }}</p>
+  <ul class="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
+    {% for m in miembros %}{% for fr in m.fraccionamientos %}{% set r = pagos.get(fr._id | string) %}
+    <li class="p-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+      <div class="w-full md:w-64 min-w-0">
+        <a href="/members/{{ m.member_id }}" class="font-medium text-slate-900 hover:text-blue-700 hover:underline">{{ m.nombre_completo }}</a>
+        <p class="text-sm text-slate-500">{{ r.plan | capitalize if r.plan else 'Cuota anual ' ~ fr.periodo }} · {{ r.vale | soles }}</p>
       </div>
-    </div>
-    <div class="bg-white rounded-xl border border-slate-200 p-4">
-      <div class="text-xs text-slate-500 uppercase tracking-wide mb-1">Total cobrado</div>
-      <div class="text-2xl font-bold text-green-700">{{ stats.total_cobrado | soles(0) }}</div>
-    </div>
-    <div class="bg-white rounded-xl border border-slate-200 p-4">
-      <div class="text-xs text-slate-500 uppercase tracking-wide mb-1">Total pendiente</div>
-      <div class="text-2xl font-bold text-amber-700">{{ stats.total_pendiente | soles(0) }}</div>
-    </div>
-  </div>
-
-  <!-- Qué toca hoy con las cuotas (webapp/fraccionamiento.py: tablero) -->
-  <div class="bg-white rounded-xl border border-slate-200 p-4 mb-5">
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
-      <p class="text-sm font-semibold text-slate-700">Qué toca hoy</p>
-      <div class="flex flex-wrap items-center gap-2 text-xs text-slate-600"
-           x-data="{ dias: $el.dataset.dias }" data-dias="{{ reglas_fracc.dias_antes }}">
-        <span><i class="fa-solid fa-hand mr-1 text-slate-400"></i>Los recordatorios nunca salen solos: se revisan y se aprueban en «Recordatorios».</span>
-        <span>· Proponer</span>
-        <input type="number" min="1" max="15" x-model="dias" class="input text-xs py-0.5 w-14"
-               @change="fetch('/fraccionamientos/recordatorios-config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dias_antes: dias }) }).then(r => r.json()).then(d => d.ok ? avisar('Guardado') : avisar(d.error || 'No se pudo guardar', 'error'))">
-        <span>días antes del vencimiento{% if avisos_hoy %} · hoy hay {{ avisos_hoy }} por revisar{% endif %}</span>
+      {% if r.partes and r.partes[0].tipo == 'cuota' %}
+      <ol class="flex flex-wrap gap-2 flex-1 min-w-[14rem]" aria-label="Cuotas">
+        {% for x in r.partes %}
+        <li class="rounded-lg border px-2.5 py-1.5 text-xs {{ 'border-green-200 bg-green-50 text-green-800' if x.pagada else ('border-red-200 bg-red-50 text-red-800' if x.vencida else 'border-slate-200 text-slate-600') }}">
+          <span class="block font-semibold tabular-nums">{{ x.monto | soles(0) }}</span>
+          {% if x.pagada %}<i class="fa-solid fa-check" aria-hidden="true"></i> Pagada{% elif x.fecha_venc %}{{ 'Venció' if x.vencida else 'Vence' }} {{ x.fecha_venc | format_fecha }}{% else %}Sin fecha{% endif %}
+        </li>{% endfor %}
+      </ol>
+      {% else %}<p class="flex-1 min-w-[14rem] text-sm text-amber-800">Aún no tiene sus cuotas armadas.</p>{% endif %}
+      <div class="flex gap-2 w-full md:w-auto">
+        {% set sg = r.siguiente %}
+        {% if sg.url and ve('billing') %}<a href="{{ sg.url }}" class="btn-primary text-sm flex-1 md:flex-none" {% if sg.clase == 'cobrar' %}data-escribe{% endif %}>{{ 'Registrar la cuota ' ~ (r.partes | rejectattr('pagada') | first).numero if sg.clase == 'cobrar' else sg.texto }}</a>{% endif %}
+        <button type="button" class="btn-ghost text-sm {{ '' if sg.url and ve('billing') else 'flex-1 md:flex-none' }}" data-id="{{ fr._id | string }}" @click="$dispatch('pago-abrir', { id: $el.dataset.id })">{{ 'Ver' if r.partes else 'Armar sus cuotas' }}</button>
       </div>
-    </div>
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
-      <a href="/fraccionamientos?alerta=proxima_7d" class="rounded-xl border p-3 hover:bg-slate-50 {{ 'border-amber-300 bg-amber-50' if tablero.por_vencer else 'border-slate-200' }}">
-        <div class="text-[11px] uppercase tracking-wide text-slate-500">Vencen en 7 días</div><div class="text-xl font-bold text-slate-800">{{ tablero.por_vencer }}</div></a>
-      <a href="/fraccionamientos?alerta=vencida" class="rounded-xl border p-3 hover:bg-slate-50 {{ 'border-red-300 bg-red-50' if tablero.vencidas else 'border-slate-200' }}">
-        <div class="text-[11px] uppercase tracking-wide text-slate-500">Vencidas sin pagar</div><div class="text-xl font-bold {{ 'text-red-700' if tablero.vencidas else 'text-slate-800' }}">{{ tablero.vencidas }}</div></a>
-      <div class="rounded-xl border p-3 {{ 'border-amber-300 bg-amber-50' if tablero.sin_comprobante else 'border-slate-200' }}" title="Cuotas cobradas que aún no tienen su comprobante">
-        <div class="text-[11px] uppercase tracking-wide text-slate-500">Cobradas sin comprobante</div><div class="text-xl font-bold text-slate-800">{{ tablero.sin_comprobante }}</div></div>
-      <a href="/comprobantes?sunat=pendiente" class="rounded-xl border p-3 hover:bg-slate-50 {{ 'border-amber-300 bg-amber-50' if tablero.por_emitir else 'border-slate-200' }}" title="Comprobantes de cuotas preparados que falta emitir a SUNAT">
-        <div class="text-[11px] uppercase tracking-wide text-slate-500">Comprobantes por emitir</div><div class="text-xl font-bold text-slate-800">{{ tablero.por_emitir }}</div></a>
-      <a href="/bancos/comprobantes" class="rounded-xl border p-3 hover:bg-slate-50 {{ 'border-blue-300 bg-blue-50' if tablero.sin_conciliar else 'border-slate-200' }}" title="Comprobantes de cuotas emitidos que aún no aparecen conciliados en el banco">
-        <div class="text-[11px] uppercase tracking-wide text-slate-500">Sin conciliar en el banco</div><div class="text-xl font-bold text-slate-800">{{ tablero.sin_conciliar }}</div></a>
-    </div>
-  </div>
-
-  <!-- Filters -->
-  <div class="bg-white rounded-xl border border-slate-200 p-4 mb-5">
-    <form x-ref="filterForm" method="get" action="/fraccionamientos" class="flex flex-wrap gap-3 items-end">
-      <div>
-        <label class="block text-xs font-medium text-slate-600 mb-1">Buscar socio</label>
-        <input name="search" value="{{ search }}" placeholder="Nombre, ID, email…" class="input w-56"
-               @input="clearTimeout(t); t = setTimeout(() => $refs.filterForm.submit(), 450)"
-               x-init="if ($el.value) { $el.focus(); $el.setSelectionRange($el.value.length, $el.value.length) }">
-      </div>
-      <div>
-        <label class="block text-xs font-medium text-slate-600 mb-1">Período</label>
-        <select name="periodo" class="input" @change="$refs.filterForm.submit()">
-          <option value="" {% if not periodo %}selected{% endif %}>Todos</option>
-          {% for yr in periodos %}
-          <option value="{{ yr }}" {% if periodo == yr %}selected{% endif %}>{{ yr }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="block text-xs font-medium text-slate-600 mb-1">Estado de alerta</label>
-        <select name="alerta" class="input" @change="$refs.filterForm.submit()">
-          <option value="" {% if not alerta %}selected{% endif %}>Todos</option>
-          <option value="vencida"     {% if alerta == 'vencida'     %}selected{% endif %}>Cuota vencida</option>
-          <option value="proxima_7d"  {% if alerta == 'proxima_7d'  %}selected{% endif %}>Vence esta semana</option>
-          <option value="proxima_30d" {% if alerta == 'proxima_30d' %}selected{% endif %}>Vence este mes</option>
-          <option value="al_dia"      {% if alerta == 'al_dia'      %}selected{% endif %}>Al día</option>
-          <option value="sin_fechas"  {% if alerta == 'sin_fechas'  %}selected{% endif %}>Sin fechas</option>
-        </select>
-      </div>
-      <button type="submit" class="sr-only">Filtrar</button>
-      {% if search or alerta or periodo %}
-      <a href="/fraccionamientos" class="btn-ghost">Limpiar</a>
-      {% endif %}
-      <div class="ml-auto">
-        <button @click="$dispatch('recordatorios-abrir'); document.getElementById('modal-recordatorios').classList.remove('hidden')"
-                class="inline-flex items-center gap-2 {% if stats.cuotas_vencidas > 0 %}bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300{% else %}bg-white border border-slate-200 text-slate-600 hover:bg-slate-50{% endif %} text-sm font-medium px-4 py-2 rounded-xl transition-colors shadow-sm">
-          <i class="fa-solid fa-bell"></i>
-          Recordatorios
-          {% if avisos_hoy %}
-          <span class="bg-amber-600 text-white text-[11px] font-bold px-1.5 py-0.5 rounded-full" title="Correos por revisar">{{ avisos_hoy }}</span>
-          {% endif %}
-        </button>
-      </div>
-    </form>
-  </div>
-
-  <!-- Table: miembros como filas principales, períodos como sub-filas -->
-  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="bg-slate-50 border-b border-slate-200 text-left">
-          <th class="px-4 py-3 font-semibold text-slate-600 text-xs uppercase tracking-wider">Socio / Período</th>
-          <th class="px-4 py-3 font-semibold text-slate-600 text-xs uppercase tracking-wider">Empresa</th>
-          <th class="px-4 py-3 font-semibold text-slate-600 text-xs uppercase tracking-wider">Progreso</th>
-          <th class="px-4 py-3 font-semibold text-slate-600 text-xs uppercase tracking-wider">Cobrado</th>
-          <th class="px-4 py-3 font-semibold text-slate-600 text-xs uppercase tracking-wider">Pendiente</th>
-          <th class="px-4 py-3 font-semibold text-slate-600 text-xs uppercase tracking-wider">Próxima cuota</th>
-          <th class="px-4 py-3 font-semibold text-slate-600 text-xs uppercase tracking-wider">Alerta</th>
-        </tr>
-      </thead>
-
-      {% for m in miembros %}
-      <tbody>
-        <!-- Fila cabecera de socio -->
-        <tr class="bg-slate-50 border-t-2 border-slate-300 select-none">
-          <td colspan="7" class="px-4 py-2.5">
-            <div class="flex items-center gap-2.5 flex-wrap">
-              {% if m.worst_alerta == 'vencida' %}
-                <span class="w-2 h-2 rounded-full bg-red-500 shrink-0"></span>
-              {% elif m.worst_alerta in ('proxima_7d', 'proxima_30d') %}
-                <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
-              {% else %}
-                <span class="w-2 h-2 rounded-full bg-slate-300 shrink-0"></span>
-              {% endif %}
-              <a href="/members/{{ m.member_id }}"
-                 class="font-semibold text-slate-800 text-sm hover:text-blue-600 transition-colors"
-                 onclick="event.stopPropagation()">{{ m.nombre_completo }}</a>
-              <span class="text-xs font-mono text-slate-400">{{ m.member_id }}</span>
-              {% if m.email_principal %}
-              <span class="text-xs text-slate-400 truncate max-w-[200px]">{{ m.email_principal }}</span>
-              {% endif %}
-              {% if m.periodos_count > 1 %}
-              <span class="text-[10px] font-bold bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded-full shrink-0">{{ m.periodos_count }} períodos</span>
-              {% endif %}
-              {% if m.cuotas_vencidas > 0 %}
-              <span class="text-[10px] font-bold bg-red-100 text-red-700 px-1.5 py-0.5 rounded-full shrink-0">
-                <i class="fa-solid fa-triangle-exclamation text-[9px]"></i> {{ m.cuotas_vencidas }} vencida{% if m.cuotas_vencidas > 1 %}s{% endif %}
-              </span>
-              {% endif %}
-              <div class="ml-auto text-xs flex items-center gap-1.5">
-                <span class="font-semibold text-green-700">{{ m.total_cobrado | soles(0) }}</span>
-                <span class="text-slate-300">·</span>
-                <span class="font-semibold text-amber-700">{{ m.total_pendiente | soles(0) }} pendiente</span>
-              </div>
-            </div>
-          </td>
-        </tr>
-
-        <!-- Sub-filas: una por período fraccionado -->
-        {% for f in m.fraccionamientos %}
-        {% set pct = ((f.cuotas_pagadas_count / f.cuotas_total * 100) | int) if f.cuotas_total > 0 else 0 %}
-        <tr class="border-b border-slate-100 cursor-pointer transition-colors select-none
-                   {% if f.alerta == 'vencida' %}bg-red-50/60 hover:bg-red-100{% else %}hover:bg-slate-100{% endif %}"
-            onclick="document.getElementById('frac-modal-{{ f._id }}').classList.remove('hidden')">
-
-          <td class="px-4 py-2.5 pl-8">
-            <span class="inline-flex items-center gap-1 text-xs font-bold text-slate-700 bg-slate-100 px-2 py-1 rounded-full">
-              <i class="fa-solid fa-calendar text-[9px]"></i> {{ f.periodo }}
-            </span>
-            {% if f.get('acuerdo') %}
-            <span class="block mt-1 text-[11px] text-slate-500" title="Acuerdo de pago de varios años: lo cobrado se aplica del año más antiguo al más nuevo">
-              Acuerdo {{ f.acuerdo.cubre | map(attribute='periodo') | join(' · ') }}
-            </span>
-            {% endif %}
-          </td>
-
-          <td class="px-4 py-2.5 text-slate-500 text-xs">{{ f.get('empresa_pagadora') or '—' }}</td>
-
-          <td class="px-4 py-2.5">
-            <div class="flex items-center gap-2">
-              <span class="text-xs font-medium text-slate-700">{{ f.cuotas_pagadas_count }}/{{ f.cuotas_total }}</span>
-              <div class="w-16 bg-slate-200 rounded-full h-1.5">
-                <div class="h-1.5 rounded-full {% if pct == 100 %}bg-green-500{% elif f.cuotas_vencidas_count > 0 %}bg-red-500{% else %}bg-violet-500{% endif %}"
-                     style="width: {{ pct }}%"></div>
-              </div>
-            </div>
-            {% if f.cuotas_vencidas_count > 0 %}
-            <div class="text-[11px] text-red-600 font-medium mt-0.5">{{ f.cuotas_vencidas_count }} vencida{% if f.cuotas_vencidas_count > 1 %}s{% endif %}</div>
-            {% endif %}
-          </td>
-
-          <td class="px-4 py-2.5 text-green-700 font-semibold text-xs">{{ f.total_cobrado | soles(0) }}</td>
-          <td class="px-4 py-2.5 text-amber-700 font-semibold text-xs">{{ f.total_pendiente | soles(0) }}</td>
-
-          <td class="px-4 py-2.5 text-xs">
-            {% if f.get('proxima_cuota') %}
-              <div class="font-medium text-slate-700">{{ f.proxima_cuota.monto | soles }}</div>
-              {% if f.get('proxima_cuota_fecha_iso') %}
-                <div class="text-slate-400">
-                  {{ f.proxima_cuota_fecha_iso | format_fecha }}
-                  {% if f.proxima_cuota_dias is not none %}
-                    {% if f.proxima_cuota_dias == 0 %}
-                      <span class="text-red-600 font-semibold">(hoy)</span>
-                    {% elif f.proxima_cuota_dias < 0 %}
-                      <span class="text-red-600 font-semibold">({{ f.proxima_cuota_dias | abs }}d atrás)</span>
-                    {% elif f.proxima_cuota_dias <= 7 %}
-                      <span class="text-amber-600 font-semibold">({{ f.proxima_cuota_dias }}d)</span>
-                    {% else %}
-                      <span class="text-slate-400">({{ f.proxima_cuota_dias }}d)</span>
-                    {% endif %}
-                  {% endif %}
-                </div>
-              {% else %}
-                <div class="text-slate-400 italic text-[11px]">Sin fecha</div>
-              {% endif %}
-            {% else %}
-              <span class="text-slate-300">—</span>
-            {% endif %}
-          </td>
-
-          <td class="px-4 py-2.5">
-            {% if f.alerta == 'vencida' %}
-              <span class="badge badge-red">Vencida</span>
-            {% elif f.alerta == 'proxima_7d' %}
-              <span class="badge badge-amber">Esta semana</span>
-            {% elif f.alerta == 'proxima_30d' %}
-              <span class="badge badge-yellow">Este mes</span>
-            {% elif f.alerta == 'al_dia' %}
-              <span class="badge badge-green">Al día</span>
-            {% else %}
-              <span class="badge badge-gray">Sin fechas</span>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-      {% else %}
-      <tbody>
-        <tr>
-          <td colspan="7" class="px-4 py-12 text-center text-slate-400">
-            <i class="fa-solid fa-calendar-days text-2xl mb-2 block text-slate-300"></i>
-            No hay fraccionamientos activos con estos filtros.
-          </td>
-        </tr>
-      </tbody>
-      {% endfor %}
-    </table>
-
-    {% if total_pages > 1 %}
-    <div class="border-t border-slate-200 px-4 py-3 flex items-center justify-between bg-slate-50">
-      <span class="text-xs text-slate-500">Página {{ page }} de {{ total_pages }} ({{ total }} socios)</span>
-      <div class="flex gap-2">
-        {% if page > 1 %}
-        <a href="?periodo={{ periodo }}&alerta={{ alerta }}&search={{ search }}&page={{ page - 1 }}" class="btn-ghost text-xs py-1">← Anterior</a>
-        {% endif %}
-        {% if page < total_pages %}
-        <a href="?periodo={{ periodo }}&alerta={{ alerta }}&search={{ search }}&page={{ page + 1 }}" class="btn-ghost text-xs py-1">Siguiente →</a>
-        {% endif %}
-      </div>
-    </div>
-    {% endif %}
-  </div>
-
-</div><!-- end x-data wrapper -->
-
-
-<!-- ══════════════════════════════════════════════════════════════
-     Modales por fraccionamiento (uno por período por socio)
-     ══════════════════════════════════════════════════════════════ -->
-{% for m in miembros %}
-{% for f in m.fraccionamientos %}
-{% set rf = "/fraccionamientos?search=" ~ f.member_id ~ "&alerta=" ~ alerta %}
-{% set pct2 = ((f.cuotas_pagadas_count / f.cuotas_total * 100) | int) if f.cuotas_total > 0 else 0 %}
-
-<div id="frac-modal-{{ f._id }}"
-     class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
-     onclick="this.classList.add('hidden')">
-
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden"
-       onclick="event.stopPropagation()">
-
-    <!-- ── Header ── -->
-    <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
-      <div class="flex items-center gap-3 min-w-0">
-        <div class="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
-          <i class="fa-solid fa-calendar-days text-sm"></i>
-        </div>
-        <div class="min-w-0">
-          <div class="flex items-center gap-2 flex-wrap">
-            <h2 class="text-sm font-semibold text-slate-800 truncate">{{ f.get('nombre_completo','') }}</h2>
-            <span class="text-xs font-mono text-slate-400 shrink-0">{{ f.member_id }}</span>
-          </div>
-          <div class="flex items-center gap-2 mt-1 flex-wrap">
-            <span class="inline-flex items-center gap-1 text-xs font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-full shrink-0">
-              <i class="fa-solid fa-calendar text-[9px]"></i> Membresía {{ f.periodo }}
-            </span>
-            {% if f.get('acuerdo') %}
-            <span class="badge badge-blue shrink-0">Acuerdo de pago {{ f.acuerdo.cubre | map(attribute='periodo') | join(' · ') }}</span>
-            {% endif %}
-            {% if f.get('empresa_pagadora') %}
-            <span class="text-xs text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">{{ f.empresa_pagadora }}</span>
-            {% endif %}
-            {% if f.alerta == 'vencida' %}
-            <span class="badge badge-red shrink-0">Cuota vencida</span>
-            {% endif %}
-          </div>
-        </div>
-      </div>
-      <button onclick="document.getElementById('frac-modal-{{ f._id }}').classList.add('hidden')"
-              class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors text-xl leading-none shrink-0 ml-3">&times;</button>
-    </div>
-
-    <!-- ── Body (scrollable) ── -->
-    <div class="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-
-      <!-- Stats bar -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div class="bg-slate-50 rounded-xl p-3 text-center">
-          <div class="text-xs text-slate-500 mb-1">Cuotas</div>
-          <div class="text-xl font-bold text-slate-800">{{ f.cuotas_pagadas_count }}/{{ f.cuotas_total }}</div>
-          <div class="w-full bg-slate-200 rounded-full h-1 mt-2">
-            <div class="h-1 rounded-full {% if pct2 == 100 %}bg-green-500{% elif f.cuotas_vencidas_count > 0 %}bg-red-500{% else %}bg-violet-500{% endif %}"
-                 style="width: {{ pct2 }}%"></div>
-          </div>
-        </div>
-        <div class="bg-green-50 rounded-xl p-3 text-center">
-          <div class="text-xs text-green-600 mb-1">Cobrado</div>
-          <div class="text-xl font-bold text-green-700">{{ f.total_cobrado | soles(0) }}</div>
-        </div>
-        <div class="bg-blue-50 rounded-xl p-3 text-center">
-          <div class="text-xs text-amber-700 mb-1">Pendiente</div>
-          <div class="text-xl font-bold text-amber-700">{{ f.total_pendiente | soles(0) }}</div>
-        </div>
-        {% if f.get('monto_objetivo') %}
-        <div class="{% if f.gap_cuotas and f.gap_cuotas > 0 %}bg-red-50{% else %}bg-emerald-50{% endif %} rounded-xl p-3 text-center">
-          <div class="text-xs {% if f.gap_cuotas and f.gap_cuotas > 0 %}text-red-600{% else %}text-emerald-600{% endif %} mb-1">Total esperado</div>
-          <div class="text-xl font-bold {% if f.gap_cuotas and f.gap_cuotas > 0 %}text-red-700{% else %}text-emerald-700{% endif %}">{{ f.monto_objetivo | soles(0) }}</div>
-          {% if f.gap_cuotas and f.gap_cuotas > 0 %}
-          <div class="text-[10px] text-red-600 mt-1">Faltan {{ f.gap_cuotas | soles(0) }}</div>
-          {% else %}
-          <div class="text-[10px] text-emerald-600 mt-1">✓ Suma completa</div>
-          {% endif %}
-        </div>
-        {% else %}
-        <div class="bg-slate-50 rounded-xl p-3">
-          <form method="post" action="/billing/{{ f._id }}/cuotas/objetivo">
-            <input type="hidden" name="redirect_to" value="{{ rf }}">
-            <div class="text-xs text-slate-500 mb-1.5 text-center">Fijar total esperado</div>
-            <div class="flex gap-1">
-              <input name="monto_objetivo" type="number" step="0.01" min="0"
-                     placeholder="0.00" class="input text-xs py-1 w-full min-w-0">
-              <button type="submit" class="text-xs font-semibold text-slate-700 hover:text-slate-700 px-1 shrink-0">✓</button>
-            </div>
-          </form>
-        </div>
-        {% endif %}
-      </div>
-
-      <!-- Completado banner -->
-      {% if f.cuotas_completo %}
-      <div class="flex items-center justify-between bg-green-50 border border-green-200 rounded-xl px-4 py-3">
-        <div class="flex items-center gap-2 text-sm text-green-700 font-medium">
-          <i class="fa-solid fa-circle-check"></i>
-          Todas las cuotas cubiertas — fraccionamiento completado
-        </div>
-        <form method="post" action="/billing/{{ f._id }}/update">
-          <input type="hidden" name="estado" value="pagado">
-          <input type="hidden" name="redirect_to" value="/fraccionamientos?search={{ search }}&periodo={{ periodo }}&alerta={{ alerta }}&page={{ page }}">
-          <div x-data="{ confirmar: false }">
-            <button type="button" x-show="!confirmar" @click="confirmar = true"
-                    class="text-xs font-semibold text-green-700 bg-white border border-green-300 hover:bg-green-50 px-3 py-1.5 rounded-lg transition-colors">
-              Marcar como pagado →
-            </button>
-            <div x-show="confirmar" x-cloak class="inline-flex items-center gap-1">
-              <span class="text-xs text-slate-600">¿Confirmar?</span>
-              <button type="submit" class="text-xs font-semibold text-white bg-brand-700 hover:bg-brand-800 px-2 py-1 rounded-lg">Sí</button>
-              <button type="button" @click="confirmar = false" class="text-xs text-slate-400 hover:text-slate-600 px-1">No</button>
-            </div>
-          </div>
-        </form>
-      </div>
-      {% endif %}
-
-      <!-- ─ Cuotas de la membresía ─ -->
-      <div>
-        <p class="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2">
-          <span class="w-4 h-4 inline-flex items-center justify-center bg-slate-100 text-slate-700 rounded-full text-[8px] font-bold shrink-0">
-            <i class="fa-solid fa-list text-[7px]"></i>
-          </span>
-          Cuotas — membresía {{ f.periodo }}
-        </p>
-        {% if f.get('acuerdo') %}
-        <div class="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          <p class="font-semibold text-slate-700 mb-1">Acuerdo de pago de varios años · total {{ f.monto_objetivo | soles }}</p>
-          <p class="mb-1">Lo cobrado se aplica en orden, del año más antiguo al más nuevo. Cada año de la plataforma queda pagado solo cuando las cuotas alcanzan su parte.</p>
-          <ul class="space-y-0.5">
-            {% for parte in f.acuerdo.cubre %}
-            <li>{{ parte.periodo }} — {{ parte.monto | soles }}{% if not parte.get('payment_id') %} <span class="text-slate-400">(antes de la plataforma)</span>{% endif %}</li>
-            {% endfor %}
-          </ul>
-          {% if f.acuerdo.get('nota') %}<p class="mt-1 text-slate-500">{{ f.acuerdo.nota }}</p>{% endif %}
-        </div>
-        {% endif %}
-
-        {% if f.get('cuotas') %}
-        <div class="space-y-2 mb-4">
-          {% for cuota in f.cuotas %}
-          {% set es_vencida = cuota.estado != 'pagado' and cuota.get('fecha_venc') and cuota.fecha_venc < today %}
-          <div class="border rounded-xl overflow-hidden
-                      {% if cuota.estado == 'pagado' %}border-green-200
-                      {% elif es_vencida %}border-red-200
-                      {% else %}border-slate-200{% endif %}"
-               data-num-comp="{{ cuota.get('num_comprobante') or '' }}" data-tipo-comp="{{ cuota.get('tipo_comprobante') or '' }}"
-               x-data="{ registrandoPago: false, editandoDatos: false, editingCuota: false, emitiendo: false,
-                 payNumComp: '', payTipoComp: '', payCompId: '',
-                 editNumComp: $el.dataset.numComp,
-                 editTipoComp: $el.dataset.tipoComp,
-                 editCompId: '' }"
-               @comprobante-picked.window="
-                 if ($event.detail.formKey === 'pay-{{ f._id }}-{{ cuota.numero }}') {
-                   payNumComp = $event.detail.c.numero;
-                   payTipoComp = $event.detail.c.tipo;
-                   payCompId = $event.detail.c._id || '';
-                 }
-                 if ($event.detail.formKey === 'edit-{{ f._id }}-{{ cuota.numero }}') {
-                   editNumComp = $event.detail.c.numero;
-                   editTipoComp = $event.detail.c.tipo;
-                   editCompId = $event.detail.c._id || '';
-                 }">
-
-            <!-- Card header: number avatar + status + amount + date -->
-            <div class="flex items-center gap-3 px-4 py-3
-                        {% if cuota.estado == 'pagado' %}bg-green-50
-                        {% elif es_vencida %}bg-red-50
-                        {% else %}bg-white{% endif %}">
-              <!-- Number avatar -->
-              <div class="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center font-black text-sm
-                          {% if cuota.estado == 'pagado' %}bg-green-100 text-green-700
-                          {% elif es_vencida %}bg-red-100 text-red-700
-                          {% else %}bg-slate-100 text-slate-700{% endif %}">
-                #{{ cuota.numero }}
-              </div>
-
-              <!-- Status badge + code + vencimiento -->
-              <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                  {% if cuota.estado == 'pagado' %}
-                    <span class="badge badge-green">✓ Pagado</span>
-                  {% elif es_vencida %}
-                    <span class="badge badge-red">⚠ Vencida</span>
-                  {% else %}
-                    <span class="badge badge-yellow">Pendiente</span>
-                  {% endif %}
-                  {% if cuota.get('fecha_venc') %}
-                  <span class="text-xs {% if es_vencida %}text-red-600 font-semibold{% else %}text-slate-400{% endif %}">
-                    Vence {{ cuota.fecha_venc }}
-                  </span>
-                  {% endif %}
-                </div>
-                {% if cuota.get('codigo_cuota') %}
-                <div class="text-[10px] font-mono text-slate-400 mt-0.5 select-all">{{ cuota.codigo_cuota }}</div>
-                {% endif %}
-              </div>
-
-              <!-- Amount -->
-              <div class="shrink-0 font-bold text-base
-                          {% if cuota.estado == 'pagado' %}text-green-700
-                          {% elif es_vencida %}text-red-700
-                          {% else %}text-slate-800{% endif %}">
-                {{ cuota.monto | soles }}
-              </div>
-            </div>
-
-            <!-- Paid info bar (only for paid cuotas) -->
-            {% if cuota.estado == 'pagado' and (cuota.get('fecha_pago') or cuota.get('medio_pago') or cuota.get('num_comprobante')) %}
-            <div class="px-4 py-2 border-t border-green-100 bg-white flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600">
-              {% if cuota.get('fecha_pago') %}
-              <span><span class="text-slate-400">Fecha pago:</span> {{ cuota.fecha_pago | format_fecha }}</span>
-              {% endif %}
-              {% if cuota.get('medio_pago') %}
-              <span><span class="text-slate-400">Medio:</span> {{ cuota.medio_pago }}{% if cuota.get('banco_origen') %} · {{ cuota.banco_origen }}{% endif %}</span>
-              {% endif %}
-              {% if cuota.get('num_comprobante') %}
-              <span>
-                <span class="text-slate-400">Comp.:</span>
-                <a href="/comprobantes?search={{ cuota.num_comprobante }}" target="_blank"
-                   class="text-blue-600 hover:underline font-mono ml-0.5">{{ cuota.num_comprobante }}</a>
-                {% if cuota.get('tipo_comprobante') %}<span class="text-slate-400 ml-0.5">({{ cuota.tipo_comprobante }})</span>{% endif %}
-              </span>
-              {% endif %}
-            </div>
-            {% endif %}
-
-            <!-- Action buttons bar -->
-            <div class="px-4 py-2 border-t flex items-center gap-2 flex-wrap
-                        {% if cuota.estado == 'pagado' %}border-green-100 bg-green-50/60
-                        {% elif es_vencida %}border-red-100 bg-red-50/60
-                        {% else %}border-slate-100 bg-slate-50{% endif %}">
-
-              {% if cuota.estado != 'pagado' %}
-              <button type="button"
-                      @click="registrandoPago = !registrandoPago; editandoDatos = false"
-                      class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors
-                             {% if es_vencida %}bg-red-600 hover:bg-red-700 text-white{% else %}bg-brand-700 hover:bg-brand-800 text-white{% endif %}">
-                <i class="fa-solid fa-check text-[10px]"></i>
-                <span x-text="registrandoPago ? 'Cancelar' : 'Registrar pago'"></span>
-              </button>
-              <button type="button"
-                      @click="editandoDatos = !editandoDatos; registrandoPago = false"
-                      class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors
-                             text-slate-700 border-slate-200 hover:bg-slate-100">
-                <i class="fa-solid fa-pen text-[9px]"></i>
-                <span x-text="editandoDatos ? 'Cancelar' : 'Editar cuota'"></span>
-              </button>
-
-              {% else %}
-              <form method="post" action="/billing/{{ f._id }}/cuotas/{{ cuota.numero }}/update" class="inline">
-                <input type="hidden" name="redirect_to" value="{{ rf }}">
-                <input type="hidden" name="estado" value="pendiente">
-                <input type="hidden" name="fecha_pago" value="">
-                <button type="submit"
-                        class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-amber-200 text-amber-600 hover:bg-amber-50 transition-colors">
-                  <i class="fa-solid fa-rotate-left text-[9px]"></i> Deshacer pago
-                </button>
-              </form>
-              <button type="button"
-                      @click="editingCuota = !editingCuota; emitiendo = false"
-                      class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-blue-200 text-blue-600 hover:bg-blue-50 transition-colors">
-                <i class="fa-solid fa-file-pen text-[9px]"></i>
-                <span x-text="editingCuota ? 'Cancelar' : 'Editar comprobante'"></span>
-              </button>
-              {% if not cuota.get('num_comprobante') %}
-              <button type="button"
-                      @click="emitiendo = !emitiendo; editingCuota = false"
-                      class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-emerald-200 text-emerald-600 hover:bg-emerald-50 transition-colors">
-                <i class="fa-solid fa-receipt text-[9px]"></i>
-                <span x-text="emitiendo ? 'Cancelar' : 'Emitir comprobante'"></span>
-              </button>
-              {% endif %}
-              {% endif %}
-
-              <!-- Danger: delete (pushed right) -->
-              <form method="post" action="/billing/{{ f._id }}/cuotas/{{ cuota.numero }}/delete" class="inline ml-auto">
-                <input type="hidden" name="redirect_to" value="{{ rf }}">
-                <button type="submit"
-                        class="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-red-300 hover:text-red-500 hover:bg-red-50 transition-colors">
-                  <i class="fa-solid fa-trash-can text-[9px]"></i> Eliminar
-                </button>
-              </form>
-            </div>
-
-            <!-- Expandable: registrar el cobro (fecha, medio, N.º de operación) y preparar SU comprobante -->
-            <div x-show="registrandoPago" x-cloak class="border-t border-slate-200 px-4 py-4 bg-white"
-                 x-data="{ cobro: { fecha_pago: '', medio_pago: '', operacion: '' }, guardandoCobro: false, errorCobro: '' }">
-              <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Registrar el cobro — cuota #{{ cuota.numero }} · {{ cuota.monto | soles }}</p>
-              <p class="text-xs text-slate-500 mb-3">Queda pagada y se prepara su comprobante (uno por cuota) para emitirlo por la plataforma. Con el N.º de operación (o el ID de operación de Niubiz, si pagó con tarjeta), Bancos la liga sola.</p>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
-                <label class="block"><span class="block text-[11px] font-medium text-slate-500 mb-1">Fecha de pago <span class="text-red-500">*</span></span>
-                  <input type="date" x-model="cobro.fecha_pago" class="input text-xs py-1.5 w-full"></label>
-                <label class="block"><span class="block text-[11px] font-medium text-slate-500 mb-1">Medio de pago <span class="text-red-500">*</span></span>
-                  <select x-model="cobro.medio_pago" class="input text-xs py-1.5 w-full">
-                    <option value="">— Seleccionar —</option>
-                    {% for mp in medios_pago %}<option value="{{ mp }}">{{ mp }}</option>{% endfor %}
-                  </select></label>
-                <label class="block"><span class="block text-[11px] font-medium text-slate-500 mb-1">N.º de operación del banco</span>
-                  <input type="text" x-model="cobro.operacion" maxlength="40" placeholder="Como sale en el banco" class="input text-xs py-1.5 w-full font-mono"></label>
-              </div>
-              <p x-show="errorCobro" class="text-xs text-red-700 mb-2" x-text="errorCobro"></p>
-              <div class="flex gap-2">
-                <button type="button" :disabled="guardandoCobro || !cobro.fecha_pago || !cobro.medio_pago"
-                        data-url="/fraccionamientos/{{ f._id }}/cuotas/{{ cuota.numero }}/cobrar"
-                        @click="guardandoCobro = true; errorCobro = '';
-                                fetch($el.dataset.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cobro) })
-                                  .then(r => r.json().then(d => ({ ok: r.ok, d })))
-                                  .then(({ ok, d }) => { guardandoCobro = false;
-                                    if (!ok || !d.ok) { errorCobro = d.error || 'No se pudo registrar.'; return; }
-                                    if (d.ir) { location.href = d.ir; } else { location.reload(); } })
-                                  .catch(() => { guardandoCobro = false; errorCobro = 'No se pudo registrar.'; })"
-                        class="btn-primary text-xs">
-                  <i class="fa-solid" :class="guardandoCobro ? 'fa-circle-notch fa-spin' : 'fa-check'"></i> Registrar cobro y preparar comprobante
-                </button>
-                <button type="button" @click="registrandoPago = false" class="btn-ghost text-xs">Cancelar</button>
-              </div>
-            </div>
-
-            <!-- Expandable: Edit cuota data (monto + fecha venc) -->
-            <div x-show="editandoDatos" x-cloak class="border-t border-slate-200 px-4 py-4 bg-slate-100">
-              <p class="text-[10px] font-bold text-slate-700 uppercase tracking-wider mb-3">Editar datos de cuota</p>
-              <form method="post" action="/billing/{{ f._id }}/cuotas/{{ cuota.numero }}/update">
-                <input type="hidden" name="redirect_to" value="{{ rf }}">
-                <input type="hidden" name="estado" value="pendiente">
-                <div class="flex flex-wrap gap-3 mb-3">
-                  <div>
-                    <label class="block text-[11px] font-medium text-slate-700 mb-1">Monto (S/) <span class="text-red-500">*</span></label>
-                    <input name="monto" type="number" step="0.01" min="0" value="{{ cuota.monto }}" class="input text-xs py-1.5 w-28" required>
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-medium text-slate-700 mb-1">Fecha vencimiento</label>
-                    <input name="fecha_venc" type="date" value="{{ cuota.get('fecha_venc','') }}" class="input text-xs py-1.5 w-36">
-                  </div>
-                </div>
-                <div class="flex gap-2">
-                  <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold transition-colors">
-                    <i class="fa-solid fa-check text-[10px]"></i> Guardar cambios
-                  </button>
-                  <button type="button" @click="editandoDatos = false"
-                          class="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 text-xs transition-colors">
-                    Cancelar
-                  </button>
-                </div>
-              </form>
-            </div>
-
-            <!-- Expandable: Emit comprobante (paid, no comprobante yet) -->
-            <div x-show="emitiendo" x-cloak class="border-t border-emerald-200 px-4 py-4 bg-emerald-50">
-              <p class="text-[10px] font-bold text-emerald-600 uppercase tracking-wider mb-3">Emitir comprobante — cuota #{{ cuota.numero }}</p>
-              <form method="post" action="/fraccionamientos/{{ f._id }}/cuotas/{{ cuota.numero }}/emitir-comprobante">
-                <input type="hidden" name="redirect_to" value="{{ rf }}">
-                <div class="flex flex-wrap gap-3 mb-3">
-                  <div>
-                    <label class="block text-[11px] font-medium text-emerald-700 mb-1">Tipo <span class="text-red-500">*</span></label>
-                    <select name="tipo" class="input text-xs py-1.5" required>
-                      <option value="boleta">Boleta</option>
-                      <option value="factura">Factura</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-medium text-emerald-700 mb-1">N° comprobante <span class="text-red-500">*</span></label>
-                    <input name="numero" type="text" placeholder="B001-000001" required class="input text-xs py-1.5 w-32">
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-medium text-emerald-700 mb-1">Fecha emisión</label>
-                    <input name="fecha_emision" type="date" class="input text-xs py-1.5 w-36">
-                  </div>
-                </div>
-                <div class="flex gap-2">
-                  <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold transition-colors">
-                    <i class="fa-solid fa-receipt text-[10px]"></i> Crear comprobante
-                  </button>
-                  <button type="button" @click="emitiendo = false"
-                          class="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 text-xs transition-colors">
-                    Cancelar
-                  </button>
-                </div>
-              </form>
-            </div>
-
-            <!-- Expandable: Edit existing comprobante -->
-            <div x-show="editingCuota" x-cloak class="border-t border-blue-200 px-4 py-4 bg-blue-50">
-              <p class="text-[10px] font-bold text-blue-500 uppercase tracking-wider mb-3">Editar comprobante vinculado</p>
-              <form method="post" action="/billing/{{ f._id }}/cuotas/{{ cuota.numero }}/update">
-                <input type="hidden" name="redirect_to" value="{{ rf }}">
-                <input type="hidden" name="estado" value="pagado">
-                <input type="hidden" name="comprobante_id" :value="editCompId">
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-3">
-                  <div>
-                    <label class="block text-[11px] font-medium text-blue-600 mb-1">Fecha de pago</label>
-                    <input name="fecha_pago" type="date" value="{{ cuota.get('fecha_pago','') }}" class="input text-xs py-1.5 w-full">
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-medium text-blue-600 mb-1">Medio de pago</label>
-                    <select name="medio" class="input text-xs py-1.5 w-full">
-                      <option value="">— Seleccionar —</option>
-                      {% if cuota.get('medio_pago') and cuota.get('medio_pago') not in medios_pago %}<option selected>{{ cuota.get('medio_pago') }}</option>{% endif %}
-                      {% for mp in medios_pago %}<option value="{{ mp }}" {% if cuota.get('medio_pago')==mp %}selected{% endif %}>{{ mp }}</option>{% endfor %}
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-medium text-blue-600 mb-1">Banco origen</label>
-                    <select name="banco_origen" class="input text-xs py-1.5 w-full">
-                      <option value="">— Seleccionar —</option>
-                      {% if cuota.get('banco_origen') and cuota.get('banco_origen') not in bancos %}<option selected>{{ cuota.get('banco_origen') }}</option>{% endif %}
-                      {% for b in bancos %}<option value="{{ b }}" {% if cuota.get('banco_origen')==b %}selected{% endif %}>{{ b }}</option>{% endfor %}
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-medium text-blue-600 mb-1">Tipo comprobante</label>
-                    <select name="tipo_comprobante" x-model="editTipoComp" class="input text-xs py-1.5 w-full">
-                      <option value="">— Seleccionar —</option>
-                      <option value="boleta">Boleta</option>
-                      <option value="factura">Factura</option>
-                      <option value="recibo">Recibo</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-medium text-blue-600 mb-1">N° comprobante</label>
-                    <div class="flex gap-1">
-                      <input name="num_comprobante" x-model="editNumComp" placeholder="B001-000001" class="input text-xs py-1.5 flex-1 min-w-0">
-                      <button type="button"
-                              @click="$store.picker.abrir('edit-{{ f._id }}-{{ cuota.numero }}')"
-                              class="shrink-0 w-8 flex items-center justify-center rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-blue-600 transition-colors" title="Buscar">
-                        <i class="fa-solid fa-magnifying-glass text-xs"></i>
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-medium text-blue-600 mb-1">URL constancia</label>
-                    <input name="link_constancia" value="{{ cuota.get('link_constancia','') }}" placeholder="https://…" class="input text-xs py-1.5 w-full">
-                  </div>
-                </div>
-                <div class="flex gap-2">
-                  <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold transition-colors">
-                    <i class="fa-solid fa-check text-[10px]"></i> Guardar cambios
-                  </button>
-                  <button type="button" @click="editingCuota = false"
-                          class="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 text-xs transition-colors">
-                    Cancelar
-                  </button>
-                </div>
-              </form>
-            </div>
-
-          </div>
-          {% endfor %}
-        </div>
-        {% else %}
-        <p class="text-slate-400 text-xs mb-4">Sin cuotas registradas aún.</p>
-        {% endif %}
-
-        <!-- Agregar cuota + generar calendario -->
-        <div x-data='{ monto: "", prodId: "", productos: {{ productos_list | tojson }}, generando: false,
-          genN: 3, genMonto: "", genFecha: "", genFreq: 1,
-          get genPreview() {
-            const n = parseInt(this.genN), m = parseFloat(this.genMonto);
-            if (!n || !m || !this.genFecha) return [];
-            const r = []; let d = new Date(this.genFecha + "T12:00:00");
-            for (let i = 0; i < n; i++) {
-              r.push({ num: i+1, m, f: d.toISOString().slice(0,10) });
-              const nd = new Date(d); nd.setMonth(nd.getMonth() + parseInt(this.genFreq)); d = nd;
-            } return r;
-          }
-        }'>
-          <p class="text-xs text-slate-400 mb-2">Agrega cuotas pendientes para programar el calendario de pagos.</p>
-          <form method="post" action="/billing/{{ f._id }}/cuotas/add" class="flex flex-wrap gap-2 items-end">
-            <input type="hidden" name="redirect_to" value="{{ rf }}">
-            <input type="hidden" name="producto_nombre"
-                   :value="productos.find(p => p.id === prodId)?.nombre || ''">
-            <div>
-              <label class="block text-xs text-slate-500 mb-0.5">Producto (opcional)</label>
-              <select x-model="prodId"
-                      @change="const p = productos.find(p => p.id === prodId); if (p && p.precio != null) monto = p.precio;"
-                      class="input text-xs py-1">
-                <option value="">— Seleccionar —</option>
-                <template x-for="p in productos" :key="p.id">
-                  <option :value="p.id" x-text="p.nombre + (p.precio != null ? ' — S/' + p.precio : '')"></option>
-                </template>
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs text-slate-500 mb-0.5">Monto (S/)</label>
-              <input name="monto" type="number" step="0.01" min="0" x-model="monto" placeholder="150.00" class="input text-xs py-1 w-24" required>
-            </div>
-            <div>
-              <label class="block text-xs text-slate-500 mb-0.5">Fecha vencimiento</label>
-              <input name="fecha_venc" type="date" class="input text-xs py-1 w-36">
-            </div>
-            <button type="submit" class="btn-ghost text-xs py-1.5 border border-slate-300">+ Agregar una cuota</button>
-          </form>
-
-          <!-- Generar calendario -->
-          <div class="mt-2">
-            <button type="button" @click="generando = !generando"
-                    class="text-xs flex items-center gap-1 transition-colors"
-                    :class="generando ? 'text-slate-400' : 'text-slate-700 hover:text-slate-700'">
-              <i class="fa-solid" :class="generando ? 'fa-chevron-up' : 'fa-wand-magic-sparkles'"></i>
-              <span x-text="generando ? 'Ocultar generador' : 'Generar calendario automático'"></span>
-            </button>
-            <div x-show="generando" x-cloak class="mt-2 p-3 bg-slate-100 border border-slate-200 rounded-xl">
-              <form method="post" action="/fraccionamientos/{{ f._id }}/cuotas/generar" class="flex flex-wrap gap-2 items-end">
-                <input type="hidden" name="redirect_to" value="{{ rf }}">
-                <div>
-                  <label class="block text-xs text-slate-500 mb-0.5">N° cuotas</label>
-                  <input name="num_cuotas" type="number" min="2" max="3" x-model="genN" class="input text-xs py-0.5 w-16" required>
-                </div>
-                <div>
-                  <label class="block text-xs text-slate-500 mb-0.5">Monto c/u (S/)</label>
-                  <input name="monto_cuota" type="number" step="0.01" x-model="genMonto" class="input text-xs py-0.5 w-24" required>
-                </div>
-                <div>
-                  <label class="block text-xs text-slate-500 mb-0.5">Primera vence</label>
-                  <input name="fecha_primera" type="date" x-model="genFecha" class="input text-xs py-0.5 w-32">
-                </div>
-                <div>
-                  <label class="block text-xs text-slate-500 mb-0.5">Frecuencia</label>
-                  <select name="frecuencia_meses" x-model="genFreq" class="input text-xs py-0.5">
-                    <option value="1">Mensual</option>
-                    <option value="2">Bimestral</option>
-                    <option value="3">Trimestral</option>
-                    <option value="4">Cuatrimestral</option>
-                    <option value="6">Semestral</option>
-                  </select>
-                </div>
-                <button type="submit" class="text-slate-700 hover:text-violet-900 border border-slate-200 bg-white hover:bg-slate-100 font-semibold text-xs px-3 py-1 rounded-lg transition-colors">
-                  Generar <span x-text="genN"></span> cuotas
-                </button>
-              </form>
-              <div x-show="genPreview.length > 0" class="mt-2 flex flex-wrap gap-1.5">
-                <template x-for="q in genPreview" :key="q.num">
-                  <span class="text-[11px] bg-white border border-slate-200 rounded px-2 py-0.5 text-slate-600">
-                    <strong x-text="'#' + q.num"></strong>
-                    <span x-text="' S/' + q.m.toFixed(0)"></span>
-                    <span class="text-slate-400" x-text="' · ' + q.f"></span>
-                  </span>
-                </template>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-    </div><!-- end body -->
-
-    <!-- ── Footer ── -->
-    <div class="px-6 py-3 border-t border-slate-100 bg-slate-50 rounded-b-2xl flex items-center justify-between shrink-0">
-      <div class="flex gap-4">
-        <a href="/members/{{ f.member_id }}"
-           class="text-xs text-slate-500 hover:text-blue-600 transition-colors flex items-center gap-1">
-          <i class="fa-solid fa-user text-[10px]"></i> Ver socio
-        </a>
-        <a href="/billing?search={{ f.member_id }}&periodo={{ f.periodo }}&estado=fraccionamiento"
-           class="text-xs text-slate-500 hover:text-blue-600 transition-colors flex items-center gap-1">
-          <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i> Ver en Cobranzas
-        </a>
-        <a href="/comprobantes?search={{ f.member_id }}"
-           class="text-xs text-slate-500 hover:text-emerald-600 transition-colors flex items-center gap-1">
-          <i class="fa-solid fa-receipt text-[10px]"></i> Comprobantes del socio
-        </a>
-      </div>
-      <button onclick="document.getElementById('frac-modal-{{ f._id }}').classList.add('hidden')"
-              class="text-xs text-slate-400 hover:text-slate-600 flex items-center gap-1">
-        Cerrar <i class="fa-solid fa-xmark text-[10px]"></i>
-      </button>
-    </div>
-
-  </div>
+    </li>
+    {% endfor %}{% endfor %}
+  </ul>
+  {% if total_pages > 1 %}
+  {% set q = {'search': search, 'alerta': alerta, 'periodo': periodo} %}
+  <nav class="flex items-center justify-between mt-4 text-sm text-slate-600" aria-label="Páginas">
+    <span>Página {{ page }} de {{ total_pages }}</span>
+    <span class="flex gap-2">{% if page > 1 %}<a class="btn-ghost text-sm" href="?{{ dict(q, page=page - 1) | urlencode }}">Anterior</a>{% endif %}{% if page < total_pages %}<a class="btn-ghost text-sm" href="?{{ dict(q, page=page + 1) | urlencode }}">Siguiente</a>{% endif %}</span>
+  </nav>{% endif %}
+  {% else %}
+  <div class="bg-white rounded-xl border border-slate-200 py-12 px-4 text-center text-sm text-slate-500">{{ 'Nadie coincide con estos filtros.' if search or alerta or periodo else 'Nadie está pagando en cuotas. Usa «Nuevo fraccionamiento» para armar uno.' }}</div>
+  {% endif %}
 </div>
-{% endfor %}
-{% endfor %}
+{% endblock %}
 
-
-<!-- ── Modal: Nuevo fraccionamiento ──────────────────────────────────────── -->
-<div id="modal-nuevo-fracc"
-     class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
-     x-data="nuevoFraccModal()"
-     @click="cerrar()"
-     @keydown.escape.window="if (!$el.classList.contains('hidden')) cerrar()">
-
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden" @click.stop>
-
-    <!-- Header -->
-    <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-violet-600 flex items-center justify-center text-white shrink-0">
-          <i class="fa-solid fa-calendar-plus text-sm"></i>
-        </div>
-        <div>
-          <h2 class="text-sm font-semibold text-slate-800">Nuevo fraccionamiento</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Crea un plan de cuotas para un socio</p>
-        </div>
-      </div>
-      <button @click="cerrar()" class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors text-xl leading-none">&times;</button>
+{% block fuera_del_contenido %}
+<!-- Nuevo: se elige al asociado y qué deuda; las cuotas se arman en la ventana del pago -->
+<div class="ventana" x-data="nuevoFraccionamiento()" x-show="abierta" x-cloak @fracc-nuevo.window="abrir()" @keydown.escape.window="abierta = false" @click.self="abierta = false">
+  <div class="ventana-caja max-w-lg" role="dialog" aria-modal="true" aria-labelledby="nf-titulo">
+    <div class="ventana-cabecera">
+      <h2 id="nf-titulo" class="flex-1 font-semibold text-slate-900">Nuevo fraccionamiento</h2>
+      <button type="button" class="ventana-x" @click="abierta = false" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
     </div>
-
-    <!-- Body -->
-    <div class="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-
-      <!-- 1. Socio -->
-      <div>
-        <p class="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2">
-          <span class="w-4 h-4 inline-flex items-center justify-center bg-slate-200 text-slate-500 rounded-full text-[9px] font-bold shrink-0">1</span>
-          Socio
-        </p>
-        <div class="relative">
-          <input type="text" x-model="sSearch" @input="buscarSocio()" @keydown.escape.stop="sResults = []"
-                 placeholder="Buscar por nombre o código IPIDET…"
-                 class="input w-full text-sm">
-          <div x-show="sResults.length > 0" x-cloak
-               class="absolute z-10 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto">
-            <template x-for="s in sResults" :key="s.member_id">
-              <button type="button" @click="elegirSocio(s)"
-                      class="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center gap-2 text-sm border-b border-slate-100 last:border-0">
-                <span class="font-medium text-slate-800 truncate" x-text="s.nombre"></span>
-                <span class="font-mono text-slate-400 text-xs shrink-0" x-text="s.member_id"></span>
-              </button>
-            </template>
-          </div>
-        </div>
-        <div x-show="socio" x-cloak class="mt-2 flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-lg px-3 py-2">
-          <i class="fa-solid fa-user-check text-slate-700 text-xs"></i>
-          <span class="text-sm text-slate-700 font-medium truncate" x-text="socio?.nombre"></span>
-          <span class="text-xs font-mono text-slate-700 shrink-0" x-text="socio?.member_id"></span>
-          <button type="button" @click="socio = null; sSearch = ''" class="ml-auto text-violet-300 hover:text-slate-700">
-            <i class="fa-solid fa-xmark text-xs"></i>
-          </button>
-        </div>
+    <div class="ventana-cuerpo space-y-4">
+      <div x-show="!socio">
+        <label class="block text-sm text-slate-700 mb-1" for="nf-q">¿De quién?</label>
+        <input id="nf-q" x-ref="q" type="text" class="input w-full" autocomplete="off" placeholder="Nombre, N.º o correo" x-model="q" @input.debounce.300ms="buscar()">
+        <ul class="mt-2 divide-y divide-slate-100">
+          <template x-for="m in resultados" :key="m.member_id"><li><button type="button" class="w-full text-left py-2.5 px-2 hover:bg-slate-50 rounded-lg" @click="elegir(m)"><span class="block text-sm font-medium text-slate-900" x-text="nombre(m)"></span><span class="block text-xs text-slate-500 font-mono" x-text="m.member_id"></span></button></li></template>
+        </ul>
+        <p x-show="buscado && !resultados.length" class="text-sm text-slate-500 mt-2">No hay asociados con ese nombre.</p>
       </div>
-
-      <!-- 2. Período y empresa -->
-      <div>
-        <p class="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2">
-          <span class="w-4 h-4 inline-flex items-center justify-center bg-slate-200 text-slate-500 rounded-full text-[9px] font-bold shrink-0">2</span>
-          Período y empresa
-        </p>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Período <span class="text-red-500">*</span></label>
-            <select x-model="periodo" class="input w-full text-sm">
-              {% for yr in periodos %}<option value="{{ yr }}">{{ yr }}</option>{% endfor %}
-            </select>
+      <div x-show="socio" class="space-y-3">
+        <p class="text-sm"><strong x-text="socio && nombre(socio)"></strong> <button type="button" class="text-blue-700 hover:underline ml-2" @click="socio = null">Cambiar</button></p>
+        <p x-show="cargando" class="text-sm text-slate-500">Viendo qué debe…</p>
+        <template x-for="o in opciones" :key="o.payment_id">
+          <div class="border border-slate-200 rounded-xl px-3 py-3 flex items-center gap-3">
+            <div class="flex-1 min-w-0"><p class="text-sm font-medium text-slate-900" x-text="'Cuota ' + o.periodo + ' · S/ ' + Number(o.monto).toFixed(2)"></p><p x-show="o.motivo" class="text-xs text-slate-500" x-text="o.motivo"></p></div>
+            <button type="button" x-show="!o.motivo" class="btn-primary text-sm" @click="abierta = false; $dispatch('pago-abrir', { id: o.payment_id, seccion: 'plan' })">Armar cuotas</button>
           </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Empresa pagadora</label>
-            <input type="text" x-model="empresa" placeholder="EY, BDO, PWC…" class="input w-full text-sm">
-          </div>
-        </div>
+        </template>
+        <p x-show="socio && !cargando && !opciones.length" class="text-sm text-slate-600">No debe ninguna cuota. Si falta crear el cobro de un año, hazlo en Cobranzas.</p>
       </div>
-
-      <!-- 3. Plan de cuotas -->
-      <div>
-        <p class="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2">
-          <span class="w-4 h-4 inline-flex items-center justify-center bg-slate-200 text-slate-500 rounded-full text-[9px] font-bold shrink-0">3</span>
-          Plan de cuotas
-        </p>
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">N° de cuotas</label>
-              <select x-model="numCuotas" class="input w-full text-sm"><option value="2">2 cuotas</option><option value="3">3 cuotas</option></select>
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1" title="La plataforma divide en cuotas iguales lo que vale el pago (precio menos descuento)">Monto por cuota (referencia)</label>
-              <input type="number" step="0.01" x-model="montoCuota" placeholder="0.00" class="input w-full text-sm">
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">Primera vence</label>
-              <input type="date" x-model="fechaPrimera" class="input w-full text-sm">
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">Frecuencia</label>
-              <select x-model="frecuencia" class="input w-full text-sm">
-                <option value="1">Mensual</option>
-                <option value="2">Bimestral</option>
-                <option value="3">Trimestral</option>
-                <option value="4">Cuatrimestral</option>
-                <option value="6">Semestral</option>
-              </select>
-            </div>
-          </div>
-          <p class="text-xs text-slate-500">Solo la cuota anual de Lima, hasta 3 cuotas. La plataforma divide en cuotas iguales lo que vale el pago (precio menos descuento).</p>
-          <div x-show="numCuotas > 0 && montoCuota > 0" class="flex items-center gap-2 text-sm pt-1 border-t border-slate-200">
-            <span class="text-slate-500">Total esperado:</span>
-            <span class="font-bold text-slate-800" x-text="'S/ ' + (parseFloat(numCuotas) * parseFloat(montoCuota || 0)).toFixed(2)"></span>
-            <span class="text-xs text-slate-400 ml-1" x-text="'(' + numCuotas + ' × S/' + parseFloat(montoCuota||0).toFixed(2) + ')'"></span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Preview del calendario -->
-      <div x-show="preview.length > 0" x-cloak>
-        <p class="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2">
-          <span class="w-4 h-4 inline-flex items-center justify-center bg-emerald-100 text-emerald-600 rounded-full text-[9px] font-bold shrink-0">
-            <i class="fa-solid fa-check text-[8px]"></i>
-          </span>
-          Calendario generado
-        </p>
-        <div class="border border-slate-200 rounded-xl overflow-x-auto">
-          <table class="w-full text-xs">
-            <thead class="bg-slate-50 border-b border-slate-200">
-              <tr>
-                <th class="text-left px-3 py-2 text-slate-500 font-semibold">Cuota</th>
-                <th class="text-left px-3 py-2 text-slate-500 font-semibold">Vencimiento</th>
-                <th class="text-right px-3 py-2 text-slate-500 font-semibold">Monto</th>
-              </tr>
-            </thead>
-            <tbody>
-              <template x-for="q in preview" :key="q.num">
-                <tr class="border-t border-slate-100">
-                  <td class="px-3 py-2 text-slate-500 font-mono" x-text="'#' + q.num"></td>
-                  <td class="px-3 py-2 text-slate-700 font-mono" x-text="q.fecha"></td>
-                  <td class="px-3 py-2 text-right font-semibold text-slate-800" x-text="'S/ ' + q.monto.toFixed(2)"></td>
-                </tr>
-              </template>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-    </div>
-
-    <!-- Hidden form -->
-    <form x-ref="formNuevo" method="post" action="/fraccionamientos/nuevo" class="hidden">
-      <input type="hidden" name="member_id" :value="socio ? socio.member_id : ''">
-      <input type="hidden" name="periodo" :value="periodo">
-      <input type="hidden" name="empresa" :value="empresa">
-      <input type="hidden" name="monto_objetivo" :value="calcTotal">
-      <input type="hidden" name="monto_cuota" :value="montoCuota">
-      <input type="hidden" name="num_cuotas" :value="numCuotas">
-      <input type="hidden" name="fecha_primera" :value="fechaPrimera">
-      <input type="hidden" name="frecuencia_meses" :value="frecuencia">
-    </form>
-
-    <!-- Footer -->
-    <div class="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-2xl shrink-0">
-      <button @click="cerrar()" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-slate-300 text-slate-600 hover:bg-slate-100 transition-colors">
-        <i class="fa-solid fa-xmark text-xs"></i> Cancelar
-      </button>
-      <button @click="if (canCrear) $refs.formNuevo.submit()"
-              :disabled="!canCrear"
-              class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold transition-all"
-              :class="canCrear ? 'bg-brand-700 hover:bg-brand-800 text-white shadow-sm cursor-pointer' : 'bg-slate-200 text-slate-400 cursor-not-allowed'">
-        <i class="fa-solid fa-calendar-plus"></i>
-        Crear fraccionamiento
-      </button>
     </div>
   </div>
 </div>
-
 <script>
-// ESC closes any open frac modal
-document.addEventListener('keydown', function(e) {
-  if (e.key === 'Escape') {
-    document.querySelectorAll('[id^="frac-modal-"]').forEach(function(m) {
-      m.classList.add('hidden');
-    });
-  }
-});
-
-function nuevoFraccModal() {
+function nuevoFraccionamiento() {
   return {
-    sSearch: '', sResults: [], socio: null, sTimer: null,
-    periodo: '{{ periodo or periodo_actual }}', empresa: '',
-    numCuotas: 3, montoCuota: '', fechaPrimera: '', frecuencia: '1',
-
-    get canCrear() {
-      return !!this.socio && !!this.periodo && [2, 3].includes(parseInt(this.numCuotas));
+    abierta: false, q: '', resultados: [], buscado: false, socio: null, opciones: [], cargando: false,
+    nombre(m) { return ((m.apellidos || '') + ' ' + (m.nombres || '')).trim() || m.member_id; },
+    abrir() { this.abierta = true; this.q = ''; this.resultados = []; this.buscado = false; this.socio = null; this.$nextTick(() => this.$refs.q.focus()); },
+    async buscar() {
+      const q = this.q.trim();
+      if (q.length < 2) { this.resultados = []; this.buscado = false; return; }
+      try {
+        const d = await (await fetch('/api/members?search=' + encodeURIComponent(q))).json();
+        if (q === this.q.trim()) { this.resultados = (d.members || []).slice(0, 8); this.buscado = true; }
+      } catch (e) { avisar('No se pudo buscar. Revisa tu conexión.', 'error'); }
     },
-
-    get calcTotal() {
-      const n = parseFloat(this.numCuotas) || 0;
-      const m = parseFloat(this.montoCuota) || 0;
-      return (n > 0 && m > 0) ? (n * m).toFixed(2) : '';
-    },
-
-    get preview() {
-      const n = parseInt(this.numCuotas);
-      const m = parseFloat(this.montoCuota);
-      if (!n || !m || !this.fechaPrimera) return [];
-      const result = [];
-      let d = new Date(this.fechaPrimera + 'T12:00:00');
-      for (let i = 0; i < n; i++) {
-        result.push({ num: i + 1, monto: m, fecha: d.toISOString().slice(0, 10) });
-        const nd = new Date(d);
-        nd.setMonth(nd.getMonth() + parseInt(this.frecuencia));
-        d = nd;
-      }
-      return result;
-    },
-
-    buscarSocio() {
-      clearTimeout(this.sTimer);
-      const q = this.sSearch.trim();
-      if (q.length < 2) { this.sResults = []; return; }
-      this.sTimer = setTimeout(async () => {
-        try {
-          const r = await fetch('/api/members?search=' + encodeURIComponent(q) + '&estado=activo');
-          const d = await r.json();
-          this.sResults = (d.members || []).slice(0, 8).map(s => ({
-            member_id: s.member_id,
-            nombre: [s.apellidos, s.nombres].filter(Boolean).join(', ') || s.member_id,
-          }));
-        } catch (_) { this.sResults = []; }
-      }, 350);
-    },
-
-    elegirSocio(s) {
-      this.socio = s;
-      this.sSearch = s.nombre;
-      this.sResults = [];
-    },
-
-    cerrar() {
-      document.getElementById('modal-nuevo-fracc').classList.add('hidden');
-      this.socio = null;
-      this.sSearch = '';
-      this.sResults = [];
-      this.empresa = '';
-      this.montoCuota = '';
-      this.fechaPrimera = '';
+    async elegir(m) {
+      this.socio = m; this.opciones = []; this.cargando = true;
+      try { this.opciones = (await (await fetch('/api/fraccionamientos/opciones?member_id=' + encodeURIComponent(m.member_id))).json()).opciones || []; }
+      catch (e) { avisar('No se pudo leer lo que debe. Vuelve a intentarlo.', 'error'); }
+      this.cargando = false;
     },
   };
 }
@@ -1097,8 +122,14 @@ function nuevoFraccModal() {
 
 <!-- ── Modal recordatorios: el equipo ve cada correo y aprueba cuáles salen (fraccionamiento.propuestas_recordatorio) ── -->
 <div id="modal-recordatorios"
-     class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
+     class="ventana hidden" data-dias="{{ reglas_fracc.dias_antes }}"
      x-data="{
+       diasAntes: $el.dataset.dias,
+       async guardarDias() {
+         const r = await fetch('/fraccionamientos/recordatorios-config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dias_antes: this.diasAntes }) }).catch(() => null);
+         const d = r ? await r.json().catch(() => ({})) : {};
+         if (d.ok) { this.diasAntes = d.dias_antes; this.cargar(); } else avisar(d.error || 'No se pudo guardar', 'error');
+       },
        cargando: false, enviando: false, enviado: false,
        items: [], selected: {}, previewId: null, resultados: [],
        async cargar() {
@@ -1128,24 +159,20 @@ function nuevoFraccModal() {
          this.resultados = d.results || []; this.enviado = true;
        },
      }"
-     @recordatorios-abrir.window="cargar()">
+     @recordatorios-abrir.window="document.getElementById('modal-recordatorios').classList.remove('hidden'); cargar()"
+     x-init="if (new URLSearchParams(location.search).get('recordatorios')) { const u = new URL(location.href); u.searchParams.delete('recordatorios'); history.replaceState(null, '', u); $nextTick(() => $dispatch('recordatorios-abrir')); }">
 
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col">
-    <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center">
-          <i class="fa-solid fa-bell text-slate-600"></i>
-        </div>
-        <div>
-          <h2 class="text-sm font-semibold text-slate-800">Recordatorios de cuotas</h2>
-          <p class="text-xs text-slate-500 mt-0.5">Revisa cada correo y marca los que apruebas. Nada se envía sin tu aprobación.</p>
-        </div>
+  <div class="ventana-caja max-w-3xl" role="dialog" aria-modal="true" aria-labelledby="rec-titulo">
+    <div class="ventana-cabecera">
+      <div class="flex-1 min-w-0">
+        <h2 id="rec-titulo" class="font-semibold text-slate-900">Recordatorios de cuotas</h2>
+        <p class="text-sm text-slate-500">Marca los que apruebas. Nada se envía sin tu aprobación.</p>
       </div>
-      <button @click="document.getElementById('modal-recordatorios').classList.add('hidden')"
-              class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 text-xl leading-none">&times;</button>
+      <button type="button" class="ventana-x" @click="document.getElementById('modal-recordatorios').classList.add('hidden')" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
     </div>
-
-    <div class="flex-1 overflow-y-auto px-6 py-4">
+    <div class="ventana-cuerpo">
+      <label class="flex flex-wrap items-center gap-2 text-sm text-slate-600 mb-4">Proponer
+        <input type="number" min="1" max="15" inputmode="numeric" x-model="diasAntes" class="input w-16" @change="guardarDias()"> días antes de que venza cada cuota</label>
       <template x-if="cargando">
         <div class="flex items-center justify-center py-12 text-sm text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-3"></i>Cargando…</div>
       </template>
@@ -1224,7 +251,7 @@ function nuevoFraccModal() {
       </template>
     </div>
 
-    <div class="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-2xl shrink-0">
+    <div class="ventana-pie justify-between">
       <button @click="document.getElementById('modal-recordatorios').classList.add('hidden')" class="btn-ghost">Cerrar</button>
       <template x-if="!enviado && !cargando">
         <button @click="enviar()" :disabled="selectedCount === 0 || enviando" class="btn-primary disabled:opacity-50">
@@ -1239,4 +266,5 @@ function nuevoFraccModal() {
   </div>
 </div>
 
+{% include "_pago_modal.html" %}
 {% endblock %}

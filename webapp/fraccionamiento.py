@@ -86,9 +86,37 @@ def calendario(total: float, n: int, primera: date, frecuencia_meses: int = 1) -
 def crear_plan(payment_id: str, n_cuotas: int, fecha_primera: str = "", usuario: str = "", desde_web: bool = False,
                frecuencia_meses: int | None = None, empresa: str | None = None) -> dict:
     """Arma el fraccionamiento de un pago de una sola vez. Devuelve {total, cuotas}."""
-    from bson import ObjectId
     from webapp import db as pdb
-    pago = pdb.payments_col.find_one({"_id": ObjectId(payment_id)}) if ObjectId.is_valid(str(payment_id)) else None
+    pago = _pago(payment_id)
+    if desde_web:
+        fecha_primera = ""
+    total, cuotas = _armar(pago, n_cuotas, fecha_primera, frecuencia_meses, desde_web)
+    n = len(cuotas)
+    if empresa is not None:
+        pdb.update_payment(payment_id, estado="debe", empresa=empresa or None)
+    pdb.set_monto_objetivo(payment_id, total)
+    pdb.add_cuotas_batch(payment_id, cuotas)
+    pdb.payments_col.update_one({"_id": pago["_id"]}, {"$set": {"fraccionamiento": {
+        "creado_por": usuario or "equipo", "origen": "web" if desde_web else "panel", "n_cuotas": n, "total": total,
+        "fecha": date.today().isoformat()}}})
+    return {"total": total, "cuotas": cuotas}
+
+
+def vista_previa(payment_id: str, n_cuotas: int, fecha_primera: str = "", frecuencia_meses: int | None = None) -> dict:
+    """Las cuotas tal como las crearía `crear_plan`, sin guardar nada."""
+    total, cuotas = _armar(_pago(payment_id), n_cuotas, fecha_primera, frecuencia_meses)
+    return {"total": total, "cuotas": cuotas}
+
+
+def meses_validos(meses) -> int:
+    try:
+        return max(1, min(6, int(meses or 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _armar(pago: dict | None, n_cuotas, fecha_primera: str, frecuencia_meses, desde_web: bool = False) -> tuple[float, list[dict]]:
+    from webapp import db as pdb
     motivo = motivo_no_fraccionable(pago, desde_web)
     if motivo:
         raise Invalido(motivo)
@@ -103,18 +131,43 @@ def crear_plan(payment_id: str, n_cuotas: int, fecha_primera: str = "", usuario:
         primera = date.fromisoformat(fecha_primera) if fecha_primera else date.today()
     except ValueError:
         raise Invalido("La fecha de la primera cuota no es válida.")
-    if desde_web:
-        primera = date.today()
     total = round(pdb.monto_a_cobrar(pago), 2)
-    cuotas = calendario(total, n, primera, int(frecuencia_meses or r["frecuencia_meses"]))
-    if empresa is not None:
-        pdb.update_payment(payment_id, estado="debe", empresa=empresa or None)
-    pdb.set_monto_objetivo(payment_id, total)
-    pdb.add_cuotas_batch(payment_id, cuotas)
-    pdb.payments_col.update_one({"_id": pago["_id"]}, {"$set": {"fraccionamiento": {
-        "creado_por": usuario or "equipo", "origen": "web" if desde_web else "panel", "n_cuotas": n, "total": total,
-        "fecha": date.today().isoformat()}}})
-    return {"total": total, "cuotas": cuotas}
+    return total, calendario(total, n, primera, meses_validos(frecuencia_meses or r["frecuencia_meses"]))
+
+
+def deshacer_plan(payment_id: str) -> None:
+    """Quita un fraccionamiento que aún no se empezó a pagar: el pago vuelve a «debe». Si una cuota ya se pagó o la usa
+    un comprobante, Bancos o un pago de la página web, no se toca nada."""
+    from webapp import db as pdb
+    pago = _pago(payment_id)
+    if not pago or pago.get("estado") != "fraccionamiento":
+        raise Invalido("Este pago no está fraccionado.")
+    if pago.get("acuerdo") or pago.get("en_acuerdo"):
+        raise Invalido("Es un acuerdo de pago de varios años: no se quita desde aquí.")
+    cuotas = pago.get("cuotas") or []
+    if any(c.get("estado") == "pagado" for c in cuotas):
+        raise Invalido("Ya se pagó una de sus cuotas: el fraccionamiento no se puede quitar.")
+    for c in cuotas:
+        uso = pdb._usos_de_parte(str(pago["_id"]), "cuota", c["numero"])
+        if uso:
+            raise Invalido(f"La cuota {c['numero']} la usa {uso}. Corrígelo primero ahí.")
+    pdb.payments_col.update_one({"_id": pago["_id"], "cuotas.estado": {"$ne": "pagado"}},
+                                {"$set": {"cuotas": []}, "$unset": {"fraccionamiento": "", "monto_objetivo": ""}})
+    pdb.update_payment(str(pago["_id"]), estado="debe")
+
+
+def _pago(payment_id: str) -> dict | None:
+    from bson import ObjectId
+    from webapp import db as pdb
+    return pdb.payments_col.find_one({"_id": ObjectId(payment_id)}) if ObjectId.is_valid(str(payment_id)) else None
+
+
+def opciones(member_id: str) -> list[dict]:
+    """Los pagos con deuda de un socio, para elegir cuál se fracciona: {payment_id, periodo, monto, motivo}."""
+    from webapp import db as pdb
+    return [{"payment_id": str(p["_id"]), "periodo": p.get("periodo") or "", "monto": pdb.monto_a_cobrar(p),
+             "motivo": motivo_no_fraccionable(p)}
+            for p in pdb.payments_col.find({"member_id": member_id, "estado": {"$in": list(catalogos.ESTADOS_CON_DEUDA)}}).sort("periodo", 1)]
 
 
 def validar_cuotas_nuevas(pago: dict, montos_nuevos: list[float]) -> None:
@@ -164,38 +217,6 @@ def guardar_reglas(cambios: dict) -> dict:
     if limpio:
         db.config.update_one({"_id": _CONFIG}, {"$set": limpio}, upsert=True)
     return reglas()
-
-
-# ── Tablero: lo que toca hacer hoy con las cuotas ─────────────────────────────
-
-def tablero() -> dict:
-    """Cuotas por vencer en 7 días, vencidas, cobradas sin comprobante, con comprobante por emitir y emitidas que aún
-    no aparecen en el banco. Pocas consultas: pagos con cuotas, sus comprobantes y una marca del banco."""
-    from datetime import timedelta
-    from bson import ObjectId
-    from webapp import bancos, db as pdb
-    hoy = date.today()
-    h, en7 = hoy.isoformat(), (hoy + timedelta(days=7)).isoformat()
-    res = {"por_vencer": 0, "vencidas": 0, "sin_comprobante": 0, "por_emitir": 0, "sin_conciliar": 0}
-    comp_ids = set()
-    for p in pdb.payments_col.find({"cuotas.0": {"$exists": True}}, {"cuotas": 1}):
-        for c in p.get("cuotas") or []:
-            if c.get("estado") == "pagado":
-                if c.get("comprobante_id") and ObjectId.is_valid(str(c["comprobante_id"])):
-                    comp_ids.add(ObjectId(str(c["comprobante_id"])))
-                else:
-                    res["sin_comprobante"] += 1
-            elif c.get("fecha_venc"):
-                if c["fecha_venc"] < h:
-                    res["vencidas"] += 1
-                elif c["fecha_venc"] <= en7:
-                    res["por_vencer"] += 1
-    comps = list(pdb.comprobantes_col.find({"_id": {"$in": list(comp_ids)}}, {"estado": 1, "items": 1, "orden_id": 1}))
-    res["por_emitir"] = sum(1 for c in comps if c.get("estado") == "pre_registrado")
-    emitidos = [c for c in comps if c.get("estado") == "emitido"]
-    bancos.marcar_en_banco(emitidos, "comprobante")
-    res["sin_conciliar"] = sum(1 for c in emitidos if not c.get("en_banco"))
-    return res
 
 
 # ── Recordatorios al socio: el equipo los revisa y aprueba (nunca salen solos) ───

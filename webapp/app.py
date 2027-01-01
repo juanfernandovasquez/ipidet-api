@@ -624,6 +624,7 @@ def member_detail(request: Request, member_id: str):
     mid, pagos = doc["member_id"], doc.get("payments") or []
     acc = auth.acceso(request.session.get("user_email") or "") or {}
     puede_ver = lambda sec: acc.get("role") == "admin" or auth.nivel_en(acc.get("permisos") or {}, sec) != ""
+    from webapp import recorrido
     # Cada bloque hace sus consultas y la base está lejos (~0,2 s cada una): se piden a la vez (sección 16, «Velocidad»)
     partes = _a_la_vez({
         "nombres_producto": lambda: {str(x["_id"]): x.get("nombre", "") for x in pdb.productos_col.find({}, {"nombre": 1})},
@@ -634,6 +635,7 @@ def member_detail(request: Request, member_id: str):
         "categoria": lambda: pdb.categoria_socio(doc, pagos),
         "cobranza_socio": lambda: _cobranza_de_socio(mid),
         "web": lambda: _web_de_socio(doc),
+        "recorridos": lambda: recorrido.de_pagos(pagos),
         "duplicados": lambda: _duplicados_de(mid),
         "sociedades": lambda: sorted(
             pdb.companies_col.find({}, {"nombre": 1, "razon_social": 1, "grupo": 1}),
@@ -645,6 +647,7 @@ def member_detail(request: Request, member_id: str):
         member=doc,
         **partes.pop("web"),
         **partes,
+        motivos_descuento=catalogos.get_catalogo("motivos_descuento"),
         faltan_datos=_faltan_datos(doc) if doc.get("estado") == "activo" else [],
         **_bajas.contexto_modal(),
         whatsapp="" if doc.get("celular_malo") else _whatsapp_de(doc.get("celular")),
@@ -965,217 +968,20 @@ async def enviar_constancia(
 # ── Cobranzas ─────────────────────────────────────────────────────────────────
 
 @app.get("/billing/facturacion", response_class=HTMLResponse)
-def facturacion(
-    request: Request,
-    periodo: str | None = None,
-    search: str = "",
-):
-    periodo = _periodo(periodo)
-    pendientes = pdb.get_comprobantes_pendientes(periodo, search)
-    return templates.TemplateResponse(request, "facturacion.html", _ctx(request,
-        pendientes=pendientes, periodo=periodo, search=search,
-        total=len(pendientes),
-    ))
+def facturacion(request: Request, search: str = "", ver: str = ""):
+    """Lo cobrado que no tiene comprobante. Se eligen uno o varios y se abre el constructor ya lleno."""
+    from webapp import recorrido
+    antiguos = ver == "antiguos"
+    filas = recorrido.sin_comprobante(search, antiguos)
+    return templates.TemplateResponse(request, "facturacion.html", _ctx(request, filas=filas, search=search, antiguos=antiguos,
+                                                                        inicio=recorrido.INICIO))
 
 
-@app.get("/billing/facturacion/empresa", response_class=HTMLResponse)
-def facturacion_empresa(request: Request, periodo: str | None = None):
-    periodo = _periodo(periodo)
-    return templates.TemplateResponse(request, "facturacion_empresa.html",
-                                      _ctx(request, periodo=periodo))
+@app.get("/billing/facturacion/empresa")
+def facturacion_empresa():
+    """Se juntó con el constructor de Comprobantes, que ya hace una factura con varios asociados (enlaces viejos)."""
+    return RedirectResponse("/comprobantes?nuevo=1", status_code=302)
 
-
-@app.get("/api/facturacion/socio-info")
-def api_socio_info(member_id: str, periodo: str | None = None):
-    """Devuelve el estado actual del pago de un socio para el período indicado."""
-    periodo = _periodo(periodo)
-    p = pdb.payments_col.find_one({"member_id": member_id, "periodo": periodo})
-    if not p:
-        return {"payment_id": None, "estado": "sin_registro", "empresa_pagadora": ""}
-    return {
-        "payment_id":      str(p["_id"]),
-        "estado":          p.get("estado", ""),
-        "empresa_pagadora": p.get("empresa_pagadora") or "",
-    }
-
-
-@app.post("/billing/facturacion/empresa/guardar")
-async def guardar_factura_empresa(request: Request):
-    data = await request.json()
-    socios            = data.get("socios", [])   # [{member_id, payment_id}]
-    num_comprobante   = data.get("num_comprobante", "").strip()
-    tipo_comprobante  = data.get("tipo_comprobante", "")
-    fecha_emision     = data.get("fecha_emision", "")
-    monto             = _safe_float(data.get("monto"), 0)
-    fecha_vencimiento = data.get("fecha_vencimiento", "")
-    empresa           = data.get("empresa", "").strip()
-    empresa_doc       = pdb.empresa_de(empresa_id=data.get("empresa_id") or "",
-                                       campos={"nombre": 1, "razon_social": 1, "ruc": 1})
-    enviar_email      = data.get("enviar_email", False)
-    periodo           = data.get("periodo") or catalogos.get_periodo_actual()
-
-    if not socios or not num_comprobante or not tipo_comprobante or not fecha_emision:
-        return JSONResponse({"error": "Faltan datos obligatorios"}, status_code=422)
-    if not empresa_doc:
-        return JSONResponse({"error": "Elige la empresa de la lista (si no está, agrégala en Empresas)."}, status_code=422)
-    empresa_id = str(empresa_doc["_id"])
-    empresa = empresa or empresa_doc.get("nombre") or empresa_doc.get("razon_social") or ""
-
-    # Resolve payment_ids first so we can build comprobante items with FKs
-    resolved = []
-    for s in socios:
-        member_id  = s.get("member_id")
-        try:
-            payment_id = s.get("payment_id") or pdb.get_or_create_payment(member_id, periodo)
-        except ValueError as exc:   # aún no era socio en ese período
-            return JSONResponse({"error": str(exc)}, status_code=422)
-        resolved.append((member_id, payment_id))
-
-    # Create one comprobante document covering all members before marking payments
-    from bson import ObjectId as _OId
-    nombres_producto = {
-        pid: pdb.get_nombre_producto_de_pago(
-            pdb.payments_col.find_one({"_id": _OId(pid)}, {"producto_id": 1, "periodo": 1}) or {"periodo": periodo}
-        )
-        for _, pid in resolved
-    }
-    items_comp = [{"member_id": mid, "producto_nombre": nombres_producto[pid], "monto": parte,
-                   "payment_id": pid, "tipo_pago": "principal", "cuota_numero": None}
-                  for (mid, pid), parte in zip(resolved, tributos.repartir(monto, len(resolved)))]
-    distintos = set(nombres_producto.values())
-    producto_comp = distintos.pop() if len(distintos) == 1 else f"Membresías {periodo}"
-    existing_comp = pdb.comprobantes_col.find_one({"numero": num_comprobante}, {"_id": 1})
-    if existing_comp:
-        comp_id = str(existing_comp["_id"])
-    else:
-        comp_id = pdb.create_comprobante(
-            numero=num_comprobante, tipo=tipo_comprobante,
-            fecha_emision=fecha_emision, monto_total=monto,
-            producto_nombre=producto_comp, concepto=f"Membresías {periodo}",
-            empresa=empresa_doc.get("razon_social") or empresa, socios=[mid for mid, _ in resolved],
-            items=items_comp, ruc=empresa_doc.get("ruc") or "", empresa_id=empresa_id,
-            fecha_vencimiento=fecha_vencimiento,
-        )
-
-    member_ids = []
-    for member_id, payment_id in resolved:
-        pdb.mark_payment_empresa(payment_id, empresa, num_comprobante, tipo_comprobante,
-                                 fecha_emision, comprobante_id=comp_id, empresa_id=empresa_id)
-        member_ids.append(member_id)
-        if enviar_email:
-            pay = pdb.get_payment_with_member(payment_id)
-            if pay and pay.get("email_principal"):
-                fp_pago, fp_medio = _pago_del_comprobante(comp_id)
-                trato = _trato_de_socio(member_id)
-                html = mailer.tpl_comprobante(
-                    nombre=trato.get("saludo") or pay["nombre_completo"],
-                    num_comprobante=num_comprobante,
-                    tipo=tipo_comprobante,
-                    periodo=periodo,
-                    fecha_emision=fecha_emision,
-                    fecha_pago=fp_pago, medio_pago=fp_medio, empresa=empresa,
-                )
-                try:
-                    await mailer.send_email(
-                        to=pay["email_principal"],
-                        subject=f"Comprobante N° {num_comprobante} — Cuota {periodo} de {trato.get('nombre_corto') or pay['nombre_completo']} — IPIDET",
-                        html_body=html,
-                        cc=_copias([_correo_de_empresa(empresa, comprobante_id=comp_id)], pay["email_principal"]) or None,
-                    )
-                except Exception:
-                    pass
-
-    return {"ok": True, "registrados": len(socios), "comprobante_id": comp_id}
-
-
-@app.post("/billing/{payment_id}/emitir-comprobante")
-async def emitir_comprobante(
-    payment_id: str,
-    tipo: str             = Form(...),
-    numero: int | None    = Form(None),
-    num_comprobante: str  = Form(...),
-    tipo_comprobante: str = Form(""),
-    fecha_emision: str    = Form(""),
-    enviar_email: str     = Form(""),
-    periodo: str          = Form(""),
-    search: str           = Form(""),
-):
-    from bson import ObjectId as _OId
-    from datetime import date as _date_cls
-    periodo = periodo or catalogos.get_periodo_actual()
-    num = num_comprobante.strip()
-    comp_id = None
-    # Capture FK from existing comprobante or create a new one
-    _existing = pdb.comprobantes_col.find_one({"numero": num}, {"_id": 1}) if num else None
-    if _existing:
-        comp_id = str(_existing["_id"])
-    if num and not _existing:
-        try:
-            pmt = pdb.payments_col.find_one({"_id": _OId(payment_id)})
-            if pmt:
-                mid  = pmt.get("member_id", "")
-                emp  = pmt.get("empresa_pagadora", "") or ""
-                per  = pmt.get("periodo", periodo)
-                monto_val, prod_name, concepto = None, pdb.get_nombre_producto_de_pago(pmt), f"Período {per}"
-                if tipo == "principal":
-                    monto_val = pmt.get("monto") or pmt.get("monto_total")
-                elif tipo == "cuota":
-                    c = next((c for c in pmt.get("cuotas", []) if c.get("numero") == numero), None)
-                    if c:
-                        monto_val  = c.get("monto")
-                        prod_name  = c.get("producto_nombre") or pdb.get_nombre_producto_fraccionamiento()
-                        concepto   = f"Cuota {numero} — Fraccionamiento {per}"
-                elif tipo == "parcial":
-                    pp = next((p for p in pmt.get("pagos_parciales", []) if p.get("numero") == numero), None)
-                    if pp:
-                        monto_val = pp.get("monto")
-                        concepto  = f"Pago parcial {numero} — {per}"
-                if monto_val:
-                    fe = fecha_emision.strip() or _date_cls.today().isoformat()
-                    cuota_num = numero if tipo == "cuota" else None
-                    comp_id = pdb.create_comprobante(
-                        numero=num, tipo=tipo_comprobante or "boleta",
-                        fecha_emision=fe, monto_total=_safe_float(monto_val, 0),
-                        producto_nombre=prod_name, concepto=concepto,
-                        empresa=emp, socios=[mid] if mid else [],
-                        items=[{
-                            "member_id":       mid,
-                            "producto_nombre": prod_name,
-                            "monto":           _safe_float(monto_val, 0),
-                            "payment_id":      payment_id,
-                            "tipo_pago":       tipo,
-                            "cuota_numero":    cuota_num,
-                        }] if mid else [],
-                    )
-        except Exception:
-            pass  # never block the billing flow
-    # Mark the payment with the comprobante reference (now including FK comprobante_id)
-    pdb.emitir_comprobante(payment_id, tipo, numero, num, tipo_comprobante,
-                           fecha_emision, comprobante_id=comp_id)
-    if enviar_email == "on":
-        pay = pdb.get_payment_with_member(payment_id)
-        if pay and pay.get("email_principal"):
-            fp_pago, fp_medio = _pago_del_comprobante(comp_id)
-            trato = _trato_de_socio(pay.get("member_id", ""))
-            emp_pago = pay.get("empresa_pagadora") or ""
-            html = mailer.tpl_comprobante(
-                nombre=trato.get("saludo") or pay["nombre_completo"],
-                num_comprobante=num,
-                tipo=tipo_comprobante,
-                periodo=pay.get("periodo", periodo),
-                fecha_emision=fecha_emision,
-                fecha_pago=fp_pago, medio_pago=fp_medio, empresa=emp_pago,
-            )
-            try:
-                await mailer.send_email(
-                    to=pay["email_principal"],
-                    subject=f"Comprobante N° {num} — Cuota {pay.get('periodo', periodo)} de {trato.get('nombre_corto') or pay['nombre_completo']} — IPIDET",
-                    html_body=html,
-                    cc=_copias([_correo_de_empresa(emp_pago, pay.get("empresa_id") or "", comp_id)], pay["email_principal"]) or None,
-                )
-            except Exception:
-                pass  # no bloquear el flujo si el email falla
-    return RedirectResponse(f"/billing/facturacion?periodo={periodo}&search={search}", status_code=303)
 
 _FILTROS_COBRANZA = ("search", "estado_ant", "estado", "comprobante_ant", "comprobante_emitido",
                      "empresa", "estado_socio", "estado_sig", "comprobante_sig")
@@ -1201,34 +1007,17 @@ def billing(request: Request, page: str = "1"):
         f["estado"], f["empresa"], f["search"], f["comprobante_emitido"], page,
         estado_ant=f["estado_ant"], comprobante_ant=f["comprobante_ant"], estado_socio=f["estado_socio"],
         estado_sig=f["estado_sig"], comprobante_sig=f["comprobante_sig"])
-    from webapp import ingresos as _ingresos
-    _pagos = [p for r in rows for p in (r.get("pago_anterior"), r.get("pago_actual"), r.get("pago_siguiente")) if p]
-    _borr = pdb.borradores_de_pagos([str(p["_id"]) for p in _pagos])
-    for p in _pagos:
-        p["borrador"] = _borr.get(str(p["_id"]), "")
-    _deps = _ingresos.de_comprobantes([str(p.get("comprobante_id")) for p in _pagos if p.get("comprobante_id")])
-    for p in _pagos:
-        ds = _deps.get(str(p.get("comprobante_id") or ""), [])
-        p["deposito_texto"] = " · ".join(f"Op. {x['operacion']} ({x['fecha'][8:10]}/{x['fecha'][5:7]})" for x in ds)
-    productos_raw = pdb.get_productos(solo_activos=True)
-    productos_list = [
-        {"id": str(p["_id"]), "nombre": p["nombre"], "precio": p.get("precio")}
-        for p in productos_raw
-    ]
+    from webapp import recorrido
+    pagos = [p for r in rows for p in (r.get("pago_anterior"), r.get("pago_actual"), r.get("pago_siguiente")) if p]
     periodo_anterior = catalogos.get_periodo_anterior()
     periodo_siguiente = pdb.periodo_siguiente_con_cobros()
-    conteos = pdb.get_conteos_cobranza(periodo_siguiente)
+    lecturas = _a_la_vez({"recorridos": lambda: recorrido.de_pagos(pagos), "conteos": lambda: pdb.get_conteos_cobranza(periodo_siguiente)})
+    conteos = lecturas.pop("conteos")
     activos = {k: v for k, v in f.items() if v}
     return templates.TemplateResponse(request, "billing.html", _ctx(request,
         payments=rows, total=total, motivos_descuento=catalogos.get_catalogo("motivos_descuento"),
         f=f, filtros_activos=len([k for k in activos if k != "search"]),
-        filtros_qs=urlencode(activos),
-        # compatibilidad con el resto de la plantilla
-        estado=f["estado"], empresa=f["empresa"], search=f["search"],
-        comprobante_emitido=f["comprobante_emitido"],
-        page=page, per_page=50,
-        total_pages=max(1, (total + 49) // 50),
-        productos_list=productos_list,
+        filtros_qs=urlencode(activos), page=page, total_pages=max(1, (total + 49) // 50), **lecturas,
         periodo_anterior=periodo_anterior, periodo_siguiente=periodo_siguiente,
         conteos_sig=conteos.get(periodo_siguiente, {}),
         conteos_ant=conteos.get(periodo_anterior, {}),
@@ -1316,102 +1105,6 @@ async def billing_generar_periodo(
     n = result["creados"]
     aviso = _quote(f"Período {periodo}: {n} registro{'s' if n != 1 else ''} de cobranza nuevo{'s' if n != 1 else ''}")
     return RedirectResponse(f"{destino}{'&' if '?' in destino else '?'}ok={aviso}", status_code=303)
-
-
-@app.post("/billing/{payment_id}/update")
-async def update_payment(
-    payment_id: str,
-    estado: str = Form(...),
-    empresa: str = Form(""),
-    fecha_pago: str = Form(""),
-    medio: str = Form(""),
-    pagado_por: str = Form(""),
-    num_comprobante: str = Form(""),
-    tipo_comprobante: str = Form(""),
-    fecha_emision_comprobante: str = Form(""),
-    link_constancia: str = Form(""),
-    banco_origen: str = Form(""),
-    comprobante_emitido: str = Form(""),
-    redirect_to: str = Form("/billing"),
-):
-    comp_emit = True if comprobante_emitido == "true" else (False if comprobante_emitido == "false" else None)
-    destino = seguridad.ruta_interna(redirect_to or "/billing")
-    try:
-        pdb.update_payment(payment_id, estado, empresa or None, fecha_pago or None,
-                           medio or None, pagado_por or None, num_comprobante or None,
-                           tipo_comprobante or None, link_constancia or None,
-                           banco_origen or None, comp_emit,
-                           fecha_emision_comprobante or None)
-    except ValueError as e:
-        return RedirectResponse(f"{destino}{'&' if '?' in destino else '?'}{urlencode({'error': str(e)})}", status_code=303)
-    return RedirectResponse(destino, status_code=303)
-
-
-@app.post("/billing/{payment_id}/cuotas/objetivo")
-async def set_cuota_objetivo(
-    payment_id: str,
-    monto_objetivo: float = Form(...),
-    redirect_to: str = Form("/billing"),
-):
-    pdb.set_monto_objetivo(payment_id, monto_objetivo)
-    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
-
-
-@app.post("/billing/{payment_id}/cuotas/add")
-async def add_cuota(
-    payment_id: str,
-    monto: float = Form(...),
-    fecha_venc: str = Form(""),
-    producto_nombre: str = Form(""),
-    redirect_to: str = Form("/billing"),
-):
-    from webapp import fraccionamiento as _fr
-    destino = seguridad.ruta_interna(redirect_to or "/billing")
-    try:
-        pdb.add_cuota(payment_id, monto, fecha_venc or None,
-                      producto_nombre=producto_nombre.strip() or None)
-    except _fr.Invalido as e:
-        return RedirectResponse(destino + ("&" if "?" in destino else "?") + f"error={_quote(str(e))}", status_code=303)
-    return RedirectResponse(destino, status_code=303)
-
-
-@app.post("/billing/{payment_id}/cuotas/{numero}/update")
-async def update_cuota(
-    payment_id: str,
-    numero: int,
-    estado: str = Form(...),
-    fecha_pago: str = Form(""),
-    medio: str = Form(""),
-    num_comprobante: str = Form(""),
-    tipo_comprobante: str = Form(""),
-    link_constancia: str = Form(""),
-    banco_origen: str = Form(""),
-    monto: str = Form(""),
-    fecha_venc: str = Form(""),
-    comprobante_id: str = Form(""),
-    redirect_to: str = Form("/billing"),
-):
-    monto_f = _safe_float(monto) if monto.strip() else None
-    pdb.update_cuota(payment_id, numero, estado, fecha_pago,
-                     medio or None, num_comprobante or None,
-                     tipo_comprobante or None, link_constancia or None,
-                     banco_origen or None, monto_f, fecha_venc or None,
-                     comprobante_id=comprobante_id or None)
-    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
-
-
-@app.post("/billing/{payment_id}/cuotas/{numero}/delete")
-async def delete_cuota(
-    payment_id: str,
-    numero: int,
-    redirect_to: str = Form("/billing"),
-):
-    destino = seguridad.ruta_interna(redirect_to)
-    try:
-        pdb.delete_cuota(payment_id, numero)
-    except ValueError as e:
-        return RedirectResponse(f"{destino}{'&' if '?' in destino else '?'}{urlencode({'error': str(e)})}", status_code=303)
-    return RedirectResponse(destino, status_code=303)
 
 
 # ── Billing — JSON API para modal ────────────────────────────────────────────
@@ -1529,67 +1222,6 @@ def api_precio_socio(member_id: str = "", producto_id: str = ""):
     monto_dsc = float(dsc.get("monto") or 0) if dsc.get("origen") != "comprobante" or dsc.get("confirmado") else 0
     return {"precio": precio, "descuento": monto_dsc, "motivo": dsc.get("motivo") or "",
             "a_cobrar": round(max(0.0, precio - monto_dsc), 2) if precio else 0}
-
-
-@app.post("/api/billing/{payment_id}/crear-precomprobante")
-async def api_billing_crear_precomprobante(payment_id: str):
-    from bson import ObjectId as _ObjId
-    pay = pdb.payments_col.find_one({"_id": _ObjId(payment_id)})
-    if not pay:
-        return JSONResponse({"error": "Pago no encontrado"}, status_code=404)
-    if pay.get("comprobante_id"):
-        return JSONResponse({"error": "Este pago ya tiene un comprobante vinculado"}, status_code=400)
-
-    member_id = pay.get("member_id", "")
-    member = pdb.members_col.find_one({"member_id": member_id}, {"nombres": 1, "apellidos": 1, "dni": 1}) or {}
-    nombre = f"{member.get('apellidos','').strip()} {member.get('nombres','').strip()}".strip() or member_id
-    dni = member.get("dni") or ""
-
-    producto_id = pay.get("producto_id") or ""
-    producto_nombre = ""
-    if producto_id:
-        try:
-            prod = pdb.productos_col.find_one({"_id": _ObjId(producto_id)}, {"nombre": 1})
-            if prod:
-                producto_nombre = prod.get("nombre", "")
-        except Exception:
-            pass
-
-    item = {
-        "member_id":      member_id,
-        "producto_nombre": producto_nombre or f"Cuota {pay.get('periodo','')}",
-        "monto":          0,
-        "payment_id":     payment_id,
-        "tipo_pago":      "principal",
-    }
-
-    comp_id = pdb.create_comprobante(
-        numero              = "",
-        tipo                = "boleta",
-        fecha_emision       = "",
-        monto_total         = 0,
-        producto_nombre     = item["producto_nombre"],
-        concepto            = "",
-        empresa             = pay.get("empresa_pagadora") or "",
-        socios              = [member_id],
-        items               = [item],
-        estado              = "pre_registrado",
-        destinatario_id     = member_id,
-        destinatario_nombre = nombre,
-        destinatario_dni    = dni,
-    )
-    pdb.payments_col.update_one(
-        {"_id": _ObjId(payment_id)},
-        {"$set": {"comprobante_id": comp_id}},
-    )
-    return JSONResponse({"ok": True, "comprobante_id": comp_id})
-
-
-@app.post("/api/billing/{payment_id}/cuotas/objetivo")
-async def api_billing_cuotas_objetivo(payment_id: str, request: Request):
-    data = await request.json()
-    pdb.set_monto_objetivo(payment_id, _safe_float(data.get("monto_objetivo"), 0))
-    return JSONResponse({"ok": True})
 
 
 @app.post("/api/billing/{payment_id}/cuotas/add")
@@ -1798,25 +1430,20 @@ def fraccionamientos(
     search: str = "",
     page: int = 1,
 ):
-    from datetime import date as _date_cls
-    miembros, total, stats = pdb.get_fraccionamientos_agrupados(
-        search=search, alerta=alerta, periodo=periodo, page=page, per_page=50
-    )
-    productos_raw = pdb.get_productos(solo_activos=True)
-    productos_list = [
-        {"id": str(p["_id"]), "nombre": p["nombre"], "precio": p.get("precio")}
-        for p in productos_raw
-    ]
-    from webapp import fraccionamiento as _fr
+    from webapp import fraccionamiento as _fr, recorrido
+    miembros, total, stats = pdb.get_fraccionamientos_agrupados(search=search, alerta=alerta, periodo=periodo, page=page, per_page=50)
+    pagos = recorrido.de_pagos([f for m in miembros for f in m["fraccionamientos"]])
     return templates.TemplateResponse(request, "fraccionamientos.html", _ctx(request,
-        miembros=miembros, total=total, stats=stats, tablero=_fr.tablero(), reglas_fracc=_fr.reglas(),
-        avisos_hoy=len(_fr.propuestas_recordatorio()),
-        periodo=periodo, alerta=alerta, search=search,
-        page=page, per_page=50,
-        total_pages=max(1, (total + 49) // 50),
-        today=_date_cls.today().isoformat(),
-        productos_list=productos_list,
+        miembros=miembros, total=total, stats=stats, pagos=pagos, reglas_fracc=_fr.reglas(),
+        periodo=periodo, alerta=alerta, search=search, page=page, total_pages=max(1, (total + 49) // 50),
+        motivos_descuento=catalogos.get_catalogo("motivos_descuento"),
     ))
+
+
+def _ve_de(request: Request):
+    """¿Quien mira puede ver esa sección (o alguna de la tupla)? Para armar «Qué toca hoy» solo con lo suyo."""
+    acc = auth.acceso(request.session.get("user_email") or "") or {}
+    return lambda sec: acc.get("role") == "admin" or auth.nivel_en(acc.get("permisos") or {}, sec) != ""
 
 
 @app.post("/fraccionamientos/recordatorios-config")
@@ -1831,158 +1458,37 @@ async def fraccionamiento_recordatorios_config(request: Request):
     return {"ok": True, "dias_antes": r["dias_antes"]}
 
 
-@app.post("/fraccionamientos/nuevo")
-async def fraccionamiento_nuevo(
-    request: Request,
-    member_id: str = Form(...),
-    periodo: str = Form(...),
-    empresa: str = Form(""),
-    monto_objetivo: str = Form(""),
-    monto_cuota: str = Form(""),
-    num_cuotas: int = Form(0),
-    fecha_primera: str = Form(""),
-    frecuencia_meses: int = Form(1),
-):
-    _ = request  # noqa: used for auth middleware
-    member_id = member_id.strip()
-    periodo = periodo.strip()
-    if not member_id or not periodo:
-        return RedirectResponse(f"/fraccionamientos?periodo={periodo}", status_code=303)
-    try:
-        payment_id = pdb.get_or_create_payment(member_id, periodo)
-    except ValueError as exc:   # aún no era socio en ese período
-        return RedirectResponse(f"/fraccionamientos?error={_quote(str(exc))}", status_code=303)
-    # Plan con total fijo: lo que vale el pago, en 2 o 3 cuotas iguales; solo Lima (webapp/fraccionamiento.py)
+@app.get("/api/fraccionamientos/opciones")
+def api_fraccionamiento_opciones(member_id: str = ""):
+    """Lo que debe un socio, para elegir qué se paga en cuotas (y por qué no, si no se puede)."""
+    from webapp import fraccionamiento as _fr
+    return {"opciones": _fr.opciones(member_id.strip()[:30])}
+
+
+@app.get("/api/fraccionamientos/{payment_id}/calendario")
+def api_fraccionamiento_calendario(payment_id: str, cuotas: int = 0, primera: str = "", meses: int = 1):
+    """Las cuotas tal como quedarían, sin guardar nada."""
     from webapp import fraccionamiento as _fr
     try:
-        _fr.crear_plan(payment_id, num_cuotas, fecha_primera.strip(), _usuario(request),
-                       frecuencia_meses=frecuencia_meses, empresa=empresa.strip())
+        return {"ok": True, **_fr.vista_previa(payment_id, cuotas, primera.strip()[:10], meses)}
     except _fr.Invalido as e:
-        return RedirectResponse(f"/fraccionamientos?periodo={periodo}&search={member_id}&error={_quote(str(e))}", status_code=303)
-    return RedirectResponse(
-        f"/fraccionamientos?periodo={periodo}&search={member_id}&ok={_quote('Fraccionamiento creado.')}",
-        status_code=303,
-    )
+        return {"ok": False, "error": str(e)}
 
 
-@app.post("/fraccionamientos/{payment_id}/cuotas/generar")
-async def frac_generar_calendario(
-    payment_id: str,
-    monto_cuota: float = Form(...),
-    num_cuotas: int = Form(...),
-    fecha_primera: str = Form(""),
-    frecuencia_meses: int = Form(1),
-    redirect_to: str = Form("/fraccionamientos"),
-):
+@app.post("/api/fraccionamientos/{payment_id}/plan")
+async def api_fraccionamiento_plan(payment_id: str, request: Request):
+    """Crea el plan de cuotas de un pago (JSON {cuotas, primera, meses}) o, con {quitar: true}, lo deshace."""
     from webapp import fraccionamiento as _fr
-    destino = seguridad.ruta_interna(redirect_to or "/fraccionamientos")
-    try:
-        _fr.crear_plan(payment_id, num_cuotas, fecha_primera.strip(), frecuencia_meses=frecuencia_meses)
-    except _fr.Invalido as e:
-        return RedirectResponse(destino + ("&" if "?" in destino else "?") + f"error={_quote(str(e))}", status_code=303)
-    return RedirectResponse(destino, status_code=303)
-
-
-@app.post("/fraccionamientos/{payment_id}/cuotas/{cuota_n}/cobrar")
-async def frac_cobrar_cuota(payment_id: str, cuota_n: int, request: Request):
-    """Registra el cobro de una cuota (fecha, medio, N.º de operación) y deja el borrador de SU comprobante para
-    emitirlo por la plataforma: un comprobante por cada cuota (decisión del usuario, 2026-12-20)."""
     data = await request.json()
-    pmt = pdb.payments_col.find_one({"_id": _oid(payment_id)})
-    cuota = next((c for c in (pmt or {}).get("cuotas") or [] if c.get("numero") == cuota_n), None)
-    if not cuota:
-        return JSONResponse({"ok": False, "error": "Esa cuota ya no existe."}, status_code=404)
-    fecha = str(data.get("fecha_pago") or "").strip()[:10]
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
-        return JSONResponse({"ok": False, "error": "Escribe la fecha en que se recibió el pago."}, status_code=422)
-    medio = str(data.get("medio_pago") or "").strip()[:60]
-    if not medio:
-        return JSONResponse({"ok": False, "error": "Elige el medio de pago."}, status_code=422)
-    operacion = str(data.get("operacion") or "").strip()[:40]
-    from webapp import ingresos as _ing
-    if operacion and not _ing.operacion_valida(operacion):
-        return JSONResponse({"ok": False, "error": "El N.º de operación debe tener sus números, como sale en el banco."},
-                            status_code=422)
-    pdb.update_cuota(payment_id, cuota_n, estado="pagado", fecha_pago=fecha, medio_pago=medio, operacion=operacion)
-    comp_id = cuota.get("comprobante_id") or ""
-    if not comp_id and not [c for c in pdb.pagos_ya_facturados([{"payment_id": payment_id, "tipo_pago": "cuota",
-                                                                   "cuota_numero": cuota_n}])]:
-        comp_id = _borrador_de_cuota(pmt, cuota, fecha, medio)
-    pmt = pdb.payments_col.find_one({"_id": pmt["_id"]}, {"estado": 1})
-    return {"ok": True, "comprobante_id": comp_id, "pagado": (pmt or {}).get("estado") == "pagado",
-            "ir": f"/comprobantes?emitir={comp_id}" if comp_id else ""}
-
-
-def _borrador_de_cuota(pmt: dict, cuota: dict, fecha_pago: str, medio: str) -> str:
-    """Borrador (plataforma) del comprobante de una cuota: boleta al socio, o factura si la paga su empresa."""
-    mid = pmt.get("member_id") or ""
-    socio = pdb.members_col.find_one({"member_id": mid}, {"dni": 1, "nombres": 1, "apellidos": 1}) or {}
-    n_total = len(pmt.get("cuotas") or [])
-    producto = pdb.get_nombre_producto_de_pago(pmt) or "Cuota anual"
-    if str(pmt.get("periodo") or "") not in producto:
-        producto += f" {pmt.get('periodo')}"
-    descripcion = f"{producto} — cuota {cuota['numero']} de {n_total}"
-    empresa = pdb.companies_col.find_one({"_id": _oid(pmt["empresa_id"])}) if pmt.get("empresa_id") else None
-    factura = bool(empresa and (empresa.get("ruc") or "").strip())
-    item = {"member_id": mid, "producto_nombre": descripcion, "monto": float(cuota.get("monto") or 0),
-            "payment_id": str(pmt["_id"]), "tipo_pago": "cuota", "cuota_numero": cuota["numero"]}
-    return pdb.create_comprobante(
-        numero="", tipo="factura" if factura else "boleta", fecha_emision="", monto_total=item["monto"],
-        producto_nombre=descripcion, concepto=descripcion,
-        empresa=(empresa.get("razon_social") or empresa.get("nombre") or "") if factura else "",
-        socios=[mid] if mid else [], items=[item], ruc=(empresa.get("ruc") or "") if factura else "",
-        estado="pre_registrado", destinatario_id="" if factura else mid,
-        destinatario_nombre="" if factura else f"{socio.get('apellidos', '')} {socio.get('nombres', '')}".strip(),
-        destinatario_dni="" if factura else (socio.get("dni") or ""),
-        medio_pago=medio, fecha_pago=fecha_pago, origen_emision="plataforma")
-
-
-@app.post("/fraccionamientos/{payment_id}/cuotas/{cuota_n}/emitir-comprobante")
-async def frac_emitir_comprobante(
-    payment_id: str,
-    cuota_n: int,
-    tipo: str = Form(...),
-    numero: str = Form(...),
-    fecha_emision: str = Form(""),
-    redirect_to: str = Form("/fraccionamientos"),
-):
-    from datetime import date as _date_cls
-    pmt = pdb.payments_col.find_one({"_id": _oid(payment_id)})
-    if not pmt:
-        return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
-    cuota = next((c for c in pmt.get("cuotas", []) if c["numero"] == cuota_n), None)
-    if not cuota:
-        return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
-    fecha = fecha_emision.strip() or _date_cls.today().isoformat()
-    periodo = pmt.get("periodo", "")
-    prod_name = cuota.get("producto_nombre") or pdb.get_nombre_producto_fraccionamiento()
-    mid = pmt.get("member_id", "")
-    monto_val = float(cuota.get("monto", 0))
-    emp = pmt.get("empresa_pagadora", "") or ""
-    comp_id = pdb.create_comprobante(
-        numero=numero.strip(),
-        tipo=tipo,
-        fecha_emision=fecha,
-        monto_total=monto_val,
-        producto_nombre=prod_name,
-        concepto=f"Cuota {cuota_n} — Fraccionamiento {periodo}",
-        empresa=emp,
-        socios=[mid] if mid else [],
-        items=[{
-            "member_id":       mid,
-            "producto_nombre": prod_name,
-            "monto":           monto_val,
-            "payment_id":      payment_id,
-            "tipo_pago":       "cuota",
-            "cuota_numero":    cuota_n,
-        }] if mid else [],
-    )
-    # Preserve existing fecha_pago — only fall back to emission date if unset
-    existing_fp = cuota.get("fecha_pago") or None
-    pdb.update_cuota(payment_id, cuota_n, estado="pagado",
-                     num_comprobante=numero.strip(), tipo_comprobante=tipo,
-                     fecha_pago=existing_fp, comprobante_id=comp_id)
-    return RedirectResponse(seguridad.ruta_interna(redirect_to), status_code=303)
+    try:
+        if data.get("quitar"):
+            _fr.deshacer_plan(payment_id)
+        else:
+            _fr.crear_plan(payment_id, data.get("cuotas"), str(data.get("primera") or "")[:10], _usuario(request),
+                           frecuencia_meses=_fr.meses_validos(data.get("meses")))
+    except (_fr.Invalido, ValueError) as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+    return {"ok": True}
 
 
 # ── FAQs ──────────────────────────────────────────────────────────────────────
@@ -2513,9 +2019,12 @@ def comprobantes_list(
     page:     int = 1,
     postulante: str = "",
     pago:     str = "",
+    cobrar:   str = "",
+    parte:    str = "",
 ):
     estado = estado if estado in ("vigentes", "anulados", "borradores") else ""
     medio = medio.strip()[:80]
+    from webapp import por_facturar as _por_facturar
     docs, total = pdb.get_comprobantes_unified(
         search=search, tipo=tipo, empresa=empresa, sunat=sunat, origen=origen,
         sort_by=sort_by, sort_dir=sort_dir, page=page, estado_doc=estado, medio=medio,
@@ -2551,6 +2060,7 @@ def comprobantes_list(
         request,
         borradores_duplicados = pdb.borradores_ya_emitidos(),
         ingreso_precarga = _precarga_ingreso(postulante, pago) if postulante else None,
+        cobro_precarga = _por_facturar.precarga(cobrar[:4000], parte[:12]) if cobrar else None,
         comprobantes   = docs,
         total          = total,
         stats          = stats,
@@ -2641,15 +2151,6 @@ def comprobantes_correlativo(request: Request, serie: str = "", clase: str = "fa
         request, d=datos, filas=filas, ver=ver, origenes=catalogos.ORIGENES_EMISION,
         series=[(s["serie"], s["clase"]) for s in pdb.numeracion_por_serie()],
     ))
-
-
-def _pago_del_comprobante(comp_id) -> tuple[str, str]:
-    """Fecha y método de pago reales de un comprobante para los correos (forma_pago.fecha_y_medio)."""
-    try:
-        comp = pdb.comprobantes_col.find_one({"_id": _oid(str(comp_id))}) if comp_id else None
-        return forma_pago.fecha_y_medio(comp) if comp else ("", "")
-    except Exception:   # noqa: BLE001 — un dato que falta no impide enviar el comprobante
-        return "", ""
 
 
 @app.get("/comprobantes/contabilidad")
@@ -2990,23 +2491,6 @@ def _texto_ya_facturado(ya: list[dict]) -> str:
                           "cambiarlo, usa una nota de crédito")
     texto = "; ".join(partes)
     return texto[:1].upper() + texto[1:] + "."
-
-
-def _trato_de_socio(member_id: str) -> dict:
-    """Saludo y nombre de un socio para un correo (variables_correo.trato_de)."""
-    m = pdb.members_col.find_one({"member_id": member_id}, {"nombres": 1, "apellidos": 1, "titulo": 1}) if member_id else None
-    return vcorreo.trato_de(m) if m else {}
-
-
-def _correo_de_empresa(empresa: str = "", empresa_id: str = "", comprobante_id: str = "") -> str:
-    """El correo registrado de una empresa (Empresas → contacto): por la FK del pago o del comprobante o su RUC
-    (pdb.empresa_de; nunca por el nombre). "" si no hay."""
-    ruc = ""
-    if comprobante_id and pdb.ObjectId.is_valid(str(comprobante_id)):
-        c = pdb.comprobantes_col.find_one({"_id": pdb.ObjectId(str(comprobante_id))}, {"empresa_id": 1, "ruc_empresa": 1}) or {}
-        empresa_id, ruc = empresa_id or c.get("empresa_id") or "", c.get("ruc_empresa") or ""
-    emp = pdb.empresa_de(empresa_id=empresa_id or "", ruc=ruc, campos={"contacto_email": 1})
-    return ((emp or {}).get("contacto_email") or "").strip()
 
 
 def _copias(cc: list | None, para) -> list[str]:
@@ -4669,6 +4153,27 @@ def api_cobranza_socio(request: Request, member_id: str):
     c = cobranza.cartera([member_id]).get(member_id) or {"lineas": [], "total": 0, "exigible": 0}
     u = cobranza.ultimo_contacto([member_id]).get(member_id)
     return {**c, "ultimo_contacto": u.isoformat() if u else ""}
+
+
+@app.get("/api/cobranza/hoy")
+def api_cobranza_hoy(request: Request):
+    """«Qué toca hoy» (HTML) de Cobranzas y Fraccionamientos: se pide aparte para que la lista no lo espere."""
+    from webapp import recorrido
+    ve = _ve_de(request)
+    if not (ve("billing") or ve("fraccionamientos")):
+        return JSONResponse({"error": "Sin permiso."}, status_code=403)
+    return templates.TemplateResponse(request, "_que_toca_hoy.html", {"tablero": recorrido.tablero(ve)})
+
+
+@app.get("/api/cobranza/pago/{payment_id}")
+def api_cobranza_pago(request: Request, payment_id: str):
+    """La ventana de un pago (_pago_modal.html): su recorrido, sus cuotas y sus datos, leídos en el momento."""
+    from webapp import recorrido
+    f = recorrido.ficha(payment_id)
+    if not f:
+        return JSONResponse({"error": "Ese pago ya no existe."}, status_code=404)
+    correo = request.session.get("user_email")
+    return {**f, "puede": {"cobrar": auth.nivel(correo, "billing") == "editar", "plan": auth.nivel(correo, "fraccionamientos") == "editar"}}
 
 
 @app.get("/api/comunicaciones/excluidos")
