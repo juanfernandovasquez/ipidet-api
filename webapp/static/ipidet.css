@@ -57,6 +57,8 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
   font-size: 10px; font-weight: 700; letter-spacing: .09em;
   text-transform: uppercase; color: #7f9186;
 }
+.sidebar-retiro .sidebar-link:not(.active) { opacity: .6; }
+.sidebar-retiro .sidebar-link:hover { opacity: 1; }
 .sidebar-scroll { scrollbar-width: thin; scrollbar-color: #33493c transparent; }
 
 /* Menú plegado (solo escritorio): queda una franja de iconos; se recuerda en el navegador (plegarMenu en ipidet.js) */

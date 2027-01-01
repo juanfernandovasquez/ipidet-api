@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Salud del ecosistema — IPIDET{% endblock %}
+{% block heading %}Salud del ecosistema{% endblock %}
+{% block header_actions %}
+<button type="button" class="btn-ghost text-sm" onclick="const c = document.getElementById('servicios'); c.setAttribute('aria-busy', 'true'); cargarAparte(c, '/salud/servicios?otra_vez=1')"><i class="fa-solid fa-rotate mr-1.5"></i>Revisar de nuevo</button>
+{% endblock %}
+{% block content %}
+{% include "_tabs_salud.html" %}
+<div id="servicios" class="min-h-[20rem]" aria-busy="true" x-data x-init="cargarAparte($el, '/salud/servicios')"><p class="text-sm text-slate-500"><i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Preguntando a cada servicio cómo está…</p></div>
+{% endblock %}

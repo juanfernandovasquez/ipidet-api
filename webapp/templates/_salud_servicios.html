@@ -1,0 +1,31 @@
+{% set INSIGNIA = {'ok': ('badge-green', 'Bien'), 'aviso': ('badge-amber', 'Revisar'), 'error': ('badge-red', 'Con problemas'), 'sin_datos': ('badge-gray', 'Sin activar')} %}
+{% set malos = s.conteo.error + s.conteo.aviso %}
+<p class="text-base text-slate-800 mb-5"><i class="mr-1.5 {{ 'fa-solid fa-circle-check text-green-700' if not malos else ('fa-solid fa-circle-exclamation ' ~ ('text-red-600' if s.conteo.error else 'text-amber-600')) }}" aria-hidden="true"></i>
+  {% if not malos %}Todo funciona.{% else %}{{ malos }} {{ 'servicio necesita' if malos == 1 else 'servicios necesitan' }} atención.{% endif %}</p>
+{% for titulo, tarjetas in s.grupos %}
+<section class="mb-7">
+  <h2 class="text-sm font-semibold text-slate-700 mb-2">{{ titulo }}</h2>
+  <div class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
+    {% for t in tarjetas %}
+    <article class="bg-white rounded-xl border {{ {'error': 'border-red-300', 'aviso': 'border-amber-300'}.get(t.estado, 'border-slate-200') }} p-4 min-w-0">
+      <div class="flex items-start justify-between gap-2">
+        <h3 class="text-sm font-semibold text-slate-800">{{ t.nombre }}</h3><span class="badge {{ INSIGNIA[t.estado][0] }} shrink-0">{{ INSIGNIA[t.estado][1] }}</span>
+      </div>
+      <p class="text-sm text-slate-600 mt-1 break-words">{{ t.resumen }}</p>
+      {% if t.medidas %}
+      <dl class="mt-3 space-y-2 text-sm">
+        {% for nombre, valor, pct in t.medidas %}
+        <div>
+          <div class="flex items-baseline justify-between gap-3"><dt class="text-slate-500">{{ nombre }}</dt><dd class="text-slate-800 tabular-nums text-right break-all">{{ valor }}</dd></div>
+          {% if pct is not none %}<div class="h-1.5 rounded-full bg-slate-100 mt-1 overflow-hidden" role="meter" aria-valuenow="{{ pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ nombre }}"><div class="h-full rounded-full {{ 'bg-red-600' if pct >= 95 else 'bg-amber-500' if pct >= 80 else 'bg-brand-700' }}" style="width:{{ [pct, 100] | min }}%"></div></div>{% endif %}
+        </div>
+        {% endfor %}
+      </dl>
+      {% endif %}
+      {% if t.nota %}<p class="text-sm mt-3 {{ 'text-amber-900' if t.estado in ('aviso', 'error') else 'text-slate-500' }}">{{ t.nota }}</p>{% endif %}
+      {% if t.enlace %}<a href="{{ t.enlace }}" {% if t.enlace.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="inline-block text-sm text-blue-700 hover:underline mt-3">Abrir</a>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}

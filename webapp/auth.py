@@ -10,31 +10,31 @@ users_col = _db.users
 # Secciones de la plataforma (clave, etiqueta, ícono FA, grupo). Cada usuario tiene por sección un nivel:
 # «ver» (solo mirar: el servidor rechaza todo lo que no sea GET) o «editar» (ver y modificar).
 # En `users.permisos` se guarda "clave" (= editar, como siempre) o "clave:ver".
-SECCIONES = [
+SECCIONES = [   # el grupo y el orden son los del menú (base.html)
     ("dashboard",        "Inicio",              "fa-house",            "General"),
     ("asistente",        "Preguntar a la IA (Inicio)", "fa-wand-magic-sparkles", "General"),
     ("inbox",            "Cola de emails",      "fa-inbox",            "General"),
-    ("members",          "Socios",              "fa-users",            "Personas"),
-    ("publico",          "Público",             "fa-address-book",     "Personas"),
-    ("postulantes",      "Postulantes",         "fa-user-clock",       "Personas"),
-    ("empresas",         "Empresas",            "fa-building",         "Personas"),
+    ("pendientes",       "Pendientes",          "fa-clipboard-list",   "General"),
+    ("members",          "Socios",              "fa-users",            "Asociados"),
+    ("postulantes",      "Postulantes",         "fa-user-clock",       "Asociados"),
+    ("empresas",         "Empresas",            "fa-building",         "Asociados"),
     ("billing",          "Cobranzas y comprobantes", "fa-money-bill-wave", "Finanzas"),
-    ("fraccionamientos", "Fraccionamientos",    "fa-calendar-days",    "Finanzas"),
-    ("productos",        "Productos",           "fa-tags",             "Finanzas"),
+    ("fraccionamientos", "Cobranzas: fraccionamientos", "fa-calendar-days", "Finanzas"),
     ("egresos",          "Egresos",             "fa-money-bill-transfer", "Finanzas"),
     ("bancos",           "Bancos y conciliación", "fa-building-columns", "Finanzas"),
-    ("finanzas",         "Pedidos WordPress",   "fa-chart-line",       "Finanzas"),
-    ("comunicaciones",   "Comunicaciones",      "fa-paper-plane",      "Comunicación"),
-    ("eventos",          "Eventos y ponentes",  "fa-calendar-week",    "Comunicación"),
-    ("marketing",        "Marketing",           "fa-bullhorn",         "Comunicación"),
-    ("faqs",             "FAQs",                "fa-circle-question",  "Comunicación"),
-    ("redes",            "Redes sociales",      "fa-share-nodes",      "Comunicación"),
-    ("organizacion",     "IPIDET y consejo",    "fa-landmark",         "Gestión"),
-    ("sitio",            "Sitio web y pagos web", "fa-globe",          "Gestión"),
-    ("alianzas",         "Alianzas",            "fa-handshake",        "Gestión"),
-    ("pendientes",       "Pendientes",          "fa-clipboard-list",   "Gestión"),
-    ("salud",            "Salud del ecosistema", "fa-heart-pulse",     "Gestión"),
-    ("configuracion",    "Configuración",       "fa-sliders",          "Gestión"),
+    ("productos",        "Productos y cuotas",  "fa-tags",             "Finanzas"),
+    ("eventos",          "Eventos y ponentes",  "fa-calendar-week",    "Eventos"),
+    ("alianzas",         "Alianzas",            "fa-handshake",        "Eventos"),
+    ("marketing",        "Marketing",           "fa-bullhorn",         "Difusión"),
+    ("publico",          "Público",             "fa-address-book",     "Difusión"),
+    ("comunicaciones",   "Comunicaciones",      "fa-paper-plane",      "Difusión"),
+    ("sitio",            "Página web y pagos web", "fa-globe",         "Difusión"),
+    ("redes",            "Redes sociales",      "fa-share-nodes",      "Difusión"),
+    ("faqs",             "Preguntas frecuentes", "fa-circle-question", "Difusión"),
+    ("organizacion",     "IPIDET y consejo",    "fa-landmark",         "Administración"),
+    ("configuracion",    "Configuración",       "fa-sliders",          "Administración"),
+    ("salud",            "Salud del ecosistema", "fa-heart-pulse",     "Administración"),
+    ("finanzas",         "WordPress: pedidos y usuarios", "fa-box-archive", "En retiro"),
 ]
 ALL_SECTIONS = [s[0] for s in SECCIONES]
 NIVELES = {"ver": "Ver", "editar": "Ver y editar"}
@@ -115,7 +115,6 @@ _PATH_MAP = [
     ("/api/comunicaciones", "comunicaciones"),
     ("/api/plantillas",   "comunicaciones"),
     ("/api/cobranza",     ("billing", "comunicaciones", "members", "fraccionamientos")),   # cartera y tablero de cobranza
-    ("/campanas",         "comunicaciones"),   # crear, enviar por lotes y borrar campañas
     ("/api/email",        "comunicaciones"),
     ("/inbox",            "inbox"),
     ("/eventos",          "eventos"),

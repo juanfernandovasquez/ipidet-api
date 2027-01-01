@@ -1,0 +1,12 @@
+{% set _ruta = request.url.path %}
+<nav class="flex overflow-x-auto gap-1 mb-5 border-b border-slate-200" aria-label="Secciones de comunicaciones">
+  {% for href, nombre, activo in [
+    ('/comunicaciones', 'Nuevo envío', _ruta == '/comunicaciones'),
+    ('/comunicaciones/enviados', 'Enviados y programados', _ruta.startswith('/comunicaciones/enviados')),
+    ('/comunicaciones/plantillas', 'Plantillas', _ruta.startswith('/comunicaciones/plantillas')),
+    ('/comunicaciones/rebotes', 'Correos que rebotan', _ruta.startswith('/comunicaciones/rebotes')),
+  ] %}
+  <a href="{{ href }}" {% if activo %}aria-current="page"{% endif %}
+     class="shrink-0 px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2 transition-colors {{ 'border-brand-700 text-brand-800' if activo else 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300' }}">{{ nombre }}</a>
+  {% endfor %}
+</nav>

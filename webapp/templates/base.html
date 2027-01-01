@@ -86,21 +86,22 @@
       {% set is_admin = current_user_role == 'admin' %}
       {% set ruta = request.url.path %}
 
+      {# Cada grupo responde a una pregunta del trabajo diario. El orden y los nombres son los de auth.SECCIONES. #}
       {% if is_admin or 'dashboard' in p %}
       {{ nav('/', 'fa-solid fa-house', 'Inicio', ruta == '/') }}
       {% endif %}
       {% if is_admin or 'inbox' in p %}
       {{ nav('/inbox', 'fa-solid fa-inbox', 'Cola de emails', ruta.startswith('/inbox'), inbox_count | default(0)) }}
       {% endif %}
+      {% if is_admin or 'pendientes' in p %}
+      {{ nav('/pendientes', 'fa-solid fa-clipboard-list', 'Pendientes', ruta.startswith('/pendientes')) }}
+      {% endif %}
 
-      {% if is_admin or 'members' in p or 'publico' in p or 'postulantes' in p or 'empresas' in p %}
-      <div class="sidebar-section">Personas</div>
+      {% if is_admin or ['members', 'postulantes', 'empresas'] | select('in', p) | list %}
+      <div class="sidebar-section">Asociados</div>
       {% endif %}
       {% if is_admin or 'members' in p %}
       {{ nav('/members', 'fa-solid fa-users', 'Socios', ruta.startswith('/members')) }}
-      {% endif %}
-      {% if is_admin or 'publico' in p %}
-      {{ nav('/publico', 'fa-solid fa-address-book', 'Público', ruta.startswith('/publico')) }}
       {% endif %}
       {% if is_admin or 'postulantes' in p %}
       {{ nav('/postulantes', 'fa-solid fa-user-clock', 'Postulantes', ruta.startswith('/postulantes'), postulantes_por_atender | default(0)) }}
@@ -109,20 +110,18 @@
       {{ nav('/empresas', 'fa-solid fa-building', 'Empresas', ruta.startswith('/empresas')) }}
       {% endif %}
 
-      {% if is_admin or ['billing', 'fraccionamientos', 'productos', 'egresos', 'bancos', 'finanzas'] | select('in', p) | list %}
+      {% if is_admin or ['billing', 'fraccionamientos', 'bancos', 'sitio', 'egresos', 'productos'] | select('in', p) | list %}
       <div class="sidebar-section">Finanzas</div>
       {% endif %}
-      {% if is_admin or 'billing' in p %}
-      {{ nav('/billing', 'fa-solid fa-money-bill-wave', 'Cobranzas', ruta.startswith('/billing')) }}
+      {# Fraccionamientos es una pestaña de Cobranzas: quien solo tiene ese permiso entra directo a ella. #}
+      {% if is_admin or 'billing' in p or 'fraccionamientos' in p %}
+      {{ nav('/billing' if is_admin or 'billing' in p else '/fraccionamientos', 'fa-solid fa-money-bill-wave', 'Cobranzas', ruta.startswith('/billing') or ruta.startswith('/fraccionamientos')) }}
       {% endif %}
       {% if is_admin or 'billing' in p or 'fraccionamientos' in p or 'bancos' in p %}
-      {{ nav('/comprobantes', 'fa-solid fa-receipt', 'Comprobantes', ruta == '/comprobantes') }}
+      {{ nav('/comprobantes', 'fa-solid fa-receipt', 'Comprobantes', ruta.startswith('/comprobantes')) }}
       {% endif %}
-      {% if is_admin or 'fraccionamientos' in p %}
-      {{ nav('/fraccionamientos', 'fa-solid fa-calendar-days', 'Fraccionamientos', ruta.startswith('/fraccionamientos')) }}
-      {% endif %}
-      {% if is_admin or 'productos' in p %}
-      {{ nav('/productos', 'fa-solid fa-tags', 'Productos', ruta.startswith('/productos')) }}
+      {% if is_admin or 'sitio' in p %}
+      {{ nav('/sitio/pagos', 'fa-solid fa-money-check', 'Pagos web', ruta.startswith('/sitio/pagos'), pagos_web_por_verificar | default(0)) }}
       {% endif %}
       {% if is_admin or 'egresos' in p %}
       {{ nav('/egresos', 'fa-solid fa-money-bill-transfer', 'Egresos', ruta.startswith('/egresos')) }}
@@ -130,63 +129,66 @@
       {% if is_admin or 'bancos' in p %}
       {{ nav('/bancos', 'fa-solid fa-building-columns', 'Bancos', ruta.startswith('/bancos')) }}
       {% endif %}
-      {% if is_admin or 'finanzas' in p %}
-      {{ nav('/wc-orders', 'fa-brands fa-wordpress', 'Pedidos WordPress', ruta.startswith('/wc-orders')) }}
+      {% if is_admin or 'productos' in p %}
+      {{ nav('/productos', 'fa-solid fa-tags', 'Productos y cuotas', ruta.startswith('/productos')) }}
       {% endif %}
 
-      {% if is_admin or 'faqs' in p or 'marketing' in p or 'comunicaciones' in p or 'eventos' in p %}
-      <div class="sidebar-section">Comunicación</div>
-      {% endif %}
-      {% if is_admin or 'comunicaciones' in p %}
-      {{ nav('/comunicaciones', 'fa-solid fa-paper-plane', 'Comunicaciones', ruta == '/comunicaciones') }}
-      {{ nav('/comunicaciones/campanas', 'fa-solid fa-layer-group', 'Campañas', ruta.startswith('/comunicaciones/campanas')) }}
-      {{ nav('/comunicaciones/rebotes', 'fa-solid fa-envelope-circle-check', 'Rebotes', ruta.startswith('/comunicaciones/rebotes')) }}
+      {% if is_admin or ['eventos', 'alianzas'] | select('in', p) | list %}
+      <div class="sidebar-section">Eventos</div>
       {% endif %}
       {% if is_admin or 'eventos' in p %}
       {{ nav('/eventos', 'fa-solid fa-calendar-week', 'Eventos', ruta.startswith('/eventos')) }}
       {{ nav('/ponentes', 'fa-solid fa-person-chalkboard', 'Ponentes', ruta.startswith('/ponentes'), ponentes_por_revisar | default(0)) }}
       {% endif %}
+      {% if is_admin or 'alianzas' in p %}
+      {{ nav('/alianzas', 'fa-solid fa-handshake', 'Alianzas', ruta.startswith('/alianzas'), alianzas_por_revisar | default(0)) }}
+      {% endif %}
+
+      {% if is_admin or ['marketing', 'publico', 'comunicaciones', 'sitio', 'redes', 'faqs'] | select('in', p) | list %}
+      <div class="sidebar-section">Difusión</div>
+      {% endif %}
       {% if is_admin or 'marketing' in p %}
       {{ nav('/marketing', 'fa-solid fa-bullhorn', 'Marketing', ruta.startswith('/marketing')) }}
       {% endif %}
-      {% if is_admin or 'faqs' in p %}
-      {{ nav('/faqs', 'fa-solid fa-circle-question', 'FAQs', ruta.startswith('/faqs'), faqs_por_revisar | default(0)) }}
+      {% if is_admin or 'publico' in p %}
+      {{ nav('/publico', 'fa-solid fa-address-book', 'Público', ruta.startswith('/publico')) }}
       {% endif %}
-
+      {% if is_admin or 'comunicaciones' in p %}
+      {{ nav('/comunicaciones', 'fa-solid fa-paper-plane', 'Comunicaciones', ruta.startswith('/comunicaciones')) }}
+      {% endif %}
+      {% if is_admin or 'sitio' in p %}
+      {{ nav('/sitio', 'fa-solid fa-globe', 'Página web', ruta.startswith('/sitio') and not ruta.startswith('/sitio/pagos')) }}
+      {% endif %}
       {% if is_admin or 'redes' in p %}
-      <div class="sidebar-section">Redes sociales</div>
-      {{ nav('/redes', 'fa-solid fa-chart-line', 'Métricas', ruta == '/redes') }}
-      {{ nav('/redes/cronograma', 'fa-solid fa-calendar-plus', 'Cronograma', ruta.startswith('/redes/cronograma')) }}
-      {{ nav('/redes/posts', 'fa-solid fa-grip', 'Posts', ruta.startswith('/redes/posts')) }}
+      {{ nav('/redes', 'fa-solid fa-share-nodes', 'Redes sociales', ruta.startswith('/redes')) }}
+      {% endif %}
+      {% if is_admin or 'faqs' in p %}
+      {{ nav('/faqs', 'fa-solid fa-circle-question', 'Preguntas frecuentes', ruta.startswith('/faqs'), faqs_por_revisar | default(0)) }}
       {% endif %}
 
-      {% if is_admin or ['organizacion', 'sitio', 'alianzas', 'pendientes', 'finanzas', 'salud', 'configuracion'] | select('in', p) | list %}
-      <div class="sidebar-section">Gestión</div>
+      {% if is_admin or ['organizacion', 'configuracion', 'salud'] | select('in', p) | list %}
+      <div class="sidebar-section">Administración</div>
       {% endif %}
       {% if is_admin or 'organizacion' in p %}
       {{ nav('/organizacion', 'fa-solid fa-landmark', 'IPIDET y consejo', ruta.startswith('/organizacion')) }}
       {% endif %}
-      {% if is_admin or 'sitio' in p %}
-      {{ nav('/sitio', 'fa-solid fa-globe', 'Sitio web', ruta.startswith('/sitio') and not ruta.startswith('/sitio/pagos')) }}
-      {{ nav('/sitio/pagos', 'fa-solid fa-money-check', 'Pagos web', ruta.startswith('/sitio/pagos'), pagos_web_por_verificar | default(0)) }}
-      {% endif %}
-      {% if is_admin or 'alianzas' in p %}
-      {{ nav('/alianzas', 'fa-solid fa-handshake', 'Alianzas', ruta.startswith('/alianzas'), alianzas_por_revisar | default(0)) }}
-      {% endif %}
-      {% if is_admin or 'pendientes' in p %}
-      {{ nav('/pendientes', 'fa-solid fa-clipboard-list', 'Pendientes', ruta.startswith('/pendientes')) }}
-      {% endif %}
-      {% if is_admin or 'finanzas' in p %}
-      {{ nav('/sync-usuarios', 'fa-solid fa-users-between-lines', 'Sincronizar usuarios', ruta.startswith('/sync-usuarios')) }}
-      {% endif %}
-      {% if is_admin or 'salud' in p %}
-      {{ nav('/salud', 'fa-solid fa-heart-pulse', 'Salud del ecosistema', ruta.startswith('/salud')) }}
+      {% if is_admin %}
+      {{ nav('/admin/users', 'fa-solid fa-user-shield', 'Usuarios', ruta.startswith('/admin/users')) }}
       {% endif %}
       {% if is_admin or 'configuracion' in p %}
       {{ nav('/configuracion', 'fa-solid fa-sliders', 'Configuración', ruta.startswith('/configuracion')) }}
       {% endif %}
-      {% if is_admin %}
-      {{ nav('/admin/users', 'fa-solid fa-user-shield', 'Usuarios', ruta.startswith('/admin/users')) }}
+      {% if is_admin or 'salud' in p %}
+      {{ nav('/salud', 'fa-solid fa-heart-pulse', 'Salud del ecosistema', ruta.startswith('/salud')) }}
+      {% endif %}
+
+      {# Lo que queda de WordPress mientras se retira: aparte y al final. No agregar nada nuevo aquí. #}
+      {% if is_admin or 'finanzas' in p %}
+      <div class="sidebar-section">En retiro</div>
+      <div class="sidebar-retiro">
+      {{ nav('/wc-orders', 'fa-brands fa-wordpress', 'Pedidos WordPress', ruta.startswith('/wc-orders')) }}
+      {{ nav('/sync-usuarios', 'fa-solid fa-users-between-lines', 'Sincronizar usuarios', ruta.startswith('/sync-usuarios')) }}
+      </div>
       {% endif %}
     </nav>
 

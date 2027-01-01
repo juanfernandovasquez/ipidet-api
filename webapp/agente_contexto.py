@@ -8,7 +8,7 @@ El conocimiento se arma en dos niveles:
   únicamente en estas fuentes (lo verifica agente_correo, no el modelo).
 - VIGENTE HOY (`agente_saber.vigente`): trámites y precios según la plataforma. Es apoyo, pero manda sobre una
   FAQ antigua que diga otra cosa.
-- CONTEXTO DE APOYO: FAQs sin autorizar, cuotas, comunicaciones, campañas, cronograma e
+- CONTEXTO DE APOYO: FAQs sin autorizar, cuotas, comunicaciones enviadas y programadas e
   información adicional. Sirve para que el borrador sea útil, pero nunca para enviar solo.
 
 Los eventos sin «usar en el agente» no se incluyen en ningún nivel: están a medio cargar.
@@ -145,28 +145,12 @@ def _comunicaciones() -> dict:
         for d in db.comunicaciones.find({"fecha": {"$gte": desde}}, {"fecha": 1, "asunto": 1, "campania": 1, "cuerpo": 1})
         .sort("fecha", -1).limit(10)
     ]
-    campanas = [
-        _sin_vacios({"fecha": fecha_lima(d.get("created_at")), "asunto": d.get("asunto"), "texto": _texto(d.get("cuerpo"), 900)})
-        for d in db.campanas.find({"created_at": {"$gte": desde}}, {"created_at": 1, "asunto": 1, "cuerpo": 1})
-        .sort("created_at", -1).limit(5)
-    ]
     programadas = [
         _sin_vacios({"fecha_envio": str(d.get("fecha_envio") or "")[:16], "asunto": d.get("asunto"),
                      "texto": _texto(d.get("cuerpo"), 600)})
         for d in db.comunicaciones_programadas.find({"estado": "pendiente"}).sort("fecha_envio", 1).limit(5)
     ]
-    return {"enviadas_ultimos_45_dias": enviadas, "campanas": campanas, "programadas": programadas}
-
-
-def _cronograma() -> list:
-    hoy = hoy_lima().strftime("%Y-%m-%d")
-    en_30 = (hoy_lima() + timedelta(days=30)).strftime("%Y-%m-%d")
-    return [
-        _sin_vacios({"fecha": d.get("fecha_planificada"), "plataforma": d.get("plataforma"),
-                     "titulo": d.get("titulo"), "descripcion": _texto(d.get("descripcion"), 300)})
-        for d in db.redes_cronograma.find({"fecha_planificada": {"$gte": hoy, "$lte": en_30},
-                                           "estado": {"$nin": ["cancelado", "borrador"]}}).sort("fecha_planificada", 1).limit(15)
-    ]
+    return {"enviadas_ultimos_45_dias": enviadas, "programadas": programadas}
 
 
 def _apoyo(valores: dict) -> dict:
@@ -178,7 +162,6 @@ def _apoyo(valores: dict) -> dict:
                                 "actualizada": fecha_lima(f.get("updated_at"))}
                                for f in db.faqs.find({"active": True, "autorizada": {"$ne": True}}).limit(60)],
         "comunicaciones": _comunicaciones(),
-        "cronograma_de_redes": _cronograma(),
         "cuentas_de_ipidet_para_pagar": _cuentas(),
     }
 

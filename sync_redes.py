@@ -179,10 +179,16 @@ async def scrape_youtube(page, cuenta: dict) -> dict | None:
 async def scrape_linkedin(page, cuenta: dict) -> dict | None:
     try:
         # Ir a la página admin de followers
-        base = cuenta["url"].rstrip("/")
+        # La cuenta puede estar guardada con cualquier página de la empresa (p. ej. …/admin/page-posts/published/): se usa la raíz.
+        m = re.match(r"https?://[^/]*linkedin\.com/company/[^/?#]+", cuenta["url"])
+        base = m.group(0) if m else cuenta["url"].rstrip("/")
         url  = base + "/admin/analytics/followers/"
         await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
         await page.wait_for_timeout(4_000)
+
+        if re.search(r"authwall|/login|/uas/|/checkpoint", page.url):
+            print("    LinkedIn pide iniciar sesión. Corre: python sync_redes.py --setup")
+            return None
 
         result: dict = {}
         for sel in [

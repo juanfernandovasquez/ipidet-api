@@ -27,6 +27,15 @@ DIAS_RUC = 15
 cache_col = pdb.companies_col.database["consultas_ruc"]
 
 
+def _contar() -> None:
+    """Consultas hechas en el mes (Salud → Servicios): el plan gratuito permite 1000. No guarda a quién se consultó."""
+    try:
+        pdb.config_col.update_one({"_id": "consultas_documento_uso"}, {
+            "$inc": {f"meses.{(datetime.now(timezone.utc) - timedelta(hours=5)):%Y-%m}": 1}, "$setOnInsert": {"desde": datetime.now(timezone.utc)}}, upsert=True)
+    except Exception as e:   # noqa: BLE001 — contar nunca impide consultar
+        log.info("contador de consultas: %s", e)
+
+
 def _pedir(clase: str, numero: str) -> dict:
     """Respuesta de APISPERU o {"error"}. Nunca lanza: sin este servicio se sigue escribiendo a mano."""
     if not settings.APISPERU_DNIRUC_TOKEN:
@@ -34,6 +43,7 @@ def _pedir(clase: str, numero: str) -> dict:
     try:
         r = httpx.get(f"{URL}/{clase}/{numero}", timeout=10,
                       headers={"Authorization": f"Bearer {settings.APISPERU_DNIRUC_TOKEN}"})
+        _contar()
         d = r.json()
     except (httpx.HTTPError, ValueError):
         return {"error": "El servicio de consulta no responde. Escribe los datos a mano."}

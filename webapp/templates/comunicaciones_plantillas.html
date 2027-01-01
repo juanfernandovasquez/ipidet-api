@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Plantillas de correo — IPIDET{% endblock %}
+{% block heading %}Comunicaciones{% endblock %}
+{% block header_actions %}<button type="button" class="btn-primary text-sm" data-escribe onclick="window.dispatchEvent(new CustomEvent('plantilla-nueva'))"><i class="fa-solid fa-plus mr-1.5"></i>Nueva plantilla</button>{% endblock %}
+{% block content %}
+{% include "_tabs_comunicaciones.html" %}
+<div class="max-w-5xl space-y-6">
+  {% for clave, titulo in [('socios', 'Para asociados'), ('publico', 'Para personas de Público')] %}
+  {% set filas = plantillas | selectattr('key', 'ne', 'libre') | list %}
+  <section class="bg-white rounded-xl border border-slate-200">
+    <h2 class="font-semibold text-slate-800 px-4 sm:px-5 pt-4">{{ titulo }}</h2>
+    <ul class="divide-y divide-slate-100 mt-2">
+      {% for p in filas if (p.tipo or 'socios') == clave %}
+      <li class="px-4 sm:px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div class="min-w-0 flex-1 basis-60"><p class="text-sm font-medium text-slate-800">{{ p.nombre }}</p><p class="text-sm text-slate-500 break-words">{{ p.asunto or 'Sin asunto' }}</p></div>
+        <div class="flex gap-2"><a href="/comunicaciones?plantilla={{ (p.key or '') | urlencode }}{{ '&modo=publico' if clave == 'publico' }}" class="btn-ghost text-sm">Usar</a>
+          <button type="button" class="btn-ghost text-sm" data-p='{{ {"_id": p._id, "nombre": p.nombre, "asunto": p.asunto or "", "cuerpo": p.cuerpo or "", "tipo": clave} | tojson }}' onclick="window.dispatchEvent(new CustomEvent('plantilla-editar', { detail: JSON.parse(this.dataset.p) }))">Editar</button></div>
+      </li>
+      {% else %}<li class="px-5 py-6 text-sm text-slate-500">Aún no hay plantillas.</li>{% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}
+{% block fuera_del_contenido %}
+<div x-data="plantillaVentana()" @plantilla-nueva.window="abrir()" @plantilla-editar.window="abrir($event.detail)">
+  <div x-show="abierta" x-cloak class="ventana" @keydown.escape.window="abierta = false">
+    <div class="ventana-caja max-w-3xl" role="dialog" aria-modal="true" aria-label="Plantilla">
+      <div class="ventana-cabecera"><h2 class="font-semibold text-slate-800" x-text="p._id ? 'Editar plantilla' : 'Nueva plantilla'"></h2><button type="button" class="ventana-x" @click="abierta = false" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="ventana-cuerpo space-y-4 text-sm text-slate-700">
+        <div class="grid sm:grid-cols-2 gap-4"><label>Nombre<input x-model="p.nombre" class="input w-full mt-1"></label>
+          <label x-show="!p._id">Para<select x-model="p.tipo" class="input w-full mt-1"><option value="socios">Asociados</option><option value="publico">Personas de Público</option></select></label></div>
+        <label class="block">Asunto<input x-model="p.asunto" class="input w-full mt-1"></label>
+        <div><p>Mensaje</p><div x-ref="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Mensaje" class="input w-full mt-1 overflow-auto" style="min-height:220px;max-height:420px;line-height:1.6;white-space:pre-wrap"></div></div>
+        <details x-show="p.tipo === 'socios'"><summary class="text-blue-700 cursor-pointer">Datos que puedes poner</summary><ul class="mt-2 space-y-1">{% for var, ayuda in variables_correo %}<li><code class="text-xs bg-slate-100 rounded px-1">{{ '{{' ~ var ~ '}}' }}</code> {{ ayuda }}</li>{% endfor %}</ul></details>
+        <p x-show="error" class="text-red-700" role="alert" x-text="error"></p>
+      </div>
+      <div class="ventana-pie"><button type="button" x-show="p._id" class="text-sm text-red-700 hover:underline mr-auto" data-escribe @click="eliminar()">Eliminar</button><button type="button" class="btn-primary" data-escribe :disabled="guardando" @click="guardar()">Guardar</button></div>
+    </div>
+  </div>
+</div>
+<script>
+function plantillaVentana() {
+  return {
+    abierta: false, guardando: false, error: '', p: {},
+    abrir(p) { this.p = { _id: '', nombre: '', asunto: '', cuerpo: '', tipo: 'socios', ...(p || {}) }; this.error = ''; this.abierta = true; this.$nextTick(() => { this.$refs.editor.innerHTML = this.p.cuerpo; }); },
+    async _pedir(url, datos) { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos || {}) }); const d = await r.json().catch(() => ({})); if (!r.ok || d.ok === false) throw new Error(d.error || 'No se pudo guardar.'); },
+    async guardar() {
+      if (!this.p.nombre.trim()) { this.error = 'Ponle un nombre para reconocerla.'; return; }
+      this.guardando = true;
+      try { await this._pedir('/api/plantillas' + (this.p._id ? '/' + this.p._id + '/update' : ''), { nombre: this.p.nombre, asunto: this.p.asunto, cuerpo: this.$refs.editor.innerHTML, tipo: this.p.tipo }); location.reload(); }
+      catch (e) { this.error = e.message; this.guardando = false; }
+    },
+    async eliminar() { if (await confirmar('¿Eliminar la plantilla «' + this.p.nombre + '»?')) { try { await this._pedir('/api/plantillas/' + this.p._id + '/delete'); location.reload(); } catch (e) { this.error = e.message; } } },
+  };
+}
+</script>
+{% endblock %}

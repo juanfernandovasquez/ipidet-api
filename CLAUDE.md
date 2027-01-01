@@ -30,7 +30,7 @@ Proyecto de automatización para la administración de IPIDET (asociación profe
 18. [Redes Sociales](#redes)
 19. [Facturación electrónica SUNAT](#sunat)
 20. [Zoom](#zoom)
-21. [Campañas y envíos programados](#campanias)
+21. [Comunicaciones: un solo envío](#campanias)
 22. [Plantillas de email guardadas](#plantillas)
 23. [Constancias de membresía](#constancias)
 24. [IA Tareas](#ia-tareas)
@@ -336,6 +336,7 @@ Los estilos viven en `webapp/static/ipidet.css` y la configuración de Tailwind 
 - Un POST que redirige (303) muestra «Cambios guardados» automáticamente; una ruta que quiera su propio mensaje redirige con `?ok=`, `?msg=` o `?error=`.
 - Los contadores deben mostrar el total real, no solo los registros de la página visible.
 - **Celular y computadora** (pedido del usuario, 2026-12-22: «todo completamente responsive»): ninguna pantalla puede ensanchar la página a 375 px. Un `select` de opciones largas o un grupo con `shrink-0` dentro de una fila sin `flex-wrap` son la causa habitual; `ipidet.css` limita `select` y los hijos de `form.flex-wrap` al ancho, y `.sr-only` lleva `left/top: 0` (el texto oculto de una tabla ancha se escapaba de su caja: Egresos medía 1765 px). Cabeceras de fila con botones: `flex-wrap` y el grupo de botones `w-full sm:w-auto`.
+- **Orden del menú** (pedido del usuario, 2026-12-31): Inicio, Cola y Pendientes; Asociados; Finanzas; Eventos; Difusión; Administración; y abajo «En retiro», con lo de WordPress. `auth.SECCIONES` lleva los mismos grupos y orden. Fraccionamientos no está en el menú: es una pestaña de Cobranzas.
 - **Menú lateral plegable** (escritorio, 2026-12-20): botón ««» en su cabecera → `plegarMenu()` (`ipidet.js`) pone `menu-plegado` en `<html>` y lo recuerda en `localStorage` (se aplica antes de pintar). Plegado queda una franja de 4rem con iconos, contadores y el nombre al pasar el mouse (`data-titulo`). Un elemento nuevo del menú usa el macro `nav()`; un texto que deba ocultarse plegado lleva `sidebar-texto`.
 - **Indicadores de crédito de Comprobantes** (`get_comprobante_stats`): suman las facturas al crédito de Comprobantes (por cuotas, `forma_pago.estado`; monto = cuotas sin cobrar; sin las anuladas por NC).
 
@@ -343,10 +344,10 @@ Los estilos viven en `webapp/static/ipidet.css` y la configuración de Tailwind 
 
 Todo envío desde la cola (web, Telegram o automático) pasa por `agente_correo.enviar_respuesta()`: reclama el correo de forma atómica (`agente_db.reclamar_para_envio`), encadena la respuesta al hilo y registra el historial. No envíes respuestas con `GmailClient` directo ni cambies `correos.estado` a mano fuera de `agente_db`.
 
-- **Lo que el agente sabe sale de la base** (R10): eventos, comunicaciones, campañas, cronograma, productos, FAQs y `config.agente_correo_config`. Si una respuesta sale mal por falta de un dato, el arreglo es cargar el dato en la plataforma, no escribirlo en el prompt.
+- **Lo que el agente sabe sale de la base** (R10): eventos, comunicaciones, productos, FAQs y `config.agente_correo_config`. Si una respuesta sale mal por falta de un dato, el arreglo es cargar el dato en la plataforma, no escribirlo en el prompt.
 - **Nunca inventa:** si falta un dato deja `[COMPLETAR: …]`; la web y el servidor no dejan enviar mientras quede uno.
 - **Solo sale sin revisión lo autorizado por el equipo.** Fuentes autorizadas = FAQs con `autorizada: true`, eventos con `usar_en_agente: true` (con sus `agente_faqs` y `agente_info`) y los datos de contacto de la organización. Lo decide el código, no el modelo: `evaluar_envio_auto()` exige modo automático, categoría en `catalogos.CATEGORIAS_CORREO_AUTO` (solo evento y admisión), que todas las `fuentes_usadas` estén autorizadas, `solo_fuentes_autorizadas` y sin `datos_sensibles`, confianza ≥ umbral, sin datos faltantes, adjuntos ni hilo con el equipo, topes diarios (total y por remitente) y, al final, que `agente_ia.verificar` (segunda llamada que solo ve la respuesta y el texto de las fuentes citadas) no encuentre afirmaciones sin respaldo.
-- **Lo no autorizado solo sirve para borradores:** FAQs sin autorizar, comunicaciones, cronograma e `informacion_adicional`. Un evento sin `usar_en_agente` no está en su conocimiento fijo (eventos a medio cargar), aunque puede leerlo por consulta.
+- **Lo no autorizado solo sirve para borradores:** FAQs sin autorizar, comunicaciones e `informacion_adicional`. Un evento sin `usar_en_agente` no está en su conocimiento fijo (eventos a medio cargar), aunque puede leerlo por consulta.
 - **VIGENTE HOY** (`webapp/agente_saber.py`, 2026-12-24): trámites, precios, fraccionamiento y enlaces calculados de la página web (si está publicada), Productos y `fraccionamiento.reglas()`. Es apoyo (no autoriza a enviar solo), pero manda sobre una FAQ antigua. Un trámite nuevo de la página web se agrega ahí, no en una FAQ.
 - **Trámites de quien escribe:** su postulación, inscripciones y pagos web, solo con remitente verificado y `datos_socio_en_borradores`; `correos.tramites_propios` impide que salga solo.
 - **Lectura de toda la plataforma** (decisión del usuario, 2026-11-28): `webapp/agente_consultas.py` le da herramientas de **solo lectura** (tool use, máx. `agente_ia.MAX_RONDAS_CONSULTA` rondas) sobre socios, pagos, comprobantes, eventos y grabaciones, Público y postulantes, inscripciones web, empresas, productos, consejo, cuentas, correos y FAQs. Nunca DNI ni fecha de nacimiento. Todo lo consultado es apoyo: un borrador con `consultas_usadas` nunca sale solo, y la cola muestra qué consultó. Si la API rechazara las herramientas, la llamada sigue sin ellas. Herramienta nueva = método `_t_<nombre>` + entrada en `HERRAMIENTAS_LECTURA` (esquema `strict`).
@@ -517,7 +518,7 @@ webapp/
   mailer.py          — Envío de emails via Brevo API + historial de envíos
   agente_correo.py   — Agente de correos: ciclo, envío, reenvío, reescritura y Telegram (sección 11)
   agente_ia.py       — Llamada a Claude con salida estructurada (análisis + borrador)
-  agente_contexto.py — Lo que sabe el agente: eventos, comunicaciones, cronograma, socio, hilo
+  agente_contexto.py — Lo que sabe el agente: eventos, comunicaciones, socio, hilo
   agente_db.py       — Colección `correos`, estado del agente y candado del ciclo
   portal_db.py       — Consultas para el portal de socios + lógica WooCommerce
   portal_router.py   — Handlers del portal: build_member_status, handle_wc_webhook
@@ -642,8 +643,6 @@ Base: `ipidet_agent` — URI en `.env` como `MONGODB_URI`. En Atlas, el cliente 
 | `ponentes_corridas_col` | `ponentes_corridas` | `webapp/db.py` | Historial de búsquedas de ponentes |
 | `redes_cuentas_col` | `redes_cuentas` | `webapp/db.py` | Cuentas de redes sociales registradas |
 | `redes_metricas_col` | `redes_metricas` | `webapp/db.py` | Métricas históricas de RRSS (seguidores, etc.) |
-| `redes_posts_col` | `redes_posts` | `webapp/db.py` | Posts publicados en RRSS |
-| `redes_cronograma_col` | `redes_cronograma` | `webapp/db.py` | Calendario de publicaciones planificadas |
 | `users_col` | `users` | `webapp/auth.py` | Usuarios de la plataforma web |
 | `avisos_col` | `bancos_avisos` | `webapp/bancos_niubiz.py` | Depósitos de Niubiz: del reporte del portal (con cada venta) o del correo de abono (sección 31) |
 | `ops_col` | `bancos_niubiz_ops` | `webapp/bancos_niubiz.py` | Cada operación del reporte «Mis depósitos — detalle» de Niubiz en Línea (ventas y cargos) |
@@ -807,7 +806,7 @@ created_at       datetime
   `mantener` los deja en deuda. Los de años posteriores se cierran siempre, y `fuera_del_padron` impide crear otros.
 - **Impiden la baja:** cargo vigente en el consejo y pago web por verificar. Se avisa: factura a cargo de su empresa, cuota
   adelantada, evento próximo y cuenta del panel.
-- En Público deja de ser socio y queda con `sin_avisos`; campañas y programados ya preparados lo saltan (`retirados_de`).
+- En Público deja de ser socio y queda con `sin_avisos`; los envíos programados ya preparados lo saltan (`retirados_de`).
 - Un retirado no postula de nuevo: se reincorpora con su mismo N.º. Nada de esto envía correos. Pruebas: `tests/test_bajas.py`.
 
 ### Asistente de un socio (`webapp/asistentes.py`, pedido del usuario, 2026-12-30)
@@ -1162,6 +1161,9 @@ GOOGLE_DRIVE_CLIENT_ID      — ID de cliente OAuth (app de escritorio)
 GOOGLE_DRIVE_CLIENT_SECRET  — Su secreto
 GOOGLE_DRIVE_REFRESH_TOKEN  — Permiso de la cuenta cuyo Drive se usa (recomendado: administracion@)
 
+# Render: métricas del hosting en Salud (solo lectura; opcional)
+RENDER_API_KEY              — Clave de la API de Render (Account Settings → API Keys)
+
 # Zoom Server-to-Server OAuth (webinars)
 ZOOM_ACCOUNT_ID             — Account ID de la app Zoom
 ZOOM_CLIENT_ID              — Client ID de la app Zoom
@@ -1190,10 +1192,10 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `ingresos.html` | `/billing/ingresos` | Dashboard de ingresos por período/fecha |
 | `facturacion.html` | `/billing/facturacion` | «Sin comprobante»: lo cobrado que falta facturar; se eligen varios para un solo comprobante |
 | `faqs.html` | `/faqs` | FAQs del agente de email |
-| `marketing.html` | `/marketing` | Stats de marketing: activos, deben, por ubicación |
+| `marketing.html` | `/marketing` | A quién conviene escribir, del contacto a asociado, cómo llegan, alcance, correos y eventos (`webapp/marketing.py`) |
 | `comunicaciones.html` | `/comunicaciones` | Envío de emails masivos + historial |
-| `eventos.html` | `/eventos` | Lista de eventos y capacitaciones |
-| `evento_detalle.html` | `/eventos/{id}` | Detalle, inscritos, asistencia |
+| `eventos.html` | `/eventos` | Próximos con lo que falta, realizados por cerrar y lista por mes |
+| `evento_detalle.html` | `/eventos/{id}` | Ficha por partes: Resumen, Datos y expositores, Página web, Inscritos, Difusión, Resultados (`webapp/evento_resumen.py`) |
 | `pendientes.html` | `/pendientes` | Tareas internas del equipo |
 | `empresas.html` | `/empresas` | CRUD de empresas empleadoras |
 | `productos.html` | `/productos` | Catálogo de productos facturables |
@@ -1201,16 +1203,14 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | `wc_orders.html` | `/wc-orders` | Pedidos WooCommerce: vincular a socios |
 | `sync_usuarios.html` | `/sync-usuarios` | Sync WP users ↔ socios IPIDET |
 | `rebotes.html` | `/comunicaciones/rebotes` | Emails rebotados (bounces de Brevo) |
-| `campanas.html` | `/comunicaciones/campanas` | Lista de campañas de email por lotes |
-| `campana_detalle.html` | `/comunicaciones/campanas/{id}` | Detalle + envío por lotes de una campaña |
+| `comunicaciones_enviados.html` · `comunicaciones_plantillas.html` | `/comunicaciones/enviados` · `/plantillas` | Lo enviado y lo que está por salir · plantillas (sección 21) |
+| `salud_servicios.html` · `salud.html` | `/salud` · `/salud?vista=registros` | Servicios que usa la plataforma · registros sin su llave (sección 32) |
 | `_comprobante_editor.html` | `/comprobantes` (botón «Nuevo comprobante», clic en una fila, `?nuevo=1`) | Constructor único de comprobantes: crear (boleta, factura, recibo; portal SOL o plataforma) y editar. Reemplaza a «Preparar comprobante» (2026-12-13); `/comprobantes/preparar` redirige a `/comprobantes?nuevo=1` |
 | `publico.html` | `/publico` | CRM de prospectos: tabla con filtros en encabezados |
 | `publico_detalle.html` | `/publico/{id}` | Detalle de prospecto: tags, historial, su postulación, conversión |
 | `postulantes.html` | `/postulantes` | Postulantes: una pestaña por paso, qué toca hoy, acciones para varios, exportar |
 | `postulante_detalle.html` | `/postulantes/{id}` | Ficha del postulante: siguiente paso, pago de ingreso (leído de Comprobantes), requisitos, historial, alta como socio |
 | `redes_dashboard.html` | `/redes` | Dashboard de redes sociales: métricas por cuenta |
-| `redes_posts.html` | `/redes/posts` | Posts publicados con filtros |
-| `redes_cronograma.html` | `/redes/cronograma` | Calendario de publicaciones planificadas |
 | `inbox.html` | `/inbox` | Cola de emails: borradores del agente, envío, reescritura y reenvío |
 | `inbox_configuracion.html` | `/inbox/configuracion` | Agente de correos: activación, modo, conocimiento extra, remitentes, Telegram, costo |
 | `alianzas.html` | `/alianzas` | Buscador de instituciones, sustento y seguimiento de alianzas |
@@ -1315,7 +1315,9 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/comunicaciones` | Editor de email masivo + historial |
+| `GET` | `/comunicaciones` | Nuevo envío en 3 pasos; acepta `?modo=`, filtros, `?plantilla=`, `?reusar=<id>`, `?evento_msj=<id>&mensaje=<tipo>` |
+| `GET` | `/comunicaciones/enviados` · `/enviados/{id}` · `/plantillas` | Enviados y programados · ficha de un envío · plantillas |
+| `GET` | `/api/comunicaciones/cupo` · `/evento/{id}` | Correos que quedan hoy en Brevo · mensaje escrito con la ficha del evento |
 | `POST` | `/api/comunicaciones/preview` | Preview de destinatarios según filtros |
 | `POST` | `/api/comunicaciones/preview-html` | Preview HTML del email |
 | `POST` | `/api/comunicaciones/enviar` | Envío masivo via Brevo |
@@ -1328,7 +1330,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 | Método | Ruta | Descripción |
 |--------|------|-------------|
 | `GET` | `/eventos` | Lista por mes, del más reciente al más antiguo (también entre páginas); filtros: search, estado, origen (plataforma \| archivo de WordPress), tipo, anio. `vista=graficos`: cifras, eventos por mes o año, por tipo e inscritos/asistentes por evento (`db.estadisticas_eventos`) |
-| `POST` | `/eventos/nuevo` | Crear evento |
+| `POST` | `/eventos/nuevo` · `/eventos/{id}/duplicar` | Crear (abre su ficha) · repetir con otra fecha |
 | `GET` | `/eventos/{id}` | Detalle: info, inscritos, asistencia |
 | `POST` | `/eventos/{id}/update` | Editar evento |
 | `POST` | `/eventos/{id}/delete` | Cancelar evento (soft delete) |
@@ -1364,8 +1366,7 @@ ZOOM_CLIENT_SECRET          — Client Secret de la app Zoom
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| `GET` | `/marketing` | Stats: activos, deben, por título/ubicación |
-| `GET` | `/marketing/export` | Export Excel |
+| `GET` | `/marketing?dias=30\|90\|365` · `/marketing/correos` | Pantalla · lectura de los correos en Brevo (se pide aparte) |
 
 #### Alianzas
 
@@ -1703,7 +1704,7 @@ Corre dentro de la web: `scheduler.run_agente_correo_scheduler()` revisa cada mi
 
 **Sin doble respuesta:** además de esa revisión por ciclo, `enviar_respuesta` mira Gmail justo antes de enviar (`respondido_fuera`: el hilo en el buzón que lo recibió y, en cada buzón, respuestas a su Message-ID por `In-Reply-To`). Si alguien ya contestó, no envía y lo deja «Respondido en Gmail» (`respondido_desde`). Si Gmail no contesta, no bloquea. Un reenvío entre cuentas de IPIDET no es una respuesta (2026-12-29: dejaba sin contestar a quien escribió). Las fechas de MongoDB vienen sin zona: `GmailClient._nuestro_despues` las trata como UTC (antes la comparación fallaba en silencio y nunca se detectaban).
 
-**Prompt:** sistema = reglas (tono y firma de la config) + conocimiento (`agente_contexto.conocimiento()` → texto y mapa de fuentes): FUENTES AUTORIZADAS con id (`faq:<id>`, `evento:<id>`, `org`) y CONTEXTO DE APOYO (FAQs sin autorizar, comunicaciones/campañas/programadas de 45 días, cronograma de 30 días, `informacion_adicional`), con `cache_control`. El correo va en el mensaje de usuario dentro de `<correo>`. Modelo por defecto `claude-haiku-5-5` (≈ US$ 0,001 por correo); `fallbacks="default"` solo se envía a los modelos que lo admiten (Haiku no). `/faqs` tiene un probador que simula un correo sin guardar ni enviar.
+**Prompt:** sistema = reglas (tono y firma de la config) + conocimiento (`agente_contexto.conocimiento()` → texto y mapa de fuentes): FUENTES AUTORIZADAS con id (`faq:<id>`, `evento:<id>`, `org`) y CONTEXTO DE APOYO (FAQs sin autorizar, comunicaciones y programadas de 45 días, `informacion_adicional`), con `cache_control`. El correo va en el mensaje de usuario dentro de `<correo>`. Modelo por defecto `claude-haiku-5-5` (≈ US$ 0,001 por correo); `fallbacks="default"` solo se envía a los modelos que lo admiten (Haiku no). `/faqs` tiene un probador que simula un correo sin guardar ni enviar.
 
 **Envío:** SMTP de Gmail (queda en Enviados y en el hilo). Si falla —en Render siempre, porque el plan gratuito bloquea el SMTP— usa la API de Brevo con `In-Reply-To`/`References` y guarda copia en Enviados por IMAP. Brevo envía como la cuenta de respuesta (el dominio ipidet.org está autenticado en Brevo); si rechaza ese remitente, reintenta como `BREVO_FROM_EMAIL` con «responder a» la cuenta. `enviado_desde` guarda el remitente real. La respuesta cita el original.
 
@@ -1789,7 +1790,7 @@ Filtros disponibles al enviar: título, ubicación, estado de socio, estado de p
 - `BREVO_API_KEY` — API/MCP key de Brevo "ERP - IPIDET" (activa, sin vencimiento). **Esta es la key que hace funcionar todos los emails individuales.**
 - `BREVO_SMTP_USER` / `BREVO_SMTP_PASSWORD` — NO están configuradas en Render. El SMTP relay no se usa en producción.
 
-**Logo de los correos** (2026-12-20): Brevo no admite imágenes incrustadas (CID): el `cid:ipidet-logo` llegaba como imagen rota. `_base_html` usa `mailer.logo_src()` = `https://<RENDER_EXTERNAL_URL o PORTAL_API_BASE>/org/logo` (público; sale el logo de la sección IPIDET). Con esa dirección, `logo_inline_att()` devuelve vacío (no se adjunta); el CID queda solo como respaldo sin https (local). Toda imagen nueva en un correo va por dirección pública, nunca CID. Las imágenes pegadas en Comunicaciones, campañas y envíos programados pasan por `mailer.imagenes_en_texto` → `url_imagen` (una vez por contenido en `correos_archivos`, `correo_id: "comunicaciones"`, solo PNG/JPG/GIF/WEBP por firma de bytes; se sirven en `/correo-img/<token>`).
+**Logo de los correos** (2026-12-20): Brevo no admite imágenes incrustadas (CID): el `cid:ipidet-logo` llegaba como imagen rota. `_base_html` usa `mailer.logo_src()` = `https://<RENDER_EXTERNAL_URL o PORTAL_API_BASE>/org/logo` (público; sale el logo de la sección IPIDET). Con esa dirección, `logo_inline_att()` devuelve vacío (no se adjunta); el CID queda solo como respaldo sin https (local). Toda imagen nueva en un correo va por dirección pública, nunca CID. Las imágenes pegadas en Comunicaciones y envíos programados pasan por `mailer.imagenes_en_texto` → `url_imagen` (una vez por contenido en `correos_archivos`, `correo_id: "comunicaciones"`, solo PNG/JPG/GIF/WEBP por firma de bytes; se sirven en `/correo-img/<token>`).
 
 ### R9 — No cambiar el canal de transporte de `send_email`
 
@@ -1810,7 +1811,7 @@ Toda la plataforma requiere login, salvo `app._PUBLIC_PATHS` y `_PUBLIC_PREFIXES
 **Permisos (decisión del usuario, 2026-12-07)** — se gestionan en `/admin/users` (solo administradores):
 - **Nivel por sección:** `users.permisos` guarda `"seccion"` (= ver y editar) o `"seccion:ver"` (solo ver). Con «ver», el middleware rechaza todo lo que no sea GET (JSON 403 en fetch, o vuelve a la sección con `?error=`) y `base.html` muestra el aviso «Tienes permiso para ver esta sección» (`solo_lectura`). Helpers: `auth.leer_permisos`, `escribir_permisos`, `nivel(email, seccion)`, `nivel_en(permisos, seccion_o_tupla)`.
 - **La pantalla respeta «Ver»** (2026-12-22): `<html data-escritura>` lleva `auth.mapa_escritura(acc)` ([prefijo, puede] en el orden de `_PATH_MAP`) e `ipidet.js` desactiva los `<form method=post>` y corta los `fetch` que no sean GET hacia rutas que la cuenta no puede guardar (avisa en vez de fallar). En una sección con «Ver», `html.solo-lectura` oculta el `btn-primary` de la cabecera y todo lo marcado con `data-escribe` (un botón que abre un formulario para guardar). Un botón nuevo de ese tipo lleva `data-escribe`.
-- **Acciones delicadas** (`auth.ACCIONES`, decisión del usuario 2026-12-22): permisos de una acción dentro de una sección, que exigen además «Ver y editar» en ella; se guardan en `users.permisos` con su clave (`"billing.emitir"`) y también van en los perfiles. Hoy: `members.unir`, `members.baja`, `postulantes.convocatorias`, `billing.emitir` (SUNAT), `billing.anular` (anular lo no borrador, notas de crédito, baja, definir efecto), `billing.eliminar`, `egresos.anular_pagado`, `egresos.configuracion`, `bancos.eliminar`, `comunicaciones.enviar` (envío masivo, programar, lotes de campaña, envío a Público; la prueba no), `sitio.pagos` (confirmar, observar, anular pagos web), `sitio.contenido` (publicar, ajustes, contenido, biblioteca), `sitio.cuentas_pago`, `configuracion.facturacion`. Un admin las tiene todas. En la ruta: `auth.puede_req(request, "…")` y, si falta, `app._sin_accion(accion, volver)`; en la plantilla: `puede('…')`. **Nunca** `user_role == "admin"` para una acción nueva: se agrega a `ACCIONES`. Solo `/admin/*` (usuarios y perfiles) queda para administradores.
+- **Acciones delicadas** (`auth.ACCIONES`, decisión del usuario 2026-12-22): permisos de una acción dentro de una sección, que exigen además «Ver y editar» en ella; se guardan en `users.permisos` con su clave (`"billing.emitir"`) y también van en los perfiles. Hoy: `members.unir`, `members.baja`, `postulantes.convocatorias`, `billing.emitir` (SUNAT), `billing.anular` (anular lo no borrador, notas de crédito, baja, definir efecto), `billing.eliminar`, `egresos.anular_pagado`, `egresos.configuracion`, `bancos.eliminar`, `comunicaciones.enviar` (envío masivo, programar, envío a Público; la prueba no), `sitio.pagos` (confirmar, observar, anular pagos web), `sitio.contenido` (publicar, ajustes, contenido, biblioteca), `sitio.cuentas_pago`, `configuracion.facturacion`. Un admin las tiene todas. En la ruta: `auth.puede_req(request, "…")` y, si falta, `app._sin_accion(accion, volver)`; en la plantilla: `puede('…')`. **Nunca** `user_role == "admin"` para una acción nueva: se agrega a `ACCIONES`. Solo `/admin/*` (usuarios y perfiles) queda para administradores.
 - **Comprobantes:** verlos (lista, PDF, Excel de contabilidad, registro de ventas, `/api/comprobantes`) pide Cobranzas, Fraccionamientos o Bancos (`auth.SECCIONES_COMPROBANTES`, tupla en `_PATH_MAP`); escribir, Cobranzas. El Inicio muestra cada bloque solo con su sección (`ve('billing')`…): sin Cobranzas no hay cifras de cobranza ni morosos.
 - **Secciones** (`auth.SECCIONES`, con su grupo): `dashboard`, `inbox`, `members`, `publico`, `postulantes`, `empresas`, `billing` (cobranzas y comprobantes), `fraccionamientos`, `productos`, `egresos`, `finanzas` (pedidos WordPress y sincronizar usuarios), `comunicaciones`, `eventos` (y ponentes), `asistente` (preguntar a la IA en el Inicio, sección 24), `marketing`, `faqs`, `redes`, `organizacion`, `sitio`, `alianzas`, `pendientes`, `salud`, `configuracion`. Se separaron de Socios/Cobranzas/Finanzas/Comunicaciones el 2026-12-07 (`auth.SEPARADAS_DE`, `migrate_permisos.py`: nadie perdió acceso).
 - **Rutas → sección:** `auth._PATH_MAP`, también las de `/api` (antes cualquier usuario con sesión podía llamar `/api/billing/*`). **Cerrado por defecto:** lo que no está en el mapa solo lo usa un administrador (R15). Libres para cualquier sesión (están en el mapa con `None`): `/`, `/mi-cuenta`, `/api/publico/tags`, `/api/buscar` (devuelve solo los grupos de las secciones que tiene, `app._SECCION_BUSQUEDA`) y `/api/members` (el buscador de socios de muchas pantallas: sin Socios ni Cobranzas solo recibe nombre, N.º, estado y correo principal, `_socio_para_elegir`; nunca DNI, teléfonos ni notas). **Toda ruta nueva con datos debe entrar a `_PATH_MAP`.**
@@ -1969,15 +1970,7 @@ get_zoom_eventos_disponibles() → [{_id, titulo, fecha, count}]
 
 ## 18. Redes Sociales {#redes}
 
-`/redes` — gestión de presencia en RRSS: Instagram, LinkedIn, YouTube, TikTok.
-
-### Sub-secciones
-
-| Ruta | Template | Descripción |
-|------|----------|-------------|
-| `/redes` | `redes_dashboard.html` | Dashboard: métricas actuales por cuenta |
-| `/redes/posts` | `redes_posts.html` | Posts publicados con filtros |
-| `/redes/cronograma` | `redes_cronograma.html` | Calendario de publicaciones planificadas |
+`/redes` (`redes_dashboard.html`) muestra los seguidores de cada cuenta. «Posts» y «Cronograma» se quitaron (2026-12-31: nunca se usaron); sus direcciones llevan a `/redes`.
 
 ### Sincronización de métricas (`sync_redes.py`)
 
@@ -1991,7 +1984,7 @@ python sync_redes.py --setup
 python sync_redes.py
 ```
 
-El perfil del navegador se guarda en `chrome_profile_redes/`. La tarea se programa con Windows Task Scheduler (`setup_tarea_redes.bat`).
+El perfil del navegador se guarda en `chrome_profile_redes/`. La tarea se programa con Windows Task Scheduler (`setup_tarea_redes.bat`). Si LinkedIn pide iniciar sesión, el script lo avisa: hay que correr `--setup`.
 
 ### Funciones en db.py
 
@@ -2001,10 +1994,6 @@ create_red_cuenta(plataforma, nombre, url, handle) → str
 save_red_metrica(cuenta_id, plataforma, seguidores, ...) → None
 get_redes_metricas_latest() → list    # última métrica por cuenta
 get_redes_metricas_historico() → dict # {cuenta_id: [metricas]}
-get_redes_posts(plataforma, tipo, search, page) → (docs[], total)
-create_red_post(cuenta_id, plataforma, url, tipo, ...) → str
-get_cronograma(plataforma, estado, search, page) → (docs[], total)
-create_cronograma_item(plataforma, titulo, descripcion, ...) → str
 ```
 
 ---
@@ -2142,44 +2131,33 @@ Cobranzas, Fraccionamientos, «Sin comprobante», la ficha del socio y «Qué to
 - **Mi cuenta** muestra cuánto debe, el próximo vencimiento y su plan de cuotas completo.
 - Pruebas: `tests/test_recorrido.py`, `tests/test_por_facturar.py`.
 
-## 21. Campañas y envíos programados {#campanias}
+## 21. Comunicaciones: un solo envío {#campanias}
 
-### Campañas por lotes (`/comunicaciones/campanas`)
+Pedido del usuario (2026-12-31): «Comunicaciones y campañas deberían de ser una sola… muy poco intuitiva». Ya no hay campañas por lotes: `/comunicaciones` tiene cuatro pestañas (Nuevo envío, Enviados y programados, Plantillas, Correos que rebotan) y el envío se hace en tres pasos: a quién, mensaje, revisar y enviar.
 
-Permiten crear una lista de destinatarios + contenido y enviar en lotes para no saturar el SMTP.
+- **Un solo motor, `webapp/envios.py`:** lo usan enviar ahora, programar y ejecutar lo programado (`validar` → `armar` → `enviar`; `programar`; `ejecutar_programado`). No volver a armar correos masivos en otra parte.
+- **Nadie recibe dos veces:** `sin_repetidos` quita correos repetidos y la pantalla usa `ya_recibieron` para saltar a quien ya recibió ese mensaje. Un `x-init="init()"` junto a `x-data` duplicaba el botón de enviar: Alpine ya llama solo a `init()`; nunca ponerlo.
+- **Repartir en varios días** (`por_dia`): cada día es un programado con el mismo `grupo`, `parte` y `partes`; «Cancelar todos los días» = `?grupo=1`. Sirve para el límite diario de Brevo.
+- Un programado conserva adjuntos, copia, formato y evento, y al salir revisa de nuevo quién puede recibirlo (retirados, `sin_avisos`, ya sin deuda). Las fechas van en UTC; en pantalla, `| fecha_hora`.
+- Cada envío lleva una `etiqueta` en Brevo: así se sabe cuántos lo abrieron (`marketing.lectura_de`), y `evento_id` cuando habla de un evento.
+- **Sigue saliendo solo lo que una persona aprueba** (`comunicaciones.enviar`).
 
-```python
-create_campana(asunto, cuerpo, fuente, filtros, destinatarios) → str
-get_campanas(limit) → list
-get_campana(campana_id) → dict | None
-delete_campana(campana_id)
-marcar_rebote_campana(email)
-```
+### Eventos de punta a punta (`webapp/evento_resumen.py`)
 
-`POST /campanas/crear` — crea campaña con `fuente="socios"` o `fuente="publico"`.
-`POST /campanas/{id}/enviar-lote` — envía el siguiente lote (paginado) de la campaña.
+- Resumen: lo que falta (cada pendiente lleva a su parte), inscritos sin repetir, correos enviados sobre él (`comunicaciones.evento_id`), cobrado en la página web y gastos (`egresos.evento_id`, solo con permiso de Egresos).
+- `mensaje(ev, tipo, publico)` escribe invitación, recordatorio, gracias o grabación con la ficha. Nunca el enlace de Zoom ni expositores sin confirmar; lo que falta queda en `[COMPLETAR]`, que impide enviar.
+- `duplicar` no copia inscritos, expositores, flyer ni enlaces, y nace sin publicar.
+- Las partes de la ficha se abren con `#resumen|datos|web|inscritos|difusion|despues` y también con `#grabacion`, `#expositores`. Una sección nueva de la ficha va dentro de una parte.
 
-### Envíos programados
+### Marketing (`webapp/marketing.py`)
 
-```python
-create_envio_programado(asunto, cuerpo, filtros, fecha_programada) → str
-get_envios_programados_pendientes() → list
-update_envio_programado_estado(envio_id, estado, ...)
-cancel_envio_programado(envio_id)
-get_envios_programados(limit) → list
-```
-
-`scheduler.run_programados_scheduler()` — tarea async que se lanza en startup y verifica cada 5 min si hay envíos programados listos para ejecutar.
-
-`POST /api/comunicaciones/programar` — crea un envío programado para una fecha/hora futura.
-`POST /api/comunicaciones/programados/{id}/cancelar` — cancela un envío pendiente.
-`GET /api/comunicaciones/programados` — lista envíos programados.
+Lo que muestra sirve para actuar: a quién conviene escribir (abre Comunicaciones con ese grupo), cuántos pasan de contacto a asociado, cómo llegaron, alcance, correos y eventos que trajeron gente. Sin cifras de deuda (están en Cobranzas). Pruebas: `tests/test_difusion.py`.
 
 ---
 
 ## 22. Plantillas de email guardadas {#plantillas}
 
-Las plantillas se almacenan en MongoDB (colección interna de `comunicaciones_col` o dedicada) y se reutilizan en comunicaciones masivas, campañas y eventos.
+Las plantillas se almacenan en MongoDB (colección interna de `comunicaciones_col` o dedicada) y se reutilizan en Comunicaciones.
 
 ```python
 get_plantillas(tipo="") → list            # tipo: "socios" | "publico" | ""
@@ -2193,9 +2171,9 @@ Rutas: `GET/POST /api/plantillas`, `POST /api/plantillas/{id}/update`, `POST /ap
 
 ### Variables de las comunicaciones a socios (`webapp/variables_correo.py`)
 
-Un solo lugar para las `{{variables}}` del envío directo, las campañas por lotes y los envíos programados. Los valores salen de la base al enviar (R10): `nombre_corto`, `tratamiento`, `nombres`, `apellidos`, `numero_registro`, `periodo` (el del filtro), `monto` (lo que debe de ese período), `periodos_adeudados`, `deuda_total`, `medios_pago` (catálogo), `org_email`, `org_telefono`, `org_web`, `firmante`, `firmante_cargo`. La lista (`VARIABLES`) se muestra en la pantalla para insertarlas. La deuda se calcula con `saldo_de_pago()`: precio del producto (FK `producto_id`), lo que falta de un parcial o las cuotas pendientes de un fraccionamiento.
+Un solo lugar para las `{{variables}}` del envío directo y los envíos programados. Los valores salen de la base al enviar (R10): `nombre_corto`, `tratamiento`, `nombres`, `apellidos`, `numero_registro`, `periodo` (el del filtro), `monto` (lo que debe de ese período), `periodos_adeudados`, `deuda_total`, `medios_pago` (catálogo), `org_email`, `org_telefono`, `org_web`, `firmante`, `firmante_cargo`. La lista (`VARIABLES`) se muestra en la pantalla para insertarlas. La deuda se calcula con `saldo_de_pago()`: precio del producto (FK `producto_id`), lo que falta de un parcial o las cuotas pendientes de un fraccionamiento.
 
-- **No se avisa una deuda a quien no la tiene:** si el mensaje usa `monto`, `periodos_adeudados` o `deuda_total`, el envío y la programación se rechazan cuando algún destinatario no debe (`sin_deuda`). En campañas y programados, quien pagó después queda sin envío.
+- **No se avisa una deuda a quien no la tiene:** si el mensaje usa `monto`, `periodos_adeudados` o `deuda_total`, el envío y la programación se rechazan cuando algún destinatario no debe (`sin_deuda`). En los programados, quien pagó después queda sin envío.
 - **`[COMPLETAR: …]`** (por ejemplo la fecha límite) bloquea el envío hasta reemplazarlo; la prueba sí sale.
 - La vista previa y la prueba usan los datos reales de un destinatario seleccionado.
 - **Plantillas de cobranza** (`origen: plantillas_cobranza`, `version: 2` desde `migrate_cobranza.py`): 1 cuota del nuevo período, 2 recordatorio, 3 cuota vencida, 4 último aviso (pérdida de la condición, Estatuto art. 13 b), 4B retiro del padrón (despedida: urgente, solo con las consecuencias que comunicó la Carta Circular 001 —condición de asociado, zona de asociados, tarifas, constancias, aviso a la IFA—; fecha de retiro con `[COMPLETAR]`, firma de Administración), 5 estado de cuenta (todo lo que debe), 6 propuesta de fraccionamiento y 7 gracias. Usan `{{detalle_deuda}}` y `{{como_pagar}}`: nunca montos ni cuentas escritos. Piden escribir a `{{org_email}}`, no «responder este correo», porque el pie puede decir que no se responda. Una plantilla editada por el equipo no se reemplaza.
@@ -2208,7 +2186,7 @@ Un solo lugar para las `{{variables}}` del envío directo, las campañas por lot
 - **Datos por completar**: cada `[COMPLETAR: …]` distinto del asunto y del mensaje aparece como un campo («fecha …» = calendario, se escribe «15 de enero de 2027»); «Aplicar» lo reemplaza en todo el correo. Mientras quede uno, no se envía.
 - **Vista previa siempre con datos reales**: sin destinatarios elegidos usa un socio real con deuda (`app._socio_de_ejemplo`, el que más debe) y lo dice; también muestra el asunto ya reemplazado. Nunca etiquetas «variable» en modo socios.
 - **Resultados**: cada envío de cobranza (`es_de_cobranza`: modo Cobranza, variables de deuda o plantilla de cobranza) queda con `comunicaciones.cobranza: True` y `deuda_al_enviar` {member_id: deuda} (`save_comunicacion_log`). El tablero muestra de los últimos envíos cuántos ya pagaron y cuánto se recuperó (los envíos antiguos sin foto solo cuentan quién ya no debe el período del filtro).
-- **Sin envío automático**: el antiguo `scheduler.run_scheduler` (recordatorio de cuota cada N horas con `SCHEDULER_ENABLED`) se eliminó; las variables `SCHEDULER_*` de `config/settings.py` ya no se usan. Todo aviso de cobro lo aprueba una persona (Comunicaciones, campañas, programados o Fraccionamientos). No volver a agregar envíos automáticos de cobranza.
+- **Sin envío automático**: el antiguo `scheduler.run_scheduler` (recordatorio de cuota cada N horas con `SCHEDULER_ENABLED`) se eliminó; las variables `SCHEDULER_*` de `config/settings.py` ya no se usan. Todo aviso de cobro lo aprueba una persona (Comunicaciones, programados o Fraccionamientos). No volver a agregar envíos automáticos de cobranza.
 - **Pendiente del equipo**: cargar las cuentas de IPIDET (IPIDET y consejo → Cuentas, o Sitio web → Medios de pago) para que `{{como_pagar}}` y la página web muestren dónde depositar.
 
 ---
@@ -2550,7 +2528,12 @@ Datos de un caso real, para no volver a descubrirlos. Los montos de ejemplo son 
 
 ## 32. Salud del ecosistema y pruebas {#salud}
 
-**`/salud`** (`webapp/salud.py`, permiso `salud`, 2026-12-23): registros a los que les falta la llave que los une con otro módulo (R16): pagos con empresa o comprobante escritos sin vínculo, pagos sin fecha, cuotas facturadas sin su pago, facturas sin empresa, líneas sin producto, pagos web sin comprobante, empresas por revisar, socios sin vincular a la empresa que pagó su cuota, banco sin conciliar, egresos sin operación o proveedor, socios sin correo habilitado, correos en dos fichas, socios activos sin categoría guardada, retirados sin fecha ni motivo, socios activos con una cuota en «baja», deudas con la cuota que no corresponde a su categoría, cobros anteriores a su primera cuota y cobros que no cuadran con su fecha de ingreso.
+**`/salud` → Servicios** (`webapp/servicios.py`, pedido del usuario, 2026-12-31): estado de todo lo que usa la plataforma: Render, MongoDB (espacio), página web y su certificado, dominio (vencimiento, por RDAP), Brevo (cupo), buzones, Claude (gasto), Telegram, SUNAT, RUC y DNI, Niubiz, Zoom, Drive, tareas automáticas y archivo de WordPress.
+- Solo lee, en paralelo y con caché; un servicio que no responde sale «Revisar» y no tumba la pantalla. Nunca muestra claves. **APISPERU no se consulta** (ni `/companies`): lo de SUNAT sale de nuestros comprobantes.
+- Sin `RENDER_API_KEY` la tarjeta de Render muestra solo lo que sabe el propio servidor. En local, el `.env` puede tener la clave de otra cuenta de Brevo.
+- Un servicio nuevo lleva su tarjeta ahí.
+
+**`/salud?vista=registros`** (`webapp/salud.py`, permiso `salud`, 2026-12-23): registros a los que les falta la llave que los une con otro módulo (R16): pagos con empresa o comprobante escritos sin vínculo, pagos sin fecha, cuotas facturadas sin su pago, facturas sin empresa, líneas sin producto, pagos web sin comprobante, empresas por revisar, socios sin vincular a la empresa que pagó su cuota, banco sin conciliar, egresos sin operación o proveedor, socios sin correo habilitado, correos en dos fichas, socios activos sin categoría guardada, retirados sin fecha ni motivo, socios activos con una cuota en «baja», deudas con la cuota que no corresponde a su categoría, cobros anteriores a su primera cuota y cobros que no cuadran con su fecha de ingreso.
 - **Solo lee.** No corrige ni sugiere a quién corresponde: enlaza a la pantalla donde se completa. No agregar botones de «corregir todo».
 - Mira desde el primer día del mes anterior (lo pasado no se corrige); `?desde=` cambia la fecha.
 - Cada revisión declara la sección donde se corrige y solo la ve quien la tiene. Un vínculo nuevo entre módulos lleva su revisión en `salud.revisar`.

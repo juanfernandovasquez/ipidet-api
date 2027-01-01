@@ -2,7 +2,6 @@ import io
 import re
 import base64 as _b64
 from markupsafe import Markup, escape
-from html import escape as _html_escape
 from fastapi import FastAPI, Request, Form, Query, UploadFile, File, HTTPException, BackgroundTasks, Body
 from bson import ObjectId
 from typing import List
@@ -97,7 +96,6 @@ def _oid_valido(val) -> bool:
 
 from datetime import date as _date_cls, datetime, timezone  # noqa: E402
 
-MAX_BULK_RECIPIENTS = 1000
 
 # Sin /docs ni /openapi.json: no hace falta publicar el mapa de las rutas.
 app = FastAPI(title="IPIDET Admin", docs_url=None, redoc_url=None, openapi_url=None)
@@ -130,6 +128,8 @@ from webapp import asistente as _asistente  # caja «Pregúntale a la IA» del I
 app.include_router(_asistente.router)
 from webapp import faqs_chat as _faqs_chat  # conversar con el agente para ajustar las FAQs
 app.include_router(_faqs_chat.router)
+from webapp import envios as _envios  # motor de envíos masivos
+from webapp import evento_resumen as _evento  # un evento de punta a punta y sus mensajes
 from webapp import convocatorias as _convocatorias  # cronograma de admisión (antes de /postulantes/{id})
 app.include_router(_convocatorias.router)
 from webapp import estaticos as _estaticos  # caché larga con versión automática (?v=huella)
@@ -255,6 +255,18 @@ def _format_fecha(value) -> str:
         return str(value)
 
 templates.env.filters["format_fecha"] = _format_fecha
+
+
+def _fecha_hora(value) -> str:
+    """Un instante guardado en UTC (datetime o «2026-09-18T14:00:00»), en hora de Perú: 18/09/2026 09:00."""
+    try:
+        d = value if isinstance(value, datetime) else datetime.fromisoformat(str(value)[:19])
+        return (d.replace(tzinfo=None) - _timedelta(hours=5)).strftime("%d/%m/%Y %H:%M")
+    except (TypeError, ValueError):
+        return "—"
+
+
+templates.env.filters["fecha_hora"] = _fecha_hora
 templates.env.filters["estado_socio"] = lambda v: catalogos.ESTADOS_SOCIO.get(v, v or "—")
 
 
@@ -1351,54 +1363,16 @@ async def api_billing_parcial_delete(payment_id: str, numero: int):
 # ── Marketing ─────────────────────────────────────────────────────────────────
 
 @app.get("/marketing", response_class=HTMLResponse)
-def marketing(
-    request: Request,
-    titulo: str = "",
-    ubicacion: str = "",
-    estado_pago: str = "",
-    empresa: str = "",
-    periodo: str | None = None,
-):
-    periodo = _periodo(periodo)
-    stats = pdb.get_marketing_stats(periodo)
-    emails = pdb.get_marketing_emails(titulo, ubicacion, estado_pago, empresa, periodo)
-    titulos = sorted(set(t for t in pdb.members_col.distinct("titulo") if t))
-    ubicaciones = sorted(set(u for u in pdb.members_col.distinct("ubicacion") if u))
-    return templates.TemplateResponse(request, "marketing.html", _ctx(request,
-        stats=stats, emails=emails,
-        titulos=titulos, ubicaciones=ubicaciones,
-        titulo=titulo, ubicacion=ubicacion,
-        estado_pago=estado_pago, empresa=empresa, periodo=periodo,
-    ))
+def marketing(request: Request, dias: int = 90):
+    from webapp import marketing as _mk
+    return templates.TemplateResponse(request, "marketing.html", _ctx(request, d=_mk.resumen(dias), rangos=_mk.RANGOS))
 
 
-@app.get("/marketing/export")
-def marketing_export(
-    titulo: str = "",
-    ubicacion: str = "",
-    estado_pago: str = "",
-    empresa: str = "",
-    periodo: str | None = None,
-):
-    periodo = _periodo(periodo)
-    emails = pdb.get_marketing_emails(titulo, ubicacion, estado_pago, empresa, periodo)
-    buf = io.StringIO()
-    buf.write("Nombre,Email Principal,Email Secundario,Título,Ubicación,Centro de Trabajo,Estado Pago\n")
-    for r in emails:
-        nombre   = r["nombre"].replace('"', '""')
-        email    = r["email"].replace('"', '""')
-        email2   = r.get("email_secundario", "").replace('"', '""')
-        tit      = r["titulo"].replace('"', '""')
-        ubic     = r["ubicacion"].replace('"', '""')
-        ct       = r["centro_trabajo"].replace('"', '""')
-        ep       = r["estado_pago"].replace('"', '""')
-        buf.write(f'"{nombre}","{email}","{email2}","{tit}","{ubic}","{ct}","{ep}"\n')
-    csv_bytes = buf.getvalue().encode("utf-8-sig")
-    return StreamingResponse(
-        io.BytesIO(csv_bytes),
-        media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=marketing_{periodo}.csv"},
-    )
+@app.get("/marketing/correos", response_class=HTMLResponse)
+def marketing_correos(request: Request):
+    """Cuántos abrieron los correos (parcial: pregunta a Brevo, por eso va aparte)."""
+    from webapp import marketing as _mk
+    return templates.TemplateResponse(request, "_marketing_correos.html", _ctx(request, c=_mk.correos()))
 
 
 # ── Fraccionamientos ─────────────────────────────────────────────────────────
@@ -3824,155 +3798,7 @@ async def nota_credito_efecto(nc_id: str, request: Request):
     return {"ok": True, "pagos": tocados}
 
 
-# ── Campañas por lotes ────────────────────────────────────────────────────────
-
-@app.post("/campanas/crear")
-async def campana_crear(request: Request):
-    data          = await request.json()
-    asunto        = (data.get("asunto") or "").strip()
-    cuerpo        = (data.get("cuerpo") or "").strip()
-    fuente        = (data.get("fuente") or "socios").strip()
-    filtros       = data.get("filtros", {})
-    destinatarios = data.get("destinatarios", [])
-    disclaimer    = data.get("disclaimer", True)
-    if not asunto or not cuerpo:
-        return JSONResponse({"error": "Asunto y cuerpo son obligatorios."}, status_code=422)
-    if not destinatarios:
-        return JSONResponse({"error": "Sin destinatarios."}, status_code=422)
-    if fuente == "socios":
-        _, error = _revisar_envio_socios(asunto, cuerpo, destinatarios, _periodo_de_filtros(filtros))
-    else:
-        error = ("El mensaje todavía tiene un [COMPLETAR: …]. Reemplázalo por el dato antes de enviar."
-                 if vcorreo.falta_completar(asunto, cuerpo) else "")
-    if error:
-        return JSONResponse({"error": error}, status_code=422)
-    campana_id = pdb.create_campana(asunto, cuerpo, fuente, filtros, destinatarios, disclaimer)
-    return {"ok": True, "id": campana_id}
-
-
-@app.get("/comunicaciones/campanas", response_class=HTMLResponse)
-def campanas_list(request: Request):
-    campanas = pdb.get_campanas()
-    return templates.TemplateResponse(request, "campanas.html", _ctx(request, campanas=campanas))
-
-
-@app.get("/comunicaciones/campanas/{campana_id}", response_class=HTMLResponse)
-def campana_detalle(request: Request, campana_id: str):
-    campana = pdb.get_campana(campana_id)
-    if not campana:
-        raise HTTPException(status_code=404, detail="Campaña no encontrada")
-    return templates.TemplateResponse(request, "campana_detalle.html", _ctx(request, campana=campana))
-
-
-@app.post("/campanas/{campana_id}/enviar-lote")
-async def campana_enviar_lote(request: Request, campana_id: str):
-    if not auth.puede_req(request, "comunicaciones.enviar"):
-        return _sin_accion("comunicaciones.enviar")
-    from bson import ObjectId
-    from datetime import datetime, timezone
-    data = await request.json()
-    n    = max(1, min(int(data.get("n", 250)), 1000))
-
-    campana = pdb.get_campana(campana_id)
-    if not campana:
-        return JSONResponse({"error": "Campaña no encontrada"}, status_code=404)
-    if campana["estado"] == "completada":
-        return JSONResponse({"error": "Campaña ya completada."}, status_code=400)
-
-    pendientes = [d for d in campana["destinatarios"] if d["estado"] == "pendiente"][:n]
-    if not pendientes:
-        return JSONResponse({"error": "No hay destinatarios pendientes."}, status_code=400)
-
-    ahora_iso  = datetime.now(timezone.utc).isoformat()
-    enviados_ok = 0
-    fallidos_n  = 0
-    es_socios  = (campana.get("fuente") or "socios") == "socios"
-    if es_socios:  # la campaña guarda el member_id en «id»
-        pendientes = [{**d, "member_id": d.get("id", "")} for d in pendientes]
-    valores    = (vcorreo.contexto([d["member_id"] for d in pendientes],
-                                   _periodo_de_filtros(campana.get("filtros")))
-                  if es_socios else {})
-    # Quien pagó desde que se armó la campaña ya no recibe un aviso de deuda.
-    ya_pagaron = ({d.get("email") for d in vcorreo.sin_deuda(pendientes, valores, campana["asunto"], campana["cuerpo"])}
-                  if es_socios else set())
-    retirados  = pdb.retirados_de([d["member_id"] for d in pendientes]) if es_socios else set()
-
-    for d in pendientes:
-        email    = d.get("email", "")
-        if es_socios and d["member_id"] in retirados:
-            fallidos_n += 1
-            pdb.campanas_col.update_one(
-                {"_id": ObjectId(campana_id)},
-                {"$set": {"destinatarios.$[el].estado": "fallido",
-                          "destinatarios.$[el].error": "No se envió: ya no es asociado"},
-                 "$inc": {"fallidos": 1}},
-                array_filters=[{"el.email": email, "el.estado": "pendiente"}],
-            )
-            continue
-        if email in ya_pagaron:
-            fallidos_n += 1
-            pdb.campanas_col.update_one(
-                {"_id": ObjectId(campana_id)},
-                {"$set": {"destinatarios.$[el].estado": "fallido",
-                          "destinatarios.$[el].error": "No se envió: ya no tiene deuda en el período"},
-                 "$inc": {"fallidos": 1}},
-                array_filters=[{"el.email": email, "el.estado": "pendiente"}],
-            )
-            continue
-        nombre   = d.get("nombre", "") or "asociado/a"
-        apellido = d.get("apellido", "")
-        if es_socios:
-            v = valores.get(d["member_id"])
-            asunto_p = vcorreo.sustituir(campana["asunto"], d, v)
-            cuerpo_p = vcorreo.sustituir(campana["cuerpo"], d, v)
-        else:
-            asunto_p = campana["asunto"].replace("{{nombre}}", nombre).replace("{{apellido}}", apellido)
-            # Los datos de Público los escriben terceros: van como texto, nunca como HTML.
-            cuerpo_p = (campana["cuerpo"].replace("{{nombre}}", _html_escape(nombre))
-                        .replace("{{apellido}}", _html_escape(apellido)))
-        html_body = mailer._base_html(
-            f'<div style="color:#475569;line-height:1.7">{mailer._render_body(cuerpo_p)}</div>',
-            disclaimer=campana.get("disclaimer", True),
-        )
-        try:
-            # send_email no devuelve nada: si el envío falla, lanza una excepción.
-            await mailer.send_email(email, asunto_p, html_body)
-            enviados_ok += 1
-            pdb.campanas_col.update_one(
-                {"_id": ObjectId(campana_id)},
-                {"$set": {"destinatarios.$[el].estado": "enviado",
-                           "destinatarios.$[el].enviado_at": ahora_iso},
-                 "$inc": {"enviados": 1}},
-                array_filters=[{"el.email": email, "el.estado": "pendiente"}],
-            )
-        except Exception as exc:
-            fallidos_n += 1
-            pdb.campanas_col.update_one(
-                {"_id": ObjectId(campana_id)},
-                {"$set": {"destinatarios.$[el].estado": "fallido",
-                           "destinatarios.$[el].error": str(exc)},
-                 "$inc": {"fallidos": 1}},
-                array_filters=[{"el.email": email, "el.estado": "pendiente"}],
-            )
-
-    campana_upd = pdb.get_campana(campana_id)
-    pendientes_restantes = sum(1 for d in campana_upd["destinatarios"] if d["estado"] == "pendiente")
-    nuevo_estado = "completada" if pendientes_restantes == 0 else "en_progreso"
-    pdb.campanas_col.update_one(
-        {"_id": ObjectId(campana_id)},
-        {"$set": {"estado": nuevo_estado, "updated_at": datetime.now(timezone.utc)}},
-    )
-    return {"ok": True, "enviados": enviados_ok, "fallidos": fallidos_n,
-            "pendientes": pendientes_restantes, "estado": nuevo_estado}
-
-
-@app.post("/campanas/{campana_id}/delete")
-async def campana_delete(campana_id: str):
-    pdb.delete_campana(campana_id)
-    return RedirectResponse("/comunicaciones/campanas", status_code=303)
-
-
-# ── Comunicaciones ────────────────────────────────────────────────────────────
+# ── Comunicaciones (webapp/envios.py arma, envía y programa) ─────────────────
 
 @app.get("/comunicaciones", response_class=HTMLResponse)
 def comunicaciones(
@@ -3990,8 +3816,8 @@ def comunicaciones(
     tiene_celular: str = "",
     alt_email_est: str = "",
     ingreso_web:   str = "",
+    reusar:        str = "",
 ):
-    history     = pdb.get_comunicaciones_history()
     titulos     = pdb.get_member_titulos()
     from webapp import conexion_web
     ubicaciones = pdb.get_member_ubicaciones()
@@ -4036,11 +3862,13 @@ def comunicaciones(
                     "estado_pago": "",
                 }
 
+    previo = pdb.get_comunicacion(reusar) if reusar else None
     return templates.TemplateResponse(request, "comunicaciones.html", _ctx(request,
-        history=history, titulos=titulos, ubicaciones=ubicaciones, empresas=empresas,
-        pre_member=pre_member,
-        pre_destinatarios=pre_destinatarios,
-        from_members=from_members,
+        titulos=titulos, ubicaciones=ubicaciones, empresas=empresas,
+        pre_member=pre_member, pre_destinatarios=pre_destinatarios,
+        reusar={k: previo.get(k) or "" for k in ("asunto", "cuerpo")} if previo else None,
+        recientes=[e for e in pdb.envios_recientes(25) if e.get("asunto")],
+        tipos_mensaje_evento=_evento.TIPOS_MENSAJE, hoy=str(_date_cls.today()),
         variables_correo=vcorreo.VARIABLES,
         ops_web=list(conexion_web.FILTROS.items()),
         # Para segmentar por evento (socios por inscritos/Zoom; Público por zoom_eventos)
@@ -4048,6 +3876,54 @@ def comunicaciones(
                        for e in pdb.eventos_col.find({"estado": {"$ne": "cancelado"}}, {"titulo": 1, "fecha": 1})
                                                .sort("fecha", -1).limit(80)],
     ))
+
+
+@app.get("/comunicaciones/enviados", response_class=HTMLResponse)
+def comunicaciones_enviados(request: Request):
+    """Lo que salió, lo que está programado y, de la cobranza, lo que se recuperó."""
+    from webapp import cobranza
+    programados = pdb.get_envios_programados(60)
+    return templates.TemplateResponse(request, "comunicaciones_enviados.html", _ctx(request,
+        enviados=pdb.envios_recientes(60), por_salir=sorted((p for p in programados if p.get("estado") in ("pendiente", "enviando")), key=lambda p: p["fecha_envio"]),
+        no_salieron=[p for p in programados if p.get("estado") == "fallido"][:5], cobranza_resultados=cobranza.resultados(5)))
+
+
+@app.get("/comunicaciones/enviados/{envio_id}", response_class=HTMLResponse)
+def comunicaciones_enviado(request: Request, envio_id: str):
+    """El mensaje de un envío y a quiénes fue (parcial, se pide al abrirlo)."""
+    d = pdb.get_comunicacion(envio_id)
+    if not d:
+        raise HTTPException(status_code=404, detail="Ese envío ya no existe")
+    from webapp import marketing
+    return templates.TemplateResponse(request, "_comunicacion_ficha.html", _ctx(request, d=d, lectura=marketing.lectura_de(d.get("etiqueta") or "")))
+
+
+@app.get("/comunicaciones/plantillas", response_class=HTMLResponse)
+def comunicaciones_plantillas(request: Request):
+    return templates.TemplateResponse(request, "comunicaciones_plantillas.html", _ctx(request,
+        plantillas=pdb.get_plantillas(), variables_correo=vcorreo.VARIABLES))
+
+
+@app.get("/comunicaciones/campanas")
+@app.get("/comunicaciones/campanas/{resto:path}")
+def comunicaciones_campanas_retiradas():
+    """Campañas y Comunicaciones son ahora una sola pantalla (2026-12-31): un envío grande se reparte en varios días."""
+    return RedirectResponse("/comunicaciones", status_code=302)
+
+
+@app.get("/api/comunicaciones/cupo")
+def comunicaciones_cupo():
+    """Cuántos correos permite Brevo todavía hoy (plan gratuito: unos 300 al día para toda la plataforma)."""
+    from webapp import servicios
+    return servicios.cupo_de_brevo()
+
+
+@app.get("/api/comunicaciones/evento/{evento_id}")
+def comunicaciones_mensaje_evento(evento_id: str, mensaje: str = "invitacion", publico: str = ""):
+    ev = pdb.get_evento(evento_id)
+    if not ev:
+        raise HTTPException(status_code=404, detail="Ese evento ya no existe")
+    return _evento.mensaje(ev, mensaje, publico == "1")
 
 
 @app.get("/api/plantillas")
@@ -4103,7 +3979,7 @@ async def comunicaciones_preview(request: Request):
     excluir_titulo    = data.get("excluir_titulo", "")
     excluir_centro    = data.get("excluir_centro_trabajo", "")
     excluir_keywords  = data.get("excluir_keywords", "")
-    excluir_ids       = data.get("excluir_ids", [])
+    excluir_ids       = list(data.get("excluir_ids") or []) + list(pdb.ya_recibieron(data.get("ya_recibieron", ""))[0])
     evento_id         = data.get("evento_id", "")
     evento_relacion   = data.get("evento_relacion", "")
     ingreso_web       = data.get("ingreso_web", "")
@@ -4192,18 +4068,6 @@ async def toggle_excluido(request: Request):
     return {"ok": True, "member_id": member_id, "excluir": excluir}
 
 
-@app.get("/api/comunicaciones/campanias")
-def get_campanias_recientes(request: Request):
-    return pdb.get_campanias_recientes(limit=10)
-
-
-@app.post("/api/comunicaciones/campania-info")
-async def get_campania_info(request: Request):
-    data   = await request.json()
-    nombre = (data.get("nombre") or "").strip()
-    return pdb.get_campania_info(nombre)
-
-
 def _process_inline_images(html: str, imagenesInline: list) -> tuple[str, list]:
     """
     Sustituye data: URLs de imágenes inline por referencias CID.
@@ -4216,21 +4080,6 @@ def _process_inline_images(html: str, imagenesInline: list) -> tuple[str, list]:
 
 def _periodo_de_filtros(filtros: dict | None) -> str | None:
     return ((filtros or {}).get("periodo") or "").strip() or None
-
-
-def _revisar_envio_socios(asunto: str, cuerpo: str, destinatarios: list, periodo: str | None):
-    """(valores por socio, error). Bloquea [COMPLETAR] pendientes y avisos de deuda a quien no debe."""
-    if vcorreo.falta_completar(asunto, cuerpo):
-        return {}, "El mensaje todavía tiene un [COMPLETAR: …]. Reemplázalo por el dato antes de enviar."
-    valores = vcorreo.contexto([d.get("member_id", "") for d in destinatarios], periodo)
-    malos = vcorreo.sin_deuda(destinatarios, valores, asunto, cuerpo)
-    if malos:
-        per = periodo or catalogos.get_periodo_actual()
-        nombres = ", ".join(d.get("nombre", "") for d in malos[:5]) + (f" y {len(malos) - 5} más" if len(malos) > 5 else "")
-        que = f"la cuota {per}" if "monto" in vcorreo.usadas(asunto, cuerpo) else "nada"
-        return valores, (f"El mensaje habla de una deuda, pero {len(malos)} destinatario(s) no deben {que}: "
-                         f"{nombres}. Quítalos o filtra por estado «Debe».")
-    return valores, ""
 
 
 def _socio_de_ejemplo() -> str:
@@ -4260,97 +4109,21 @@ def _valores_muestra(data: dict) -> tuple[dict, dict]:
 
 
 @app.post("/api/comunicaciones/enviar")
+@app.post("/api/publico/enviar-comunicacion")
 async def comunicaciones_enviar(request: Request):
+    """Envío inmediato a socios o a Público (`filtros.modo`), con el mismo motor que lo programado."""
     if not auth.puede_req(request, "comunicaciones.enviar"):
         return _sin_accion("comunicaciones.enviar")
-    data          = await request.json()
-    asunto        = (data.get("asunto") or "").strip()
-    cuerpo        = (data.get("cuerpo") or "").strip()
-    plantilla     = data.get("plantilla", "libre")
-    destinatarios = data.get("destinatarios", [])
-    filtros       = data.get("filtros", {})
-
-    if not asunto or not cuerpo:
-        return JSONResponse({"error": "Asunto y mensaje son obligatorios."}, status_code=422)
-    if not destinatarios:
-        return JSONResponse({"error": "No hay destinatarios seleccionados."}, status_code=422)
-    if len(destinatarios) > MAX_BULK_RECIPIENTS:
-        return JSONResponse(
-            {"error": f"Demasiados destinatarios ({len(destinatarios)}). Máximo {MAX_BULK_RECIPIENTS} por envío. Usa filtros más específicos."},
-            status_code=400,
-        )
-    valores, error = _revisar_envio_socios(asunto, cuerpo, destinatarios, _periodo_de_filtros(filtros))
+    data = await request.json()
+    if request.scope["path"].startswith("/api/publico/"):
+        data["publico"] = True
+    lista, fuera, error = await _en_hilo(_envios.validar, data)
     if error:
         return JSONResponse({"error": error}, status_code=422)
-
-    disclaimer            = data.get("disclaimer", True)
-    plantilla_corporativa = data.get("plantilla_corporativa", True)
-    cc_secundario         = bool(data.get("cc_secundario", False))
-    attachments_raw       = data.get("attachments", [])
-    imagenesInline        = data.get("imagenesInline", [])
-
-    # Si CC secundario está activo, resuelve emails_cc desde la DB en el momento
-    # del envío — no confiar en lo que el frontend mandó (puede ser stale si el
-    # usuario no refrescó el preview después de modificar emails de un socio).
-    if cc_secundario:
-        mids = [d.get("member_id") for d in destinatarios if d.get("member_id")]
-        if mids:
-            from webapp.db import members_col as _mc
-            members_map = {
-                m["member_id"]: m
-                for m in _mc.find({"member_id": {"$in": mids}}, {"member_id": 1, "emails": 1})
-            }
-            for d in destinatarios:
-                mid = d.get("member_id", "")
-                if mid in members_map:
-                    primary = d.get("email", "")
-                    d["emails_cc"] = [
-                        e["email"] for e in members_map[mid].get("emails", [])
-                        if e.get("estado") == "habilitado" and e.get("email") != primary
-                    ]
-
-    mensajes = []
-    for d in destinatarios:
-        if not d.get("email"):
-            continue
-        v           = valores.get(d.get("member_id", ""))
-        asunto_p    = vcorreo.sustituir(asunto, d, v)
-        cuerpo_p    = vcorreo.sustituir(cuerpo, d, v)
-        cuerpo_html = mailer._render_body(cuerpo_p)
-        full_html   = f'<div style="color:#475569;line-height:1.7">{cuerpo_html}</div>'
-        if imagenesInline:
-            full_html, inline_atts = _process_inline_images(full_html, imagenesInline)
-        else:
-            inline_atts = []
-        if plantilla_corporativa:
-            html_body = mailer._base_html(full_html, disclaimer=disclaimer)
-        else:
-            html_body = f"""<!DOCTYPE html><html><body style="margin:0;padding:0;font-family:Arial,sans-serif">{full_html}</body></html>"""
-        msg = {"to": d["email"], "nombre": d.get("nombre", ""), "subject": asunto_p, "html_body": html_body}
-        if cc_secundario and d.get("emails_cc"):
-            msg["cc"] = d["emails_cc"]
-        mensajes.append(msg)
-
-    logo_att = [mailer.logo_inline_att()] if plantilla_corporativa and mailer.logo_inline_att() else []
-    all_attachments = logo_att + list(attachments_raw) + (inline_atts if imagenesInline else [])
-    enviados, fallidos, errores, fallidos_detalle = await mailer.send_bulk(
-        mensajes, attachments=all_attachments or None
-    )
-
-    if enviados == 0 and fallidos > 0:
-        return JSONResponse(
-            {"error": f"No se pudo enviar ningún correo. Error: {errores[0] if errores else 'desconocido'}"},
-            status_code=500,
-        )
-
-    usuario  = request.session.get("user_email", "")
-    campania = (data.get("campania") or "").strip()
-    pdb.save_comunicacion_log(asunto, plantilla, filtros, destinatarios, usuario,
-                               fallidos_detalle, campania=campania, cuerpo=cuerpo)
-
-    return {"ok": True, "enviados": enviados, "fallidos": fallidos,
-            "errores": errores if errores else [],
-            "fallidos_detalle": fallidos_detalle}
+    r = await _envios.enviar(data, lista, _usuario(request))
+    if not r["enviados"]:
+        return JSONResponse({"error": "No se pudo enviar ningún correo. Error: " + (r["errores"] or ["desconocido"])[0]}, status_code=500)
+    return {"ok": True, **r, "fuera": fuera}
 
 
 @app.get("/api/comunicaciones/buscar-miembro")
@@ -4455,39 +4228,26 @@ async def comunicaciones_enviar_prueba(request: Request):
 
 @app.post("/api/comunicaciones/programar")
 async def comunicaciones_programar(request: Request):
+    """Programa el envío o lo reparte en varios días (`por_dia`)."""
     if not auth.puede_req(request, "comunicaciones.enviar"):
         return _sin_accion("comunicaciones.enviar")
     data = await request.json()
-    asunto        = (data.get("asunto") or "").strip()
-    cuerpo        = (data.get("cuerpo") or "").strip()
-    fecha_envio   = (data.get("fecha_envio") or "").strip()
-    destinatarios = data.get("destinatarios", [])
-    filtros       = data.get("filtros", {})
-    disclaimer    = data.get("disclaimer", True)
-
-    if not asunto or not cuerpo or not fecha_envio or not destinatarios:
-        return JSONResponse({"error": "Faltan campos obligatorios."}, status_code=400)
-    _, error = _revisar_envio_socios(asunto, cuerpo, destinatarios, _periodo_de_filtros(filtros))
+    lista, fuera, error = await _en_hilo(_envios.validar, data)
     if error:
         return JSONResponse({"error": error}, status_code=422)
-
-    imagenesInline = data.get("imagenesInline", [])
-    envio_id = pdb.create_envio_programado(
-        asunto=asunto,
-        cuerpo=cuerpo,
-        filtros=filtros,
-        destinatarios=destinatarios,
-        fecha_envio=fecha_envio,
-        disclaimer=disclaimer,
-        imagenes_inline=imagenesInline or None,
-    )
-    return {"ok": True, "id": envio_id}
+    try:
+        tandas = _envios.programar(data, lista, _usuario(request))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=422)
+    return {"ok": True, "tandas": tandas, "fuera": fuera}
 
 
 @app.post("/api/comunicaciones/programados/{envio_id}/cancelar")
-async def comunicaciones_cancelar_programado(envio_id: str):
-    pdb.cancel_envio_programado(envio_id)
-    return {"ok": True}
+async def comunicaciones_cancelar_programado(request: Request, envio_id: str, grupo: str = ""):
+    """Cancela un envío que aún no sale; con `grupo=1`, también los días que faltan de ese mismo envío."""
+    if not auth.puede_req(request, "comunicaciones.enviar"):
+        return _sin_accion("comunicaciones.enviar")
+    return {"ok": True, "cancelados": pdb.cancel_envio_programado(envio_id, todo_el_grupo=grupo == "1")}
 
 
 @app.get("/api/comunicaciones/programados")
@@ -4520,7 +4280,6 @@ async def brevo_bounce(request: Request):
 
     bounce_type = "hard" if event in ("hard_bounce", "invalid_email", "blocked") else "soft"
     pdb.mark_email_bounce(email, bounce_type, reason=f"{event}: {reason}".strip(": "))
-    pdb.marcar_rebote_campana(email)
     return {"ok": True, "email": email, "bounce_type": bounce_type}
 
 
@@ -4573,6 +4332,8 @@ def eventos_list(
     # Del mes más reciente al más antiguo, igual que la paginación (los eventos ya vienen en ese orden).
     pages = (total + 39) // 40
     return templates.TemplateResponse(request, "eventos.html", _ctx(request,
+        proximos=_evento.proximos() if page == 1 and not (search or estado or origen or tipo or anio) else [],
+        por_cerrar=_evento.por_cerrar() if page == 1 and not (search or estado or origen or tipo or anio) else [],
         grupos=grupos_list, total=total, page=page, pages=pages,
         search=search, estado=estado, origen=origen, tipo=tipo, anio=anio, tipos_evento=tipos_evento,
         anios=sorted({(e.get("fecha") or "")[:4] for e in pdb.eventos_col.find({}, {"fecha": 1}) if e.get("fecha")}, reverse=True),
@@ -4590,8 +4351,17 @@ async def evento_nuevo(
     cupo_max:    str = Form(""),
 ):
     cupo = int(cupo_max) if cupo_max.strip() else None
-    pdb.create_evento(titulo, descripcion, fecha, hora, lugar, cupo)
-    return RedirectResponse("/eventos", status_code=303)
+    evento_id = pdb.create_evento(titulo, descripcion, fecha, hora, lugar, cupo)
+    return RedirectResponse(f"/eventos/{evento_id}?ok=" + _quote("Evento creado. Abajo está lo que falta para publicarlo."), status_code=303)
+
+
+@app.post("/eventos/{evento_id}/duplicar")
+async def evento_duplicar(evento_id: str, fecha: str = Form(...)):
+    try:
+        nuevo = _evento.duplicar(evento_id, fecha)
+    except ValueError as e:
+        return RedirectResponse(f"/eventos/{evento_id}?error=" + _quote(str(e)), status_code=303)
+    return RedirectResponse(f"/eventos/{nuevo}?ok=" + _quote("Evento copiado, sin publicar. Revisa sus datos."), status_code=303)
 
 
 @app.get("/eventos/flyer-tmp/{uid}")
@@ -4611,12 +4381,14 @@ def evento_detalle(request: Request, evento_id: str):
     if not evento:
         return RedirectResponse("/eventos", status_code=302)
     stats = pdb.get_evento_stats(evento_id)
+    web = _sitio_panel.contexto_evento(evento)
+    ve = lambda s: bool(auth.nivel(request.session.get("user_email", ""), s))  # noqa: E731
     return templates.TemplateResponse(request, "evento_detalle.html", _ctx(request,
-        evento=evento, stats=stats,
+        hoy=str(_date_cls.today()), evento=evento, stats=stats, r=_evento.resumen(evento, web, ve), tipos_mensaje_evento=_evento.TIPOS_MENSAJE,
         ponentes_sugeridos=pdb.contar_sugeridos_evento(evento_id),
         seguimiento=pdb.seguimiento_comercial_evento(evento_id),
         captacion=pdb.nuevos_por_evento().get(evento_id),
-        web=_sitio_panel.contexto_evento(evento),
+        web=web,
         tipos_evento=catalogos.get_catalogo("tipos_evento"),
         checklist_pre=catalogos.get_catalogo("checklist_evento_pre"),
         checklist_post=catalogos.get_catalogo("checklist_evento_post"),
@@ -4854,35 +4626,6 @@ def api_eventos(limit: int = 5):
     """API pública para bots: próximos eventos activos."""
     eventos = pdb.get_eventos_proximos(limit=limit)
     return {"eventos": eventos}
-
-
-@app.get("/api/eventos/plantillas-email")
-def api_eventos_plantillas():
-    """Eventos que tienen plantilla de correo guardada (para dropdown en Comunicaciones)."""
-    docs_activos,     _ = pdb.get_eventos(search="", estado="activo",     per_page=200)
-    docs_finalizados, _ = pdb.get_eventos(search="", estado="finalizado", per_page=200)
-    docs_cancelados,  _ = pdb.get_eventos(search="", estado="cancelado",  per_page=200)
-    eventos_list = docs_activos + docs_finalizados + docs_cancelados
-    resultado = []
-    seen = set()
-    for e in eventos_list:
-        eid = e.get("_id", "")
-        if eid in seen:
-            continue
-        seen.add(eid)
-        if e.get("email_asunto") or e.get("email_cuerpo"):
-            resultado.append({
-                "_id":         eid,
-                "titulo":      e.get("titulo", ""),
-                "fecha":       e.get("fecha", ""),
-                "hora":        e.get("hora", ""),
-                "lugar":       e.get("lugar", ""),
-                "email_asunto": e.get("email_asunto", ""),
-                "email_cuerpo": e.get("email_cuerpo", ""),
-                "flyer_url":   e.get("flyer_url", ""),
-            })
-    resultado.sort(key=lambda x: x["fecha"], reverse=True)
-    return resultado
 
 
 @app.get("/api/eventos/{evento_id}")
@@ -7408,6 +7151,8 @@ async def api_publico_preview(request: Request):
                                   asistencias_min=_safe_int(data.get("asistencias_min"), 0),
                                   actividad=data.get("actividad", ""), interes=data.get("interes", ""),
                                   nuevos_evento=data.get("nuevos_evento", "") if _oid_valido(data.get("nuevos_evento")) else "")
+    ya = pdb.ya_recibieron(data.get("ya_recibieron", ""))[1]
+    docs = [d for d in docs if (d.get("email") or "").lower() not in ya]
     result = [{"_id": str(d.get("_id", "")),
                "nombre": d.get("nombre", ""),
                "apellido": d.get("apellido", ""),
@@ -7418,94 +7163,16 @@ async def api_publico_preview(request: Request):
             "rebotados": sum(1 for d in docs if d.get("email_estado") == "rebotado")}
 
 
-@app.post("/api/publico/enviar-comunicacion")
-async def api_publico_enviar(request: Request):
-    if not auth.puede_req(request, "comunicaciones.enviar"):
-        return _sin_accion("comunicaciones.enviar")
-    data          = await request.json()
-    asunto        = (data.get("asunto") or "").strip()
-    cuerpo        = (data.get("cuerpo") or "").strip()
-    plantilla     = data.get("plantilla", "libre")
-    destinatarios = data.get("destinatarios", [])
-    filtros       = data.get("filtros", {})
-    disclaimer    = data.get("disclaimer", True)
-    attachments_raw  = data.get("attachments", [])
-    imagenesInline   = data.get("imagenesInline", [])
-
-    if not asunto or not cuerpo:
-        return JSONResponse({"error": "Asunto y mensaje son obligatorios."}, status_code=422)
-    if not destinatarios:
-        return JSONResponse({"error": "No hay destinatarios seleccionados."}, status_code=422)
-    if len(destinatarios) > MAX_BULK_RECIPIENTS:
-        return JSONResponse(
-            {"error": f"Máximo {MAX_BULK_RECIPIENTS} destinatarios por envío."},
-            status_code=400,
-        )
-    # Los emails que rebotaron no se vuelven a usar (aunque vengan en la lista del navegador).
-    rebotados = pdb.emails_publico_rebotados([d.get("email", "") for d in destinatarios])
-    destinatarios = [d for d in destinatarios if (d.get("email") or "").lower() not in rebotados]
-    sin_permiso = pdb.emails_publico_sin_avisos([d.get("email", "") for d in destinatarios])
-    destinatarios = [d for d in destinatarios if (d.get("email") or "").lower() not in sin_permiso]
-    if not destinatarios:
-        return JSONResponse({"error": "Todos los destinatarios tienen el email rebotado o no autorizaron avisos."}, status_code=422)
-
-    mensajes = []
-    inline_atts: list = []
-    for d in destinatarios:
-        if not d.get("email"):
-            continue
-        nombre   = d.get("nombre", "")
-        asunto_p = asunto.replace("{{nombre}}", nombre)
-        cuerpo_p = cuerpo.replace("{{nombre}}", _html_escape(nombre))  # lo escribe un tercero
-        cuerpo_html = mailer._render_body(cuerpo_p)
-        full_html   = f'<div style="color:#475569;line-height:1.7">{cuerpo_html}</div>'
-        if imagenesInline:
-            full_html, inline_atts = _process_inline_images(full_html, imagenesInline)
-        else:
-            inline_atts = []
-        html_body = mailer._base_html(full_html, disclaimer=disclaimer)
-        mensajes.append({"to": d["email"], "nombre": nombre, "subject": asunto_p, "html_body": html_body})
-
-    all_attachments = list(attachments_raw) + inline_atts if imagenesInline else list(attachments_raw)
-    enviados, fallidos, errores, fallidos_detalle = await mailer.send_bulk(
-        mensajes, attachments=all_attachments or None
-    )
-
-    if enviados == 0 and fallidos > 0:
-        return JSONResponse(
-            {"error": f"No se pudo enviar ningún correo. Error: {errores[0] if errores else 'desconocido'}"},
-            status_code=500,
-        )
-
-    usuario = request.session.get("user_email", "")
-    # Log to each prospecto
-    for d in destinatarios:
-        if d.get("_id"):
-            try:
-                pdb.log_comunicacion_prospecto(d["_id"], asunto, plantilla_nombre=plantilla)
-            except Exception:
-                pass
-    pdb.save_comunicacion_log(asunto, plantilla, filtros, destinatarios, usuario, fallidos_detalle, cuerpo=cuerpo)
-
-    return {"ok": True, "enviados": enviados, "fallidos": fallidos,
-            "errores": errores if errores else [],
-            "fallidos_detalle": fallidos_detalle}
-
-
 # ── Redes Sociales ────────────────────────────────────────────────────────────
 
 @app.get("/redes", response_class=HTMLResponse)
 def redes_dashboard(request: Request):
     cuentas       = pdb.get_redes_metricas_latest()
     historico     = pdb.get_redes_metricas_historico()
-    posts, _      = pdb.get_redes_posts(per_page=10)
-    cronograma    = pdb.get_cronograma(estado="programado")
     todas_cuentas = pdb.get_redes_cuentas()
     return templates.TemplateResponse(request, "redes_dashboard.html", _ctx(request,
         cuentas=cuentas,
         historico=historico,
-        posts_recientes=posts,
-        cronograma_prox=cronograma[:6],
         todas_cuentas=todas_cuentas,
         plataformas_config=pdb.PLATAFORMAS_CONFIG,
     ))
@@ -7545,149 +7212,11 @@ async def redes_cuentas_delete(cuenta_id: str):
     return RedirectResponse("/redes?tab=cuentas", status_code=303)
 
 
-@app.get("/redes/posts", response_class=HTMLResponse)
-def redes_posts_view(
-    request:    Request,
-    plataforma: str = "",
-    tipo:       str = "",
-    search:     str = "",
-    page:       int = 1,
-):
-    posts, total = pdb.get_redes_posts(plataforma=plataforma, tipo=tipo,
-                                        search=search, page=page)
-    cuentas = pdb.get_redes_cuentas()
-    return templates.TemplateResponse(request, "redes_posts.html", _ctx(request,
-        posts=posts, total=total, page=page, per_page=50,
-        plataforma=plataforma, tipo=tipo, search=search,
-        cuentas=cuentas,
-        tipos_contenido=pdb.TIPOS_CONTENIDO_REDES,
-        plataformas_config=pdb.PLATAFORMAS_CONFIG,
-    ))
-
-
-@app.post("/redes/posts/add")
-async def redes_posts_add(
-    cuenta_id:        str = Form(...),
-    plataforma:       str = Form(...),
-    url:              str = Form(""),
-    tipo:             str = Form(""),
-    titulo:           str = Form(...),
-    descripcion:      str = Form(""),
-    fecha_publicacion:str = Form(""),
-    views:      str = Form(""), likes:      str = Form(""),
-    comentarios:str = Form(""), compartidos:str = Form(""),
-    guardados:  str = Form(""), alcance:    str = Form(""),
-    impresiones:str = Form(""),
-):
-    pdb.create_red_post(cuenta_id, plataforma, url, tipo, titulo,
-                         fecha_publicacion, descripcion, {
-        "views": _safe_int(views), "likes": _safe_int(likes),
-        "comentarios": _safe_int(comentarios), "compartidos": _safe_int(compartidos),
-        "guardados": _safe_int(guardados), "alcance": _safe_int(alcance),
-        "impresiones": _safe_int(impresiones),
-    })
-    return RedirectResponse("/redes/posts", status_code=303)
-
-
-@app.post("/redes/posts/{post_id}/update")
-async def redes_posts_update(
-    post_id:          str,
-    url:              str = Form(""),
-    tipo:             str = Form(""),
-    titulo:           str = Form(""),
-    descripcion:      str = Form(""),
-    fecha_publicacion:str = Form(""),
-    views:      str = Form(""), likes:      str = Form(""),
-    comentarios:str = Form(""), compartidos:str = Form(""),
-    guardados:  str = Form(""), alcance:    str = Form(""),
-    impresiones:str = Form(""),
-):
-    pdb.update_red_post(post_id, {
-        "url": url, "tipo": tipo, "titulo": titulo,
-        "descripcion": descripcion, "fecha_publicacion": fecha_publicacion,
-        "views": _safe_int(views), "likes": _safe_int(likes),
-        "comentarios": _safe_int(comentarios), "compartidos": _safe_int(compartidos),
-        "guardados": _safe_int(guardados), "alcance": _safe_int(alcance),
-        "impresiones": _safe_int(impresiones),
-    })
-    return RedirectResponse("/redes/posts", status_code=303)
-
-
-@app.post("/redes/posts/{post_id}/delete")
-async def redes_posts_delete(post_id: str):
-    pdb.delete_red_post(post_id)
-    return RedirectResponse("/redes/posts", status_code=303)
-
-
-@app.get("/redes/cronograma", response_class=HTMLResponse)
-def redes_cronograma_view(
-    request:     Request,
-    plataforma:  str = "",
-    estado:      str = "",
-    search:      str = "",
-    fecha_desde: str = "",
-    fecha_hasta: str = "",
-):
-    items   = pdb.get_cronograma(plataforma=plataforma, estado=estado,
-                                  search=search, fecha_desde=fecha_desde,
-                                  fecha_hasta=fecha_hasta)
-    cuentas = pdb.get_redes_cuentas()
-    return templates.TemplateResponse(request, "redes_cronograma.html", _ctx(request,
-        items=items, cuentas=cuentas,
-        plataforma=plataforma, estado=estado,
-        search=search, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta,
-        tipos_contenido=pdb.TIPOS_CONTENIDO_REDES,
-        estados_cronograma=pdb.ESTADOS_CRONOGRAMA,
-        plataformas_config=pdb.PLATAFORMAS_CONFIG,
-    ))
-
-
-@app.post("/redes/cronograma/add")
-async def redes_cronograma_add(
-    plataforma:       str = Form(...),
-    cuenta_id:        str = Form(""),
-    titulo:           str = Form(...),
-    descripcion:      str = Form(""),
-    tipo_contenido:   str = Form(""),
-    fecha_planificada:str = Form(...),
-    hora_planificada: str = Form(""),
-    responsable:      str = Form(""),
-    notas:            str = Form(""),
-    estado:           str = Form("borrador"),
-):
-    pdb.create_cronograma_item(plataforma, titulo, descripcion, tipo_contenido,
-                                fecha_planificada, hora_planificada, estado,
-                                responsable, notas, cuenta_id)
-    return RedirectResponse("/redes/cronograma", status_code=303)
-
-
-@app.post("/redes/cronograma/{item_id}/update")
-async def redes_cronograma_update(
-    item_id:          str,
-    plataforma:       str = Form(""),
-    titulo:           str = Form(""),
-    descripcion:      str = Form(""),
-    tipo_contenido:   str = Form(""),
-    fecha_planificada:str = Form(""),
-    hora_planificada: str = Form(""),
-    responsable:      str = Form(""),
-    notas:            str = Form(""),
-    estado:           str = Form(""),
-):
-    pdb.update_cronograma_item(item_id, {
-        "plataforma": plataforma, "titulo": titulo,
-        "descripcion": descripcion, "tipo_contenido": tipo_contenido,
-        "fecha_planificada": fecha_planificada,
-        "hora_planificada": hora_planificada or None,
-        "responsable": responsable, "notas": notas, "estado": estado,
-    })
-    return RedirectResponse("/redes/cronograma", status_code=303)
-
-
-@app.post("/redes/cronograma/{item_id}/delete")
-async def redes_cronograma_delete(item_id: str):
-    pdb.delete_cronograma_item(item_id)
-    return RedirectResponse("/redes/cronograma", status_code=303)
+@app.get("/redes/posts")
+@app.get("/redes/cronograma")
+def redes_partes_retiradas():
+    """Posts y Cronograma se quitaron (2026-12-31: nunca se usaron)."""
+    return RedirectResponse("/redes", status_code=302)
 
 
 # ── Alianzas ──────────────────────────────────────────────────────────────────

@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Emails rebotados — IPIDET{% endblock %}
-{% block heading %}Emails rebotados{% endblock %}
+{% block heading %}Comunicaciones{% endblock %}
 
 {% block content %}
+{% include "_tabs_comunicaciones.html" %}
 {% include "_aviso_query.html" %}
 {% set socios = rebotes.socios %}
 {% set publico = rebotes.publico %}

@@ -12,6 +12,26 @@
 {% block content %}
 {% include "_eventos_tabs.html" %}
 
+{% if proximos or por_cerrar %}
+<div class="grid {{ 'lg:grid-cols-2' if proximos and por_cerrar }} gap-4 mb-6">
+  {% if proximos %}
+  <section class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
+    <h2 class="font-semibold text-slate-800">Próximos eventos</h2>
+    <ul class="divide-y divide-slate-100 mt-1">{% for e in proximos %}
+      <li class="py-3"><div class="flex flex-wrap items-start justify-between gap-2"><a href="/eventos/{{ e._id }}" class="font-medium text-slate-900 hover:text-blue-700 flex-1 basis-52">{{ e.titulo }}</a><span class="badge {{ 'badge-amber' if e.dias <= 7 and e.faltan else 'badge-blue' }}">{{ 'Hoy' if e.dias == 0 else ('Mañana' if e.dias == 1 else 'En ' ~ e.dias ~ ' días') }}</span></div>
+        <p class="text-sm text-slate-500 mt-0.5">{{ e.fecha | format_fecha }}{% if e.hora %}, {{ e.hora }}{% endif %} · {{ e.inscritos }} inscrito{{ '' if e.inscritos == 1 else 's' }}{% if e.cupo %} de {{ e.cupo }}{% endif %}</p>
+        {% if e.faltan %}<p class="text-sm text-amber-800 mt-1">Falta: {{ e.faltan | map(attribute='texto') | join(', ') | lower }}</p>{% else %}<p class="text-sm text-green-700 mt-1">Todo listo</p>{% endif %}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {% if por_cerrar %}
+  <section class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
+    <h2 class="font-semibold text-slate-800">Realizados, por cerrar</h2>
+    <ul class="divide-y divide-slate-100 mt-1">{% for e in por_cerrar %}<li class="py-3"><a href="/eventos/{{ e._id }}" class="font-medium text-slate-900 hover:text-blue-700">{{ e.titulo }}</a><p class="text-sm text-slate-500">{{ e.fecha | format_fecha }} · falta: {{ e.faltan | map(attribute='texto') | join(', ') | lower }}</p></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+
 <!-- Filtros -->
 <div class="bg-white rounded-xl border border-slate-200 p-4 mb-5">
   <form method="get" action="/eventos" class="flex flex-wrap gap-3 items-end" x-data="{ t: null }">
@@ -103,7 +123,7 @@
                   onclick="event.stopPropagation()"
                   data-confirm="¿Eliminar el evento «{{ ev.titulo }}»?">
               <button type="submit"
-                      class="opacity-0 group-hover:opacity-100 transition-opacity w-6 h-6 rounded-md bg-red-50 text-red-400 hover:bg-red-100 hover:text-red-600 flex items-center justify-center"
+                      class="sm:opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity w-8 h-8 rounded-md bg-red-50 text-red-400 hover:bg-red-100 hover:text-red-600 flex items-center justify-center"
                       title="Eliminar evento">
                 <i class="fa-solid fa-trash-can text-xs"></i>
               </button>
@@ -158,17 +178,13 @@
 </div>
 {% endif %}
 
-<!-- Modal: nuevo evento -->
-<div id="modal-nuevo" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
-  <div class="absolute inset-0 bg-black/40" onclick="document.getElementById('modal-nuevo').classList.add('hidden')"></div>
-  <div class="relative bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6">
-    <div class="flex items-center justify-between mb-5">
-      <h2 class="font-semibold text-slate-800">Nuevo evento</h2>
-      <button onclick="document.getElementById('modal-nuevo').classList.add('hidden')" class="text-slate-400 hover:text-slate-600">
-        <i class="fa-solid fa-xmark text-lg"></i>
-      </button>
-    </div>
-    <form method="post" action="/eventos/nuevo" class="space-y-4">
+{% endblock %}
+
+{% block fuera_del_contenido %}
+<div id="modal-nuevo" class="ventana hidden" onclick="if (event.target === this) this.classList.add('hidden')">
+<form method="post" action="/eventos/nuevo" class="ventana-caja max-w-lg" role="dialog" aria-modal="true" aria-label="Nuevo evento">
+    <div class="ventana-cabecera"><h2 class="font-semibold text-slate-800">Nuevo evento</h2><button type="button" class="ventana-x" onclick="document.getElementById('modal-nuevo').classList.add('hidden')" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="ventana-cuerpo space-y-4">
       <div>
         <label class="block text-xs font-medium text-slate-600 mb-1">Título <span class="text-red-500">*</span></label>
         <input name="titulo" required placeholder="Ej: Webinar de actualización tributaria" class="input w-full">
@@ -195,12 +211,8 @@
         <label class="block text-xs font-medium text-slate-600 mb-1">Descripción</label>
         <textarea name="descripcion" rows="3" placeholder="Detalles del evento…" class="input w-full resize-none"></textarea>
       </div>
-      <div class="flex gap-3 pt-2">
-        <button type="submit" class="btn-primary flex-1">Crear evento</button>
-        <button type="button" onclick="document.getElementById('modal-nuevo').classList.add('hidden')" class="btn-ghost">Cancelar</button>
       </div>
-    </form>
-  </div>
+    <div class="ventana-pie"><button type="submit" class="btn-primary">Crear y completar sus datos</button></div>
+</form>
 </div>
-
 {% endblock %}

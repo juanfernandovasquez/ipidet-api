@@ -44,8 +44,6 @@ postulantes_col = _db.postulantes
 
 redes_cuentas_col    = _db.redes_cuentas
 redes_metricas_col   = _db.redes_metricas
-redes_posts_col      = _db.redes_posts
-redes_cronograma_col = _db.redes_cronograma
 
 def get_medios_pago() -> list:
     return catalogos.get_catalogo("medios_pago")
@@ -2644,177 +2642,6 @@ def sync_comprobante_to_payments(items: list, numero: str, tipo: str,
 
 # ── Marketing ─────────────────────────────────────────────────────────────────
 
-def get_marketing_stats(periodo: str | None = None) -> dict:
-    periodo = _periodo_o_actual(periodo)
-    total_activos = members_col.count_documents({"estado": "activo"})
-    con_email = members_col.count_documents({
-        "estado": "activo",
-        "emails": {"$elemMatch": {"estado": "habilitado"}},
-    })
-
-    by_titulo = list(members_col.aggregate([
-        {"$match": {"estado": "activo"}},
-        {"$group": {"_id": "$titulo", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-        {"$limit": 12},
-    ]))
-    by_ubicacion = list(members_col.aggregate([
-        {"$match": {"estado": "activo"}},
-        {"$group": {"_id": "$ubicacion", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-    ]))
-    by_pago = list(payments_col.aggregate([
-        {"$match": {"periodo": periodo}},
-        {"$group": {"_id": "$estado", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-    ]))
-    by_empresa = list(payments_col.aggregate([
-        {"$match": {"periodo": periodo, "empresa_pagadora": {"$nin": [None, ""]}}},
-        {"$group": {"_id": "$empresa_pagadora", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-        {"$limit": 8},
-    ]))
-
-    return {
-        "total_activos": total_activos,
-        "con_email": con_email,
-        "sin_email": total_activos - con_email,
-        "by_titulo":    [{"label": d["_id"] or "Sin título",    "count": d["count"]} for d in by_titulo],
-        "by_ubicacion": [{"label": d["_id"] or "Sin ubicación", "count": d["count"]} for d in by_ubicacion],
-        "by_pago":      [{"label": d["_id"] or "Sin estado",    "count": d["count"]} for d in by_pago],
-        "by_empresa":   [{"label": d["_id"],                    "count": d["count"]} for d in by_empresa],
-    }
-
-
-def get_marketing_emails(titulo: str = "", ubicacion: str = "",
-                          estado_pago: str = "", empresa: str = "",
-                          periodo: str | None = None) -> list:
-    periodo = _periodo_o_actual(periodo)
-    q: dict = {"estado": "activo", "emails": {"$elemMatch": {"estado": "habilitado"}}}
-    if titulo:
-        q["titulo"] = titulo
-    if ubicacion:
-        q["ubicacion"] = ubicacion
-
-    members = list(members_col.find(q, {
-        "member_id": 1, "apellidos": 1, "nombres": 1,
-        "titulo": 1, "ubicacion": 1, "centro_trabajo": 1, "emails": 1,
-    }))
-
-    if estado_pago or empresa:
-        pay_q: dict = {"periodo": periodo}
-        if estado_pago:
-            pay_q["estado"] = estado_pago
-        if empresa:
-            pay_q.update(_build_empresa_filter(empresa))
-        a_cargo = pagos_a_cargo_de_empresa() if estado_pago in catalogos.ESTADOS_CON_DEUDA else {}
-        valid_ids = {p["member_id"] for p in payments_col.find(pay_q, {"member_id": 1, "estado": 1})
-                     if not a_cargo_de_empresa(p, a_cargo)}
-        members = [m for m in members if m["member_id"] in valid_ids]
-
-    member_ids = [m["member_id"] for m in members]
-    pay_map = {
-        p["member_id"]: p.get("estado", "")
-        for p in payments_col.find(
-            {"member_id": {"$in": member_ids}, "periodo": periodo},
-            {"member_id": 1, "estado": 1},
-        )
-    }
-
-    result = []
-    for m in members:
-        habilitados = [e["email"] for e in m.get("emails", []) if e.get("estado") == "habilitado"]
-        principal   = correo_principal(m)
-        if not principal:
-            continue
-        secundarios = [e for e in habilitados if e != principal]
-        result.append({
-            "member_id":       m["member_id"],
-            "nombre":          f"{m.get('apellidos', '')} {m.get('nombres', '')}".strip(),
-            "email":           principal,
-            "email_secundario": secundarios[0] if secundarios else "",
-            "titulo":          m.get("titulo", ""),
-            "ubicacion":       m.get("ubicacion", ""),
-            "centro_trabajo":  m.get("centro_trabajo", ""),
-            "estado_pago":     pay_map.get(m["member_id"], ""),
-        })
-
-    return sorted(result, key=lambda x: x["nombre"])
-
-
-# ── Campañas por lotes ─────────────────────────────────────────────────────────
-
-campanas_col = _db["campanas"]
-
-
-def create_campana(asunto: str, cuerpo: str, fuente: str, filtros: dict,
-                   destinatarios: list, disclaimer: bool = True) -> str:
-    """fuente: 'socios' | 'publico'. Congela la lista completa de destinatarios."""
-    from datetime import datetime, timezone
-    ahora = datetime.now(timezone.utc)
-    dest_docs = [
-        {
-            "email":      d.get("email", ""),
-            "nombre":     d.get("nombre", "") or d.get("nombres", ""),
-            "apellido":   d.get("apellido", "") or d.get("apellidos", ""),
-            "id":         str(d.get("member_id") or d.get("_id") or ""),
-            "estado":     "pendiente",
-            "enviado_at": None,
-            "rebotado":   False,
-            "error":      None,
-        }
-        for d in destinatarios if d.get("email")
-    ]
-    doc = {
-        "asunto":        asunto.strip(),
-        "cuerpo":        cuerpo.strip(),
-        "fuente":        fuente,
-        "filtros":       filtros,
-        "disclaimer":    disclaimer,
-        "estado":        "pendiente",
-        "total":         len(dest_docs),
-        "enviados":      0,
-        "fallidos":      0,
-        "rebotados":     0,
-        "destinatarios": dest_docs,
-        "created_at":    ahora,
-        "updated_at":    ahora,
-    }
-    return str(campanas_col.insert_one(doc).inserted_id)
-
-
-def get_campanas(limit: int = 50) -> list:
-    docs = list(campanas_col.find({}, {"destinatarios": 0}).sort("created_at", -1).limit(limit))
-    return _clean(docs)
-
-
-def get_campana(campana_id: str) -> dict | None:
-    from bson import ObjectId
-    try:
-        doc = campanas_col.find_one({"_id": ObjectId(campana_id)})
-    except Exception:
-        return None
-    return _clean(doc) if doc else None
-
-
-def marcar_rebote_campana(email: str) -> None:
-    """Llamado desde el webhook de Brevo: marca el email como rebotado en todas las campañas activas."""
-    from datetime import datetime, timezone
-    campanas_col.update_many(
-        {"destinatarios": {"$elemMatch": {"email": email, "estado": "enviado"}}},
-        {"$set":  {"destinatarios.$[elem].rebotado": True},
-         "$inc":  {"rebotados": 1}},
-        array_filters=[{"elem.email": email, "elem.estado": "enviado"}],
-    )
-
-
-def delete_campana(campana_id: str) -> None:
-    from bson import ObjectId
-    campanas_col.delete_one({"_id": ObjectId(campana_id)})
-
-
-# ── Comunicaciones ─────────────────────────────────────────────────────────────
-
 comunicaciones_col = _db.comunicaciones
 plantillas_col     = _db.plantillas_comunicaciones
 
@@ -3083,7 +2910,7 @@ def get_comunicacion_destinatarios(
 def save_comunicacion_log(asunto: str, plantilla: str, filtros: dict,
                            destinatarios: list, usuario: str = "",
                            fallidos_detalle: list | None = None,
-                           campania: str = "", cuerpo: str = "") -> str:
+                           campania: str = "", cuerpo: str = "", etiqueta: str = "", evento_id: str = "") -> str:
     from datetime import datetime, timezone
     fd = fallidos_detalle or []
     member_ids_enviados = [
@@ -3104,6 +2931,10 @@ def save_comunicacion_log(asunto: str, plantilla: str, filtros: dict,
     }
     if campania:
         doc["campania"] = campania
+    if evento_id:
+        doc["evento_id"] = evento_id   # de qué evento habla (FK a eventos_ipidet)
+    if etiqueta:
+        doc["etiqueta"] = etiqueta   # marca del envío en Brevo: con ella se sabe cuántos lo abrieron
     if cuerpo:
         # Texto del mensaje (sin personalizar): el agente de correos lo usa para responder consultas sobre él.
         doc["cuerpo"] = cuerpo[:20000]
@@ -3137,52 +2968,43 @@ def comunicaciones_de_socio(member_id: str, limite: int = 40) -> list[dict]:
     return salida
 
 
-def get_campania_info(campania_nombre: str) -> dict:
-    """Retorna lotes enviados y member_ids acumulados para una campaña."""
-    if not campania_nombre.strip():
-        return {"campania": "", "num_lotes": 0, "total_enviados": 0, "member_ids_enviados": [], "ultima_fecha": None}
-    lotes = list(comunicaciones_col.find(
-        {"campania": campania_nombre},
-        {"member_ids_enviados": 1, "fecha": 1, "total_enviados": 1},
-    ).sort("fecha", 1))
-    seen: set = set()
-    all_ids: list = []
-    for lote in lotes:
-        for mid in (lote.get("member_ids_enviados") or []):
-            if mid and mid not in seen:
-                seen.add(mid)
-                all_ids.append(mid)
-    return {
-        "campania":            campania_nombre,
-        "num_lotes":           len(lotes),
-        "total_enviados":      len(all_ids),
-        "member_ids_enviados": all_ids,
-        "ultima_fecha":        lotes[-1]["fecha"].isoformat() if lotes else None,
-    }
+def ya_recibieron(comunicacion_id: str) -> tuple[set[str], set[str]]:
+    """(member_id, correos en minúsculas) de quienes ya recibieron ese envío o cualquier otro con el mismo asunto.
+    Sirve para completar un envío grande sin repetir a nadie."""
+    if not ObjectId.is_valid(comunicacion_id or ""):
+        return set(), set()
+    base = comunicaciones_col.find_one({"_id": ObjectId(comunicacion_id)}, {"asunto": 1})
+    if not base:
+        return set(), set()
+    socios, correos = set(), set()
+    for c in comunicaciones_col.find({"asunto": base.get("asunto")},
+                                     {"destinatarios.member_id": 1, "destinatarios.email": 1, "fallidos_detalle.email": 1}):
+        fallaron = {f.get("email") for f in c.get("fallidos_detalle") or []}
+        for d in c.get("destinatarios") or []:
+            if d.get("email") in fallaron:
+                continue
+            if d.get("member_id"):
+                socios.add(d["member_id"])
+            if d.get("email"):
+                correos.add(d["email"].lower())
+    return socios, correos
 
 
-def get_campanias_recientes(limit: int = 10) -> list:
-    """Retorna las campañas más recientes con conteo acumulado."""
-    pipeline = [
-        {"$match": {"campania": {"$exists": True, "$nin": ["", None]}}},
-        {"$group": {
-            "_id":            "$campania",
-            "num_lotes":      {"$sum": 1},
-            "total_enviados": {"$sum": "$total_enviados"},
-            "ultima_fecha":   {"$max": "$fecha"},
-        }},
-        {"$sort": {"ultima_fecha": -1}},
-        {"$limit": limit},
-    ]
-    return [
-        {
-            "nombre":         d["_id"],
-            "num_lotes":      d["num_lotes"],
-            "total_enviados": d["total_enviados"],
-            "ultima_fecha":   d["ultima_fecha"].isoformat() if d.get("ultima_fecha") else None,
-        }
-        for d in comunicaciones_col.aggregate(pipeline)
-    ]
+def envios_recientes(limite: int = 40) -> list[dict]:
+    """Enviados, del más reciente al más antiguo, sin sus listas (pesan): cuántas personas y si fue a Público o a socios."""
+    return list(comunicaciones_col.aggregate([
+        {"$sort": {"fecha": -1}}, {"$limit": limite},
+        {"$project": {"_id": {"$toString": "$_id"}, "fecha": 1, "asunto": 1, "usuario": 1, "plantilla": 1, "campania": 1, "cobranza": 1,
+                      "total_enviados": 1, "total_fallidos": 1, "fallidos_detalle": 1, "etiqueta": 1, "filtros": 1,
+                      "con_texto": {"$gt": [{"$strLenCP": {"$ifNull": ["$cuerpo", ""]}}, 0]},
+                      "publico": {"$or": [{"$eq": ["$filtros.modo", "publico"]}, {"$gt": [{"$size": {"$filter": {
+                          "input": {"$ifNull": ["$destinatarios", []]}, "cond": {"$gt": ["$$this._id", None]}}}}, 0]}]}}},
+    ]))
+
+
+def get_comunicacion(comunicacion_id: str) -> dict | None:
+    d = comunicaciones_col.find_one({"_id": ObjectId(comunicacion_id)}) if ObjectId.is_valid(comunicacion_id or "") else None
+    return _clean([d])[0] if d else None
 
 
 def get_comunicaciones_history(limit: int = 20) -> list:
@@ -5958,7 +5780,7 @@ programados_col = _db.comunicaciones_programadas
 def create_envio_programado(asunto: str, cuerpo: str, filtros: dict,
                              destinatarios: list, fecha_envio: str,
                              disclaimer: bool = True,
-                             imagenes_inline: list | None = None) -> str:
+                             imagenes_inline: list | None = None, extra: dict | None = None) -> str:
     """
     fecha_envio: ISO 8601 string en UTC, ej. "2026-09-18T14:00:00"
     destinatarios: lista de dicts con {member_id, nombre, email, ...}
@@ -5975,6 +5797,7 @@ def create_envio_programado(asunto: str, cuerpo: str, filtros: dict,
         "estado":          "pendiente",
         "resultado":       None,
         "created_at":      datetime.now(timezone.utc),
+        **(extra or {}),   # lo que arma webapp/envios.py: adjuntos, copia, a quién va y en qué tanda
     }
     return str(programados_col.insert_one(doc).inserted_id)
 
@@ -5993,18 +5816,25 @@ def update_envio_programado_estado(envio_id: str, estado: str,
     update: dict = {"estado": estado}
     if resultado is not None:
         update["resultado"] = resultado
-    programados_col.update_one({"_id": ObjectId(envio_id)}, {"$set": update})
+    # Al salir, los adjuntos ya no hacen falta: pesan y la base tiene tope.
+    quitar = {"$unset": {"attachments": ""}} if estado == "enviado" else {}
+    programados_col.update_one({"_id": ObjectId(envio_id)}, {"$set": update, **quitar})
 
 
-def cancel_envio_programado(envio_id: str) -> None:
-    programados_col.update_one(
-        {"_id": ObjectId(envio_id), "estado": "pendiente"},
-        {"$set": {"estado": "cancelado"}},
-    )
+def cancel_envio_programado(envio_id: str, todo_el_grupo: bool = False) -> int:
+    """Solo lo que aún no sale. Devuelve cuántos canceló."""
+    if not ObjectId.is_valid(envio_id or ""):
+        return 0
+    q: dict = {"_id": ObjectId(envio_id)}
+    if todo_el_grupo:
+        grupo = (programados_col.find_one(q, {"grupo": 1}) or {}).get("grupo")
+        q = {"grupo": grupo} if grupo else q
+    return programados_col.update_many({**q, "estado": "pendiente"},
+                                       {"$set": {"estado": "cancelado"}, "$unset": {"attachments": "", "imagenes_inline": ""}}).modified_count
 
 
 def get_envios_programados(limit: int = 30) -> list:
-    docs = list(programados_col.find({}).sort("fecha_envio", -1).limit(limit))
+    docs = list(programados_col.find({}, {"attachments": 0, "imagenes_inline": 0, "cuerpo": 0}).sort("fecha_envio", -1).limit(limit))
     for d in docs:
         d["_id"] = str(d["_id"])
         d.setdefault("destinatarios_count", len(d.get("destinatarios", [])))
@@ -7627,13 +7457,6 @@ PLATAFORMAS_CONFIG = {
     "instagram": {"label": "Instagram", "color": "#C13584"},
 }
 
-TIPOS_CONTENIDO_REDES = [
-    "video", "imagen", "carrusel", "reel", "short", "artículo", "historia", "otro",
-]
-
-ESTADOS_CRONOGRAMA = ["borrador", "programado", "publicado", "archivado", "cancelado"]
-
-
 def get_redes_cuentas(solo_activas: bool = False) -> list:
     q = {"activo": True} if solo_activas else {}
     docs = list(redes_cuentas_col.find(q).sort("plataforma", 1))
@@ -7716,116 +7539,6 @@ def get_redes_metricas_historico() -> dict:
     return out
 
 
-def get_redes_posts(plataforma: str = "", tipo: str = "", search: str = "",
-                    page: int = 1, per_page: int = 50):
-    q: dict = {}
-    if plataforma:
-        q["plataforma"] = plataforma
-    if tipo:
-        q["tipo"] = tipo
-    if search:
-        q["$or"] = [
-            {"titulo":     {"$regex": _re.escape(search), "$options": "i"}},
-            {"descripcion":{"$regex": _re.escape(search), "$options": "i"}},
-        ]
-    total = redes_posts_col.count_documents(q)
-    skip = (page - 1) * per_page
-    docs = list(redes_posts_col.find(q).sort("fecha_publicacion", -1).skip(skip).limit(per_page))
-    return _clean(docs), total
-
-
-def create_red_post(cuenta_id: str, plataforma: str, url: str, tipo: str,
-                    titulo: str, fecha_publicacion: str, descripcion: str = "",
-                    metrics: dict = None) -> str:
-    m = metrics or {}
-    now = datetime.now(timezone.utc)
-    doc = {
-        "cuenta_id":        cuenta_id,
-        "plataforma":       plataforma,
-        "url":              url,
-        "tipo":             tipo,
-        "titulo":           titulo,
-        "descripcion":      descripcion,
-        "fecha_publicacion":fecha_publicacion,
-        "views":            m.get("views"),
-        "likes":            m.get("likes"),
-        "comentarios":      m.get("comentarios"),
-        "compartidos":      m.get("compartidos"),
-        "guardados":        m.get("guardados"),
-        "alcance":          m.get("alcance"),
-        "impresiones":      m.get("impresiones"),
-        "snapshots":        [],
-        "created_at":       now,
-        "updated_at":       now,
-    }
-    return str(redes_posts_col.insert_one(doc).inserted_id)
-
-
-def update_red_post(post_id: str, fields: dict) -> None:
-    fields["updated_at"] = datetime.now(timezone.utc)
-    redes_posts_col.update_one({"_id": ObjectId(post_id)}, {"$set": fields})
-
-
-def delete_red_post(post_id: str) -> None:
-    redes_posts_col.delete_one({"_id": ObjectId(post_id)})
-
-
-def get_cronograma(plataforma: str = "", estado: str = "", search: str = "",
-                   fecha_desde: str = "", fecha_hasta: str = "") -> list:
-    q: dict = {}
-    if plataforma:
-        q["plataforma"] = plataforma
-    if estado:
-        q["estado"] = estado
-    if search:
-        q["$or"] = [
-            {"titulo":     {"$regex": _re.escape(search), "$options": "i"}},
-            {"descripcion":{"$regex": _re.escape(search), "$options": "i"}},
-        ]
-    if fecha_desde or fecha_hasta:
-        fq: dict = {}
-        if fecha_desde:
-            fq["$gte"] = fecha_desde
-        if fecha_hasta:
-            fq["$lte"] = fecha_hasta
-        q["fecha_planificada"] = fq
-    docs = list(redes_cronograma_col.find(q).sort("fecha_planificada", 1))
-    return _clean(docs)
-
-
-def create_cronograma_item(plataforma: str, titulo: str, descripcion: str,
-                            tipo_contenido: str, fecha_planificada: str,
-                            hora_planificada: str = "", estado: str = "borrador",
-                            responsable: str = "", notas: str = "",
-                            cuenta_id: str = "") -> str:
-    now = datetime.now(timezone.utc)
-    doc = {
-        "plataforma":        plataforma,
-        "cuenta_id":         cuenta_id or None,
-        "titulo":            titulo,
-        "descripcion":       descripcion,
-        "tipo_contenido":    tipo_contenido,
-        "fecha_planificada": fecha_planificada,
-        "hora_planificada":  hora_planificada or None,
-        "estado":            estado,
-        "responsable":       responsable,
-        "notas":             notas,
-        "post_id":           None,
-        "created_at":        now,
-        "updated_at":        now,
-    }
-    return str(redes_cronograma_col.insert_one(doc).inserted_id)
-
-
-def update_cronograma_item(item_id: str, fields: dict) -> None:
-    fields["updated_at"] = datetime.now(timezone.utc)
-    redes_cronograma_col.update_one({"_id": ObjectId(item_id)}, {"$set": fields})
-
-
-def delete_cronograma_item(item_id: str) -> None:
-    redes_cronograma_col.delete_one({"_id": ObjectId(item_id)})
-
-
 # ── Índices MongoDB ───────────────────────────────────────────────────────────
 
 def _ensure_indexes() -> None:
@@ -7863,10 +7576,6 @@ def _ensure_indexes() -> None:
         (postulantes_col, [("convocatoria_id", A), ("etapa", A)], {}),
         (_db.convocatorias, [("anio", A)], {}),
         (redes_metricas_col, [("cuenta_id", A), ("fecha", A)], {"unique": True}),
-        (redes_posts_col, [("plataforma", A)], {}),
-        (redes_posts_col, [("fecha_publicacion", D)], {}),
-        (redes_cronograma_col, [("fecha_planificada", A)], {}),
-        (redes_cronograma_col, [("estado", A)], {}),
         (faqs_col, [("active", A)], {}),
         (_db.faqs_chat, [("usuario", A), ("fecha", A)], {}),
         (eventos_col, [("fecha", D)], {}),

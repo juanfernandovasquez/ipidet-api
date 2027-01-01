@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 
 from config import catalogos
 import webapp.db as pdb
-import webapp.mailer as mailer
 
 logger = logging.getLogger("scheduler")
 
@@ -65,68 +64,10 @@ async def _ejecutar_programados():
             continue
 
         try:
-            asunto          = envio.get("asunto", "")
-            cuerpo          = envio.get("cuerpo", "")
-            disclaimer      = envio.get("disclaimer", True)
-            destinatarios   = envio.get("destinatarios", [])
-            imagenes_inline = envio.get("imagenes_inline", [])
-
-            from html import escape as html_escape
-            from webapp import variables_correo as vcorreo
-            periodo = ((envio.get("filtros") or {}).get("periodo") or "").strip() or None
-            valores = vcorreo.contexto([d.get("member_id", "") for d in destinatarios], periodo)
-            # Quien pagó desde que se programó ya no recibe un aviso de deuda.
-            ya_pagaron = {d.get("email") for d in vcorreo.sin_deuda(destinatarios, valores, asunto, cuerpo)}
-            if ya_pagaron:
-                logger.info("Programados: %s sin deuda, no se les envía", len(ya_pagaron))
-
-            from webapp import db as _pdb
-            retirados = _pdb.retirados_de([d.get("member_id", "") for d in destinatarios])   # ya no son asociados
-
-            mensajes = []
-            inline_atts: list = []
-            for d in destinatarios:
-                email  = d.get("email", "")
-                nombre = d.get("nombre", "")
-                if not email or email in ya_pagaron or d.get("member_id") in retirados:
-                    continue
-                v           = valores.get(d.get("member_id", ""))
-                # El nombre puede venir de Público, donde lo escribe un tercero: va como texto.
-                cuerpo_p    = vcorreo.sustituir(cuerpo, {**d, "nombre": html_escape(nombre or "")}, v)
-                cuerpo_html = mailer._render_body(cuerpo_p)
-                full_html   = f'<div style="color:#475569;line-height:1.7">{cuerpo_html}</div>'
-                if imagenes_inline:
-                    # A cada destinatario (antes solo al primero); Brevo no admite CID: dirección pública.
-                    full_html, inline_atts = mailer.imagenes_en_texto(full_html, imagenes_inline)
-                html = mailer._base_html(full_html, disclaimer=disclaimer)
-                asunto_p = vcorreo.sustituir(asunto, d, v)
-                mensajes.append({"to": email, "nombre": nombre, "subject": asunto_p, "html_body": html})
-
-            logo_att = [mailer.logo_inline_att()] if mailer.logo_inline_att() else []
-            all_atts = logo_att + (inline_atts or [])
-            enviados, fallidos, _, fallidos_detalle = await mailer.send_bulk(
-                mensajes, attachments=all_atts or None
-            )
-
-            try:
-                pdb.save_comunicacion_log(
-                    asunto=asunto,
-                    plantilla="programado",
-                    filtros=envio.get("filtros", {}),
-                    destinatarios=destinatarios,
-                    usuario="scheduler_programado",
-                    fallidos_detalle=fallidos_detalle,
-                    cuerpo=cuerpo,
-                )
-            except Exception as exc:
-                logger.error("Programados: error guardando log — %s", exc)
-
-            pdb.update_envio_programado_estado(envio_id, "enviado", resultado={
-                "enviados": enviados,
-                "fallidos": fallidos,
-            })
-            logger.info("Programados: %s completado — %d enviados, %d fallidos",
-                        envio_id, enviados, fallidos)
+            from webapp import envios
+            r = await envios.ejecutar_programado(envio)
+            pdb.update_envio_programado_estado(envio_id, "fallido" if r.get("error") else "enviado", resultado=r)
+            logger.info("Programados: %s completado — %d enviados, %d fallidos", envio_id, r["enviados"], r["fallidos"])
 
         except Exception as exc:
             logger.error("Programados: error ejecutando %s — %s", envio_id, exc)

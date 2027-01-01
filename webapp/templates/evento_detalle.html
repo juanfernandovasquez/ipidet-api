@@ -3,14 +3,34 @@
 {% block heading %}Eventos{% endblock %}
 
 {% block header_actions %}
-<a href="/eventos" class="btn-ghost text-sm">
-  <i class="fa-solid fa-arrow-left mr-1.5"></i> Volver
-</a>
+<a href="/eventos" class="btn-ghost text-sm"><i class="fa-solid fa-arrow-left mr-1.5"></i> Todos los eventos</a>
+<button type="button" class="btn-ghost text-sm" data-escribe onclick="document.getElementById('modal-duplicar').classList.remove('hidden')"><i class="fa-solid fa-copy mr-1.5"></i> Repetir evento</button>
 {% endblock %}
 
 {% block content %}
 {% include "_aviso_query.html" %}
 
+<div x-data="partesEvento()" @ir-parte.window="ir($event.detail)">
+<header class="mb-4">
+  <div class="flex flex-wrap items-center gap-2">
+    {% if evento.estado == 'cancelado' %}<span class="badge badge-red">Cancelado</span>{% elif r.pasado %}<span class="badge badge-gray">Realizado</span>{% elif r.dias == 0 %}<span class="badge badge-amber">Es hoy</span>{% else %}<span class="badge badge-blue">Faltan {{ r.dias }} día{{ '' if r.dias == 1 else 's' }}</span>{% endif %}
+    {% if evento.tipo_evento %}<span class="badge badge-gray">{{ evento.tipo_evento }}</span>{% endif %}
+  </div>
+  <h1 class="text-xl font-bold text-slate-900 mt-1.5">{{ evento.titulo }}</h1>
+  <p class="text-sm text-slate-500 mt-0.5">{{ evento.fecha | format_fecha }}{% if evento.hora %}, {{ evento.hora }}{% endif %}{% if evento.lugar %} · {{ evento.lugar }}{% endif %}</p>
+</header>
+<nav class="flex overflow-x-auto gap-1 mb-5 border-b border-slate-200" role="tablist" aria-label="Partes del evento">
+  {% for k, t in [('resumen', 'Resumen'), ('datos', 'Datos y expositores'), ('web', 'Página web'), ('inscritos', 'Inscritos'), ('difusion', 'Difusión'), ('despues', 'Resultados')] %}
+  <button type="button" role="tab" @click="ir('{{ k }}')" :aria-selected="parte === '{{ k }}'" class="shrink-0 px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2"
+          :class="parte === '{{ k }}' ? 'border-brand-700 text-brand-800' : 'border-transparent text-slate-500 hover:text-slate-800'">{{ t }}{% if k == 'inscritos' and r.inscritos %} <span class="text-xs text-slate-400 tabular-nums">{{ r.inscritos }}</span>{% endif %}</button>
+  {% endfor %}
+</nav>
+
+<div x-show="parte === 'resumen'" x-cloak>
+{% include "_evento_resumen.html" %}
+</div>
+
+<div x-show="parte === 'datos'" x-cloak>
 <!-- Encabezado del evento -->
 <div class="bg-white rounded-xl border border-slate-200 p-5 mb-5" x-data="{ editando: false }">
   <div x-show="!editando">
@@ -170,183 +190,6 @@
 </div>
 <form id="ev-delete-form" method="post" action="/eventos/{{ evento._id }}/delete" class="hidden"></form>
 
-{# Publicación en la página web: sin decidir, sale si tiene flyer #}
-{% set _en_web = evento.publicar_web if evento.publicar_web is defined and evento.publicar_web is not none else (evento.flyer_url | default('') != '') %}
-<form method="post" action="/eventos/{{ evento._id }}/publicar-web"
-      class="bg-white rounded-xl border border-slate-200 px-5 py-3 mb-5 flex flex-wrap items-center justify-between gap-3">
-  <div class="text-sm text-slate-700">
-    <i class="fa-solid fa-globe text-slate-400 mr-1.5"></i>
-    {% if _en_web %}<span class="badge badge-green mr-1">Se muestra en la página web</span>{% else %}<span class="badge badge-gray mr-1">No se muestra en la página web</span>{% endif %}
-    <span class="text-xs text-slate-500">{% if evento.publicar_web is not defined or evento.publicar_web is none %}Automático: un evento con flyer sale solo en la página web (Agenda del inicio y Eventos).{% else %}Sale en la Agenda del inicio y en Eventos de la página web.{% endif %}</span>
-  </div>
-  <input type="hidden" name="publicar" value="{{ '' if _en_web else '1' }}">
-  <button class="btn-ghost text-xs">{{ 'Quitar de la web' if _en_web else 'Mostrar en la web' }}</button>
-</form>
-
-{# Imagen de la página web: prediseñada con los datos de la ficha, o la que suba el equipo #}
-<section class="bg-white rounded-xl border border-slate-200 p-5 mb-5 grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] gap-4 items-center">
-  <img src="{{ web.imagen }}" alt="Imagen del evento en la página web" class="w-full rounded-lg border border-slate-200 aspect-video object-cover">
-  <div>
-    <h2 class="text-sm font-semibold text-slate-700"><i class="fa-solid fa-image text-slate-400 mr-1.5"></i> Imagen en la página web</h2>
-    <p class="text-xs text-slate-500 mt-1">{% if web.imagen_propia %}Se muestra la imagen que subió el equipo.{% else %}Es la imagen prediseñada: se arma sola con el título, el tipo, la fecha y los expositores. El flyer se sigue viendo completo en la ficha del evento.{% endif %} Para reemplazarla sube una imagen horizontal (16:9).</p>
-    <form method="post" action="/eventos/{{ evento._id }}/imagen-web" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2 mt-3">
-      <input type="file" name="archivo" accept=".jpg,.jpeg,.png,.webp" class="text-sm" required>
-      <button class="btn-primary text-sm">Subir imagen</button>
-    </form>
-    {% if web.imagen_propia %}
-    <form method="post" action="/eventos/{{ evento._id }}/imagen-web" class="mt-2"><input type="hidden" name="quitar" value="1"><button class="btn-ghost text-xs">Volver a la imagen prediseñada</button></form>
-    {% endif %}
-  </div>
-</section>
-
-{% include "_evento_web.html" %}
-
-<!-- ═══════════════════════════════════════════════════════════
-     SECCIÓN — RESPUESTAS DEL AGENTE DE CORREOS
-     ═══════════════════════════════════════════════════════════ -->
-{% set _faltan = [] %}
-{% if not evento.descripcion %}{% set _ = _faltan.append('descripción') %}{% endif %}
-{% if not evento.hora %}{% set _ = _faltan.append('hora') %}{% endif %}
-{% if not evento.modalidad and not evento.lugar %}{% set _ = _faltan.append('modalidad o lugar') %}{% endif %}
-{% if not evento.precio %}{% set _ = _faltan.append('precio (o «Gratuito»)') %}{% endif %}
-{% if not evento.link_registro %}{% set _ = _faltan.append('link de inscripción') %}{% endif %}
-{% if not evento.fecha_limite_inscripcion %}{% set _ = _faltan.append('cierre de inscripciones') %}{% endif %}
-<div class="bg-white rounded-xl border border-slate-200 p-5 mb-5"
-     x-data="eventoAgente('{{ evento._id }}')"
-     data-agente='{{ {"usar": evento.usar_en_agente or False, "faqs": evento.agente_faqs or [], "info": evento.agente_info or ""} | tojson }}'
-     x-init="cargar(JSON.parse($el.dataset.agente))">
-  <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
-    <div>
-      <h2 class="text-sm font-semibold text-slate-700"><i class="fa-solid fa-robot mr-1.5 text-slate-500" aria-hidden="true"></i> Respuestas del agente de correos</h2>
-      <p class="text-xs text-slate-500 mt-1 max-w-2xl">Mientras esté desactivado, el agente no conoce este evento. Al activarlo, sus datos y las preguntas de abajo valen como FAQs autorizadas: el agente podrá responder solo las consultas sobre este evento.</p>
-    </div>
-    <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
-      <input type="checkbox" x-model="usar" class="w-4 h-4"> Usar en las respuestas del agente
-    </label>
-  </div>
-
-  {% if _faltan %}
-  <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 mb-3">
-    <i class="fa-solid fa-triangle-exclamation mr-1" aria-hidden="true"></i>
-    Falta completar en «Editar»: {{ _faltan | join(', ') }}. Si activas el evento así, el agente dirá que no tiene ese dato y la consulta irá a revisión.
-  </div>
-  {% else %}
-  <p class="text-xs text-green-700 mb-3"><i class="fa-solid fa-check mr-1" aria-hidden="true"></i> Los datos principales del evento están completos.</p>
-  {% endif %}
-
-  <div class="space-y-2">
-    <p class="text-xs font-semibold text-slate-500">Preguntas y respuestas de este evento</p>
-    <template x-for="(f, i) in faqs" :key="i">
-      <div class="grid md:grid-cols-[1fr_2fr_auto] gap-2 items-start">
-        <input x-model="f.pregunta" class="input" placeholder="¿Entregan certificado?" aria-label="Pregunta">
-        <textarea x-model="f.respuesta" rows="2" class="input" placeholder="Sí, a quienes asistan al menos al 80 %…" aria-label="Respuesta"></textarea>
-        <button type="button" class="text-slate-400 hover:text-red-600 p-2" title="Quitar" @click="faqs.splice(i, 1)"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
-      </div>
-    </template>
-    <button type="button" class="text-sm text-blue-600 hover:underline" @click="faqs.push({ pregunta: '', respuesta: '' })">
-      <i class="fa-solid fa-plus mr-1" aria-hidden="true"></i> Agregar pregunta
-    </button>
-  </div>
-
-  <label class="block text-xs font-semibold text-slate-500 mt-4">Información adicional para responder consultas
-    <textarea x-model="info" rows="4" class="input w-full mt-1 font-normal"
-              placeholder="Público al que va dirigido, si hay certificado, descuento para socios, si se graba, material que se comparte…"></textarea>
-  </label>
-
-  <div class="flex justify-end mt-3">
-    <button type="button" class="btn-primary" @click="guardar()" :disabled="guardando">
-      <i class="fa-solid" :class="guardando ? 'fa-circle-notch fa-spin' : 'fa-floppy-disk'" aria-hidden="true"></i> Guardar
-    </button>
-  </div>
-</div>
-
-<!-- ═══════════════════════════════════════════════════════════
-     SECCIÓN — ESTADÍSTICAS
-     ═══════════════════════════════════════════════════════════ -->
-{% if stats.n_inscritos %}
-<div class="bg-white rounded-xl border border-slate-200 p-5 mb-5">
-  <h2 class="text-sm font-semibold text-slate-700 mb-4">
-    <i class="fa-solid fa-chart-bar mr-1.5 text-slate-500"></i> Estadísticas
-  </h2>
-
-  <!-- KPIs principales -->
-  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-    <div class="bg-blue-50 border border-blue-100 rounded-xl p-3 text-center">
-      <div class="text-2xl font-bold text-blue-700">{{ stats.n_inscritos }}</div>
-      <div class="text-xs text-blue-500 mt-0.5">Inscritos</div>
-    </div>
-    <div class="bg-emerald-50 border border-emerald-100 rounded-xl p-3 text-center">
-      <div class="text-2xl font-bold text-emerald-700">{{ stats.n_asistentes }}</div>
-      <div class="text-xs text-emerald-500 mt-0.5">Asistieron</div>
-    </div>
-    <div class="bg-amber-50 border border-amber-100 rounded-xl p-3 text-center">
-      <div class="text-2xl font-bold text-amber-700">{{ stats.n_ausentes }}</div>
-      <div class="text-xs text-amber-500 mt-0.5">No asistieron</div>
-    </div>
-    <div class="bg-violet-50 border border-violet-100 rounded-xl p-3 text-center">
-      <div class="text-2xl font-bold text-violet-700">{{ stats.pct_asistencia }}%</div>
-      <div class="text-xs text-violet-500 mt-0.5">Tasa asistencia</div>
-    </div>
-  </div>
-
-  <!-- Desglose -->
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-    <!-- Por título -->
-    {% if stats.by_titulo %}
-    <div>
-      <h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Por título profesional</h3>
-      <div class="space-y-1.5">
-        {% for titulo, cnt in stats.by_titulo %}
-        <div class="flex items-center gap-2">
-          <div class="flex-1 text-xs text-slate-600">{{ titulo }}</div>
-          <div class="text-xs font-semibold text-slate-700 w-6 text-right">{{ cnt }}</div>
-          <div class="w-20 bg-slate-100 rounded-full h-1.5 overflow-hidden">
-            <div class="bg-blue-500 h-1.5 rounded-full" style="width:{{ (cnt / stats.n_inscritos * 100)|round|int }}%"></div>
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-    </div>
-    {% endif %}
-
-    <!-- Por tipo de socio -->
-    {% if stats.by_tipo %}
-    <div>
-      <h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Por tipo de socio</h3>
-      <div class="space-y-1.5">
-        {% for tipo, cnt in stats.by_tipo %}
-        <div class="flex items-center gap-2">
-          <div class="flex-1 text-xs text-slate-600 capitalize">{{ tipo }}</div>
-          <div class="text-xs font-semibold text-slate-700 w-6 text-right">{{ cnt }}</div>
-          <div class="w-20 bg-slate-100 rounded-full h-1.5 overflow-hidden">
-            <div class="bg-violet-500 h-1.5 rounded-full" style="width:{{ (cnt / stats.n_inscritos * 100)|round|int }}%"></div>
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-    </div>
-    {% endif %}
-
-    <!-- Por empresa -->
-    {% if stats.by_empresa %}
-    <div>
-      <h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Por empresa (top 10)</h3>
-      <div class="space-y-1.5">
-        {% for emp, cnt in stats.by_empresa %}
-        <div class="flex items-center gap-2">
-          <div class="flex-1 text-xs text-slate-600 truncate">{{ emp }}</div>
-          <div class="text-xs font-semibold text-slate-700 w-6 text-right">{{ cnt }}</div>
-          <div class="w-20 bg-slate-100 rounded-full h-1.5 overflow-hidden">
-            <div class="bg-emerald-500 h-1.5 rounded-full" style="width:{{ (cnt / stats.n_inscritos * 100)|round|int }}%"></div>
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-    </div>
-    {% endif %}
-  </div>
-</div>
-{% endif %}
 
 <!-- ═══════════════════════════════════════════════════════════
      SECCIÓN — EXPOSITORES
@@ -468,44 +311,6 @@
   {% endif %}
 </div>
 
-<!-- Modal: agregar expositor -->
-<div x-data="{ open: false }" @open-add-expositor.window="open = true">
-  <div x-show="open" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-    <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg mx-4 p-6" @click.outside="open = false">
-      <h3 class="text-base font-semibold text-slate-800 mb-4"><i class="fa-solid fa-person-chalkboard mr-1.5 text-slate-500"></i> Nuevo expositor</h3>
-      <form method="post" action="/eventos/{{ evento._id }}/expositores/add" class="space-y-3">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Nombre *</label>
-            <input name="nombre" required class="input w-full">
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Título / cargo</label>
-            <input name="titulo" class="input w-full">
-          </div>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Empresa / institución</label>
-            <input name="empresa" class="input w-full">
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">LinkedIn URL</label>
-            <input name="linkedin" type="url" placeholder="https://linkedin.com/in/…" class="input w-full">
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1">Bio / presentación</label>
-          <textarea name="bio" rows="3" class="input w-full resize-none"></textarea>
-        </div>
-        <div class="flex gap-3 pt-1">
-          <button type="submit" class="btn-primary text-sm">Agregar expositor</button>
-          <button type="button" @click="open = false" class="btn-ghost text-sm">Cancelar</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
 
 <!-- ═══════════════════════════════════════════════════════════
      SECCIÓN — CHECKLIST
@@ -530,7 +335,7 @@
         <label class="flex items-center gap-2.5 cursor-pointer group">
           <input type="checkbox"
                  {% if done %}checked{% endif %}
-                 class="w-4 h-4 accent-violet-500 cursor-pointer"
+                 class="w-4 h-4 accent-brand-700 cursor-pointer"
                  @change="fetch('/eventos/{{ evento._id }}/checklist/{{ item.id }}', {
                    method: 'POST',
                    headers: {'Content-Type': 'application/json'},
@@ -557,7 +362,7 @@
         <label class="flex items-center gap-2.5 cursor-pointer group">
           <input type="checkbox"
                  {% if done %}checked{% endif %}
-                 class="w-4 h-4 accent-violet-500 cursor-pointer"
+                 class="w-4 h-4 accent-brand-700 cursor-pointer"
                  @change="fetch('/eventos/{{ evento._id }}/checklist/{{ item.id }}', {
                    method: 'POST',
                    headers: {'Content-Type': 'application/json'},
@@ -574,6 +379,414 @@
   </div>
 </div>
 
+
+</div>
+
+<div x-show="parte === 'web'" x-cloak>
+{# Publicación en la página web: sin decidir, sale si tiene flyer #}
+{% set _en_web = evento.publicar_web if evento.publicar_web is defined and evento.publicar_web is not none else (evento.flyer_url | default('') != '') %}
+<form method="post" action="/eventos/{{ evento._id }}/publicar-web"
+      class="bg-white rounded-xl border border-slate-200 px-5 py-3 mb-5 flex flex-wrap items-center justify-between gap-3">
+  <div class="text-sm text-slate-700">
+    <i class="fa-solid fa-globe text-slate-400 mr-1.5"></i>
+    {% if _en_web %}<span class="badge badge-green mr-1">Se muestra en la página web</span>{% else %}<span class="badge badge-gray mr-1">No se muestra en la página web</span>{% endif %}
+    <span class="text-xs text-slate-500">{% if evento.publicar_web is not defined or evento.publicar_web is none %}Automático: un evento con flyer sale solo en la página web (Agenda del inicio y Eventos).{% else %}Sale en la Agenda del inicio y en Eventos de la página web.{% endif %}</span>
+  </div>
+  <input type="hidden" name="publicar" value="{{ '' if _en_web else '1' }}">
+  <button class="btn-ghost text-xs">{{ 'Quitar de la web' if _en_web else 'Mostrar en la web' }}</button>
+</form>
+
+{# Imagen de la página web: prediseñada con los datos de la ficha, o la que suba el equipo #}
+<section class="bg-white rounded-xl border border-slate-200 p-5 mb-5 grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] gap-4 items-center">
+  <img src="{{ web.imagen }}" alt="Imagen del evento en la página web" class="w-full rounded-lg border border-slate-200 aspect-video object-cover">
+  <div>
+    <h2 class="text-sm font-semibold text-slate-700"><i class="fa-solid fa-image text-slate-400 mr-1.5"></i> Imagen en la página web</h2>
+    <p class="text-xs text-slate-500 mt-1">{% if web.imagen_propia %}Se muestra la imagen que subió el equipo.{% else %}Es la imagen prediseñada: se arma sola con el título, el tipo, la fecha y los expositores. El flyer se sigue viendo completo en la ficha del evento.{% endif %} Para reemplazarla sube una imagen horizontal (16:9).</p>
+    <form method="post" action="/eventos/{{ evento._id }}/imagen-web" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2 mt-3">
+      <input type="file" name="archivo" accept=".jpg,.jpeg,.png,.webp" class="text-sm" required>
+      <button class="btn-primary text-sm">Subir imagen</button>
+    </form>
+    {% if web.imagen_propia %}
+    <form method="post" action="/eventos/{{ evento._id }}/imagen-web" class="mt-2"><input type="hidden" name="quitar" value="1"><button class="btn-ghost text-xs">Volver a la imagen prediseñada</button></form>
+    {% endif %}
+  </div>
+</section>
+
+{% include "_evento_web.html" %}
+
+
+</div>
+
+<div x-show="parte === 'inscritos'" x-cloak>
+<!-- ═══════════════════════════════════════════════════════════
+     SECCIÓN 1 — SOCIOS IPIDET INSCRITOS
+     Solo aparecen socios del padrón que se inscribieron manualmente.
+     No tiene nada que ver con los participantes de Zoom.
+     ═══════════════════════════════════════════════════════════ -->
+
+<!-- Stats socios -->
+{% if evento.n_inscritos > 0 %}
+<div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+  <div class="bg-white rounded-xl border border-slate-200 p-4 text-center">
+    <div class="text-2xl font-bold text-slate-800">{{ evento.n_inscritos }}</div>
+    <div class="text-xs text-slate-500 mt-0.5">Socios inscritos</div>
+  </div>
+  <div class="bg-white rounded-xl border border-green-200 p-4 text-center">
+    <div class="text-2xl font-bold text-green-700">{{ evento.n_asistentes }}</div>
+    <div class="text-xs text-green-600 mt-0.5">Asistieron</div>
+  </div>
+  <div class="bg-white rounded-xl border border-red-200 p-4 text-center">
+    <div class="text-2xl font-bold text-red-600">{{ evento.n_ausentes }}</div>
+    <div class="text-xs text-red-500 mt-0.5">Ausentes</div>
+  </div>
+  <div class="bg-white rounded-xl border border-amber-200 p-4 text-center">
+    <div class="text-2xl font-bold text-amber-700">{{ stats.pct_asistencia }}%</div>
+    <div class="text-xs text-amber-600 mt-0.5">Tasa asistencia</div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Inscribir socio -->
+<div class="bg-white rounded-xl border border-slate-200 p-4 mb-4" x-data="inscribirSocio()">
+  <h2 class="text-sm font-semibold text-slate-700 mb-3">
+    <i class="fa-solid fa-id-card mr-1.5 text-slate-500"></i> Inscribir socio IPIDET
+  </h2>
+  <div class="flex gap-2">
+    <div class="relative flex-1">
+      <input type="text" x-model="query" @input.debounce.350ms="buscar()"
+        placeholder="Buscar socio por nombre o ID…" class="input w-full pr-8"
+        @keydown.escape="resultados = []">
+      <div x-show="resultados.length > 0" x-cloak
+        class="absolute top-full left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-20 overflow-hidden">
+        <template x-for="r in resultados" :key="r.member_id">
+          <button type="button" @click="seleccionar(r)"
+            class="w-full text-left px-3 py-2 hover:bg-slate-50 text-sm border-b border-slate-100 last:border-0">
+            <span class="font-medium text-slate-800" x-text="r.nombre"></span>
+            <span class="text-slate-400 text-xs ml-2" x-text="r.member_id"></span>
+          </button>
+        </template>
+      </div>
+    </div>
+    <button type="button" @click="inscribir()" :disabled="!seleccionado"
+      class="btn-primary text-sm disabled:opacity-50 disabled:cursor-not-allowed">
+      <i class="fa-solid fa-plus mr-1"></i> Inscribir
+    </button>
+  </div>
+  <div x-show="error" x-cloak class="mt-2 text-xs text-red-600" x-text="error"></div>
+  <div x-show="ok" x-cloak class="mt-2 text-xs text-green-600">Socio inscrito correctamente.</div>
+</div>
+
+<!-- Lista de socios inscritos -->
+{% if evento.inscritos %}
+<div class="bg-white rounded-xl border border-slate-200 overflow-x-auto mb-6">
+  <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+    <h2 class="text-sm font-semibold text-slate-700">
+      <i class="fa-solid fa-users mr-1.5 text-slate-500"></i> Socios IPIDET inscritos
+    </h2>
+    <span class="text-xs text-slate-400">{{ evento.n_inscritos }} socio(s)</span>
+  </div>
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 border-b border-slate-200">
+      <tr>
+        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Socio</th>
+        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Inscripción</th>
+        <th class="text-center px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Asistencia</th>
+        <th class="px-4 py-2.5"></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for ins in evento.inscritos %}
+      <tr class="border-t border-slate-100 hover:bg-slate-50">
+        <td class="px-4 py-3">
+          <a href="/members/{{ ins.member_id }}" class="font-medium text-slate-800 hover:text-blue-600">
+            {{ ins.nombre }}
+          </a>
+          {% if ins.email %}
+          <div class="text-xs text-slate-400 font-mono">{{ ins.email }}</div>
+          {% endif %}
+        </td>
+        <td class="px-4 py-3 text-xs text-slate-500">{{ ins.fecha_ins | format_fecha }}</td>
+        <td class="px-4 py-3 text-center">
+          <form method="post" action="/eventos/{{ evento._id }}/asistencia/{{ ins.member_id }}"
+                class="inline-flex gap-1">
+            <button name="asistio" value="true" type="submit"
+              class="text-xs px-2 py-1 rounded-md transition-colors
+                {% if ins.asistio is sameas true %}bg-green-100 text-green-700 font-medium border border-green-300
+                {% else %}text-slate-400 hover:bg-green-50 hover:text-green-600{% endif %}">
+              <i class="fa-solid fa-check"></i>
+            </button>
+            <button name="asistio" value="false" type="submit"
+              class="text-xs px-2 py-1 rounded-md transition-colors
+                {% if ins.asistio is sameas false %}bg-red-100 text-red-600 font-medium border border-red-300
+                {% else %}text-slate-400 hover:bg-red-50 hover:text-red-500{% endif %}">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+            <button name="asistio" value="" type="submit" title="Restablecer"
+              class="text-xs px-2 py-1 rounded-md text-slate-300 hover:text-slate-500 transition-colors">
+              <i class="fa-solid fa-rotate-left"></i>
+            </button>
+          </form>
+        </td>
+        <td class="px-4 py-3 text-right">
+          <form method="post" action="/eventos/{{ evento._id }}/desinscribir/{{ ins.member_id }}">
+            <button type="submit" class="text-slate-300 hover:text-red-500 transition-colors p-1"
+              title="Quitar de la lista">
+              <i class="fa-solid fa-trash-can text-xs"></i>
+            </button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="bg-white rounded-xl border border-slate-200 py-8 text-center mb-6">
+  <i class="fa-solid fa-id-card text-3xl text-slate-300 mb-2"></i>
+  <p class="text-slate-500 text-sm">Sin socios IPIDET inscritos aún</p>
+</div>
+{% endif %}
+
+
+
+<!-- ═══════════════════════════════════════════════════════════
+     SECCIÓN 2 — PARTICIPANTES ZOOM WEBINAR
+     Público general. Completamente independiente del padrón.
+     ═══════════════════════════════════════════════════════════ -->
+
+
+<div class="flex items-center gap-3 mb-4">
+  <i class="fa-solid fa-video text-blue-500 text-lg"></i>
+  <h2 class="text-base font-semibold text-slate-700">Zoom Webinar — Público general</h2>
+  {% if evento.zoom_webinar_id %}
+  <span class="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded-full px-2 py-0.5">
+    ID: {{ evento.zoom_webinar_id }}
+  </span>
+  {% if evento.zoom_synced_at %}
+  <span class="text-xs text-slate-400">Sync: {{ evento.zoom_synced_at[:10] }}</span>
+  {% endif %}
+  {% endif %}
+</div>
+
+<!-- Stats Zoom -->
+{% if evento.zoom_registrants %}
+{% set zoom_total = evento.zoom_registrants | length %}
+{% set zoom_asistentes = evento.zoom_registrants | selectattr('asistio') | list | length %}
+{% set zoom_socios = evento.zoom_registrants | selectattr('es_socio') | list | length %}
+{% set zoom_pct = (zoom_asistentes / zoom_total * 100) | round(1) if zoom_total else 0 %}
+<div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4">
+  <div class="bg-white rounded-xl border border-blue-100 p-4 text-center">
+    <div class="text-2xl font-bold text-blue-700">{{ zoom_total }}</div>
+    <div class="text-xs text-blue-500 mt-0.5">Registrados Zoom</div>
+  </div>
+  <div class="bg-white rounded-xl border border-green-200 p-4 text-center">
+    <div class="text-2xl font-bold text-green-700">{{ zoom_asistentes }}</div>
+    <div class="text-xs text-green-600 mt-0.5">Asistieron</div>
+  </div>
+  <div class="bg-white rounded-xl border border-slate-200 p-4 text-center">
+    <div class="text-2xl font-bold text-slate-500">{{ zoom_total - zoom_asistentes }}</div>
+    <div class="text-xs text-slate-400 mt-0.5">No asistieron</div>
+  </div>
+  <div class="bg-white rounded-xl border border-amber-200 p-4 text-center">
+    <div class="text-2xl font-bold text-amber-700">{{ zoom_pct }}%</div>
+    <div class="text-xs text-amber-600 mt-0.5">Tasa asistencia</div>
+  </div>
+  <div class="bg-white rounded-xl border border-emerald-200 p-4 text-center">
+    <div class="text-2xl font-bold text-emerald-700">{{ zoom_socios }}</div>
+    <div class="text-xs text-emerald-600 mt-0.5">Socios IPIDET</div>
+  </div>
+</div>
+{% endif %}
+
+{# Captación: cuántos llegaron a la base por primera vez con este evento (db.nuevos_por_evento) #}
+<!-- Selector de webinar Zoom -->
+<div class="bg-white rounded-xl border border-slate-200 p-4 mb-4" x-data="zoomSync()">
+  <div class="flex items-center justify-between mb-3">
+    <h3 class="text-sm font-semibold text-slate-700">
+      <i class="fa-solid fa-rotate mr-1.5 text-slate-500"></i>
+      {% if evento.zoom_webinar_id %}Zoom sincronización{% else %}Vincular webinar Zoom{% endif %}
+    </h3>
+    {% if evento.zoom_webinar_id %}
+    <button type="button" @click="showSelector = !showSelector"
+      class="text-xs text-slate-400 hover:text-slate-600 underline">
+      <span x-show="!showSelector">Cambiar webinar vinculado</span>
+      <span x-show="showSelector" x-cloak>Ocultar selector</span>
+    </button>
+    {% endif %}
+  </div>
+
+  {% if evento.zoom_webinar_id %}
+  <!-- Botón de actualización rápida (un clic) -->
+  <div x-show="!showSelector" class="flex items-center gap-3">
+    <button type="button" @click="syncRapido()" :disabled="syncing"
+      class="btn-primary text-sm disabled:opacity-50 disabled:cursor-not-allowed">
+      <span x-show="!syncing"><i class="fa-solid fa-rotate mr-1"></i> Actualizar participantes</span>
+      <span x-show="syncing" x-cloak><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Actualizando…</span>
+    </button>
+    <p class="text-xs text-slate-400">Webinar <span class="font-mono">{{ evento.zoom_webinar_id }}</span>{% if evento.zoom_synced_at %} · último sync {{ evento.zoom_synced_at[:10] }}{% endif %}</p>
+  </div>
+  {% endif %}
+
+  <!-- Selector de webinar (siempre visible si no hay vinculado; colapsable si ya hay) -->
+  <div x-show="showSelector" {% if evento.zoom_webinar_id %}x-cloak{% endif %} class="space-y-3">
+
+  <!-- Cargar lista de webinars -->
+  <div x-show="!webinarsLoaded && !loadError" class="mb-3">
+    <button type="button" @click="cargarWebinars()"
+      class="btn-ghost text-sm" :disabled="loadingList">
+      <span x-show="!loadingList"><i class="fa-solid fa-cloud-arrow-down mr-1"></i> Cargar webinars desde Zoom</span>
+      <span x-show="loadingList" x-cloak><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Cargando…</span>
+    </button>
+  </div>
+  <div x-show="loadError" x-cloak class="mb-3 text-xs text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1.5" x-text="loadError"></div>
+
+  <!-- Selector de webinar -->
+  <div x-show="webinarsLoaded" x-cloak class="space-y-3">
+    <!-- Pestañas: programados / pasados -->
+    <div class="flex gap-1 text-xs">
+      <button type="button" @click="tab='activos'"
+        :class="tab==='activos' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'text-slate-500 border-slate-200'"
+        class="px-3 py-1.5 rounded-md border font-medium">
+        Próximos / activos (<span x-text="webinars.activos.length"></span>)
+      </button>
+      <button type="button" @click="tab='pasados'"
+        :class="tab==='pasados' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'text-slate-500 border-slate-200'"
+        class="px-3 py-1.5 rounded-md border font-medium">
+        Pasados (<span x-text="webinars.pasados.length"></span>)
+      </button>
+    </div>
+
+    <!-- Lista de webinars -->
+    <div class="max-h-48 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+      <template x-for="w in (tab==='activos' ? webinars.activos : webinars.pasados)" :key="w.id">
+        <label class="flex items-start gap-3 px-3 py-2.5 hover:bg-slate-50 cursor-pointer">
+          <input type="radio" name="zoom_webinar" :value="w.id" x-model="selectedId"
+            class="mt-0.5 shrink-0">
+          <div class="min-w-0">
+            <div class="text-sm font-medium text-slate-800 truncate" x-text="w.topic || w.agenda || w.id"></div>
+            <div class="text-xs text-slate-400 mt-0.5">
+              <span x-text="w.id"></span>
+              <span x-show="w.start_time" x-cloak> · <span x-text="w.start_time?.substring(0,10)"></span></span>
+              <span x-show="w.registrants_count" x-cloak> · <span x-text="w.registrants_count"></span> reg.</span>
+            </div>
+          </div>
+        </label>
+      </template>
+      <div x-show="(tab==='activos' ? webinars.activos : webinars.pasados).length === 0"
+        class="px-4 py-6 text-center text-xs text-slate-400">No hay webinars en esta categoría</div>
+    </div>
+
+    <div class="flex items-center gap-3">
+      <button type="button" @click="sync()" :disabled="!selectedId || syncing"
+        class="btn-primary text-sm disabled:opacity-50 disabled:cursor-not-allowed">
+        <span x-show="!syncing"><i class="fa-solid fa-rotate mr-1"></i> Importar participantes</span>
+        <span x-show="syncing" x-cloak><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Importando…</span>
+      </button>
+      <p class="text-xs text-slate-400">Los datos reemplazan la sincronización anterior.</p>
+    </div>
+  </div>
+  </div><!-- /showSelector -->
+
+  <!-- Resultado -->
+  <div x-show="syncError" x-cloak class="mt-3 text-xs text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1.5" x-text="syncError"></div>
+  <div x-show="resultado" x-cloak class="mt-3 text-xs text-green-700 bg-green-50 border border-green-200 rounded px-3 py-2 flex items-center gap-4">
+    <i class="fa-solid fa-circle-check text-green-500"></i>
+    <div>
+      <span class="font-semibold" x-text="resultado?.stats?.total_registrados + ' registrados'"></span>
+      · <span x-text="resultado?.stats?.total_asistentes + ' asistentes'"></span>
+      · <span x-text="resultado?.stats?.pct_asistencia + '% tasa'"></span>
+    </div>
+    <button type="button" @click="location.reload()" class="ml-auto underline">Ver resultados</button>
+  </div>
+</div>
+
+<!-- Tabla de participantes Zoom -->
+{% if evento.zoom_registrants %}
+<div class="bg-white rounded-xl border border-slate-200 overflow-x-auto mb-6">
+  <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+    <h3 class="text-sm font-semibold text-slate-700">
+      <i class="fa-solid fa-list-ul mr-1.5 text-slate-500"></i>
+      Participantes Zoom
+      {% if evento.zoom_titulo %}
+      <span class="ml-2 font-normal text-slate-400 text-xs">— {{ evento.zoom_titulo }}</span>
+      {% endif %}
+    </h3>
+    <span class="text-xs text-slate-400">{{ evento.zoom_registrants | length }} persona(s)</span>
+  </div>
+  <div class="overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 border-b border-slate-200">
+      <tr>
+        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Nombre</th>
+        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Email</th>
+        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Título / Empresa</th>
+        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Ciudad</th>
+        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">DNI</th>
+        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">¿Socio?</th>
+        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Registro</th>
+        <th class="text-center px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Asistencia</th>
+        <th class="text-right px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Duración</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in evento.zoom_registrants %}
+      <tr class="border-t border-slate-100 hover:bg-slate-50">
+        <td class="px-4 py-2.5 font-medium text-slate-800">
+          {% if p.es_socio and p.member_id %}
+          <a href="/members/{{ p.member_id }}" class="hover:text-blue-600">{{ p.nombre or '—' }}</a>
+          {% else %}
+          {{ p.nombre or '—' }}
+          {% endif %}
+        </td>
+        <td class="px-4 py-2.5 text-xs text-slate-500 font-mono">{{ p.email or '—' }}</td>
+        <td class="px-4 py-2.5 text-xs text-slate-600">
+          {{ p.titulo or '' }}{% if p.titulo and p.empresa %} · {% endif %}{{ p.empresa or '' }}
+          {% if not p.titulo and not p.empresa %}<span class="text-slate-300">—</span>{% endif %}
+        </td>
+        <td class="px-4 py-2.5 text-xs text-slate-600">{{ p.ciudad or '—' }}</td>
+        <td class="px-4 py-2.5 text-xs font-mono text-slate-500">{{ p.dni or '—' }}</td>
+        <td class="px-4 py-2.5">
+          {% if p.es_socio %}
+          <span class="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5"
+                title="Identificado vía {{ p.match_via or 'email' }}">
+            <i class="fa-solid fa-circle-check text-[10px]"></i> Socio
+            {% if p.match_via == 'dni' %}<span class="opacity-50 text-[9px]">DNI</span>{% endif %}
+          </span>
+          {% else %}
+          <span class="text-xs text-slate-300">—</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-2.5 text-xs text-slate-400">{{ (p.registrado_at or '')[:10] or '—' }}</td>
+        <td class="px-4 py-2.5 text-center">
+          {% if p.asistio %}
+          <span class="inline-flex items-center gap-1 text-xs bg-green-50 text-green-700 border border-green-200 rounded-full px-2 py-0.5 font-medium">
+            <i class="fa-solid fa-check"></i> Asistió
+          </span>
+          {% else %}
+          <span class="text-xs text-slate-300">—</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-2.5 text-right text-xs text-slate-500">
+          {% if p.duracion_min %}{{ p.duracion_min }} min{% else %}—{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% else %}
+<div class="bg-white rounded-xl border border-dashed border-slate-200 py-10 text-center mb-6">
+  <i class="fa-solid fa-video text-3xl text-slate-200 mb-2"></i>
+  <p class="text-slate-400 text-sm">Sin datos de Zoom aún — usa el widget de arriba para importar</p>
+</div>
+{% endif %}
+
+
+</div>
+
+<div x-show="parte === 'difusion'" x-cloak>
+{% include "_evento_mensajes.html" %}
 <!-- ═══════════════════════════════════════════════════════════
      SECCIÓN — FLYER Y PLANTILLA DE CORREO
      ═══════════════════════════════════════════════════════════ -->
@@ -586,6 +799,7 @@
 </style>
 <script>
 window._eventoData = {
+  id: {{ evento._id | string | tojson }},
   flyerUrl:    {{ (evento.flyer_url    or '') | tojson }},
   emailAsunto: {{ (evento.email_asunto or '') | tojson }},
   emailCuerpo: {{ (evento.email_cuerpo or '') | tojson }},
@@ -690,8 +904,7 @@ window._eventoData = {
         <div>
           <span class="font-semibold">El flyer está guardado como archivo subido.</span>
           Para que aparezca correctamente en todos los correos (Gmail, Outlook, etc.),
-          lo más seguro es usar una <strong>URL externa</strong>: sube la imagen a la web
-          de IPIDET (WordPress → Medios) y pega aquí el enlace directo.
+          lo más seguro es usar una <strong>dirección web</strong>: por ejemplo, el enlace de la imagen en Google Drive.
         </div>
       </div>
 
@@ -931,187 +1144,71 @@ window._eventoData = {
 </div><!-- /comunicaciones card -->
 
 
+
 <!-- ═══════════════════════════════════════════════════════════
-     SECCIÓN 1 — SOCIOS IPIDET INSCRITOS
-     Solo aparecen socios del padrón que se inscribieron manualmente.
-     No tiene nada que ver con los participantes de Zoom.
+     SECCIÓN — RESPUESTAS DEL AGENTE DE CORREOS
      ═══════════════════════════════════════════════════════════ -->
-
-<!-- Stats socios -->
-{% if evento.n_inscritos > 0 %}
-<div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-  <div class="bg-white rounded-xl border border-slate-200 p-4 text-center">
-    <div class="text-2xl font-bold text-slate-800">{{ evento.n_inscritos }}</div>
-    <div class="text-xs text-slate-500 mt-0.5">Socios inscritos</div>
-  </div>
-  <div class="bg-white rounded-xl border border-green-200 p-4 text-center">
-    <div class="text-2xl font-bold text-green-700">{{ evento.n_asistentes }}</div>
-    <div class="text-xs text-green-600 mt-0.5">Asistieron</div>
-  </div>
-  <div class="bg-white rounded-xl border border-red-200 p-4 text-center">
-    <div class="text-2xl font-bold text-red-600">{{ evento.n_ausentes }}</div>
-    <div class="text-xs text-red-500 mt-0.5">Ausentes</div>
-  </div>
-  <div class="bg-white rounded-xl border border-amber-200 p-4 text-center">
-    <div class="text-2xl font-bold text-amber-700">{{ stats.pct_asistencia }}%</div>
-    <div class="text-xs text-amber-600 mt-0.5">Tasa asistencia</div>
-  </div>
-</div>
-{% endif %}
-
-<!-- Inscribir socio -->
-<div class="bg-white rounded-xl border border-slate-200 p-4 mb-4" x-data="inscribirSocio()">
-  <h2 class="text-sm font-semibold text-slate-700 mb-3">
-    <i class="fa-solid fa-id-card mr-1.5 text-slate-500"></i> Inscribir socio IPIDET
-  </h2>
-  <div class="flex gap-2">
-    <div class="relative flex-1">
-      <input type="text" x-model="query" @input.debounce.350ms="buscar()"
-        placeholder="Buscar socio por nombre o ID…" class="input w-full pr-8"
-        @keydown.escape="resultados = []">
-      <div x-show="resultados.length > 0" x-cloak
-        class="absolute top-full left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-20 overflow-hidden">
-        <template x-for="r in resultados" :key="r.member_id">
-          <button type="button" @click="seleccionar(r)"
-            class="w-full text-left px-3 py-2 hover:bg-slate-50 text-sm border-b border-slate-100 last:border-0">
-            <span class="font-medium text-slate-800" x-text="r.nombre"></span>
-            <span class="text-slate-400 text-xs ml-2" x-text="r.member_id"></span>
-          </button>
-        </template>
-      </div>
+{% set _faltan = [] %}
+{% if not evento.descripcion %}{% set _ = _faltan.append('descripción') %}{% endif %}
+{% if not evento.hora %}{% set _ = _faltan.append('hora') %}{% endif %}
+{% if not evento.modalidad and not evento.lugar %}{% set _ = _faltan.append('modalidad o lugar') %}{% endif %}
+{% if not evento.precio %}{% set _ = _faltan.append('precio (o «Gratuito»)') %}{% endif %}
+{% if not evento.link_registro %}{% set _ = _faltan.append('link de inscripción') %}{% endif %}
+{% if not evento.fecha_limite_inscripcion %}{% set _ = _faltan.append('cierre de inscripciones') %}{% endif %}
+<div class="bg-white rounded-xl border border-slate-200 p-5 mb-5"
+     x-data="eventoAgente('{{ evento._id }}')"
+     data-agente='{{ {"usar": evento.usar_en_agente or False, "faqs": evento.agente_faqs or [], "info": evento.agente_info or ""} | tojson }}'
+     x-init="cargar(JSON.parse($el.dataset.agente))">
+  <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
+    <div>
+      <h2 class="text-sm font-semibold text-slate-700"><i class="fa-solid fa-robot mr-1.5 text-slate-500" aria-hidden="true"></i> Respuestas del agente de correos</h2>
+      <p class="text-xs text-slate-500 mt-1 max-w-2xl">Mientras esté desactivado, el agente no conoce este evento. Al activarlo, sus datos y las preguntas de abajo valen como FAQs autorizadas: el agente podrá responder solo las consultas sobre este evento.</p>
     </div>
-    <button type="button" @click="inscribir()" :disabled="!seleccionado"
-      class="btn-primary text-sm disabled:opacity-50 disabled:cursor-not-allowed">
-      <i class="fa-solid fa-plus mr-1"></i> Inscribir
+    <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+      <input type="checkbox" x-model="usar" class="w-4 h-4"> Usar en las respuestas del agente
+    </label>
+  </div>
+
+  {% if _faltan %}
+  <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 mb-3">
+    <i class="fa-solid fa-triangle-exclamation mr-1" aria-hidden="true"></i>
+    Falta completar en «Editar»: {{ _faltan | join(', ') }}. Si activas el evento así, el agente dirá que no tiene ese dato y la consulta irá a revisión.
+  </div>
+  {% else %}
+  <p class="text-xs text-green-700 mb-3"><i class="fa-solid fa-check mr-1" aria-hidden="true"></i> Los datos principales del evento están completos.</p>
+  {% endif %}
+
+  <div class="space-y-2">
+    <p class="text-xs font-semibold text-slate-500">Preguntas y respuestas de este evento</p>
+    <template x-for="(f, i) in faqs" :key="i">
+      <div class="grid md:grid-cols-[1fr_2fr_auto] gap-2 items-start">
+        <input x-model="f.pregunta" class="input" placeholder="¿Entregan certificado?" aria-label="Pregunta">
+        <textarea x-model="f.respuesta" rows="2" class="input" placeholder="Sí, a quienes asistan al menos al 80 %…" aria-label="Respuesta"></textarea>
+        <button type="button" class="text-slate-400 hover:text-red-600 p-2" title="Quitar" @click="faqs.splice(i, 1)"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </div>
+    </template>
+    <button type="button" class="text-sm text-blue-600 hover:underline" @click="faqs.push({ pregunta: '', respuesta: '' })">
+      <i class="fa-solid fa-plus mr-1" aria-hidden="true"></i> Agregar pregunta
     </button>
   </div>
-  <div x-show="error" x-cloak class="mt-2 text-xs text-red-600" x-text="error"></div>
-  <div x-show="ok" x-cloak class="mt-2 text-xs text-green-600">Socio inscrito correctamente.</div>
-</div>
 
-<!-- Lista de socios inscritos -->
-{% if evento.inscritos %}
-<div class="bg-white rounded-xl border border-slate-200 overflow-hidden mb-6">
-  <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-    <h2 class="text-sm font-semibold text-slate-700">
-      <i class="fa-solid fa-users mr-1.5 text-slate-500"></i> Socios IPIDET inscritos
-    </h2>
-    <span class="text-xs text-slate-400">{{ evento.n_inscritos }} socio(s)</span>
-  </div>
-  <table class="w-full text-sm">
-    <thead class="bg-slate-50 border-b border-slate-200">
-      <tr>
-        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Socio</th>
-        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Inscripción</th>
-        <th class="text-center px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Asistencia</th>
-        <th class="px-4 py-2.5"></th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for ins in evento.inscritos %}
-      <tr class="border-t border-slate-100 hover:bg-slate-50">
-        <td class="px-4 py-3">
-          <a href="/members/{{ ins.member_id }}" class="font-medium text-slate-800 hover:text-blue-600">
-            {{ ins.nombre }}
-          </a>
-          {% if ins.email %}
-          <div class="text-xs text-slate-400 font-mono">{{ ins.email }}</div>
-          {% endif %}
-        </td>
-        <td class="px-4 py-3 text-xs text-slate-500">{{ ins.fecha_ins | format_fecha }}</td>
-        <td class="px-4 py-3 text-center">
-          <form method="post" action="/eventos/{{ evento._id }}/asistencia/{{ ins.member_id }}"
-                class="inline-flex gap-1">
-            <button name="asistio" value="true" type="submit"
-              class="text-xs px-2 py-1 rounded-md transition-colors
-                {% if ins.asistio is sameas true %}bg-green-100 text-green-700 font-medium border border-green-300
-                {% else %}text-slate-400 hover:bg-green-50 hover:text-green-600{% endif %}">
-              <i class="fa-solid fa-check"></i>
-            </button>
-            <button name="asistio" value="false" type="submit"
-              class="text-xs px-2 py-1 rounded-md transition-colors
-                {% if ins.asistio is sameas false %}bg-red-100 text-red-600 font-medium border border-red-300
-                {% else %}text-slate-400 hover:bg-red-50 hover:text-red-500{% endif %}">
-              <i class="fa-solid fa-xmark"></i>
-            </button>
-            <button name="asistio" value="" type="submit" title="Restablecer"
-              class="text-xs px-2 py-1 rounded-md text-slate-300 hover:text-slate-500 transition-colors">
-              <i class="fa-solid fa-rotate-left"></i>
-            </button>
-          </form>
-        </td>
-        <td class="px-4 py-3 text-right">
-          <form method="post" action="/eventos/{{ evento._id }}/desinscribir/{{ ins.member_id }}">
-            <button type="submit" class="text-slate-300 hover:text-red-500 transition-colors p-1"
-              title="Quitar de la lista">
-              <i class="fa-solid fa-trash-can text-xs"></i>
-            </button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% else %}
-<div class="bg-white rounded-xl border border-slate-200 py-8 text-center mb-6">
-  <i class="fa-solid fa-id-card text-3xl text-slate-300 mb-2"></i>
-  <p class="text-slate-500 text-sm">Sin socios IPIDET inscritos aún</p>
-</div>
-{% endif %}
+  <label class="block text-xs font-semibold text-slate-500 mt-4">Información adicional para responder consultas
+    <textarea x-model="info" rows="4" class="input w-full mt-1 font-normal"
+              placeholder="Público al que va dirigido, si hay certificado, descuento para socios, si se graba, material que se comparte…"></textarea>
+  </label>
 
-
-<!-- ═══════════════════════════════════════════════════════════
-     SECCIÓN 2 — PARTICIPANTES ZOOM WEBINAR
-     Público general. Completamente independiente del padrón.
-     ═══════════════════════════════════════════════════════════ -->
-
-<div class="border-t-2 border-dashed border-slate-200 my-6"></div>
-
-<div class="flex items-center gap-3 mb-4">
-  <i class="fa-solid fa-video text-blue-500 text-lg"></i>
-  <h2 class="text-base font-semibold text-slate-700">Zoom Webinar — Público general</h2>
-  {% if evento.zoom_webinar_id %}
-  <span class="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded-full px-2 py-0.5">
-    ID: {{ evento.zoom_webinar_id }}
-  </span>
-  {% if evento.zoom_synced_at %}
-  <span class="text-xs text-slate-400">Sync: {{ evento.zoom_synced_at[:10] }}</span>
-  {% endif %}
-  {% endif %}
-</div>
-
-<!-- Stats Zoom -->
-{% if evento.zoom_registrants %}
-{% set zoom_total = evento.zoom_registrants | length %}
-{% set zoom_asistentes = evento.zoom_registrants | selectattr('asistio') | list | length %}
-{% set zoom_socios = evento.zoom_registrants | selectattr('es_socio') | list | length %}
-{% set zoom_pct = (zoom_asistentes / zoom_total * 100) | round(1) if zoom_total else 0 %}
-<div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4">
-  <div class="bg-white rounded-xl border border-blue-100 p-4 text-center">
-    <div class="text-2xl font-bold text-blue-700">{{ zoom_total }}</div>
-    <div class="text-xs text-blue-500 mt-0.5">Registrados Zoom</div>
-  </div>
-  <div class="bg-white rounded-xl border border-green-200 p-4 text-center">
-    <div class="text-2xl font-bold text-green-700">{{ zoom_asistentes }}</div>
-    <div class="text-xs text-green-600 mt-0.5">Asistieron</div>
-  </div>
-  <div class="bg-white rounded-xl border border-slate-200 p-4 text-center">
-    <div class="text-2xl font-bold text-slate-500">{{ zoom_total - zoom_asistentes }}</div>
-    <div class="text-xs text-slate-400 mt-0.5">No asistieron</div>
-  </div>
-  <div class="bg-white rounded-xl border border-amber-200 p-4 text-center">
-    <div class="text-2xl font-bold text-amber-700">{{ zoom_pct }}%</div>
-    <div class="text-xs text-amber-600 mt-0.5">Tasa asistencia</div>
-  </div>
-  <div class="bg-white rounded-xl border border-emerald-200 p-4 text-center">
-    <div class="text-2xl font-bold text-emerald-700">{{ zoom_socios }}</div>
-    <div class="text-xs text-emerald-600 mt-0.5">Socios IPIDET</div>
+  <div class="flex justify-end mt-3">
+    <button type="button" class="btn-primary" @click="guardar()" :disabled="guardando">
+      <i class="fa-solid" :class="guardando ? 'fa-circle-notch fa-spin' : 'fa-floppy-disk'" aria-hidden="true"></i> Guardar
+    </button>
   </div>
 </div>
-{% endif %}
 
-{# Captación: cuántos llegaron a la base por primera vez con este evento (db.nuevos_por_evento) #}
+
+</div>
+
+<div x-show="parte === 'despues'" x-cloak>
+{% if not (captacion and captacion.inscritos) and not stats.n_inscritos %}<p class="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">Los resultados aparecen cuando el evento tiene inscritos y asistencia.</p>{% endif %}
 {% if captacion and captacion.inscritos %}
 {% set eid = evento._id | string %}
 <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4">
@@ -1135,7 +1232,7 @@ window._eventoData = {
 {% endif %}
 
 {# Seguimiento comercial: a quién escribir después del evento (db.seguimiento_comercial_evento) #}
-{% if seguimiento and (seguimiento.no_socios_asistieron or seguimiento.no_socios_no_asistieron or seguimiento.socios_asistieron or seguimiento.socios_no_asistieron) %}
+{% if r.pasado and seguimiento and (seguimiento.no_socios_asistieron or seguimiento.no_socios_no_asistieron or seguimiento.socios_asistieron or seguimiento.socios_no_asistieron) %}
 {% set eid = evento._id | string %}
 <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4">
   <h3 class="text-sm font-semibold text-slate-700 mb-1"><i class="fa-solid fa-bullseye mr-1.5 text-slate-500"></i>Seguimiento comercial</h3>
@@ -1167,189 +1264,98 @@ window._eventoData = {
 </div>
 {% endif %}
 
-<!-- Selector de webinar Zoom -->
-<div class="bg-white rounded-xl border border-slate-200 p-4 mb-4" x-data="zoomSync()">
-  <div class="flex items-center justify-between mb-3">
-    <h3 class="text-sm font-semibold text-slate-700">
-      <i class="fa-solid fa-rotate mr-1.5 text-slate-500"></i>
-      {% if evento.zoom_webinar_id %}Zoom sincronización{% else %}Vincular webinar Zoom{% endif %}
-    </h3>
-    {% if evento.zoom_webinar_id %}
-    <button type="button" @click="showSelector = !showSelector"
-      class="text-xs text-slate-400 hover:text-slate-600 underline">
-      <span x-show="!showSelector">Cambiar webinar vinculado</span>
-      <span x-show="showSelector" x-cloak>Ocultar selector</span>
-    </button>
+
+<!-- ═══════════════════════════════════════════════════════════
+     SECCIÓN — ESTADÍSTICAS
+     ═══════════════════════════════════════════════════════════ -->
+{% if stats.n_inscritos %}
+<div class="bg-white rounded-xl border border-slate-200 p-5 mb-5">
+  <h2 class="text-sm font-semibold text-slate-700 mb-4">
+    <i class="fa-solid fa-chart-bar mr-1.5 text-slate-500"></i> Estadísticas
+  </h2>
+
+  <!-- KPIs principales -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+    <div class="bg-blue-50 border border-blue-100 rounded-xl p-3 text-center">
+      <div class="text-2xl font-bold text-blue-700">{{ stats.n_inscritos }}</div>
+      <div class="text-xs text-blue-500 mt-0.5">Inscritos</div>
+    </div>
+    <div class="bg-emerald-50 border border-emerald-100 rounded-xl p-3 text-center">
+      <div class="text-2xl font-bold text-emerald-700">{{ stats.n_asistentes }}</div>
+      <div class="text-xs text-emerald-500 mt-0.5">Asistieron</div>
+    </div>
+    <div class="bg-amber-50 border border-amber-100 rounded-xl p-3 text-center">
+      <div class="text-2xl font-bold text-amber-700">{{ stats.n_ausentes }}</div>
+      <div class="text-xs text-amber-500 mt-0.5">No asistieron</div>
+    </div>
+    <div class="bg-violet-50 border border-violet-100 rounded-xl p-3 text-center">
+      <div class="text-2xl font-bold text-violet-700">{{ stats.pct_asistencia }}%</div>
+      <div class="text-xs text-violet-500 mt-0.5">Tasa asistencia</div>
+    </div>
+  </div>
+
+  <!-- Desglose -->
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <!-- Por título -->
+    {% if stats.by_titulo %}
+    <div>
+      <h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Por título profesional</h3>
+      <div class="space-y-1.5">
+        {% for titulo, cnt in stats.by_titulo %}
+        <div class="flex items-center gap-2">
+          <div class="flex-1 text-xs text-slate-600">{{ titulo }}</div>
+          <div class="text-xs font-semibold text-slate-700 w-6 text-right">{{ cnt }}</div>
+          <div class="w-20 bg-slate-100 rounded-full h-1.5 overflow-hidden">
+            <div class="bg-blue-500 h-1.5 rounded-full" style="width:{{ (cnt / stats.n_inscritos * 100)|round|int }}%"></div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Por tipo de socio -->
+    {% if stats.by_tipo %}
+    <div>
+      <h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Por tipo de socio</h3>
+      <div class="space-y-1.5">
+        {% for tipo, cnt in stats.by_tipo %}
+        <div class="flex items-center gap-2">
+          <div class="flex-1 text-xs text-slate-600 capitalize">{{ tipo }}</div>
+          <div class="text-xs font-semibold text-slate-700 w-6 text-right">{{ cnt }}</div>
+          <div class="w-20 bg-slate-100 rounded-full h-1.5 overflow-hidden">
+            <div class="bg-violet-500 h-1.5 rounded-full" style="width:{{ (cnt / stats.n_inscritos * 100)|round|int }}%"></div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Por empresa -->
+    {% if stats.by_empresa %}
+    <div>
+      <h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Por empresa (top 10)</h3>
+      <div class="space-y-1.5">
+        {% for emp, cnt in stats.by_empresa %}
+        <div class="flex items-center gap-2">
+          <div class="flex-1 text-xs text-slate-600 truncate">{{ emp }}</div>
+          <div class="text-xs font-semibold text-slate-700 w-6 text-right">{{ cnt }}</div>
+          <div class="w-20 bg-slate-100 rounded-full h-1.5 overflow-hidden">
+            <div class="bg-emerald-500 h-1.5 rounded-full" style="width:{{ (cnt / stats.n_inscritos * 100)|round|int }}%"></div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
     {% endif %}
   </div>
-
-  {% if evento.zoom_webinar_id %}
-  <!-- Botón de actualización rápida (un clic) -->
-  <div x-show="!showSelector" class="flex items-center gap-3">
-    <button type="button" @click="syncRapido()" :disabled="syncing"
-      class="btn-primary text-sm disabled:opacity-50 disabled:cursor-not-allowed">
-      <span x-show="!syncing"><i class="fa-solid fa-rotate mr-1"></i> Actualizar participantes</span>
-      <span x-show="syncing" x-cloak><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Actualizando…</span>
-    </button>
-    <p class="text-xs text-slate-400">Webinar <span class="font-mono">{{ evento.zoom_webinar_id }}</span>{% if evento.zoom_synced_at %} · último sync {{ evento.zoom_synced_at[:10] }}{% endif %}</p>
-  </div>
-  {% endif %}
-
-  <!-- Selector de webinar (siempre visible si no hay vinculado; colapsable si ya hay) -->
-  <div x-show="showSelector" {% if evento.zoom_webinar_id %}x-cloak{% endif %} class="space-y-3">
-
-  <!-- Cargar lista de webinars -->
-  <div x-show="!webinarsLoaded && !loadError" class="mb-3">
-    <button type="button" @click="cargarWebinars()"
-      class="btn-ghost text-sm" :disabled="loadingList">
-      <span x-show="!loadingList"><i class="fa-solid fa-cloud-arrow-down mr-1"></i> Cargar webinars desde Zoom</span>
-      <span x-show="loadingList" x-cloak><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Cargando…</span>
-    </button>
-  </div>
-  <div x-show="loadError" x-cloak class="mb-3 text-xs text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1.5" x-text="loadError"></div>
-
-  <!-- Selector de webinar -->
-  <div x-show="webinarsLoaded" x-cloak class="space-y-3">
-    <!-- Pestañas: programados / pasados -->
-    <div class="flex gap-1 text-xs">
-      <button type="button" @click="tab='activos'"
-        :class="tab==='activos' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'text-slate-500 border-slate-200'"
-        class="px-3 py-1.5 rounded-md border font-medium">
-        Próximos / activos (<span x-text="webinars.activos.length"></span>)
-      </button>
-      <button type="button" @click="tab='pasados'"
-        :class="tab==='pasados' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'text-slate-500 border-slate-200'"
-        class="px-3 py-1.5 rounded-md border font-medium">
-        Pasados (<span x-text="webinars.pasados.length"></span>)
-      </button>
-    </div>
-
-    <!-- Lista de webinars -->
-    <div class="max-h-48 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
-      <template x-for="w in (tab==='activos' ? webinars.activos : webinars.pasados)" :key="w.id">
-        <label class="flex items-start gap-3 px-3 py-2.5 hover:bg-slate-50 cursor-pointer">
-          <input type="radio" name="zoom_webinar" :value="w.id" x-model="selectedId"
-            class="mt-0.5 shrink-0">
-          <div class="min-w-0">
-            <div class="text-sm font-medium text-slate-800 truncate" x-text="w.topic || w.agenda || w.id"></div>
-            <div class="text-xs text-slate-400 mt-0.5">
-              <span x-text="w.id"></span>
-              <span x-show="w.start_time" x-cloak> · <span x-text="w.start_time?.substring(0,10)"></span></span>
-              <span x-show="w.registrants_count" x-cloak> · <span x-text="w.registrants_count"></span> reg.</span>
-            </div>
-          </div>
-        </label>
-      </template>
-      <div x-show="(tab==='activos' ? webinars.activos : webinars.pasados).length === 0"
-        class="px-4 py-6 text-center text-xs text-slate-400">No hay webinars en esta categoría</div>
-    </div>
-
-    <div class="flex items-center gap-3">
-      <button type="button" @click="sync()" :disabled="!selectedId || syncing"
-        class="btn-primary text-sm disabled:opacity-50 disabled:cursor-not-allowed">
-        <span x-show="!syncing"><i class="fa-solid fa-rotate mr-1"></i> Importar participantes</span>
-        <span x-show="syncing" x-cloak><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Importando…</span>
-      </button>
-      <p class="text-xs text-slate-400">Los datos reemplazan la sincronización anterior.</p>
-    </div>
-  </div>
-  </div><!-- /showSelector -->
-
-  <!-- Resultado -->
-  <div x-show="syncError" x-cloak class="mt-3 text-xs text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1.5" x-text="syncError"></div>
-  <div x-show="resultado" x-cloak class="mt-3 text-xs text-green-700 bg-green-50 border border-green-200 rounded px-3 py-2 flex items-center gap-4">
-    <i class="fa-solid fa-circle-check text-green-500"></i>
-    <div>
-      <span class="font-semibold" x-text="resultado?.stats?.total_registrados + ' registrados'"></span>
-      · <span x-text="resultado?.stats?.total_asistentes + ' asistentes'"></span>
-      · <span x-text="resultado?.stats?.pct_asistencia + '% tasa'"></span>
-    </div>
-    <button type="button" @click="location.reload()" class="ml-auto underline">Ver resultados</button>
-  </div>
-</div>
-
-<!-- Tabla de participantes Zoom -->
-{% if evento.zoom_registrants %}
-<div class="bg-white rounded-xl border border-slate-200 overflow-hidden mb-6">
-  <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-    <h3 class="text-sm font-semibold text-slate-700">
-      <i class="fa-solid fa-list-ul mr-1.5 text-slate-500"></i>
-      Participantes Zoom
-      {% if evento.zoom_titulo %}
-      <span class="ml-2 font-normal text-slate-400 text-xs">— {{ evento.zoom_titulo }}</span>
-      {% endif %}
-    </h3>
-    <span class="text-xs text-slate-400">{{ evento.zoom_registrants | length }} persona(s)</span>
-  </div>
-  <div class="overflow-x-auto">
-  <table class="w-full text-sm">
-    <thead class="bg-slate-50 border-b border-slate-200">
-      <tr>
-        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Nombre</th>
-        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Email</th>
-        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Título / Empresa</th>
-        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Ciudad</th>
-        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">DNI</th>
-        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">¿Socio?</th>
-        <th class="text-left px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Registro</th>
-        <th class="text-center px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Asistencia</th>
-        <th class="text-right px-4 py-2.5 text-xs font-semibold text-slate-500 uppercase tracking-wide">Duración</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for p in evento.zoom_registrants %}
-      <tr class="border-t border-slate-100 hover:bg-slate-50">
-        <td class="px-4 py-2.5 font-medium text-slate-800">
-          {% if p.es_socio and p.member_id %}
-          <a href="/members/{{ p.member_id }}" class="hover:text-blue-600">{{ p.nombre or '—' }}</a>
-          {% else %}
-          {{ p.nombre or '—' }}
-          {% endif %}
-        </td>
-        <td class="px-4 py-2.5 text-xs text-slate-500 font-mono">{{ p.email or '—' }}</td>
-        <td class="px-4 py-2.5 text-xs text-slate-600">
-          {{ p.titulo or '' }}{% if p.titulo and p.empresa %} · {% endif %}{{ p.empresa or '' }}
-          {% if not p.titulo and not p.empresa %}<span class="text-slate-300">—</span>{% endif %}
-        </td>
-        <td class="px-4 py-2.5 text-xs text-slate-600">{{ p.ciudad or '—' }}</td>
-        <td class="px-4 py-2.5 text-xs font-mono text-slate-500">{{ p.dni or '—' }}</td>
-        <td class="px-4 py-2.5">
-          {% if p.es_socio %}
-          <span class="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5"
-                title="Identificado vía {{ p.match_via or 'email' }}">
-            <i class="fa-solid fa-circle-check text-[10px]"></i> Socio
-            {% if p.match_via == 'dni' %}<span class="opacity-50 text-[9px]">DNI</span>{% endif %}
-          </span>
-          {% else %}
-          <span class="text-xs text-slate-300">—</span>
-          {% endif %}
-        </td>
-        <td class="px-4 py-2.5 text-xs text-slate-400">{{ (p.registrado_at or '')[:10] or '—' }}</td>
-        <td class="px-4 py-2.5 text-center">
-          {% if p.asistio %}
-          <span class="inline-flex items-center gap-1 text-xs bg-green-50 text-green-700 border border-green-200 rounded-full px-2 py-0.5 font-medium">
-            <i class="fa-solid fa-check"></i> Asistió
-          </span>
-          {% else %}
-          <span class="text-xs text-slate-300">—</span>
-          {% endif %}
-        </td>
-        <td class="px-4 py-2.5 text-right text-xs text-slate-500">
-          {% if p.duracion_min %}{{ p.duracion_min }} min{% else %}—{% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
-</div>
-{% else %}
-<div class="bg-white rounded-xl border border-dashed border-slate-200 py-10 text-center mb-6">
-  <i class="fa-solid fa-video text-3xl text-slate-200 mb-2"></i>
-  <p class="text-slate-400 text-sm">Sin datos de Zoom aún — usa el widget de arriba para importar</p>
 </div>
 {% endif %}
 
+
+</div>
+</div>
 <script>
 {% raw %}
 function eventoAgente(id) {
@@ -1651,7 +1657,7 @@ function eventoComms() {
         plantilla_corporativa: this.plantillaCorporativa,
         disclaimer:            this.disclaimer,
       }));
-      window.location.href = '/comunicaciones';
+      window.location.href = '/comunicaciones?evento_de=' + d.id;
     },
 
     _normalizarUrl(url) { return _normDrive(url); },
@@ -1823,4 +1829,49 @@ function inscribirSocio() {
 }
 </script>
 
+<script>
+// Cada parte se recuerda por evento (los formularios recargan la página) y también se abre por enlace (#web, #grabacion…).
+const PARTE_DE = { expositores: 'datos', web: 'web', grabacion: 'web', agente: 'difusion', zoom: 'inscritos' };
+function partesEvento() {
+  const clave = 'evento-parte:' + location.pathname, partes = ['resumen', 'datos', 'web', 'inscritos', 'difusion', 'despues'];
+  return {
+    parte: 'resumen',
+    init() {
+      const h = location.hash.slice(1);
+      let previa = ''; try { previa = sessionStorage.getItem(clave) || ''; } catch (e) {}
+      this.parte = partes.includes(h) ? h : PARTE_DE[h] || (partes.includes(previa) ? previa : 'resumen');
+      if (PARTE_DE[h]) this.$nextTick(() => document.getElementById(h)?.scrollIntoView());
+    },
+    ir(k) { this.parte = k; try { sessionStorage.setItem(clave, k); } catch (e) {} },
+  };
+}
+</script>
+{% endblock %}
+
+{% block fuera_del_contenido %}
+<div id="modal-duplicar" class="ventana hidden" onclick="if (event.target === this) this.classList.add('hidden')">
+  <form method="post" action="/eventos/{{ evento._id }}/duplicar" class="ventana-caja max-w-md" role="dialog" aria-modal="true" aria-label="Repetir evento">
+    <div class="ventana-cabecera"><h2 class="font-semibold text-slate-800">Repetir este evento</h2><button type="button" class="ventana-x" onclick="document.getElementById('modal-duplicar').classList.add('hidden')" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="ventana-cuerpo space-y-3">
+      <p class="text-sm text-slate-600">Se crea uno nuevo con la misma descripción, lugar, precios y textos. No copia inscritos, expositores, flyer ni enlaces de Zoom, y nace sin publicar.</p>
+      <label class="block text-sm text-slate-700">Nueva fecha<input name="fecha" type="date" required min="{{ hoy }}" class="input w-full mt-1"></label>
+    </div>
+    <div class="ventana-pie"><button class="btn-primary">Crear la copia</button></div>
+  </form>
+</div>
+<div x-data="{ open: false }" @open-add-expositor.window="open = true">
+  <div x-show="open" x-cloak class="ventana" @click.self="open = false" @keydown.escape.window="open = false">
+    <form method="post" action="/eventos/{{ evento._id }}/expositores/add" class="ventana-caja max-w-lg" role="dialog" aria-modal="true" aria-label="Nuevo expositor">
+      <div class="ventana-cabecera"><h2 class="font-semibold text-slate-800">Nuevo expositor</h2><button type="button" class="ventana-x" @click="open = false" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="ventana-cuerpo grid sm:grid-cols-2 gap-3 text-sm text-slate-700">
+        <label>Nombre<input name="nombre" required class="input w-full mt-1"></label>
+        <label>Título o cargo<input name="titulo" class="input w-full mt-1"></label>
+        <label>Empresa o institución<input name="empresa" class="input w-full mt-1"></label>
+        <label>LinkedIn<input name="linkedin" type="url" placeholder="https://linkedin.com/in/…" class="input w-full mt-1"></label>
+        <label class="sm:col-span-2">Presentación<textarea name="bio" rows="3" class="input w-full mt-1"></textarea></label>
+      </div>
+      <div class="ventana-pie"><button class="btn-primary">Agregar expositor</button></div>
+    </form>
+  </div>
+</div>
 {% endblock %}

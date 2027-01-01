@@ -334,7 +334,7 @@ def _send_bulk_sync(mensajes: list[dict], attachments: list[dict] | None = None)
     return enviados, fallidos, errores, fallidos_detalle
 
 
-def _send_bulk_api(mensajes: list[dict], attachments: list[dict] | None = None) -> tuple[int, int, list[str], list[dict]]:
+def _send_bulk_api(mensajes: list[dict], attachments: list[dict] | None = None, etiqueta: str = "") -> tuple[int, int, list[str], list[dict]]:
     """Usa Brevo HTTP API v3 — funciona en Render y cualquier servidor (puerto 443)."""
     enviados, fallidos, errores, fallidos_detalle = 0, 0, [], []
 
@@ -357,6 +357,8 @@ def _send_bulk_api(mensajes: list[dict], attachments: list[dict] | None = None) 
             body["cc"] = [{"email": e} for e in m["cc"]]
         if att_brevo:
             body["attachment"] = att_brevo
+        if etiqueta:
+            body["tags"] = [etiqueta]   # para preguntarle después a Brevo cuántos abrieron este envío
         payload = _json.dumps(body).encode("utf-8")
         req = urllib.request.Request(
             "https://api.brevo.com/v3/smtp/email",
@@ -388,7 +390,7 @@ def _send_bulk_api(mensajes: list[dict], attachments: list[dict] | None = None) 
 
 
 async def send_bulk(mensajes: list[dict],
-                    attachments: list[dict] | None = None) -> tuple[int, int, list[str], list[dict]]:
+                    attachments: list[dict] | None = None, etiqueta: str = "") -> tuple[int, int, list[str], list[dict]]:
     """
     Usa HTTP API si BREVO_API_KEY está configurada; si no, SMTP.
     attachments: [{"filename": str, "data_b64": str, "mime": str}]  — mismo adjunto para todos.
@@ -399,7 +401,7 @@ async def send_bulk(mensajes: list[dict],
     if copias:
         mensajes = [{**m, "cc": asistentes.sumar_copias(m["to"], m.get("cc"), copias)} for m in mensajes]
     if BREVO_API_KEY:
-        return await loop.run_in_executor(None, partial(_send_bulk_api, mensajes, attachments))
+        return await loop.run_in_executor(None, partial(_send_bulk_api, mensajes, attachments, etiqueta))
     return await loop.run_in_executor(None, partial(_send_bulk_sync, mensajes, attachments))
 
 

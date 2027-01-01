@@ -1,0 +1,8 @@
+{% if c.error %}<p class="text-sm text-slate-500">Brevo no respondió. Vuelve a entrar en unos minutos.</p>
+{% elif not c.total %}<p class="text-sm text-slate-500">No hubo correos en los últimos 30 días.</p>
+{% else %}
+<p class="text-sm text-slate-500">Todo lo que envió la plataforma en 30 días, también comprobantes y avisos.</p>
+<dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">{% for t, v in [('Llegaron', c.total.entregados), ('Los abrieron', c.total.pct_abrieron ~ ' %'), ('Entraron a un enlace', c.total.pct_clic ~ ' %'), ('No llegaron', c.total.no_llegaron)] %}<div><dd class="text-xl font-bold text-slate-900 tabular-nums">{{ v }}</dd><dt class="text-sm text-slate-500">{{ t }}</dt></div>{% endfor %}</dl>
+{% if c.envios %}<ul class="divide-y divide-slate-100 mt-4 text-sm">{% for e in c.envios %}<li class="py-2 flex flex-wrap justify-between gap-x-4"><a href="/comunicaciones/enviados#e-{{ e._id }}" class="text-slate-800 hover:text-blue-700">{{ e.asunto }}</a><span class="text-slate-500">{{ e.fecha | fecha_hora }} · {% if e.lectura %}{{ e.lectura.pct_abrieron }} % lo abrió{% else %}aún sin datos{% endif %}</span></li>{% endfor %}</ul>
+{% else %}<p class="text-sm text-slate-500 mt-4">Desde ahora cada envío de Comunicaciones mostrará aquí cuántos lo abrieron.</p>{% endif %}
+{% endif %}

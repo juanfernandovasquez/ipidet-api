@@ -253,9 +253,11 @@ def _web_sin_comprobante(desde: str) -> list[dict]:
 
 
 @router.get("/salud", response_class=HTMLResponse)
-def ver(request: Request, desde: str = ""):
+def ver(request: Request, desde: str = "", vista: str = ""):
     from webapp import auth
     from webapp.app import _ctx, templates
+    if not desde and vista != "registros":
+        return templates.TemplateResponse(request, "salud_servicios.html", _ctx(request))
     try:
         desde = date.fromisoformat(desde).isoformat()
     except ValueError:
@@ -266,3 +268,11 @@ def ver(request: Request, desde: str = ""):
     return templates.TemplateResponse(request, "salud.html", _ctx(
         request, desde=desde, por_defecto=desde_por_defecto(), etiquetas=etiquetas, max_filas=MAX_FILAS,
         pendientes=[c for c in controles if c["total"]], completos=[c for c in controles if not c["total"]]))
+
+
+@router.get("/salud/servicios", response_class=HTMLResponse)
+def ver_servicios(request: Request, otra_vez: str = ""):
+    """Las tarjetas de los servicios (parcial: preguntan a internet, por eso van aparte)."""
+    from webapp import servicios
+    from webapp.app import _ctx, templates
+    return templates.TemplateResponse(request, "_salud_servicios.html", _ctx(request, s=servicios.revisar(bool(otra_vez))))

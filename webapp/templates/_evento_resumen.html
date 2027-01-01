@@ -1,0 +1,48 @@
+{# Resumen del evento (webapp/evento_resumen.py): qué falta, cifras, dinero y correos #}
+<div class="grid lg:grid-cols-[minmax(0,1fr)_20rem] gap-4 items-start">
+  <div class="space-y-4 min-w-0">
+    <section class="bg-white rounded-xl border border-slate-200 p-5">
+      <h2 class="font-semibold text-slate-800">{% if evento.estado == 'cancelado' %}Evento cancelado{% elif not r.faltan %}{{ 'Evento cerrado: no falta nada' if r.pasado else 'Todo listo para el evento' }}{% else %}{{ 'Para cerrar el evento' if r.pasado else 'Lo que falta' }}{% endif %}</h2>
+      <ul class="mt-3 grid sm:grid-cols-2 gap-x-6 gap-y-1">
+        {% for t in r.tareas | sort(attribute='hecho') %}
+        <li>{% if t.hecho %}<span class="flex items-center gap-2 py-1.5 text-sm text-slate-500"><i class="fa-solid fa-circle-check text-green-700" aria-label="Listo"></i>{{ t.texto }}</span>
+          {% else %}<button type="button" @click="ir('{{ t.parte }}')" class="flex items-center gap-2 py-1.5 text-sm text-slate-900 font-medium hover:text-blue-700 text-left"><i class="fa-regular fa-circle text-amber-600" aria-label="Falta"></i>{{ t.texto }}</button>{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    {% if r.correos is not none %}
+    <section class="bg-white rounded-xl border border-slate-200 p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2"><h2 class="font-semibold text-slate-800">Correos sobre este evento</h2><button type="button" @click="ir('difusion')" class="text-sm text-blue-700 hover:underline">Preparar un correo</button></div>
+      {% if r.correos or r.programados %}
+      <ul class="mt-2 divide-y divide-slate-100 text-sm">
+        {% for c in r.programados %}<li class="py-2 flex flex-wrap justify-between gap-x-4"><span class="text-slate-800">{{ c.asunto }}</span><span class="text-slate-500">Sale el {{ c.fecha_envio | fecha_hora }}</span></li>{% endfor %}
+        {% for c in r.correos %}<li class="py-2 flex flex-wrap justify-between gap-x-4"><a href="/comunicaciones/enviados#e-{{ c._id }}" class="text-slate-800 hover:text-blue-700">{{ c.asunto }}</a><span class="text-slate-500">{{ c.fecha | fecha_hora }} · {{ c.total_enviados }} {{ 'de Público' if (c.filtros or {}).get('modo') == 'publico' else 'asociados' }}</span></li>{% endfor %}
+      </ul>
+      {% else %}<p class="text-sm text-slate-500 mt-2">Todavía no sale ninguno desde Comunicaciones.</p>{% endif %}
+    </section>
+    {% endif %}
+  </div>
+
+  <div class="space-y-4">
+    <section class="bg-white rounded-xl border border-slate-200 p-5">
+      <p class="text-3xl font-bold text-slate-900 tabular-nums">{{ r.inscritos }}</p>
+      <p class="text-sm text-slate-500">inscrito{{ '' if r.inscritos == 1 else 's' }}{% if evento.cupo_max %} de {{ evento.cupo_max }} cupos{% endif %}</p>
+      {% if r.asistentes %}<p class="text-sm text-slate-700 mt-3"><strong class="tabular-nums">{{ r.asistentes }}</strong> asistieron ({{ r.pct }} %)</p>{% endif %}
+      {% if captacion and captacion.nuevos %}<p class="text-sm text-slate-700 mt-1"><strong class="tabular-nums">{{ captacion.nuevos }}</strong> son contactos nuevos</p>{% endif %}
+      <button type="button" @click="ir('inscritos')" class="text-sm text-blue-700 hover:underline mt-3">Ver inscritos</button>
+    </section>
+    {% if r.cobrado or r.gastos %}
+    <section class="bg-white rounded-xl border border-slate-200 p-5">
+      <h2 class="font-semibold text-slate-800">Dinero del evento</h2>
+      <dl class="mt-2 text-sm space-y-1">
+        <div class="flex justify-between"><dt class="text-slate-500">Cobrado en la página web</dt><dd class="tabular-nums">{{ r.cobrado | soles }}</dd></div>
+        {% if r.gastos is not none %}<div class="flex justify-between"><dt class="text-slate-500">Gastos</dt><dd class="tabular-nums">{{ r.gastado | soles }}</dd></div>
+        <div class="flex justify-between border-t border-slate-100 pt-1 font-semibold"><dt>Resultado</dt><dd class="tabular-nums">{{ r.resultado | soles }}</dd></div>{% endif %}
+      </dl>
+      {% if r.gastos %}<ul class="mt-3 text-sm space-y-1">{% for g in r.gastos[:8] %}<li class="flex justify-between gap-3"><a href="/egresos/{{ g._id }}" class="text-blue-700 hover:underline truncate">{{ g.concepto }}</a><span class="tabular-nums shrink-0">{{ g.monto | soles }}</span></li>{% endfor %}</ul>{% endif %}
+    </section>
+    {% endif %}
+    {% if r.gastos is not none %}<p class="text-sm text-slate-500">Para ver aquí un gasto, elige este evento al registrarlo en <a href="/egresos/nuevo" class="text-blue-700 hover:underline">Egresos</a>.</p>{% endif %}
+  </div>
+</div>

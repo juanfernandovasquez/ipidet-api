@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Enviados — IPIDET{% endblock %}
+{% block heading %}Comunicaciones{% endblock %}
+{% block content %}
+{% include "_tabs_comunicaciones.html" %}
+<div class="max-w-5xl space-y-6" x-data="enviadosPagina()">
+  {% if por_salir %}
+  <section class="bg-white rounded-xl border border-slate-200">
+    <h2 class="font-semibold text-slate-800 px-4 sm:px-5 pt-4">Por salir</h2>
+    <ul class="divide-y divide-slate-100 mt-2">
+      {% for p in por_salir %}
+      <li class="px-4 sm:px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div class="min-w-0 flex-1 basis-60"><p class="text-sm font-medium text-slate-800 break-words">{{ p.asunto }}</p>
+          <p class="text-sm text-slate-500">{{ p.fecha_envio | fecha_hora }} · {{ p.destinatarios_count }} persona{{ '' if p.destinatarios_count == 1 else 's' }}{% if (p.partes or 1) > 1 %} · día {{ p.parte }} de {{ p.partes }}{% endif %}</p></div>
+        {% if p.estado == 'enviando' %}<span class="badge badge-blue">Enviando</span>{% elif puede('comunicaciones.enviar') %}
+        <button type="button" class="btn-ghost text-sm" @click="cancelar('{{ p._id }}', false)">Cancelar</button>
+        {% if (p.partes or 1) > 1 %}<button type="button" class="text-sm text-red-700 hover:underline" @click="cancelar('{{ p._id }}', true)">Cancelar todos los días</button>{% endif %}{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% for p in no_salieron %}<p class="text-sm text-red-900 bg-red-50 border border-red-200 rounded-xl px-4 py-3">El envío programado «{{ p.asunto }}» del {{ p.fecha_envio | fecha_hora }} no salió{% if p.resultado and p.resultado.error %}: {{ p.resultado.error }}{% endif %}.</p>{% endfor %}
+
+  <section class="bg-white rounded-xl border border-slate-200">
+    <h2 class="font-semibold text-slate-800 px-4 sm:px-5 pt-4">Enviados</h2>
+    {% set cobranza_de = {} %}{% for c in cobranza_resultados %}{% set _ = cobranza_de.update({c.id: c}) %}{% endfor %}
+    {% if enviados %}
+    <div class="divide-y divide-slate-100 mt-2">
+      {% for e in enviados %}
+      <details id="e-{{ e._id }}" data-url="/comunicaciones/enviados/{{ e._id }}" @toggle="abrir($el)">
+        <summary class="px-4 sm:px-5 py-3 cursor-pointer hover:bg-slate-50">
+          <span class="text-sm font-medium text-slate-800 break-words">{{ e.asunto or 'Sin asunto' }}</span>
+          {% if e.cobranza %}<span class="badge badge-amber ml-1">Cobranza</span>{% endif %}{% if e.total_fallidos %}<span class="badge badge-red ml-1">{{ e.total_fallidos }} no salieron</span>{% endif %}
+          <span class="block text-sm text-slate-500">{{ e.fecha | fecha_hora }} · {{ e.total_enviados or 0 }} {{ 'de Público' if e.publico else ('asociado' if e.total_enviados == 1 else 'asociados') }}{% if cobranza_de.get(e._id) %} · {{ cobranza_de[e._id].pagaron }} ya pagaron{% if cobranza_de[e._id].recuperado %}, {{ cobranza_de[e._id].recuperado | soles }} recuperados{% endif %}{% endif %}</span>
+        </summary>
+        <div class="px-4 sm:px-5 pb-5" aria-busy="true"><p class="text-sm text-slate-500"><i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Abriendo…</p></div>
+      </details>
+      {% endfor %}
+    </div>
+    {% else %}<p class="px-5 py-10 text-center text-sm text-slate-500">Todavía no hay envíos. <a href="/comunicaciones" class="text-blue-700 hover:underline">Hacer el primero</a></p>{% endif %}
+  </section>
+</div>
+<script>
+function enviadosPagina() {
+  return {
+    init() { const d = location.hash && document.getElementById(location.hash.slice(1)); if (d) { d.open = true; d.scrollIntoView({ block: 'center' }); } },
+    abrir(el) { const caja = el.querySelector('[aria-busy]'); if (el.open && caja) cargarAparte(caja, el.dataset.url); },
+    async cancelar(id, grupo) {
+      if (!await confirmar(grupo ? '¿Cancelar todos los días que faltan de este envío?' : '¿Cancelar este envío programado?')) return;
+      const r = await fetch('/api/comunicaciones/programados/' + id + '/cancelar' + (grupo ? '?grupo=1' : ''), { method: 'POST' });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok !== false) location.reload(); else avisar(d.error || 'No se pudo cancelar: puede que ya esté saliendo.', 'error');
+    },
+  };
+}
+</script>
+{% endblock %}

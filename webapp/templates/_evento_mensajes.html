@@ -1,0 +1,13 @@
+{# Los correos del evento se escriben solos con su ficha y se envían desde Comunicaciones #}
+{% if is_admin or ve('comunicaciones') %}
+<section class="bg-white rounded-xl border border-slate-200 p-5 mb-5">
+  <h2 class="font-semibold text-slate-800">Escribirles por correo</h2>
+  <p class="text-sm text-slate-500 mt-1">El mensaje sale ya escrito con los datos de la ficha. Lo revisas y lo envías en Comunicaciones.</p>
+  {% set E = evento._id | string %}
+  {% set filas = [('Invitar a los asociados', 'mensaje=invitacion'), ('Invitar a las personas de Público', 'modo=publico&mensaje=invitacion'), ('Recordar a los asociados inscritos', 'evento_id=' ~ E ~ '&evento_relacion=inscrito&mensaje=recordatorio'), ('Recordar a los inscritos de Público', 'modo=publico&zoom_evento_id=' ~ E ~ '&zoom_asistio=&mensaje=recordatorio')]
+     if not r.pasado else [('Agradecer a los asociados que asistieron', 'evento_id=' ~ E ~ '&evento_relacion=asistio&mensaje=gracias'), ('Agradecer a los demás e invitarlos a asociarse', 'modo=publico&zoom_evento_id=' ~ E ~ '&zoom_asistio=true&mensaje=gracias'), ('Compartir la grabación con los asociados', 'mensaje=grabacion'), ('Compartir la grabación con quienes no pudieron ir', 'modo=publico&zoom_evento_id=' ~ E ~ '&zoom_asistio=false&mensaje=grabacion')] %}
+  <div class="grid sm:grid-cols-2 gap-2 mt-3">
+    {% for texto, q in filas %}<a href="/comunicaciones?evento_msj={{ E }}&{{ q }}" class="btn-ghost text-sm justify-start text-left min-h-[44px]"><i class="fa-solid fa-envelope text-slate-400 mr-2"></i>{{ texto }}</a>{% endfor %}
+  </div>
+</section>
+{% endif %}

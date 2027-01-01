@@ -3,12 +3,14 @@
 {% block heading %}Salud del ecosistema{% endblock %}
 {% block header_actions %}
 <form method="get" class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+  <input type="hidden" name="vista" value="registros">
   <label class="text-sm text-slate-500" for="desde">Registros desde</label>
   <input type="date" id="desde" name="desde" class="input text-sm" value="{{ desde }}" onchange="if (this.value) this.form.submit()">
-  {% if desde != por_defecto %}<a href="/salud" class="btn-ghost text-sm">Desde el mes anterior</a>{% endif %}
+  {% if desde != por_defecto %}<a href="/salud?vista=registros" class="btn-ghost text-sm">Desde el mes anterior</a>{% endif %}
 </form>
 {% endblock %}
 {% block content %}
+{% include "_tabs_salud.html" %}
 <p class="text-sm text-slate-500 mb-5 max-w-3xl">Registros a los que les falta el dato que los une con otra parte de la plataforma. Aquí no se
   cambia nada: cada enlace abre la pantalla donde se completa.</p>
 

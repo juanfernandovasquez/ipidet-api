@@ -102,8 +102,6 @@ def _aplicar(rebotes: list[dict]) -> dict:
         if not pdb.email_en_uso(email):
             continue
         hecho = pdb.registrar_rebote(email, r["tipo"], r["motivo"], origen="brevo", cambiar_principal=r["tipo"] == "hard")
-        if r["tipo"] == "hard":
-            pdb.marcar_rebote_campana(email)
         if hecho["socios"] or hecho["publico"]:
             res["inhabilitados" if r["tipo"] == "hard" else "anotados"].append(email)
     for d in marcar:
