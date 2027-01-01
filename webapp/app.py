@@ -233,7 +233,9 @@ import os as _os
 _static_dir = _os.path.join(_os.path.dirname(__file__), "static")
 if _os.path.isdir(_static_dir):
     app.mount("/static", _estaticos.EstaticosConVersion(directory=_static_dir), name="static")
-from webapp import tailwind as _tailwind
+from webapp import formato_correo as _formato_correo, tailwind as _tailwind
+templates.env.filters["correo_recibido"] = lambda t: Markup(_formato_correo.recibido(t))
+templates.env.filters["correo_formato"] = lambda t: Markup(_formato_correo.a_html(t))
 templates.env.globals["tailwind_al_dia"] = _tailwind.al_dia
 templates.env.globals["v_estatico"] = lambda nombre: _estaticos.version(_static_dir, nombre)
 
@@ -5960,11 +5962,30 @@ async def inbox_enviar(request: Request, correo_id: str, respuesta: str = Form("
                              accion="cuenta de respuesta cambiada", usuario=_usuario(request), detalle=desde)
     if doc and firma and firmas_correo.valida(firma, firmas_correo.listar()):
         agente_db.actualizar(correo_id, {"firma": firma})
-    ok, detalle = await _en_hilo(agente_correo.enviar_respuesta, correo_id, respuesta, _usuario(request),
-                                 cc=copias, cco=ocultas)
-    if not ok:
-        agente_db.actualizar(correo_id, {"respuesta_borrador": respuesta.strip()})
-    return _volver(request, "" if ok else correo_id, **({"ok": detalle} if ok else {"error": detalle}))
+    respuesta, usuario = respuesta.replace("\r\n", "\n").strip(), _usuario(request)
+    motivo = agente_correo.no_se_puede_enviar(correo_id, respuesta, copias, ocultas)
+    if doc and doc.get("estado") in ("pendiente", "error"):
+        agente_db.actualizar(correo_id, {"respuesta_borrador": respuesta})     # si algo falla, no se pierde lo escrito
+    return _enviar_aparte(request, correo_id, motivo, "Respondiendo a", lambda d: agente_correo.enviar_respuesta(
+        correo_id, respuesta, usuario, cc=copias, cco=ocultas, doc=d))
+
+
+def _enviar_aparte(request: Request, correo_id: str, motivo: str, titulo: str, enviar) -> RedirectResponse:
+    """Reclama el correo (nadie más lo envía) y lo envía en segundo plano: revisar Gmail y entregarlo puede tardar un minuto."""
+    d = None if motivo else agente_db.reclamar_para_envio(correo_id, _usuario(request))
+    if not d:
+        return _volver(request, correo_id, error=motivo or agente_correo.YA_ATENDIDO)
+
+    def correr():
+        ok, detalle = enviar(d)
+        catalogos.invalidar()
+        if not ok:
+            raise ValueError(detalle)
+        return detalle
+
+    _trabajos.lanzar(f"{titulo} {d.get('de_nombre') or d.get('de_email') or 'un correo'}"[:90], _usuario(request), correr,
+                     enlace=f"/inbox?vista=todos&ver={correo_id}")
+    return _volver(request, ok="Enviando. Puedes seguir con el siguiente: te avisamos aquí si salió.")
 
 
 @app.post("/inbox/{correo_id}/copias")
@@ -5978,6 +5999,14 @@ async def inbox_copias(request: Request, correo_id: str):
         return JSONResponse({"ok": False, "error": "Este correo ya no está por atender"}, status_code=400)
     agente_db.actualizar(correo_id, {"respuesta_cc": copias, "respuesta_cco": ocultas})
     return {"ok": True, "cc": copias, "cco": ocultas, "invalidos": malas + malas_o}
+
+
+@app.post("/inbox/{correo_id}/vista")
+async def inbox_vista(request: Request, correo_id: str):
+    """Cómo llegará la respuesta que se está escribiendo: JSON {borrador, firma} → {html}. No guarda ni envía."""
+    datos = await request.json()
+    html = await _en_hilo(agente_correo.vista_respuesta, correo_id, str(datos.get("borrador") or "")[:20000], str(datos.get("firma") or ""))
+    return {"html": html} if html else JSONResponse({"error": "Ese correo ya no existe"}, status_code=404)
 
 
 @app.post("/inbox/{correo_id}/firma")
@@ -6031,8 +6060,9 @@ async def inbox_reescribir(request: Request, correo_id: str):
 
 @app.post("/inbox/{correo_id}/reenviar")
 async def inbox_reenviar(request: Request, correo_id: str, destino: str = Form(""), nota: str = Form("")):
-    ok, detalle = await _en_hilo(agente_correo.reenviar, correo_id, destino, nota.strip(), _usuario(request))
-    return _volver(request, "" if ok else correo_id, **({"ok": detalle} if ok else {"error": detalle}))
+    usuario = _usuario(request)
+    return _enviar_aparte(request, correo_id, "", "Reenviando el correo de", lambda d: agente_correo.reenviar(
+        correo_id, destino, nota.strip(), usuario, doc=d))
 
 
 @app.post("/inbox/descartar")

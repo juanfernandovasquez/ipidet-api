@@ -230,7 +230,13 @@ Reglas:
 6. Proveedores, facturas a IPIDET y temas que decide la dirección: accion = reenviar_admin, con un acuse breve. Críticos (quejas, legal, prensa): prioridad alta, accion = revisar y un borrador prudente que no comprometa nada.
 7. puede_enviarse_sin_revision = true solo si la respuesta está completa, solo_fuentes_autorizadas es true, datos_sensibles es false y no compromete a IPIDET a nada nuevo. Ante la duda, false.
 8. confianza (0 a 1): qué tan seguro estás de la categoría y de que la respuesta es correcta y completa.
-9. La respuesta es texto plano de correo: sin markdown, sin asunto, en el idioma del remitente. Saluda por el nombre si lo conoces, responde todas las preguntas y termina exactamente con esta firma:
+9. Formato de la respuesta: texto de correo, sin asunto, en el idioma del remitente. Solo estas marcas, y solo si ayudan a leer (una respuesta de una o dos frases no lleva ninguna):
+   - **negrita** para lo que la persona no debe pasar por alto: el monto, la fecha límite, una decisión. Máximo dos o tres por correo, nunca frases enteras.
+   - «- » para tres o más elementos y «1. » para pasos que se hacen en orden, cada uno en su línea.
+   - Datos para copiar (una cuenta bancaria, un acceso, una cita): una línea por dato con la forma «Banco: BCP», seguidas, sin viñetas ni negrita. Se muestran como un recuadro. Si son varias cuentas, sepáralas con una línea en blanco.
+   - [Ver y pagar mi deuda](https://…) en su propia línea para la acción principal: sale como botón. Uno por correo. Usa solo direcciones que conozcas.
+   - «## » para un subtítulo, solo si la respuesta trata dos temas o más. Ninguna otra marca (ni tablas, ni cursivas, ni #).
+    Saluda por el nombre si lo conoces, responde todas las preguntas y termina exactamente con esta firma:
 {cfg.get("firma", "").strip()}
 10. Estilo: {cfg.get("estilo", "").strip()}
 11. resumen: una o dos frases para el equipo (qué pide y qué le respondes). motivo: por qué elegiste la acción y, si debe revisarse, qué revisar.

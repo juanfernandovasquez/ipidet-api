@@ -21,7 +21,7 @@ from bson import ObjectId
 from config import catalogos
 from config.mongo_client import db
 from gmail.client import sin_citas
-from webapp import agente_db, agente_ia, agente_saber
+from webapp import agente_db, agente_ia, agente_saber, formato_correo
 
 logger = logging.getLogger(__name__)
 propuestas_col = db.faqs_propuestas
@@ -280,8 +280,8 @@ def aprender() -> dict:
         ids[n] = str(d["_id"])
         casos.append({"n": n, "tipo": d.get("categoria"), "asunto": agente_saber.anonimo(d.get("asunto"), nombres),
                       "consulta": agente_saber.anonimo(d.get("cuerpo"), nombres, montos)[:700],
-                      "borrador_del_agente": agente_saber.anonimo(d.get("borrador_original"), nombres, montos)[:900],
-                      "respondio_el_equipo": agente_saber.anonimo(d.get("respuesta_enviada"), nombres, montos)[:1500]})
+                      "borrador_del_agente": agente_saber.anonimo(formato_correo.a_texto(d.get("borrador_original") or ""), nombres, montos)[:900],
+                      "respondio_el_equipo": agente_saber.anonimo(formato_correo.a_texto(d.get("respuesta_enviada") or ""), nombres, montos)[:1500]})
     huecos = []
     for d in faltantes:
         n = len(ids) + 1

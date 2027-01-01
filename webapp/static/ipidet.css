@@ -280,3 +280,21 @@ html.cargando::before { opacity: 1; transform: scaleX(.92); transition: transfor
 }
 @keyframes girar { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { html.cargando::before { transition: none; } .guardando::after { animation-duration: 2s; } }
+
+/* ── Un correo para leer o escribir (Cola de emails) ── */
+.correo-leer { font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+.correo-leer p { margin: 0 0 .85em; }
+.correo-leer ul, .correo-leer ol { margin: 0 0 .85em; padding-left: 1.4em; }
+.correo-leer ul { list-style: disc; }
+.correo-leer ol { list-style: decimal; }
+.correo-leer li { margin-bottom: .25em; }
+.correo-leer h3 { font-size: 1.06em; font-weight: 700; margin: 1em 0 .4em; color: #1e3a5f; }
+.correo-leer strong, .correo-leer b { font-weight: 700; }
+.correo-leer a { color: #1d6fb8; text-decoration: underline; }
+.correo-leer > :last-child { margin-bottom: 0; }
+.correo-leer mark { background: #fef3c7; color: #92400e; border-radius: 4px; padding: 0 3px; }
+.correo-editor { min-height: 240px; max-height: 60vh; overflow-y: auto; outline: none; }
+.correo-editor:has(> p:only-child > br:only-child)::before { content: attr(data-vacio); position: absolute; color: #94a3b8; pointer-events: none; }
+.correo-citado { margin-top: 10px; }
+.correo-citado summary { cursor: pointer; font-size: 12.5px; color: #1d6fb8; }
+.correo-citado > div { margin-top: 6px; padding-left: 12px; border-left: 2px solid #d6dad2; font-size: 13.5px; color: #5a665f; }

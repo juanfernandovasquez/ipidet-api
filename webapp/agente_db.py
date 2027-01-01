@@ -257,9 +257,10 @@ def contar_uso_faqs(fuentes: list[str]) -> None:
         db.faqs.update_many({"_id": {"$in": ids}}, {"$inc": {"times_used": 1}, "$set": {"last_used": _ahora()}})
 
 
-VISTAS = {"atender": tuple(catalogos.ESTADOS_CORREO_ABIERTOS),
-          "informativos": tuple(catalogos.ESTADOS_CORREO_ABIERTOS),
-          "respondidos": ("enviado", "enviado_auto", "respondido_gmail", "reenviado"),
+# Lo que está saliendo ya no espera a nadie: va con los respondidos (si falla, vuelve solo a «Por responder»).
+_ABIERTOS = tuple(e for e in catalogos.ESTADOS_CORREO_ABIERTOS if e != "enviando")
+VISTAS = {"atender": _ABIERTOS, "informativos": _ABIERTOS,
+          "respondidos": ("enviando", "enviado", "enviado_auto", "respondido_gmail", "reenviado"),
           "sin_respuesta": ("ignorado", "descartado")}
 # Lo que muestra una fila de la lista. El texto, el hilo, el chat y el borrador se leen al abrir el correo.
 _CAMPOS_LISTA = {"asunto": 1, "de_nombre": 1, "de_email": 1, "fecha": 1, "estado": 1, "categoria": 1, "prioridad": 1,

@@ -401,3 +401,89 @@ function soloCambios(antes, ahora) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) window.pulso(); });
   document.addEventListener('alpine:initialized', () => { if (document.querySelector('aside.sidebar')) setTimeout(window.pulso, 1200); });
 })();
+
+
+/* ── Formato de las respuestas de la Cola de emails ──
+   Entre el texto con marcas que se guarda y lo que se ve en el editor. Mismas marcas que webapp/formato_correo.py. */
+window.formatoCorreo = (function () {
+  const esc = t => t.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const PARTES = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"']*[^\s<>"'.,;:)\]*])|\*\*(?=\S)([^\n]+?)\*\*|(\[\s*COMPLETAR[^\]]*\])/gi;
+  function enLinea(t) {
+    let salida = '', ultimo = 0;
+    for (const m of t.matchAll(PARTES)) {
+      salida += esc(t.slice(ultimo, m.index));
+      if (m[5]) salida += '<mark>' + esc(m[5]) + '</mark>';
+      else if (m[4]) salida += '<strong>' + enLinea(m[4]) + '</strong>';
+      else salida += '<a href="' + esc(m[2] || m[3]) + '">' + (m[1] ? enLinea(m[1]) : esc(m[3])) + '</a>';
+      ultimo = m.index + m[0].length;
+    }
+    return salida + esc(t.slice(ultimo));
+  }
+  const LISTA = /^\s*[-•*]\s+(.+)$/, PASO = /^\s*(\d{1,2})[.)]\s+(.+)$/;
+  const tipo = l => l.startsWith('## ') ? 'h' : LISTA.test(l) ? 'ul' : PASO.test(l) ? 'ol' : 'p';
+  function aHtml(texto) {
+    return (texto || '').replace(/\r\n/g, '\n').trim().split(/\n\s*\n/).map(bloque => {
+      const lineas = bloque.split('\n').filter(l => l.trim());
+      let salida = '', i = 0;
+      while (i < lineas.length) {
+        const k = tipo(lineas[i]); let j = i + 1;
+        while (j < lineas.length && tipo(lineas[j]) === k) j += 1;
+        const g = lineas.slice(i, j);
+        if (k === 'h') salida += g.map(l => '<h3>' + enLinea(l.slice(3)) + '</h3>').join('');
+        else if (k === 'ul') salida += '<ul>' + g.map(l => '<li>' + enLinea(l.match(LISTA)[1]) + '</li>').join('') + '</ul>';
+        else if (k === 'ol') salida += '<ol start="' + Number(g[0].match(PASO)[1]) + '">' + g.map(l => '<li>' + enLinea(l.match(PASO)[2]) + '</li>').join('') + '</ol>';
+        else salida += '<p>' + g.map(enLinea).join('<br>') + '</p>';
+        i = j;
+      }
+      return salida;
+    }).join('') || '<p><br></p>';
+  }
+  function aTexto(raiz) {
+    let out = '';
+    const saltos = n => { out = out.replace(/[ \t]+$/, ''); if (!out) return; const ya = out.match(/\n*$/)[0].length; if (ya < n) out += '\n'.repeat(n - ya); };
+    const hijos = n => n.childNodes.forEach(ver);
+    const dentro = n => { const antes = out; out = ''; hijos(n); const t = out; out = antes; return t; };
+    function ver(n) {
+      if (n.nodeType === 3) { let t = n.nodeValue.replace(/[\s\u00a0]+/g, ' '); if (!out || /\s$/.test(out)) t = t.replace(/^ /, ''); out += t; return; }
+      if (n.nodeType !== 1) return;
+      const e = n.tagName;
+      if (/^(STYLE|SCRIPT|HEAD|META|TITLE|IMG)$/.test(e)) return;
+      if (e === 'BR') { out += '\n'; return; }
+      if (e === 'UL' || e === 'OL') {
+        saltos(2);
+        let num = Number(n.getAttribute('start')) || 1;
+        // Una lista dentro de otra (pasa al pegar) sigue como elementos de la misma.
+        const elementos = l => [...l.children].flatMap(li => {
+          const sub = [...li.querySelectorAll('ul,ol')].filter(x => !x.parentElement.closest('ul,ol') || x.parentElement.closest('ul,ol') === l);
+          const propio = li.cloneNode(true); propio.querySelectorAll('ul,ol').forEach(x => x.remove());
+          return [propio, ...sub.flatMap(elementos)];
+        });
+        elementos(n).forEach(li => {
+          const t = dentro(li).replace(/\s*\n\s*/g, ' ').replace(/^(- |\d+\. )/, '').trim();
+          if (t) { saltos(1); out += (e === 'UL' ? '- ' : (num++) + '. ') + t; }
+        });
+        saltos(2); return;
+      }
+      if (/^H[1-6]$/.test(e)) { const t = dentro(n).replace(/\*\*|\n/g, ' ').replace(/ +/g, ' ').trim(); saltos(2); if (t) out += '## ' + t; saltos(2); return; }
+      if (/^(P|BLOCKQUOTE|TABLE)$/.test(e)) { saltos(2); hijos(n); saltos(2); return; }
+      if (/^(DIV|TR|SECTION|ARTICLE|LI)$/.test(e)) { saltos(1); hijos(n); saltos(1); return; }
+      if (/^T[DH]$/.test(e)) { hijos(n); out += ' '; return; }
+      if (e === 'A' && /^https?:\/\//i.test(n.getAttribute('href') || '')) {
+        const url = n.getAttribute('href').replace(/\)/g, '%29'), t = dentro(n).replace(/[\[\]\n*]/g, ' ').replace(/ +/g, ' ').trim();
+        if (t) out += t === url ? url : '[' + t + '](' + url + ')';
+        return;
+      }
+      const peso = n.style && n.style.fontWeight, normal = peso && (peso === 'normal' || Number(peso) < 600);
+      if (((e === 'B' || e === 'STRONG') && !normal) || peso === 'bold' || Number(peso) >= 600) {
+        const t = dentro(n);
+        if (/\*\*|^(- |## )/m.test(t)) { out += t; return; }
+        out += t.split('\n').map(l => l.trim() ? l.match(/^\s*/)[0] + '**' + l.trim() + '**' + l.match(/\s*$/)[0] : l).join('\n');
+        return;
+      }
+      hijos(n);
+    }
+    hijos(raiz);
+    return out.replace(/\*\*(\s*)\*\*/g, '$1').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  return { aHtml, aTexto, enLinea };
+})();

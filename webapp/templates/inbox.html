@@ -199,13 +199,14 @@
 
     Alpine.data('correoCard', (id) => ({
       id, hilo: false, persona: false, verFirma: false, borrador: '', instruccion: '', faltantes: [], chat: [],
-      reenviando: false, cargando: false, enviando: false, archivos: [], subiendo: false,
+      vista: '', rango: null, reenviando: false, cargando: false, enviando: false, archivos: [], subiendo: false,
       cc: '', cco: '', todos: [], copias: false,
       firma: '', firmaManual: false, desde: '', FIRMAS,
       iniciar(d) {
         this.borrador = d.borrador; this.firma = d.firma; this.firmaManual = !!d.firmaManual; this.desde = d.desde;
         this.faltantes = JSON.parse(d.faltantes).map(x => ({ dato: x, respuesta: '' }));
         this.chat = JSON.parse(d.chat); this.archivos = JSON.parse(d.archivos); this.todos = JSON.parse(d.todos);
+        this.$nextTick(() => this.pintar());
         this.cc = d.cc; this.cco = d.cco; this.copias = !!(d.cc || d.cco);
       },
       // El formulario de Público se pide la primera vez que se abre.
@@ -288,20 +289,75 @@
           this.subiendo = false;
         }
       },
-      // La marca va en su propia línea, donde quedó el cursor (o al final si nunca se tocó el texto).
-      insertar(marca) {
-        const t = this.$refs.respuesta;
-        const pos = t && t.selectionStart != null && t.dataset.tocado ? t.selectionStart : this.borrador.length;
-        const antes = this.borrador.slice(0, pos), despues = this.borrador.slice(pos);
-        const texto = (antes && !antes.endsWith('\n') ? '\n' : '') + marca + (despues.startsWith('\n') ? '' : '\n');
-        this.borrador = antes + texto + despues;
-        this.$nextTick(() => { if (t) { t.focus(); t.setSelectionRange(pos + texto.length, pos + texto.length); t.dataset.tocado = '1'; } });
+      // El editor muestra el formato; `borrador` guarda el texto con marcas (webapp/formato_correo.py). Si nadie escribe, no cambia.
+      pintar() { const e = this.$refs.respuesta; if (e) { e.innerHTML = formatoCorreo.aHtml(this.borrador); this.rango = null; } this.vista = ''; },
+      escribio() { this.borrador = formatoCorreo.aTexto(this.$refs.respuesta); this.recordar(); },
+      recordar() {
+        const s = getSelection(), e = this.$refs.respuesta;
+        if (s.rangeCount && e.contains(s.anchorNode)) this.rango = s.getRangeAt(0).cloneRange();
       },
+      volver() {
+        const e = this.$refs.respuesta, s = getSelection();
+        if (s.rangeCount && e.contains(s.anchorNode) && document.activeElement === e) return;
+        e.focus();
+        if (!this.rango || !e.contains(this.rango.startContainer)) { this.rango = document.createRange(); this.rango.selectNodeContents(e); this.rango.collapse(false); }
+        s.removeAllRanges(); s.addRange(this.rango);
+      },
+      formato(cmd, valor) {
+        this.volver();
+        document.execCommand('defaultParagraphSeparator', false, 'p');
+        const e = this.$refs.respuesta, s = getSelection(), soloCursor = s.isCollapsed;
+        const letras = () => { const r = document.createRange(); r.selectNodeContents(e); r.setEnd(s.anchorNode, s.anchorOffset); return r.toString().length; };
+        const antes = letras();
+        document.execCommand(cmd, false, valor);
+        // Al volver lista una línea, Chrome manda el cursor al inicio: se devuelve a donde estaba.
+        if (soloCursor && /List$|formatBlock/.test(cmd) && letras() < antes) {
+          const textos = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+          for (let n = textos.nextNode(), van = 0; n; van += n.length, n = textos.nextNode())
+            if (van + n.length >= antes) { s.collapse(n, antes - van); break; }
+        }
+        this.escribio();
+      },
+      subtitulo() {
+        this.volver();
+        const n = getSelection().anchorNode, el = n && (n.nodeType === 1 ? n : n.parentElement);
+        this.formato('formatBlock', el && el.closest('h3') ? 'p' : 'h3');
+      },
+      async enlace() {
+        this.recordar();
+        const elegido = this.rango ? this.rango.toString().trim() : '';
+        const url = ((await solicitar('Dirección del enlace', 'https://')) || '').trim();
+        if (!url || url === 'https://') return;
+        if (!/^https?:\/\/[^\s)]+$/.test(url)) { avisar('Escribe una dirección que empiece con https://', 'error'); return; }
+        const texto = elegido || ((await solicitar('Texto que se verá', 'Ver más')) || url).trim();
+        this.formato('insertHTML', formatoCorreo.enLinea(`[${texto.replace(/[\[\]\n]/g, ' ')}](${url})`));
+      },
+      async verVista() {
+        if (this.vista) { this.vista = ''; return; }
+        try {
+          const r = await fetch(`/inbox/${id}/vista`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ borrador: this.borrador, firma: this.firma }) });
+          const res = await r.json();
+          if (!r.ok) throw new Error(res.error || 'No se pudo mostrar');
+          const m = this.$refs.marco;
+          m.onload = () => { const d = m.contentDocument; if (d && d.body) m.style.height = Math.min(900, Math.max(300, d.documentElement.scrollHeight)) + 'px'; };
+          this.vista = res.html;
+        } catch (e) { avisar(e.message, 'error'); }
+      },
+      // La marca de una imagen va donde quedó el cursor (o al final si nunca se tocó el texto).
+      insertar(marca) { this.vista = ''; this.$nextTick(() => this.formato('insertText', marca)); },
       async pegar(e) {
-        const imagenes = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/'));
-        if (!imagenes.length) return;
+        const html = e.clipboardData?.getData('text/html'), texto = e.clipboardData?.getData('text/plain');
+        const imagenes = texto ? [] : [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/'));
         e.preventDefault();
-        e.target.dataset.tocado = '1';
+        if (!imagenes.length) {     // de otro correo o de Word: se conserva solo el formato que usamos
+          if (!html && !texto) return;
+          const limpio = html ? formatoCorreo.aTexto(new DOMParser().parseFromString(html, 'text/html').body) : texto;
+          this.recordar();
+          if (/\n/.test(limpio)) this.formato('insertHTML', formatoCorreo.aHtml(limpio));
+          else this.formato('insertHTML', formatoCorreo.enLinea(limpio));
+          return;
+        }
         for (const item of imagenes) {
           const f = item.getAsFile();
           const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
@@ -314,7 +370,7 @@
         this.archivos = this.archivos.filter(x => x.id !== a.id);
         if (a.tipo === 'imagen') {
           const marca = new RegExp('\\n?\\[\\s*imagen\\s*:\\s*' + escaparRegex(a.nombre) + '\\s*\\]', 'gi');
-          this.borrador = this.borrador.replace(marca, '');
+          this.borrador = this.borrador.replace(marca, ''); this.pintar();
         }
       },
       // Un turno de la conversación: datos completados y/o una indicación. El agente rehace el borrador.
@@ -328,7 +384,7 @@
           });
           const res = await r.json();
           if (!r.ok || !res.ok) throw new Error(res.error || 'No se pudo rehacer el borrador');
-          this.borrador = res.respuesta;
+          this.borrador = res.respuesta; this.pintar();
           this.chat = res.chat || this.chat;
           this.faltantes = (res.datos_faltantes || []).map(d => ({ dato: d, respuesta: '' }));
           this.instruccion = '';

@@ -23,6 +23,8 @@ import json
 import logging
 import os
 import re
+import smtplib
+import time
 import urllib.error
 import urllib.request
 import base64
@@ -41,7 +43,7 @@ from config.settings import (
 )
 from gmail.client import GmailClient, detectar_automatico, email_de, parsear
 from webapp import (agente_aprendizaje, agente_consultas, agente_contexto, agente_db, agente_ia, agente_saber,
-                    firmas_correo, mailer)
+                    firmas_correo, formato_correo, mailer)
 
 logger = logging.getLogger("agente_correo")
 
@@ -869,19 +871,6 @@ def _verificar_respondidos_en_gmail(gmail: GmailClient, principal: bool) -> None
 MARCA_IMAGEN = re.compile(r"\[\s*imagen\s*:\s*([^\]\n]+?)\s*\]", re.I)
 
 
-def _cuerpo_html(texto: str, imagenes: dict[str, str]) -> str:
-    """Texto plano a HTML; cada [imagen: nombre] pasa a <img> con la dirección pública de la imagen."""
-    partes, ultimo = [], 0
-    for m in MARCA_IMAGEN.finditer(texto):
-        partes.append(_html.escape(texto[ultimo:m.start()]).replace("\n", "<br>\n"))
-        url = imagenes.get(m.group(1).strip().lower())
-        partes.append(f'<img src="{_html.escape(url)}" alt="{_html.escape(m.group(1).strip())}" '
-                      'style="max-width:100%;height:auto;display:block;margin:8px 0">' if url else _html.escape(m.group(0)))
-        ultimo = m.end()
-    partes.append(_html.escape(texto[ultimo:]).replace("\n", "<br>\n"))
-    return "".join(partes)
-
-
 def imagenes_faltantes(texto: str, archivos: list[dict]) -> list[str]:
     """Marcas [imagen: …] del texto sin una imagen cargada (se borró o se escribió a mano)."""
     nombres = {a["nombre"].lower() for a in archivos if a["tipo"] == "imagen"}
@@ -889,16 +878,26 @@ def imagenes_faltantes(texto: str, archivos: list[dict]) -> list[str]:
 
 
 def _html_respuesta(texto: str, doc: dict, imagenes: dict[str, str] | None = None, firma: str = "") -> str:
-    cuerpo = _cuerpo_html(texto, imagenes or {})
+    """El mismo marco de las Comunicaciones. El logo va una sola vez: arriba o, si la firma ya lo trae, en la firma."""
     fecha = agente_contexto.fecha_lima(doc.get("fecha"), "%d/%m/%Y %H:%M")
     original = _html.escape((doc.get("cuerpo") or "")[:4000]).replace("\n", "<br>\n")
-    return (
-        '<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2937">'
-        f"{cuerpo}</div>{'<br>' + firma if firma else ''}<br>"
-        f'<div style="font-family:Arial,sans-serif;font-size:13px;color:#6b7280">El {fecha}, {_html.escape(doc.get("de", ""))} escribió:</div>'
-        f'<blockquote style="margin:4px 0 0 4px;padding-left:10px;border-left:2px solid #d1d5db;color:#6b7280;'
-        f'font-family:Arial,sans-serif;font-size:13px">{original}</blockquote>'
-    )
+    cita = (f'<div class="gmail_quote" style="font-family:Arial,sans-serif;font-size:13px;color:#6b7280;padding:16px 8px 0;word-break:break-word;overflow-wrap:anywhere">'
+            f'El {fecha}, {_html.escape(doc.get("de", ""))} escribió:'
+            f'<blockquote class="gmail_quote" style="margin:4px 0 0 4px;padding-left:10px;border-left:2px solid #d1d5db">{original}</blockquote></div>')
+    return mailer._base_html(
+        f'<div style="font-size:15px;line-height:1.6;color:#1e293b">{formato_correo.a_html(texto, imagenes)}</div>{firma}',
+        logo=bool(logo_firma()) and "<img" not in firma, despues=cita)
+
+
+def vista_respuesta(correo_id: str, texto: str, firma: str) -> str:
+    """Cómo llegará la respuesta que se está escribiendo. No guarda ni envía nada."""
+    doc = agente_db.get_correo(correo_id)
+    if not doc:
+        return ""
+    firmas = firmas_correo.listar()
+    firmado = firmas_correo.aplicar(texto, firma if firmas_correo.valida(firma, firmas) else firmas_correo.EQUIPO, firmas, logo_firma())
+    imagenes = {a["nombre"].lower(): a["url"] for a in agente_db.archivos_de(correo_id) if a["tipo"] == "imagen"}
+    return _html_respuesta(firmado["cuerpo"], doc, imagenes, firmado["html"])
 
 
 def logo_firma() -> str:
@@ -911,7 +910,7 @@ def _texto_respuesta(texto: str, doc: dict, firma: str = "") -> str:
     fecha = agente_contexto.fecha_lima(doc.get("fecha"), "%d/%m/%Y %H:%M")
     cita = "\n".join(f"> {l}" for l in (doc.get("cuerpo") or "")[:4000].splitlines())
     cierre = f"\n\n{firma}" if firma else ""
-    return f"{texto.rstrip()}{cierre}\n\nEl {fecha}, {doc.get('de', '')} escribió:\n{cita}\n"
+    return f"{formato_correo.a_texto(texto).rstrip()}{cierre}\n\nEl {fecha}, {doc.get('de', '')} escribió:\n{cita}\n"
 
 
 def _enviar_por_brevo(msg, html: str, texto: str, adjuntos: list[dict] | None = None) -> str:
@@ -962,15 +961,23 @@ def _llamar_brevo(msg, html: str, texto: str, adjuntos: list[dict] | None, remit
         raise RuntimeError(f"Brevo {exc.code}: {exc.read().decode('utf-8', errors='replace')[:300]}") from exc
 
 
+# Render bloquea el SMTP: cada intento esperaba 20 s para nada. Tras un fallo de conexión se va directo a Brevo un rato.
+_SMTP = {"cerrado_hasta": 0.0}
+
+
 def _despachar(gmail: GmailClient, msg, html: str, texto: str, adjuntos: list[dict] | None = None) -> tuple[str, str]:
     """Envía por Gmail; si falla, por Brevo y guarda copia en Enviados. Devuelve (canal, remitente real).
 
     `adjuntos` ([{nombre, datos}]) ya van dentro de `msg` para Gmail; a Brevo se le pasan aparte.
     """
     try:
+        if time.monotonic() < _SMTP["cerrado_hasta"]:
+            raise ConnectionError("sin conexión con el SMTP de Gmail hace poco")
         gmail.enviar(msg)
         return "gmail", gmail.address
     except Exception as error_gmail:
+        if isinstance(error_gmail, OSError) and not isinstance(error_gmail, smtplib.SMTPException) and time.monotonic() >= _SMTP["cerrado_hasta"]:
+            _SMTP["cerrado_hasta"] = time.monotonic() + 6 * 3600
         logger.warning("SMTP de Gmail no disponible (%s); se usa Brevo", error_gmail)
         try:
             remitente = _enviar_por_brevo(msg, html, texto, adjuntos)
@@ -1005,19 +1012,30 @@ def copias_del_original(doc: dict) -> list[str]:
     return [e for e in dict.fromkeys((doc.get("para") or []) + (doc.get("cc") or [])) if e and e not in excluir]
 
 
+YA_ATENDIDO = "Este correo ya fue atendido por otra persona."
+
+
+def no_se_puede_enviar(correo_id: str, texto: str, cc: list[str], cco: list[str]) -> str:
+    """Lo que la persona debe corregir antes de enviar, o "". Es rápido: no consulta Gmail."""
+    if not firmas_correo.sin_firma(texto):
+        return "La respuesta está vacía."
+    if _MARCADOR.search(texto):
+        return "La respuesta todavía tiene marcadores [COMPLETAR …]."
+    if len(cc) + len(cco) > MAX_COPIAS:
+        return f"Son demasiadas copias: el máximo es {MAX_COPIAS} entre CC y CCO."
+    faltan = imagenes_faltantes(texto, agente_db.archivos_de(correo_id)) if MARCA_IMAGEN.search(texto) else []
+    return f"Falta cargar la imagen: {', '.join(faltan)}. Insértala de nuevo o borra la marca [imagen: …]." if faltan else ""
+
+
 def enviar_respuesta(correo_id: str, texto: str, usuario: str, automatico: bool = False,
                      gmail: GmailClient | None = None, cc: list[str] | None = None,
-                     cco: list[str] | None = None) -> tuple[bool, str]:
-    """`cc` / `cco`: copias y copias ocultas. Si no se pasan (Telegram), se usan las que el equipo
+                     cco: list[str] | None = None, doc: dict | None = None) -> tuple[bool, str]:
+    """`doc`: el correo, si quien llama ya lo reclamó (la cola lo reclama y envía en segundo plano). `cc` / `cco`: copias y copias ocultas. Si no se pasan (Telegram), se usan las que el equipo
     guardó en el borrador. Las automáticas solo llevan la de la asistente del socio, si él lo pidió.
     La firma la pone `firmas_correo`: la elegida en el correo o la de la cuenta desde la que sale; lo automático,
     siempre la general."""
     texto = (texto or "").strip()
     firmas = firmas_correo.listar()
-    if not firmas_correo.sin_firma(texto, firmas):
-        return False, "La respuesta está vacía."
-    if _MARCADOR.search(texto):
-        return False, "La respuesta todavía tiene marcadores [COMPLETAR …]."
     if not automatico and (cc is None or cco is None):
         guardado = agente_db.get_correo(correo_id) or {}
         cc = (guardado.get("respuesta_cc") or []) if cc is None else cc
@@ -1027,15 +1045,14 @@ def enviar_respuesta(correo_id: str, texto: str, usuario: str, automatico: bool 
         cc, cco = asistentes.sumar_copias((agente_db.get_correo(correo_id) or {}).get("de_email") or "", None) or [], []
     else:
         cc, cco = list(cc or []), list(cco or [])
-    if len(cc) + len(cco) > MAX_COPIAS:
-        return False, f"Son demasiadas copias: el máximo es {MAX_COPIAS} entre CC y CCO."
+    if doc is None:
+        motivo = no_se_puede_enviar(correo_id, texto, cc, cco)
+        if motivo:
+            return False, motivo
+        doc = agente_db.reclamar_para_envio(correo_id, usuario)
+        if not doc:
+            return False, YA_ATENDIDO
     archivos = agente_db.archivos_de(correo_id, con_datos=True)
-    faltan = imagenes_faltantes(texto, archivos)
-    if faltan:
-        return False, f"Falta cargar la imagen: {', '.join(faltan)}. Insértala de nuevo o borra la marca [imagen: …]."
-    doc = agente_db.reclamar_para_envio(correo_id, usuario)
-    if not doc:
-        return False, "Este correo ya fue atendido por otra persona."
     # Última revisión antes de enviar: ¿alguien lo contestó directamente en Gmail? Entonces no sale dos veces.
     fuera = respondido_fuera(doc)
     if fuera:
@@ -1097,11 +1114,12 @@ def enviar_respuesta(correo_id: str, texto: str, usuario: str, automatico: bool 
     return True, "Respuesta enviada."
 
 
-def reenviar(correo_id: str, destino: str, nota: str, usuario: str) -> tuple[bool, str]:
+def reenviar(correo_id: str, destino: str, nota: str, usuario: str, doc: dict | None = None) -> tuple[bool, str]:
+    """`doc`: el correo, si quien llama ya lo reclamó."""
     destino = (destino or ADMIN_FORWARD_EMAIL).strip()
-    doc = agente_db.reclamar_para_envio(correo_id, usuario)
+    doc = doc or agente_db.reclamar_para_envio(correo_id, usuario)
     if not doc:
-        return False, "Este correo ya fue atendido por otra persona."
+        return False, YA_ATENDIDO
     try:
         gmail = _gmail(cuenta_de(doc))
         raw = gmail.original(doc["gm_msgid"]) if doc.get("gm_msgid") else None
@@ -1228,7 +1246,7 @@ def sugerir_faq(correo_id: str) -> bool:
              "respuesta": (f.get("answer") or "")[:800], "autorizada": bool(f.get("autorizada"))}
             for f in agente_db.db.faqs.find({"active": True}).limit(80)]
     try:
-        datos, uso = agente_ia.sugerir_faq(doc.get("cuerpo") or "", doc["respuesta_enviada"], aportes, faqs)
+        datos, uso = agente_ia.sugerir_faq(doc.get("cuerpo") or "", formato_correo.a_texto(doc["respuesta_enviada"]), aportes, faqs)
     except agente_ia.AgenteIAError as e:
         logger.warning("No se pudo sugerir una FAQ para %s: %s", correo_id, e)
         return False
@@ -1337,7 +1355,7 @@ def avisar_telegram(doc: dict | None) -> None:
     if borrador:
         firmas = firmas_correo.listar()
         clave = firmas_correo.de_correo(doc, cuenta_respuesta(doc), firmas)
-        borrador = firmas_correo.aplicar(borrador, clave, firmas)["cuerpo"]
+        borrador = formato_correo.a_texto(firmas_correo.aplicar(borrador, clave, firmas)["cuerpo"])
         firma = f"\n🖋 Firma: {firmas_correo.nombre_de(clave, firmas)}"
     quien = ("Socio" if doc.get("member_id") else "Posible socio (por nombre, sin verificar)"
              if doc.get("posible_member_id") else "No es socio")
@@ -1376,7 +1394,7 @@ def avisar_telegram_enviado_solo(doc: dict | None) -> None:
     fuentes = ", ".join((doc.get("fuentes_titulos") or {}).values()) or "—"
     texto = (
         f"🤖 Respondido por el agente\nDe: {doc.get('de')}\nAsunto: {doc.get('asunto')}\n"
-        f"Fuentes: {fuentes}\n\n{(doc.get('respuesta_enviada') or '')[:3000]}"
+        f"Fuentes: {fuentes}\n\n{formato_correo.a_texto(doc.get('respuesta_enviada') or '')[:3000]}"
     )
     _tg("sendMessage", chat_id=TELEGRAM_CHAT_ID, text=texto[:4000], reply_markup=_teclado(doc, "🤖 Enviado solo"),
         disable_web_page_preview="true")

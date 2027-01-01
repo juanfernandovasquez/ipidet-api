@@ -66,12 +66,12 @@
       {% for m in c.hilo_previo %}
       <div class="rounded-lg border border-slate-200 p-3">
         <p class="text-xs text-slate-500 mb-1">{{ m.de }} · {{ m.fecha | fecha_hora_lima }}</p>
-        <div class="text-sm text-slate-700 whitespace-pre-wrap break-words max-h-48 overflow-y-auto">{{ m.texto }}</div>
+        <div class="correo-leer text-sm text-slate-700 max-h-48 overflow-y-auto">{{ m.texto | correo_recibido }}</div>
       </div>
       {% endfor %}
     </div>
     {% endif %}
-    <div class="rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-800 whitespace-pre-wrap break-words max-h-72 overflow-y-auto leading-relaxed">{{ c.cuerpo or ('(El texto se borró para ahorrar espacio: era un correo automático. Ábrelo en Gmail si lo necesitas.)' if c.texto_borrado else '(sin texto)') }}</div>
+    <div class="correo-leer rounded-lg bg-slate-50 px-4 py-3 text-slate-800 max-h-96 overflow-y-auto">{{ (c.cuerpo or ('(El texto se borró para ahorrar espacio: era un correo automático. Ábrelo en Gmail si lo necesitas.)' if c.texto_borrado else '(sin texto)')) | correo_recibido }}</div>
     {% if c.adjuntos %}
     <ul class="mt-2 flex flex-wrap gap-2">
       {% for a in c.adjuntos %}
@@ -122,9 +122,21 @@
           <input name="cc" x-model="cc" x-ref="cc" @change="guardarCopias()" class="input w-full text-sm" placeholder="CC: correos separados por comas" aria-label="CC" autocomplete="email">
           <input name="cco" x-model="cco" @change="guardarCopias()" class="input w-full text-sm" placeholder="CCO (copia oculta)" aria-label="CCO" autocomplete="email">
         </div>
-        <textarea id="r-{{ cid }}" name="respuesta" rows="12" x-model="borrador" x-ref="respuesta" @paste="pegar($event)" @click="$el.dataset.tocado = '1'" @keyup="$el.dataset.tocado = '1'"
-                  class="w-full resize-y border-0 bg-transparent px-3 py-2 text-sm leading-relaxed focus:outline-none focus:ring-0" placeholder="Escribe la respuesta…" aria-label="Respuesta"></textarea>
-        <div x-show="verFirma" x-cloak class="px-3 pb-2">
+        <div class="flex flex-wrap items-center gap-1 border-b border-slate-100 px-2 py-1.5">
+          {% set b = 'h-8 min-w-8 px-2 rounded text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-40' %}
+          <button type="button" class="{{ b }} font-bold" :disabled="!!vista" @mousedown.prevent="formato('bold')" title="Negrita (Ctrl+B)" aria-label="Negrita">N</button>
+          <button type="button" class="{{ b }}" :disabled="!!vista" @mousedown.prevent="formato('insertUnorderedList')" title="Lista" aria-label="Lista"><i class="fa-solid fa-list-ul" aria-hidden="true"></i></button>
+          <button type="button" class="{{ b }}" :disabled="!!vista" @mousedown.prevent="formato('insertOrderedList')" title="Pasos numerados" aria-label="Pasos numerados"><i class="fa-solid fa-list-ol" aria-hidden="true"></i></button>
+          <button type="button" class="{{ b }}" :disabled="!!vista" @mousedown.prevent="subtitulo()" title="Subtítulo" aria-label="Subtítulo"><i class="fa-solid fa-heading" aria-hidden="true"></i></button>
+          <button type="button" class="{{ b }}" :disabled="!!vista" @mousedown.prevent @click="enlace()" title="Enlace (solo en su línea, sale como botón)" aria-label="Enlace"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
+          <button type="button" class="{{ b }}" :disabled="!!vista" @mousedown.prevent="formato('removeFormat')" title="Quitar formato" aria-label="Quitar formato"><i class="fa-solid fa-text-slash" aria-hidden="true"></i></button>
+          <button type="button" class="ml-auto h-8 rounded px-2 text-sm text-blue-600 hover:bg-slate-100" @click="verVista()"><i class="fa-solid mr-1" :class="vista ? 'fa-pen' : 'fa-eye'" aria-hidden="true"></i><span x-text="vista ? 'Seguir escribiendo' : 'Ver cómo llega'">Ver cómo llega</span></button>
+        </div>
+        <input type="hidden" name="respuesta" :value="borrador">
+        <div id="r-{{ cid }}" x-ref="respuesta" x-show="!vista" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Respuesta" data-vacio="Escribe la respuesta…"
+             class="correo-leer correo-editor px-4 py-3 text-slate-800" @input="escribio()" @paste="pegar($event)" @keyup="recordar()" @mouseup="recordar()"></div>
+        <iframe x-show="vista" x-cloak x-ref="marco" sandbox="allow-same-origin" title="Cómo llega la respuesta" class="block w-full border-0 bg-slate-50" style="height:420px" :srcdoc="vista"></iframe>
+        <div x-show="verFirma && !vista" x-cloak class="px-3 pb-2">
           <div x-show="vistaFirma" x-html="vistaFirma" class="overflow-x-auto"></div>
           <p x-show="firma === 'equipo'" class="text-sm text-slate-800 whitespace-pre-line" x-text="FIRMAS.general"></p>
         </div>
@@ -207,7 +219,7 @@
       {% if c.adjuntos_enviados %}· con {% for a in c.adjuntos_enviados %}{{ a.nombre }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}
     </p>
     {% if c.respuesta_enviada %}
-    <div class="rounded-lg border border-green-200 bg-green-50/50 px-4 py-3 text-sm text-slate-800 whitespace-pre-wrap break-words">{{ c.respuesta_enviada }}</div>
+    <div class="correo-leer rounded-lg border border-slate-200 bg-white px-4 py-3 text-slate-800">{{ c.respuesta_enviada | correo_formato }}</div>
     {% set fs = c.faq_sugerida or {} %}
     {% if fs.estado == 'propuesta' %}<p class="text-sm"><a href="/faqs" class="text-blue-600 hover:underline">El agente propuso una FAQ con esta respuesta</a></p>
     {% elif fs.faq_id %}<p class="text-sm"><a href="/faqs#faq-{{ fs.faq_id }}" class="text-blue-600 hover:underline">Quedó en la FAQ «{{ fs.pregunta }}»</a></p>

@@ -414,7 +414,12 @@ async def send_bulk(mensajes: list[dict],
 
 # ── Plantillas ────────────────────────────────────────────────────────────────
 
-def _base_html(contenido: str, disclaimer: bool = True) -> str:
+def _base_html(contenido: str, disclaimer: bool = True, logo: bool = True, despues: str = "") -> str:
+    """`logo=False` omite la cabecera (una firma que ya lo trae); `despues` va bajo el recuadro (el correo que se responde)."""
+    cabecera = f"""<tr><td style="background:#ffffff;padding:20px 32px;border-bottom:1px solid #e2e8f0">
+          <img src="{logo_src()}" alt="IPIDET" height="38"
+               style="display:block;border:0;outline:none;max-width:200px">
+        </td></tr>""" if logo else ""
     return f"""
 <!DOCTYPE html>
 <html lang="es">
@@ -427,10 +432,7 @@ def _base_html(contenido: str, disclaimer: bool = True) -> str:
         <!-- Barra de color superior -->
         <tr><td style="background:#1e3a5f;height:6px;font-size:0;line-height:0">&nbsp;</td></tr>
         <!-- Header con logo -->
-        <tr><td style="background:#ffffff;padding:20px 32px;border-bottom:1px solid #e2e8f0">
-          <img src="{logo_src()}" alt="IPIDET" height="38"
-               style="display:block;border:0;outline:none;max-width:200px">
-        </td></tr>
+        {cabecera}
         <!-- Body -->
         <tr><td class="cuerpo" style="padding:32px">
           {contenido}
@@ -442,7 +444,7 @@ def _base_html(contenido: str, disclaimer: bool = True) -> str:
           </p>
         </td></tr>
       </table>
-    </td></tr>
+    </td></tr>{f'<tr><td align="center"><table width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px"><tr><td>{despues}</td></tr></table></td></tr>' if despues else ""}
   </table>
 </body>
 </html>"""
