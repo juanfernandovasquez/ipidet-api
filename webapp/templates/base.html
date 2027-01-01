@@ -54,7 +54,7 @@
 <a href="{{ href }}" data-nombre="{{ nombre }}" data-titulo="{{ nombre }}" class="sidebar-link {{ 'active' if activo }}" {% if activo %}aria-current="page"{% endif %}>
   <i class="{{ icono }}" aria-hidden="true"></i>
   <span class="sidebar-texto flex-1 truncate">{{ nombre }}</span>
-  {% if contador %}<span class="sidebar-contador text-[10px] bg-red-600 text-white px-1.5 py-0.5 rounded-full font-bold">{{ contador }}</span>{% endif %}
+  <span class="sidebar-contador text-[10px] bg-red-600 text-white px-1.5 py-0.5 rounded-full font-bold" data-contador="{{ href }}"{% if not contador %} hidden{% endif %}>{{ contador or '' }}</span>
 </a>
 {% endmacro %}
 <body class="bg-slate-50 text-slate-800 min-h-screen font-sans" data-flash="{{ flash or '' }}">
@@ -285,6 +285,24 @@
                 x-text="$store.dialogo.peligro ? 'Sí, continuar' : 'Aceptar'"></button>
       </div>
     </form>
+  </div>
+
+  <!-- Lo que sigue en segundo plano (webapp/trabajos.py): se ve en todas las pantallas -->
+  <div x-data x-show="$store.trabajos.lista.length" x-cloak role="status" class="fixed bottom-4 left-4 right-4 sm:right-auto lg:left-64 z-[85] sm:w-80 space-y-2">
+    <template x-for="t in $store.trabajos.lista" :key="t.id">
+      <div class="bg-white border rounded-xl shadow-lg px-4 py-3 text-sm" :class="t.estado === 'error' ? 'border-red-300' : 'border-slate-200'">
+        <div class="flex items-start gap-2.5">
+          <i class="fa-solid mt-0.5" :class="{ en_curso: 'fa-circle-notch fa-spin text-slate-500', listo: 'fa-circle-check text-green-700', error: 'fa-circle-exclamation text-red-600' }[t.estado]" aria-hidden="true"></i>
+          <div class="min-w-0 flex-1">
+            <p class="font-medium text-slate-800 break-words" x-text="t.titulo + (t.estado === 'en_curso' && t.total ? ' · ' + t.hecho + ' de ' + t.total : '')"></p>
+            <p x-show="t.texto" class="text-slate-600 break-words mt-0.5" x-text="t.texto"></p>
+            <a x-show="t.estado !== 'en_curso' && t.enlace" :href="t.enlace" @click="$store.trabajos.visto(t.id)" class="inline-block text-blue-700 hover:underline mt-1">Ver</a>
+          </div>
+          <button type="button" x-show="t.estado !== 'en_curso'" @click="$store.trabajos.visto(t.id)" class="text-slate-400 hover:text-slate-700 p-1 -m-1" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div x-show="t.estado === 'en_curso' && t.total" class="h-1 rounded-full bg-slate-100 mt-2 overflow-hidden"><div class="h-full bg-brand-700" :style="'width:' + Math.round(100 * t.hecho / (t.total || 1)) + '%'"></div></div>
+      </div>
+    </template>
   </div>
 
   <!-- Avisos -->

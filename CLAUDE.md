@@ -153,6 +153,9 @@ python migrate_movimientos_corridos.py --probar
 # Carga la plantilla para invitar a los asociados a ingresar a la página web (idempotente; no envía nada)
 python migrate_invitacion_web.py --probar
 
+# Estilos: correr al usar en una plantilla una clase de Tailwind nueva (ver sección 6)
+python construir_css.py
+
 # Pruebas: MongoDB local temporal, nunca la base real ni internet (ver sección 32)
 python -m unittest discover -s tests -t .
 
@@ -331,6 +334,7 @@ Los estilos viven en `webapp/static/ipidet.css` y la configuración de Tailwind 
 **Significado del color:** verde marca = acción; azul = enlace e información; ámbar = advertencia o pendiente; rojo = error, deuda o acción destructiva. Los iconos de título van en gris: el color se reserva para los estados.
 
 **Otras reglas:**
+- **Siempre se ve que algo pasa** (`ipidet.js`): barra fina al cargar o guardar, botón marcado y sin doble envío en todo `<form method="post">`. Es automático: no volver a escribir «enviando» en cada pantalla.
 - Solo iconos gratuitos de Font Awesome 6.5: los de pago se ven vacíos sin dar error.
 - Una tabla ancha va en un contenedor `overflow-x-auto`, nunca `overflow-hidden`. Con filtros desplegables dentro: `overflow-x-auto lg:overflow-visible`.
 - Un POST que redirige (303) muestra «Cambios guardados» automáticamente; una ruta que quiera su propio mensaje redirige con `?ok=`, `?msg=` o `?error=`.
@@ -543,7 +547,7 @@ launcher.py          — Lanzador de procesos
 
 ## 6. Stack tecnológico — Frontend {#frontend}
 
-- **Tailwind CSS 3.4.17** (CDN, versión fija) — estilos utility-first; colores en `_head.html` (ver R11)
+- **Tailwind CSS 3.4.17** — ya preparado en `static/tailwind.css` (`webapp/tailwind.py`, 2026-12-31): el navegador no lo fabrica en cada pantalla (0,3–0,5 s). **Si una plantilla usa una clase nueva, corre `python construir_css.py`** y sube el CSS; si se olvida, `_head.html` vuelve solo al compilador y `tests/test_tailwind.py` falla. Colores en `_head.html` (ver R11); un color armado se escribe `bg-{{ color }}-100`
 - **Alpine.js 3.14.9** (CDN, versión fija) — reactividad declarativa en templates
 - **IBM Plex Sans / Mono y Newsreader** (Google Fonts) — interfaz, códigos y títulos
 - **Jinja2** — renderizado server-side (FastAPI)
@@ -1863,7 +1867,23 @@ Normalización que aplica:
   - **Muchos registros de varias colecciones** (conciliar un mes): `webapp/bancos_lote.py` lee cada colección una vez y filtra en memoria.
   - **Una página, una lectura:** si dos funciones necesitan lo mismo (pagos del socio, sus comprobantes), se lee una vez y se pasa como argumento (ver `cuenta` en `sitio/rutas.py`).
   - **Conteos juntos:** varios `count_documents` de la misma colección van en un solo `aggregate` con `$group` y `$cond` (ver `get_publico_stats`).
-  - **Rutas GET de solo lectura con `def`, no `async def`.** El servidor corre un solo proceso: una ruta `async def` que consulta la base sin `await` congela a todos los demás mientras espera (también los avisos de WooCommerce y Niubiz). Con `def`, FastAPI la atiende en paralelo. `async def` solo si usa `await` (formularios, JSON del cuerpo, correos). Las rutas que escriben (POST) siguen como estaban **a propósito** (revisado 2026-12-22): al no ceder el control, dos POST nunca corren a la vez, y eso protege a las que revisan y luego escriben («¿ya tiene comprobante?» → crear; número siguiente; alta de socio) contra el doble clic. Cada una hace pocas consultas (ninguna es masiva). Pasar un POST a `def` solo si su escritura es atómica o tiene índice único que impida el duplicado.
+  - **Nada que haga el backend detiene la pantalla de nadie** (pedido del usuario, 2026-12-31). Tres carriles:
+    1. **Leer** (`def`): en paralelo. Rutas GET de solo lectura con `def`, no `async def`.
+    2. **Guardar** (`async def`): `webapp/bucle.py` corre todas las rutas `async def` y las tareas del scheduler en su propio
+       hilo, aparte del que atiende a los demás. Siguen de una en una **a propósito**: eso protege a las que revisan y luego
+       escriben («¿ya tiene comprobante?» → crear; número siguiente; alta de socio) contra el doble clic. Una llamada externa
+       lenta (Zoom, Drive, SUNAT, correo) dentro de una de ellas va con `await _en_hilo(...)`, para no frenar otros guardados.
+    3. **Lo largo** (más de unos 3 s: revisar el correo, conciliar un archivo, rehacer borradores, envío masivo):
+       `trabajos.lanzar(título, usuario, función, clave=…, enlace=…)` y se responde en el acto. La función devuelve el texto
+       del resultado (o `(texto, enlace)`); `ValueError` = aviso para la persona; `clave` = no dos veces a la vez. El avance y el
+       resultado salen en cualquier pantalla (`GET /api/estado`, el «pulso» de `ipidet.js`, que también refresca los
+       contadores del menú: uno nuevo va en `app._CONTADORES`). El pulso nunca modifica la sesión.
+  - **Varias lecturas en una pantalla: `paralelo.a_la_vez({...})`**, no en fila. En Bancos, `Lote.precargar`.
+  - **Lotes grandes** (`config/coleccion.py`): la base entregaba 101 documentos por viaje; ahora una lista es un solo viaje.
+  - **Catálogos y contadores** (`catalogos._cached`): pasado un minuto entregan lo que hay y releen aparte. Lo que decide una
+    deuda o un cobro se pide con `al_dia=True`.
+  - **Medir:** Salud → Servicios → Velocidad (`webapp/tiempos.py`) dice qué pantallas tardan más y si el servidor se detuvo.
+  Pasar un POST a `def` solo si su escritura es atómica o tiene índice único que impida el duplicado.
   - **Estáticos:** `?v={{ v_estatico('archivo') }}` en las plantillas (`webapp/estaticos.py`): lo que llega con `?v=` se guarda un año en el navegador y la huella cambia sola con el archivo.
 - **Expresiones regulares con datos de usuario:** siempre `re.escape(...)` (emails del portal, búsquedas). Sin escapar, un punto coincide con cualquier carácter y un «(» da error 500.
 - **Correo de un socio:** siempre `db.correo_principal(socio)` (principal habilitado; si no, otro habilitado; nunca uno rebotado). No repetir la regla.
@@ -2135,6 +2155,7 @@ Cobranzas, Fraccionamientos, «Sin comprobante», la ficha del socio y «Qué to
 
 Pedido del usuario (2026-12-31): «Comunicaciones y campañas deberían de ser una sola… muy poco intuitiva». Ya no hay campañas por lotes: `/comunicaciones` tiene cuatro pestañas (Nuevo envío, Enviados y programados, Plantillas, Correos que rebotan) y el envío se hace en tres pasos: a quién, mensaje, revisar y enviar.
 
+- **Sale en segundo plano** (2026-12-31): `envios.enviar_ahora` guarda el envío en `comunicaciones_programadas` con estado `enviando` y anota cada 10 correos hasta dónde va (`avance`, `latido`). Si el servidor se reinicia a la mitad, queda `interrumpido`, con constancia de a quiénes salió, y **no se retoma solo**: se reenvía saltando a quien ya lo recibió. Un programado se toma una sola vez (`tomar_envio_programado`).
 - **Un solo motor, `webapp/envios.py`:** lo usan enviar ahora, programar y ejecutar lo programado (`validar` → `armar` → `enviar`; `programar`; `ejecutar_programado`). No volver a armar correos masivos en otra parte.
 - **Nadie recibe dos veces:** `sin_repetidos` quita correos repetidos y la pantalla usa `ya_recibieron` para saltar a quien ya recibió ese mensaje. Un `x-init="init()"` junto a `x-data` duplicaba el botón de enviar: Alpine ya llama solo a `init()`; nunca ponerlo.
 - **Repartir en varios días** (`por_dia`): cada día es un programado con el mismo `grupo`, `parte` y `partes`; «Cancelar todos los días» = `?grupo=1`. Sirve para el límite diario de Brevo.

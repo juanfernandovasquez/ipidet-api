@@ -724,8 +724,9 @@ function comunicaciones() {
         if (!r.ok) { this.errorMsg = d.error || 'No se pudo enviar.'; }
         else {
           const fuera = (d.fuera || {}).no_corresponde;
-          this.resultado = { ...d, texto: ahora ? 'Enviado a ' + this.personas(d.enviados) + '.' : (d.tandas.length > 1 ? 'Programado en ' + d.tandas.length + ' días.' : 'Programado.'),
-            nota: fuera ? 'A ' + this.personas(fuera) + ' no se le escribe: correo rebotado, sin autorización o retirado del padrón.' : '' };
+          this.resultado = { ...d, texto: ahora ? 'Está saliendo a ' + this.personas(d.total) + '.' : (d.tandas.length > 1 ? 'Programado en ' + d.tandas.length + ' días.' : 'Programado.'),
+            nota: (ahora ? 'Puedes seguir trabajando: te avisamos aquí al terminar. ' : '') + (fuera ? 'A ' + this.personas(fuera) + ' no se le escribe: correo rebotado, sin autorización o retirado del padrón.' : '') };
+          if (ahora) pulso();
           this.paso = 0;
           this.$nextTick(() => this.$refs.resultado.scrollIntoView({ block: 'center' }));
         }

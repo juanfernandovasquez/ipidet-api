@@ -13,7 +13,7 @@
   {% for etiqueta, n in filas %}
   <li title="{{ etiqueta }}: {{ n }} socio{{ '' if n == 1 else 's' }} ({{ (100 * n / st.total) | round | int }} %)">
     <div class="flex justify-between gap-3 text-sm"><span class="text-slate-700 truncate">{{ etiqueta }}</span><span class="tabular-nums text-slate-600 shrink-0">{{ n }} <span class="text-slate-400 text-xs">· {{ (100 * n / st.total) | round | int }} %</span></span></div>
-    <div class="mt-1 h-2 rounded-full bg-slate-100"><div class="h-2 rounded-full {{ 'bg-slate-400' if etiqueta in gris else 'bg-brand-700' }}" style="width: {{ (100 * n / maximo) | round(1) }}%"></div></div>
+    <div class="mt-1 h-2 rounded-full bg-slate-100"><div class="h-2 rounded-full {{ 'bg-slate-400' if etiqueta in gris else 'bg-brand-700' }}" style="width: {{ (100 * n / (maximo or 1)) | round(1) }}%"></div></div>
   </li>
   {% endfor %}
 </ul>

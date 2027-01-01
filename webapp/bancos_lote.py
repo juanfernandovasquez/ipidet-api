@@ -11,6 +11,12 @@ necesita, y responde lo mismo desde la memoria.
 from bson import ObjectId
 
 from config.mongo_client import db
+from webapp.paralelo import a_la_vez
+
+# Lo que usa casi siempre cada pantalla; lo demás se lee si hace falta
+DEL_MES = ("payments", "comprobantes", "members", "productos", "web_ordenes", "ingresos_depositos", "egresos", "egresos_pagos",
+           "proveedores", "bancos_avisos", "bancos_niubiz_ops", "companies", "bancos_movimientos")
+DE_TARJETAS = ("payments", "comprobantes", "members", "productos", "web_ordenes", "ingresos_depositos", "bancos_avisos", "bancos_niubiz_ops", "bancos_movimientos")
 
 _SIN_XML = {"xml_raw": 0, "sunat_xml": 0}
 _CAMPOS = {
@@ -34,6 +40,11 @@ class Lote:
         if nombre not in self._docs:
             self._docs[nombre] = {d["_id"]: d for d in db[nombre].find({}, _CAMPOS.get(nombre))}
         return self._docs[nombre]
+
+    def precargar(self, *nombres: str) -> "Lote":
+        """Las colecciones que la pantalla va a necesitar, todas a la vez (en fila eran uno o dos segundos)."""
+        a_la_vez({n: (lambda n=n: self._coleccion(n)) for n in nombres})
+        return self
 
     def todos(self, nombre: str) -> list[dict]:
         return list(self._coleccion(nombre).values())
@@ -63,7 +74,7 @@ class Lote:
         """Movimientos del banco que ya tienen reservada esa clave."""
         def armar():
             idx: dict[str, set] = {}
-            for m in db.bancos_movimientos.find({"claves": {"$exists": True}}, {"claves": 1}):
+            for m in self.todos("bancos_movimientos"):
                 for k in m.get("claves") or []:
                     idx.setdefault(k, set()).add(m["_id"])
             return idx

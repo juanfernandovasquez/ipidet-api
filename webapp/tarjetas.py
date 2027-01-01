@@ -112,8 +112,8 @@ def ventas(cache: dict) -> list[dict]:
             agregar(bancos.registro(tipo, str(p["_id"]), numero, cache), f["fecha_pago"], "cobranzas", op,
                     **({"id_niubiz": anotado} if es_id and not op else {}))
 
-    movs = {m["_id"]: m for m in db.bancos_movimientos.find({"claves": {"$exists": True}, "fecha": {"$gte": INICIO}, "monto": {"$gt": 0}},
-                                                            {"fecha": 1, "estado_id": 1, "claves": 1})}
+    movs = {m["_id"]: m for m in cache["lote"].todos("bancos_movimientos")
+            if m.get("claves") and (m.get("fecha") or "") >= INICIO and (m.get("monto") or 0) > 0}
     por_clave = {k: m for m in movs.values() for k in m["claves"]}
     hasta = max((e.get("hasta") or "" for e in db.bancos_estados.find({}, {"hasta": 1})), default="")
     for v in filas:
@@ -187,11 +187,11 @@ def para_venta_sin_llave(venta: dict, detalle: list, cache: dict) -> dict | None
 
 # ── Pantalla «Abonos de Niubiz» ──────────────────────────────────────────────
 
-def cuenta(filas_depositos: list[dict]) -> dict:
+def cuenta(filas_depositos: list[dict], lote: bancos_lote.Lote | None = None) -> dict:
     """Lo que falta que Niubiz deposite, los abonos por conciliar (con sus ventas y listos para un clic) y todas las
     ventas. Pone en cada depósito de la lista quiénes lo forman (`quienes`) y si el reporte contradice lo ligado."""
     from webapp import bancos
-    cache: dict = {"lote": bancos_lote.Lote()}
+    cache: dict = {"lote": lote or bancos_lote.Lote().precargar(*bancos_lote.DE_TARJETAS)}
     todas = ventas(cache)
     por_registro = {v["registro"]["clave"]: v for v in todas}
     por_conciliar, con_banco = [], set()

@@ -38,7 +38,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 
 from config import catalogos
 from config.mongo_client import db
-from webapp import bancos_bcp, bancos_lote, bancos_niubiz, bancos_ordenantes, cruce, forma_pago, tarjetas
+from webapp import bancos_bcp, bancos_lote, bancos_niubiz, bancos_ordenantes, cruce, forma_pago, tarjetas, trabajos
+from webapp.paralelo import a_la_vez
 
 router = APIRouter()
 # Cargar un archivo revisa todo el mes: corre en un hilo aparte (los demás siguen siendo atendidos) y de a una, para
@@ -1570,13 +1571,13 @@ def cargar_movimientos(raw: bytes, nombre_archivo: str, usuario: str) -> dict:
 
 # ── Lectura para pantallas y módulos ─────────────────────────────────────────
 
-def estado_de_registros(claves: list[str]) -> dict:
+def estado_de_registros(claves: list[str], movimientos: list | None = None) -> dict:
     """{clave: {fecha, cuenta, banco, movimiento_id, estado_id}} — para que cada módulo muestre si ya está en el banco."""
     if not claves:
         return {}
     res = {}
-    for m in movimientos_col.find({"claves": {"$in": list(claves)}},
-                                  {"claves": 1, "fecha": 1, "cuenta": 1, "banco": 1, "estado_id": 1}):
+    for m in movimientos if movimientos is not None else movimientos_col.find(
+            {"claves": {"$in": list(claves)}}, {"claves": 1, "fecha": 1, "cuenta": 1, "banco": 1, "estado_id": 1}):
         for k in set(m.get("claves") or []) & set(claves):
             res[k] = {"fecha": m.get("fecha"), "cuenta": m.get("cuenta"), "banco": m.get("banco"),
                       "movimiento_id": str(m["_id"]), "estado_id": str(m.get("estado_id"))}
@@ -1727,8 +1728,12 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
     e = estados_col.find_one({"_id": _oid(estado_id)})
     if not e:
         return None
-    cache: dict = {"lote": bancos_lote.Lote()}   # todo el mes con una lectura por colección
-    movs = list(movimientos_col.find({"estado_id": e["_id"]}).sort("orden", 1))
+    lote = bancos_lote.Lote()   # todo el mes con una lectura por colección, todas a la vez
+    cache: dict = {"lote": lote}
+    leido = a_la_vez({"lote": lambda: lote.precargar(*bancos_lote.DEL_MES),
+                      "movs": lambda: list(movimientos_col.find({"estado_id": e["_id"]}).sort("orden", 1)),
+                      "hermanos": lambda: list(estados_col.find({"cuenta": e["cuenta"]}, {"desde": 1}))})
+    movs = leido["movs"]
     for m in movs:
         m["_id"] = str(m["_id"])
         conc = m.get("conciliacion") or {}
@@ -1768,7 +1773,7 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
                        if p]
     e["_id"] = str(e["_id"])
     hermanos = [{"_id": str(x["_id"]), "desde": x["desde"]}
-                for x in estados_col.find({"cuenta": e["cuenta"]}, {"desde": 1})]
+                for x in leido["hermanos"]]
     return {"estado": e, "movimientos": filtrados, "resumen": resumen, "grafico": grafico_saldo(e, movs),
             "fuera_del_banco": fuera_del_banco(e["desde"], e["hasta"], cache),
             "anterior": next((x for x in sorted(hermanos, key=lambda x: x["desde"], reverse=True) if x["desde"] < e["desde"]), None),
@@ -1825,10 +1830,14 @@ def fuera_del_banco(desde: str, hasta: str, cache: dict | None = None) -> dict:
     from webapp import egresos
     cache = cache if cache is not None else {}
     ingresos, gastos = [], []
-    for p in pdb.payments_col.find({"$or": [{"fecha_pago": {"$gte": desde, "$lte": hasta}},
+    lote = bancos_lote.de(cache)
+    r = a_la_vez({"pagos": lambda: list(pdb.payments_col.find({"$or": [{"fecha_pago": {"$gte": desde, "$lte": hasta}},
                                             {"cuotas.fecha_pago": {"$gte": desde, "$lte": hasta}},
                                             {"pagos_parciales.fecha_pago": {"$gte": desde, "$lte": hasta}}]},
-                                   {"_id": 1, "fecha_pago": 1, "cuotas": 1, "pagos_parciales": 1}):
+                                   {"_id": 1, "fecha_pago": 1, "cuotas": 1, "pagos_parciales": 1})),
+                  "ordenes": lambda: list(db.web_ordenes.find({"estado": "confirmada", "fecha_pago": {"$gte": desde, "$lte": hasta}}, {"_id": 1})),
+                  "egresos": lambda: list(egresos.egresos_col.find({"estado": "pagado", "fecha_pago": {"$gte": desde, "$lte": hasta}}, {"_id": 1}))})
+    for p in r["pagos"]:
         pid = str(p["_id"])
         if desde <= (p.get("fecha_pago") or "") <= hasta and not p.get("cuotas") and not p.get("pagos_parciales"):
             ingresos.append(registro("pago", pid, cache=cache))
@@ -1838,14 +1847,14 @@ def fuera_del_banco(desde: str, hasta: str, cache: dict | None = None) -> dict:
         for c in p.get("pagos_parciales") or []:
             if desde <= (c.get("fecha_pago") or "") <= hasta:
                 ingresos.append(registro("parcial", pid, c.get("numero"), cache))
-    for o in db.web_ordenes.find({"estado": "confirmada", "fecha_pago": {"$gte": desde, "$lte": hasta}}, {"_id": 1}):
+    for o in r["ordenes"]:
         ingresos.append(registro("orden", str(o["_id"]), cache=cache))
-    for e in egresos.egresos_col.find({"estado": "pagado", "fecha_pago": {"$gte": desde, "$lte": hasta}}, {"_id": 1}):
+    for e in r["egresos"]:
         gastos.append(registro("egreso", str(e["_id"]), cache=cache))
     ingresos = [r for r in ingresos if r and r["valido"]]
     gastos = [r for r in gastos if r and r["valido"]]
     # Un pago cuenta como «en el banco» si se concilió él o el comprobante / pedido que lo incluye
-    enbanco = estado_de_registros([k for r in ingresos + gastos for k in r["claves"]])
+    enbanco = estado_de_registros([k for r in ingresos + gastos for k in r["claves"]], lote.todos("bancos_movimientos") if lote else None)
     ingresos = [r for r in ingresos if not any(k in enbanco for k in r["claves"])]
     gastos = [r for r in gastos if not any(k in enbanco for k in r["claves"])]
     return {"ingresos": sorted(ingresos, key=lambda r: r.get("fecha") or ""),
@@ -2061,10 +2070,17 @@ async def subir(request: Request, archivo: UploadFile = File(...)):
     raw = await archivo.read()
     if len(raw) > 15_000_000:
         return _volver("/bancos", error="El archivo pesa más de 15 MB.")
-    try:
-        eid, h = await run_in_threadpool(_de_a_una, cargar, raw, archivo.filename or "", _usuario(request))
-    except ValueError as e:
-        return _volver("/bancos", error=str(e))
+    return _aparte(request, "Cargando el estado de cuenta", _subir_estado, raw, archivo.filename or "", _usuario(request))
+
+
+def _aparte(request: Request, titulo: str, funcion, *args) -> RedirectResponse:
+    """Cargar y conciliar tarda: sigue en segundo plano y el resultado llega a la pantalla en la que esté la persona."""
+    trabajos.lanzar(titulo, _usuario(request), _de_a_una, funcion, *args, enlace="/bancos")
+    return _volver("/bancos", ok="Archivo recibido. Puedes seguir trabajando: te avisamos aquí cuando esté conciliado.")
+
+
+def _subir_estado(raw: bytes, nombre: str, usuario: str) -> tuple[str, str]:
+    eid, h = cargar(raw, nombre, usuario)
     partes = [f"{h['nuevos']} movimientos cargados"]
     if h["repetidos"]:
         partes.append(f"{h['repetidos']} ya estaban")
@@ -2073,7 +2089,7 @@ async def subir(request: Request, archivo: UploadFile = File(...)):
     if h["ligados"]:
         partes.append(f"{h['ligados']} ligados solos (revísalos)")
     msg = ". ".join(partes) + "." + (" " + h["aviso"] if h["aviso"] else "")
-    return _volver(f"/bancos/{eid}", ok=msg)
+    return msg, f"/bancos/{eid}"
 
 
 @router.post("/bancos/movimientos")
@@ -2083,11 +2099,12 @@ async def subir_movimientos(request: Request, archivo: list[UploadFile] = File(.
     archivos = [(a.filename or "archivo", await a.read()) for a in archivo[:8]]
     if any(len(raw) > 10_000_000 for _, raw in archivos):
         return _volver("/bancos", error="Un archivo pesa más de 10 MB.")
-    try:
-        msg, mes = await run_in_threadpool(_de_a_una, _cargar_archivos, archivos, _usuario(request))
-    except ValueError as e:
-        return _volver("/bancos", error=str(e))
-    return _volver(f"/bancos/{mes}" if mes else "/bancos", ok=msg)
+
+    def cargar_y_conciliar():
+        msg, mes = _cargar_archivos(archivos, _usuario(request))
+        return msg, f"/bancos/{mes}" if mes else "/bancos"
+
+    return _aparte(request, "Cargando los archivos del banco", cargar_y_conciliar)
 
 
 @router.post("/bancos/reglas")
@@ -2100,12 +2117,14 @@ async def guardar_reglas(request: Request):
 def ver_avisos_niubiz(request: Request, anio: str = ""):
     from webapp.app import templates, _ctx
     anio = anio if re.fullmatch(r"\d{4}", anio or "") else ""
-    datos = bancos_niubiz.lista(anio)
-    if not anio and datos["anios"]:
-        anio = datos["anios"][0]
-        datos = bancos_niubiz.lista(anio)
+    anio = anio or bancos_niubiz.ultimo_anio()
+    lote = bancos_lote.Lote()
+    r = a_la_vez({"datos": lambda: bancos_niubiz.lista(anio), "revision": bancos_niubiz.ultima_revision,
+                  "lote": lambda: lote.precargar(*bancos_lote.DE_TARJETAS)})
+    datos = r["datos"]
+    cuenta = tarjetas.cuenta(datos["filas"], lote)
     return templates.TemplateResponse(request, "bancos_niubiz.html", _ctx(
-        request, **datos, **tarjetas.cuenta(datos["filas"]), anio=anio, revision=bancos_niubiz.ultima_revision()))
+        request, **datos, **cuenta, anio=anio, revision=r["revision"]))
 
 
 def _cargar_reporte_niubiz(raw: bytes, nombre: str, usuario: str) -> tuple[dict, int]:
@@ -2176,22 +2195,23 @@ async def subir_reporte_niubiz(request: Request, archivo: list[UploadFile] = Fil
     archivos = [(a.filename or "archivo", await a.read()) for a in archivo[:8]]
     if any(len(raw) > 10_000_000 for _, raw in archivos):
         return _volver("/bancos/niubiz", error="Un archivo pesa más de 10 MB.")
-    try:
-        msg = await run_in_threadpool(_de_a_una, cargar_archivos, archivos, _usuario(request))
-    except ValueError as e:
-        return _volver("/bancos/niubiz", error=str(e))
-    return _volver("/bancos/niubiz", ok=msg)
+    return _aparte(request, "Cargando los archivos del banco", lambda: (cargar_archivos(archivos, _usuario(request)), "/bancos/niubiz"))
 
 
 @router.post("/bancos/niubiz/revisar")
-def revisar_avisos_niubiz(todo: str = Form("")):
+def revisar_avisos_niubiz(request: Request, todo: str = Form("")):
+    trabajos.lanzar("Buscando avisos de Niubiz en el correo", _usuario(request), _revisar_avisos, todo, clave="niubiz", enlace="/bancos/niubiz")
+    return _volver("/bancos/niubiz", ok="En marcha. Puedes seguir trabajando: te avisamos aquí cuando termine.")
+
+
+def _revisar_avisos(todo: str) -> str:
     h = bancos_niubiz.revisar_correo(dias=None if todo else 30)
     if h["errores"] and not h["leidos"]:
-        return _volver("/bancos/niubiz", error="No se pudo leer el correo: " + "; ".join(h["errores"])[:300])
+        raise ValueError("No se pudo leer el correo: " + "; ".join(h["errores"])[:300])
     msg = (f"{h['nuevos']} aviso(s) nuevo(s)" if h["nuevos"] else "No hay avisos nuevos") + f" ({h['leidos']} leídos)."
     if h["errores"]:
         msg += " Un buzón no respondió: " + "; ".join(h["errores"])[:200]
-    return _volver("/bancos/niubiz", ok=msg)
+    return msg
 
 
 # ── Comprobantes ↔ banco: que ningún comprobante quede «al aire» ─────────────

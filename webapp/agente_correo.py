@@ -778,16 +778,6 @@ def rehacer_marcados(limite: int = 200, clientes: dict | None = None, cache: dic
     return hechos
 
 
-def rehacer_en_segundo_plano() -> None:
-    def tarea():
-        try:
-            rehacer_marcados()
-            agente_aprendizaje.preguntar_al_equipo()
-        except Exception:
-            logger.exception("Agente de correos: no se pudieron rehacer los borradores")
-    threading.Thread(target=tarea, daemon=True).start()
-
-
 def destrabar(propuesta_id: str, usuario: str) -> list[str]:
     """La respuesta del equipo a una pregunta rehace los borradores que la esperaban. Devuelve los correos rehechos."""
     p = agente_aprendizaje.propuestas_col.find_one({"_id": ObjectId(propuesta_id), "estado": "aprobada"}) or {}

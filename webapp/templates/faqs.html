@@ -17,8 +17,8 @@
   <section>
     <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-sm font-semibold text-slate-800">Por revisar{% if propuestas %} <span class="badge badge-blue">{{ propuestas | length }}</span>{% endif %}</h2>
-      <form method="post" action="/faqs/propuestas/buscar" x-data="{ enviando: false }" @submit="enviando = true">
-        <button type="submit" class="text-xs text-blue-600 hover:underline" :disabled="enviando" x-text="enviando ? 'Leyendo respuestas…' : 'Buscar mejoras ahora'"
+      <form method="post" action="/faqs/propuestas/buscar">
+        <button type="submit" class="text-xs text-blue-600 hover:underline"
                 title="Lee las respuestas nuevas del equipo. Cuesta menos de un centavo de dólar.">Buscar mejoras ahora</button>
       </form>
     </div>

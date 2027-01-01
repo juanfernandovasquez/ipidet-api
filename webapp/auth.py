@@ -79,6 +79,7 @@ SEPARADAS_DE = {
 SIN_SECCION = "__sin_seccion__"
 _PATH_MAP = [
     ("/",                 None),        # Inicio: cada bloque se muestra según su sección
+    ("/api/estado",       None),        # pulso de la página: contadores de las secciones que tiene y sus trabajos en curso
     ("/api/asistente",    None),        # preguntas a la IA: la ruta revisa quién puede (asistente.puede_usar) y no guarda datos del panel
     ("/mi-cuenta",        None),        # permisos propios y contraseña
     ("/api/buscar",       None),        # búsqueda global: devuelve solo los grupos de las secciones que tiene
@@ -387,6 +388,14 @@ def acceso(email: str) -> dict | None:
                "acciones": acciones, "por_cargo": por_cargo}
     _cache_accesos[email] = (time.time(), res)
     return res
+
+
+async def acceso_sin_bloquear(email: str) -> dict | None:
+    """`acceso` para el middleware: si hay que ir a la base, en un hilo, para no detener a los demás."""
+    import time
+    from starlette.concurrency import run_in_threadpool
+    hit = _cache_accesos.get((email or "").strip().lower())
+    return hit[1] if hit and time.time() - hit[0] < _TTL_ACCESO else await run_in_threadpool(acceso, email)
 
 
 def nivel(email: str, seccion: str) -> str:

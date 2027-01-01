@@ -48,7 +48,8 @@ def _cerrar():
 
 atexit.register(_cerrar)
 cliente.admin.command("ping")
-db = cliente["ipidet_pruebas"]
+from config.coleccion import Base  # noqa: E402 — la misma forma de leer que en producción
+db = Base(cliente, "ipidet_pruebas")
 _modulo = types.ModuleType("config.mongo_client")
 _modulo.db, _modulo._client = db, cliente
 sys.modules["config.mongo_client"] = _modulo

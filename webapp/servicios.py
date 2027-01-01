@@ -20,6 +20,7 @@ import httpx
 
 from config import catalogos, settings
 from config.mongo_client import db
+from webapp import tiempos
 
 log = logging.getLogger(__name__)
 _ARRANQUE = time.time()
@@ -157,6 +158,22 @@ def _hosting() -> dict:
 
 
 # ── Base de datos: MongoDB Atlas ──
+
+def _velocidad() -> dict:
+    """Lo que esperan las personas: cuánto tarda el servidor en armar cada pantalla desde que se encendió."""
+    antes = time.perf_counter()
+    db.command("ping")
+    base = time.perf_counter() - antes
+    seg = lambda s: f"{s:.1f} s".replace(".", ",") if s >= 1 else f"{s * 1000:.0f} ms"  # noqa: E731
+    habitual, pausas = tiempos.habitual(), tiempos.pausas()
+    medidas = [("Respuesta habitual", seg(habitual), None)] if habitual is not None else []
+    medidas += [("Ida y vuelta a la base", seg(base), None),
+                ("Pausas del servidor (24 h)", f"{len(pausas)}, la mayor de {seg(max(pausas))}" if pausas else "Ninguna", None)]
+    medidas += [(ruta, f"{seg(s)} · {n} veces", None) for ruta, s, n in tiempos.mas_lentas(5) if s >= 0.5]
+    lento = habitual is not None and habitual > 2
+    return _t("aviso" if lento or len(pausas) > 20 else "ok", "Más lento de lo normal" if lento else "Responde bien", medidas,
+              "Las pantallas de la lista son las que más tardan desde el último arranque." if len(medidas) > 3 else "")
+
 
 def _mongo() -> dict:
     t0 = time.perf_counter()
@@ -424,7 +441,7 @@ def _tareas() -> dict:
 
 
 REVISIONES = [
-    ("Lo esencial", [("hosting", "Servidor (Render)", _hosting), ("mongo", "Base de datos (MongoDB)", _mongo), ("web", "Página web", _pagina_web), ("dominio", "Dominio", _dominio)]),
+    ("Lo esencial", [("hosting", "Servidor (Render)", _hosting), ("velocidad", "Velocidad", _velocidad), ("mongo", "Base de datos (MongoDB)", _mongo), ("web", "Página web", _pagina_web), ("dominio", "Dominio", _dominio)]),
     ("Correo", [("brevo", "Envíos (Brevo)", _correo_masivo), ("gmail", "Buzones (Gmail)", _buzones), ("ia", "Borradores (Claude)", _ia), ("telegram", "Telegram", _telegram)]),
     ("Facturación y pagos", [("sunat", "SUNAT (APISPERU)", _sunat), ("consultas", "RUC y DNI (APISPERU)", _consultas), ("niubiz", "Tarjetas (Niubiz)", _niubiz)]),
     ("Otros", [("zoom", "Zoom", _zoom), ("drive", "Google Drive", _drive), ("tareas", "Tareas automáticas", _tareas), ("archivo", "Archivo de WordPress", _archivo)]),

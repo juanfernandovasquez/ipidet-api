@@ -23,11 +23,13 @@ from urllib.parse import urlencode
 
 from bson import ObjectId
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 from config import catalogos
 from config.mongo_client import db
 from webapp import auth
+from webapp.paralelo import a_la_vez
 
 router = APIRouter()
 egresos_col = db.egresos
@@ -511,15 +513,15 @@ def _volver(ruta: str = "/egresos", **q) -> RedirectResponse:
 
 
 def _ctx_comun() -> dict:
+    proveedores = [{**p, "_id": str(p["_id"])} for p in proveedores_col.find(
+        {}, {"nombre": 1, "ruc": 1, "tipo": 1, "banco": 1, "cuenta": 1, "cci": 1, "email": 1, "notas": 1}).sort("nombre", 1)]
     return {"estados": estados(), "con_aprobacion": con_aprobacion(), "pagables": pagables(), "monedas": MONEDAS, "categorias": catalogos.get_catalogo("categorias_egreso"),
             "tipos_doc": catalogos.get_catalogo("tipos_comprobante_egreso"),
-            "proveedores": [{**p, "_id": str(p["_id"])} for p in proveedores_col.find(
-                {}, {"nombre": 1, "ruc": 1, "tipo": 1, "banco": 1, "cuenta": 1, "cci": 1, "email": 1, "notas": 1}).sort("nombre", 1)],
+            "proveedores": proveedores,
             "cuentas": [m for m in (db.config.find_one({"_id": "sitio_metodos_pago"}) or {}).get("valores") or []
                         if m.get("tipo") in ("deposito", "yape", "plin", "billetera")],
             "medios": catalogos.get_catalogo("medios_pago"),
-            "personas": [{"_id": str(p["_id"]), "nombre": p.get("nombre", "")}
-                         for p in proveedores_col.find({"tipo": "persona"}, {"nombre": 1}).sort("nombre", 1)],
+            "personas": [{"_id": p["_id"], "nombre": p.get("nombre", "")} for p in proveedores if p.get("tipo") == "persona"],
             "bancos_catalogo": catalogos.get_catalogo("bancos"), "etiquetas_catalogo": catalogos.get_catalogo("etiquetas_egreso"),
             "tipos_con_numero": list(TIPOS_CON_NUMERO)}
 
@@ -629,8 +631,30 @@ def lista(request: Request, f: dict = Depends(filtros_lista)):
     mes = f["mes"]
     todas = _ordenados(_filtro(**f), desc=True)   # los totales son de todas; en pantalla, las primeras
     filas = todas[:MAX_FILAS]
-    pagos_info = resumen_pagos(e.get("pago_id") for e in filas)   # cuántos egresos lleva cada N.º de operación
-    provs = {str(p["_id"]): p for p in proveedores_col.find({}, {"nombre": 1, "ruc": 1, "banco": 1, "cci": 1})}
+    from webapp import bancos
+    contar = lambda k: [{"$match": _filtro(k)}, {"$count": "n"}]  # noqa: E731
+    r = a_la_vez({
+        "pagos": lambda: resumen_pagos([e.get("pago_id") for e in filas]),   # cuántos egresos lleva cada N.º de operación
+        "comun": _ctx_comun, "banco": lambda: bancos.marcar_en_banco(filas, "egreso"),   # ¿ya aparece en un estado de cuenta conciliado?
+        "etiquetas": lambda: sorted(egresos_col.distinct("etiquetas")), "tesoreros": tesoreros,
+        # Contadores de las pestañas y resúmenes en UNA consulta (antes eran siete idas a la base)
+        "facetas": lambda: next(egresos_col.aggregate([{"$facet": {
+            **{k: contar(k) for k in (("por_aprobar",) if con_aprobacion() else ()) + ("por_pagar", "reembolsos", "revisar")},
+            # Resumen: por mes y por categoría (pagados y por pagar), de los últimos 12 meses
+            "resumen_mes": [
+                {"$match": {"estado": {"$in": ["aprobado", "pagado"]}}},
+                {"$addFields": {"_f": _FECHA_ORDEN}},
+                {"$match": {"_f": {"$gte": f"{date.today().year - 1}-{date.today().month:02d}"}}},
+                {"$group": {"_id": {"$substr": ["$_f", 0, 7]}, "total": {"$sum": "$monto"}, "n": {"$sum": 1}}},
+                {"$sort": {"_id": -1}}, {"$limit": 12}],
+            "resumen_cat": [
+                {"$match": {"estado": {"$in": ["aprobado", "pagado"]}}},
+                {"$addFields": {"_f": _FECHA_ORDEN}},
+                {"$match": {"_f": {"$regex": f"^{mes}"}} if re.fullmatch(r"\d{4}-\d{2}", mes or "") else {}},
+                {"$group": {"_id": "$categoria", "total": {"$sum": "$monto"}}}, {"$sort": {"total": -1}}],
+        }}]), {})})
+    pagos_info, facetas, comun = r["pagos"], r["facetas"], r["comun"]
+    provs = {p["_id"]: p for p in comun["proveedores"]}
     for e in filas:
         e["_id"] = str(e["_id"])
         e["a_pagar"] = a_pagar(e)
@@ -638,34 +662,15 @@ def lista(request: Request, f: dict = Depends(filtros_lista)):
         e["reembolso"] = provs.get(e.get("reembolsar_a_id") or "", {})
         e["nombre_doc"] = nombre_documento(e, e["proveedor"], e["reembolso"])
         e["eliminable"] = e.get("estado") != "pagado" and not e.get("pago_id")
-    from webapp import bancos
-    bancos.marcar_en_banco(filas, "egreso")   # ¿ya aparece en un estado de cuenta conciliado?
-    # Contadores de las pestañas y resúmenes en UNA consulta (antes eran siete idas a la base)
-    contar = lambda k: [{"$match": _filtro(k)}, {"$count": "n"}]  # noqa: E731
-    facetas = next(egresos_col.aggregate([{"$facet": {
-        **{k: contar(k) for k in (("por_aprobar",) if con_aprobacion() else ()) + ("por_pagar", "reembolsos", "revisar")},
-        # Resumen: por mes y por categoría (pagados y por pagar), de los últimos 12 meses
-        "resumen_mes": [
-            {"$match": {"estado": {"$in": ["aprobado", "pagado"]}}},
-            {"$addFields": {"_f": _FECHA_ORDEN}},
-            {"$match": {"_f": {"$gte": f"{date.today().year - 1}-{date.today().month:02d}"}}},
-            {"$group": {"_id": {"$substr": ["$_f", 0, 7]}, "total": {"$sum": "$monto"}, "n": {"$sum": 1}}},
-            {"$sort": {"_id": -1}}, {"$limit": 12}],
-        "resumen_cat": [
-            {"$match": {"estado": {"$in": ["aprobado", "pagado"]}}},
-            {"$addFields": {"_f": _FECHA_ORDEN}},
-            {"$match": {"_f": {"$regex": f"^{mes}"}} if re.fullmatch(r"\d{4}-\d{2}", mes or "") else {}},
-            {"$group": {"_id": "$categoria", "total": {"$sum": "$monto"}}}, {"$sort": {"total": -1}}],
-    }}]), {})
     conteos = {k: ((facetas.get(k) or [{}])[0] or {}).get("n", 0)
                for k in (("por_aprobar",) if con_aprobacion() else ()) + ("por_pagar", "reembolsos", "revisar")}
     return templates.TemplateResponse(request, "egresos.html", _ctx(
         request, filas=filas, n_total=len(todas), pagos_info=pagos_info, **f,
         conteos=conteos, total=round(sum(e["monto"] for e in todas), 2), total_a_pagar=round(sum(a_pagar(e) for e in todas), 2),
         resumen_mes=facetas.get("resumen_mes", []), resumen_cat=facetas.get("resumen_cat", []), puede_aprobar=puede_aprobar(request),
-        etiquetas_filtro=list(dict.fromkeys(catalogos.get_catalogo("etiquetas_egreso") + sorted(egresos_col.distinct("etiquetas")))),
-        tesoreros=tesoreros(), cargo_aprobador=cargo_aprobador(), cargos=list(dict.fromkeys(catalogos.get_catalogo("cargos_consejo"))),
-        **_ctx_comun()))
+        etiquetas_filtro=list(dict.fromkeys(catalogos.get_catalogo("etiquetas_egreso") + r["etiquetas"])),
+        tesoreros=r["tesoreros"], cargo_aprobador=cargo_aprobador(), cargos=list(dict.fromkeys(catalogos.get_catalogo("cargos_consejo"))),
+        **comun))
 
 
 # ── Etiquetas ─────────────────────────────────────────────────────────────────
@@ -1125,7 +1130,7 @@ async def subir_documento(request: Request, egreso_id: str):
         return JSONResponse({"ok": False, "error": "Elige el archivo."}, status_code=400)
     raw = await archivo.read(drive.MAX_BYTES + 1)
     try:
-        f = drive.subir(raw, nombre_documento(e), e.get("fecha_documento") or "", getattr(archivo, "filename", "") or "")
+        f = await run_in_threadpool(drive.subir, raw, nombre_documento(e), e.get("fecha_documento") or "", getattr(archivo, "filename", "") or "")
     except ValueError as ex:
         return JSONResponse({"ok": False, "error": str(ex)}, status_code=400)
     except Exception as ex:  # noqa: BLE001 — el Drive no respondió: no se pierde nada, se reintenta

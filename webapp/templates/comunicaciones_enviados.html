@@ -12,7 +12,7 @@
       <li class="px-4 sm:px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
         <div class="min-w-0 flex-1 basis-60"><p class="text-sm font-medium text-slate-800 break-words">{{ p.asunto }}</p>
           <p class="text-sm text-slate-500">{{ p.fecha_envio | fecha_hora }} · {{ p.destinatarios_count }} persona{{ '' if p.destinatarios_count == 1 else 's' }}{% if (p.partes or 1) > 1 %} · día {{ p.parte }} de {{ p.partes }}{% endif %}</p></div>
-        {% if p.estado == 'enviando' %}<span class="badge badge-blue">Enviando</span>{% elif puede('comunicaciones.enviar') %}
+        {% if p.estado == 'enviando' %}<span class="badge badge-blue">Enviando{% if p.avance %} · va en {{ p.avance }} de {{ p.destinatarios_count }}{% endif %}</span>{% elif puede('comunicaciones.enviar') %}
         <button type="button" class="btn-ghost text-sm" @click="cancelar('{{ p._id }}', false)">Cancelar</button>
         {% if (p.partes or 1) > 1 %}<button type="button" class="text-sm text-red-700 hover:underline" @click="cancelar('{{ p._id }}', true)">Cancelar todos los días</button>{% endif %}{% endif %}
       </li>
@@ -21,7 +21,7 @@
   </section>
   {% endif %}
 
-  {% for p in no_salieron %}<p class="text-sm text-red-900 bg-red-50 border border-red-200 rounded-xl px-4 py-3">El envío programado «{{ p.asunto }}» del {{ p.fecha_envio | fecha_hora }} no salió{% if p.resultado and p.resultado.error %}: {{ p.resultado.error }}{% endif %}.</p>{% endfor %}
+  {% for p in no_salieron %}<p class="text-sm text-red-900 bg-red-50 border border-red-200 rounded-xl px-4 py-3">El envío «{{ p.asunto }}» del {{ p.fecha_envio | fecha_hora }} no salió{% if p.estado == 'interrumpido' %} completo{% endif %}{% if p.resultado and p.resultado.error %}: {{ p.resultado.error }}{% endif %}.</p>{% endfor %}
 
   <section class="bg-white rounded-xl border border-slate-200">
     <h2 class="font-semibold text-slate-800 px-4 sm:px-5 pt-4">Enviados</h2>

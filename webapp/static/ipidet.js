@@ -309,3 +309,95 @@ function soloCambios(antes, ahora) {
   const v = x => (x === null || x === undefined ? '' : x);
   return Object.fromEntries(Object.keys(ahora).filter(k => String(v(antes[k])) !== String(v(ahora[k]))).map(k => [k, v(ahora[k])]));
 }
+
+
+/* ── Siempre se ve que algo está pasando, y nada se guarda dos veces ──
+   Barra fina arriba mientras carga otra pantalla o se guarda algo (también con fetch). Todo <form method="post"> que recarga la
+   página marca su botón y no se envía de nuevo. Una pantalla nueva no tiene que hacer nada. */
+(function () {
+  const raiz = document.documentElement;
+  let activos = 0, fin = null;
+  const pintar = () => raiz.classList.toggle('cargando', activos > 0 || !!fin);
+  const navegar = () => { clearTimeout(fin); fin = setTimeout(() => { fin = null; pintar(); }, 20000); pintar(); };
+  const soltar = () => {
+    clearTimeout(fin); fin = null; pintar();
+    document.querySelectorAll('form[data-enviando]').forEach(f => {
+      delete f.dataset.enviando;
+      f.querySelectorAll('.guardando').forEach(b => b.classList.remove('guardando'));
+    });
+  };
+  window.addEventListener('pageshow', soltar);   // también al volver atrás: la página se conserva tal como quedó
+
+  const DESCARGA = /\/(export|excel|pdf|xml|template-excel|registro-ventas|contabilidad|adjunto|archivos|logout)\b|\.(pdf|xlsx|xml|csv|zip)$/i;
+  document.addEventListener('click', e => {
+    const a = e.target instanceof Element && e.target.closest('a[href]');
+    if (!a || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || a.target === '_blank' || a.hasAttribute('download')) return;
+    if (a.origin !== location.origin || DESCARGA.test(a.pathname)) return;
+    if (a.pathname === location.pathname && a.search === location.search && a.hash) return;   // ancla de la misma página
+    navegar();
+  });
+  // En la ventana, después de que cada pantalla decidió si lo envía ella (Alpine @submit.prevent)
+  window.addEventListener('submit', e => {
+    const f = e.target;
+    if (e.defaultPrevented || !(f instanceof HTMLFormElement)) return;
+    const accion = (e.submitter && e.submitter.getAttribute('formaction')) || f.getAttribute('action') || location.pathname;
+    if (f.target === '_blank' || DESCARGA.test(new URL(accion, location.href).pathname)) return;
+    if ((f.getAttribute('method') || 'get').toLowerCase() === 'post') {
+      if (f.dataset.enviando) { e.preventDefault(); return; }
+      f.dataset.enviando = '1';
+      const boton = e.submitter || f.querySelector('button[type=submit], button:not([type])');
+      if (boton) boton.classList.add('guardando');
+      setTimeout(() => { if (f.dataset.enviando) soltar(); }, 45000);
+    }
+    navegar();
+  });
+  const pedir = window.fetch.bind(window);
+  window.fetch = (recurso, opciones) => {
+    const metodo = String((opciones && opciones.method) || (recurso instanceof Request ? recurso.method : 'GET')).toUpperCase();
+    if (metodo === 'GET' || metodo === 'HEAD') return pedir(recurso, opciones);
+    activos += 1; pintar();
+    return pedir(recurso, opciones).finally(() => { activos -= 1; pintar(); });
+  };
+})();
+
+
+/* ── Pulso: contadores del menú y lo que sigue en segundo plano, sin recargar ──
+   Cada minuto y solo con la pestaña a la vista; cada 3 segundos mientras haya algo en curso. */
+(function () {
+  const VISTOS = 'trabajos_vistos';
+  const vistos = () => { try { return JSON.parse(localStorage.getItem(VISTOS)) || []; } catch (e) { return []; } };
+  let reloj = null, pidiendo = false;
+  document.addEventListener('alpine:init', () => {
+    Alpine.store('trabajos', {
+      lista: [],
+      visto(id) {
+        try { localStorage.setItem(VISTOS, JSON.stringify([...vistos(), id].slice(-40))); } catch (e) {}
+        this.lista = this.lista.filter(t => t.id !== id);
+      },
+    });
+  });
+  const aplicar = d => {
+    Object.entries(d.contadores || {}).forEach(([ruta, n]) => {
+      document.querySelectorAll('[data-contador="' + ruta + '"]').forEach(el => { el.textContent = n || ''; el.hidden = !n; });
+    });
+    const ya = vistos();
+    Alpine.store('trabajos').lista = (d.trabajos || []).filter(t => !ya.includes(t.id));
+    return (d.trabajos || []).some(t => t.estado === 'en_curso');
+  };
+  window.pulso = async () => {
+    clearTimeout(reloj);
+    if (pidiendo) return;
+    let espera = 60000;
+    if (!document.hidden) {
+      pidiendo = true;
+      try {
+        const r = await fetch('/api/estado');
+        if (r.redirected) return;   // se cerró la sesión: la siguiente pantalla pedirá ingresar
+        if (r.ok && aplicar(await r.json())) espera = 3000;
+      } catch (e) { /* sin conexión: se vuelve a intentar */ } finally { pidiendo = false; }
+    }
+    reloj = setTimeout(window.pulso, espera);
+  };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) window.pulso(); });
+  document.addEventListener('alpine:initialized', () => { if (document.querySelector('aside.sidebar')) setTimeout(window.pulso, 1200); });
+})();

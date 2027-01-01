@@ -246,6 +246,11 @@ def liberar(mov_id: str) -> None:
     avisos_col.update_many({"movimiento_id": mov_id}, {"$unset": {"movimiento_id": ""}})
 
 
+def ultimo_anio() -> str:
+    d = avisos_col.find_one({"fuente": {"$in": [FUENTE, FUENTE_PORTAL]}, "fecha": {"$gt": ""}}, {"fecha": 1}, sort=[("fecha", -1)])
+    return d["fecha"][:4] if d else ""
+
+
 def lista(anio: str = "") -> dict:
     """Avisos para la pantalla de Bancos: filas (con su movimiento del banco si ya se concilió) y totales."""
     q = {"fuente": {"$in": [FUENTE, FUENTE_PORTAL]}, "reemplazado_por": {"$exists": False}, "abonado": {"$gt": 0}}

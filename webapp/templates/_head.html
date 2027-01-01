@@ -4,6 +4,9 @@
 {# Font Awesome 6.5.0 y Tailwind 3.4.17 desde nuestro dominio (webapp/vendor.py), no desde el CDN #}
 <link rel="stylesheet" href="/vendor/fa/css/all.min.css">
 <link rel="stylesheet" href="/static/ipidet.css?v={{ v_estatico('ipidet.css') }}">
+{% if tailwind_al_dia() %}
+<link rel="stylesheet" href="/static/tailwind.css?v={{ v_estatico('tailwind.css') }}">
+{% else %}{# faltó correr construir_css.py: se ve igual, pero el navegador arma los estilos en cada pantalla #}
 <script src="/vendor/tailwind.js"></script>
 <script>
   tailwind.config = {
@@ -23,3 +26,4 @@
     },
   };
 </script>
+{% endif %}

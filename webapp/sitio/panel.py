@@ -84,7 +84,7 @@ def resumen(request: Request):
     listo = [
         (bool(pagos.disponibles("eventos")), "Un medio de pago para eventos", "/sitio/metodos"),
         (bool(pagos.disponibles("cuotas")), "Un medio de pago para cuotas", "/sitio/metodos"),
-        (bool(organizacion.consejo(False)["vigente"]), "Consejo cargado (mientras tanto se muestra la lista de respaldo)", "/organizacion"),
+        (bool(organizacion.consejo(False, con_panel=False)["vigente"]), "Consejo cargado (mientras tanto se muestra la lista de respaldo)", "/organizacion"),
         (bool(fiscales.get("razon_social") and fiscales.get("ruc")), "RUC y razón social para la política de privacidad", "/organizacion"),
         (bool(config.cuotas()), "Precio de la cuota del período de trabajo", "/productos"),
     ]

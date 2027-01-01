@@ -15,6 +15,7 @@ Colección `config`:
   {_id: "periodo_actual", valor: "2026"}   # opcional; sin él se deriva de los datos
 """
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -388,21 +389,53 @@ CAMPOS_FISCALES = {
 }
 
 # ── Caché breve: _ctx() lee esto en cada request y Atlas no está al lado ───────
+# Pasado el minuto se entrega lo que había y se relee en otro hilo: quien entra no espera. Toda escritura de la plataforma
+# llama a `invalidar()`, así que lo viejo solo puede venir de un cambio hecho por fuera; a los 10 min se relee antes de mostrar.
 _TTL_SEGUNDOS = 60
+_TTL_VIEJO = 600
 _cache: dict[str, tuple[float, object]] = {}
+_releyendo: set[str] = set()
+_version = 0          # sube con cada `invalidar()`: una lectura empezada antes no vuelve a poner lo viejo
 
 
-def _cached(key: str, loader):
-    hit = _cache.get(key)
-    if hit and time.monotonic() - hit[0] < _TTL_SEGUNDOS:
-        return hit[1]
+def _cargar(key: str, loader):
+    version = _version
     value = loader()
-    _cache[key] = (time.monotonic(), value)
+    if version == _version:
+        _cache[key] = (time.monotonic(), value)
     return value
+
+
+def _releer(key: str, loader) -> None:
+    try:
+        _cargar(key, loader)
+    except Exception as e:   # noqa: BLE001 — se reintenta en la siguiente visita
+        print(f"[catalogos] no se pudo releer {key}: {e}")
+    finally:
+        _releyendo.discard(key)
+
+
+def _cached(key: str, loader, al_dia: bool = False):
+    """`al_dia=True`: nunca más de un minuto de atraso (deudas), aunque quien entre espere la consulta."""
+    hit = _cache.get(key)
+    edad = time.monotonic() - hit[0] if hit else None
+    if edad is None or edad >= (_TTL_SEGUNDOS if al_dia else _TTL_VIEJO):
+        return _cargar(key, loader)
+    if edad >= _TTL_SEGUNDOS and key not in _releyendo:
+        _releyendo.add(key)
+        threading.Thread(target=_releer, args=(key, loader), daemon=True).start()
+    return hit[1]
+
+
+def en_memoria(key: str) -> bool:
+    hit = _cache.get(key)
+    return bool(hit) and time.monotonic() - hit[0] < _TTL_VIEJO
 
 
 def invalidar() -> None:
     """Descarta la caché. Llamar tras escribir en config, productos o cobros."""
+    global _version
+    _version += 1
     _cache.clear()
 
 

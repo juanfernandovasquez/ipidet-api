@@ -10,6 +10,7 @@ from bson import ObjectId
 
 from config import catalogos
 from webapp import db as pdb, por_facturar
+from webapp.paralelo import a_la_vez
 
 INICIO = "2026-11-01"      # solo hacia adelante: lo que se pagó antes sin comprobante no se reclama (decisión del usuario)
 TIPOS_DOC = ["boleta", "factura", "recibo"]
@@ -34,9 +35,10 @@ def _comprobantes(pagos: list[dict]) -> tuple[dict, dict]:
          "estado": {"$ne": "anulado"}, "tipo": {"$in": TIPOS_DOC}}, _CAMPOS_COMP))
     emitidos = [d for d in docs if d.get("estado") != "pre_registrado"]
     if emitidos:
-        bancos.marcar_en_banco(emitidos, "comprobante")
-        meses = [(e["desde"], e["hasta"]) for e in bancos.estados_col.find({}, {"desde": 1, "hasta": 1})]
-        depositos = ingresos.de_comprobantes([str(d["_id"]) for d in emitidos])
+        r = a_la_vez({"marcar": lambda: bancos.marcar_en_banco(emitidos, "comprobante"),
+                      "meses": lambda: [(e["desde"], e["hasta"]) for e in bancos.estados_col.find({}, {"desde": 1, "hasta": 1})],
+                      "depositos": lambda: ingresos.de_comprobantes([str(d["_id"]) for d in emitidos])})
+        meses, depositos = r["meses"], r["depositos"]
         for d in emitidos:
             d["_banco"] = bancos.estado_cobro(d, meses)
             d["_operaciones"] = [x["operacion"] for x in depositos.get(str(d["_id"]), [])]
@@ -249,7 +251,6 @@ def sin_comprobante(search: str = "", antiguos: bool = False, periodo: str = "")
 def tablero(secciones=lambda s: True) -> dict:
     """«Qué toca hoy» de Cobranzas y Fraccionamientos: lo que se debe y cada pendiente con el enlace a lo que cuenta.
     `secciones(s)`: si quien mira puede ver esa sección. Las lecturas van en paralelo."""
-    from concurrent.futures import ThreadPoolExecutor
     from webapp import bancos, cobranza, fraccionamiento
     from webapp.sitio import ordenes
     hoy = date.today()
@@ -263,8 +264,7 @@ def tablero(secciones=lambda s: True) -> dict:
         "banco": lambda: len(bancos.control_comprobantes(hoy.isoformat()[:4], INICIO)["grupos"]["sin_deposito"]),
         "avisos": lambda: len(fraccionamiento.propuestas_recordatorio()),
     }
-    with ThreadPoolExecutor(max_workers=6) as grupo:
-        r = {k: f.result() for k, f in {k: grupo.submit(f) for k, f in lecturas.items()}.items()}
+    r = a_la_vez(lecturas)
     lineas = [x for c in r["cartera"].values() for x in c["lineas"]]
     vencidas = [q for x in lineas for q in x["vencidas"]]
     proximas = [q for x in lineas for q in x["proximas"] if q["fecha_venc"] and q["fecha_venc"] <= en7]

@@ -271,7 +271,7 @@ def _render_body(cuerpo: str) -> str:
     return cuerpo.replace("\n", "<br>")
 
 
-def _send_bulk_sync(mensajes: list[dict], attachments: list[dict] | None = None) -> tuple[int, int, list[str], list[dict]]:
+def _send_bulk_sync(mensajes: list[dict], attachments: list[dict] | None = None, avance=None) -> tuple[int, int, list[str], list[dict]]:
     """
     Envía múltiples emails en una sola sesión SMTP.
     mensajes: [{"to": str, "nombre": str, "subject": str, "html_body": str}]
@@ -301,7 +301,9 @@ def _send_bulk_sync(mensajes: list[dict], attachments: list[dict] | None = None)
             pass
 
     try:
-        for m in mensajes:
+        for n, m in enumerate(mensajes):
+            if avance:
+                avance(n)
             try:
                 msg = MIMEMultipart("mixed")
                 msg["From"]    = f"{BREVO_FROM_NAME} <{BREVO_FROM_EMAIL}>"
@@ -334,7 +336,8 @@ def _send_bulk_sync(mensajes: list[dict], attachments: list[dict] | None = None)
     return enviados, fallidos, errores, fallidos_detalle
 
 
-def _send_bulk_api(mensajes: list[dict], attachments: list[dict] | None = None, etiqueta: str = "") -> tuple[int, int, list[str], list[dict]]:
+def _send_bulk_api(mensajes: list[dict], attachments: list[dict] | None = None, etiqueta: str = "",
+                   avance=None) -> tuple[int, int, list[str], list[dict]]:
     """Usa Brevo HTTP API v3 — funciona en Render y cualquier servidor (puerto 443)."""
     enviados, fallidos, errores, fallidos_detalle = 0, 0, [], []
 
@@ -346,7 +349,9 @@ def _send_bulk_api(mensajes: list[dict], attachments: list[dict] | None = None, 
             item["contentId"] = a["content_id"]
         att_brevo.append(item)
 
-    for m in mensajes:
+    for n, m in enumerate(mensajes):
+        if avance:
+            avance(n)
         body: dict = {
             "sender":      {"name": BREVO_FROM_NAME, "email": BREVO_FROM_EMAIL},
             "to":          [{"email": m["to"]}],
@@ -390,10 +395,12 @@ def _send_bulk_api(mensajes: list[dict], attachments: list[dict] | None = None, 
 
 
 async def send_bulk(mensajes: list[dict],
-                    attachments: list[dict] | None = None, etiqueta: str = "") -> tuple[int, int, list[str], list[dict]]:
+                    attachments: list[dict] | None = None, etiqueta: str = "",
+                    avance=None) -> tuple[int, int, list[str], list[dict]]:
     """
     Usa HTTP API si BREVO_API_KEY está configurada; si no, SMTP.
     attachments: [{"filename": str, "data_b64": str, "mime": str}]  — mismo adjunto para todos.
+    avance(n): se llama antes de enviar el mensaje n (desde 0), en el hilo del envío.
     """
     loop = asyncio.get_running_loop()
     from webapp import asistentes
@@ -401,8 +408,8 @@ async def send_bulk(mensajes: list[dict],
     if copias:
         mensajes = [{**m, "cc": asistentes.sumar_copias(m["to"], m.get("cc"), copias)} for m in mensajes]
     if BREVO_API_KEY:
-        return await loop.run_in_executor(None, partial(_send_bulk_api, mensajes, attachments, etiqueta))
-    return await loop.run_in_executor(None, partial(_send_bulk_sync, mensajes, attachments))
+        return await loop.run_in_executor(None, partial(_send_bulk_api, mensajes, attachments, etiqueta, avance))
+    return await loop.run_in_executor(None, partial(_send_bulk_sync, mensajes, attachments, avance))
 
 
 # ── Plantillas ────────────────────────────────────────────────────────────────

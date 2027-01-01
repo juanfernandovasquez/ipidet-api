@@ -1,5 +1,5 @@
 """
-Tareas periódicas de la web (envíos programados, agente de correos). Se lanzan con asyncio.create_task() al arrancar.
+Tareas periódicas de la web (envíos programados, agente de correos). Corren en el bucle de guardado (webapp/bucle.py).
 No hay recordatorios de cobranza automáticos: todo aviso de cobro lo revisa y aprueba una persona en Comunicaciones
 o en Fraccionamientos (decisión del usuario, 2026-12-22).
 """
@@ -43,8 +43,12 @@ async def run_programados_scheduler():
 
 
 async def _ejecutar_programados():
+    from webapp import envios
     try:
-        pendientes = pdb.get_envios_programados_pendientes()
+        cortados = await asyncio.to_thread(envios.cerrar_interrumpidos)
+        if cortados:
+            logger.warning("Programados: %d envío(s) se habían cortado a la mitad", cortados)
+        pendientes = await asyncio.to_thread(pdb.get_envios_programados_pendientes)
     except Exception as exc:
         logger.error("Programados: error consultando pendientes — %s", exc)
         return
@@ -56,26 +60,13 @@ async def _ejecutar_programados():
         envio_id = envio["_id"]
         logger.info("Programados: ejecutando envío %s — '%s'", envio_id, envio.get("asunto", ""))
 
-        # Marcar como enviando para evitar doble ejecución en caso de restart
         try:
-            pdb.update_envio_programado_estado(envio_id, "enviando")
-        except Exception as exc:
-            logger.error("Programados: no se pudo marcar como enviando %s — %s", envio_id, exc)
-            continue
-
-        try:
-            from webapp import envios
-            r = await envios.ejecutar_programado(envio)
-            pdb.update_envio_programado_estado(envio_id, "fallido" if r.get("error") else "enviado", resultado=r)
+            if not await asyncio.to_thread(pdb.tomar_envio_programado, envio_id):
+                continue   # se canceló o ya lo tomó otro servidor (durante una publicación hay dos)
+            r = await envios.ejecutar(envio)
             logger.info("Programados: %s completado — %d enviados, %d fallidos", envio_id, r["enviados"], r["fallidos"])
-
         except Exception as exc:
-            logger.error("Programados: error ejecutando %s — %s", envio_id, exc)
-            try:
-                pdb.update_envio_programado_estado(envio_id, "fallido",
-                                                    resultado={"error": str(exc)})
-            except Exception:
-                pass
+            logger.error("Programados: error con %s — %s", envio_id, exc)
 
 
 # ── Agente de correos ──────────────────────────────────────────────────────────
@@ -110,9 +101,9 @@ async def run_agente_correo_scheduler():
     await asyncio.sleep(20)  # deja terminar el arranque
     while True:
         try:
-            cfg = catalogos.get_agente_config()
+            cfg = await asyncio.to_thread(catalogos.get_agente_config)
             if cfg.get("activo"):
-                ultima = agente_db.get_estado().get("ultima_revision")
+                ultima = (await asyncio.to_thread(agente_db.get_estado)).get("ultima_revision")
                 intervalo = max(1, int(cfg.get("intervalo_min") or 20)) * 60
                 if ultima and ultima.tzinfo is None:
                     ultima = ultima.replace(tzinfo=timezone.utc)

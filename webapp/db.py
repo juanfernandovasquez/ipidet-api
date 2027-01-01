@@ -8,6 +8,7 @@ from pymongo.errors import DuplicateKeyError
 from config import catalogos
 from config.settings import DB_NAME
 from webapp import forma_pago, tributos
+from webapp.paralelo import a_la_vez
 
 
 def _sf(val, default: float = 0.0) -> float:
@@ -1204,7 +1205,7 @@ def pagos_a_cargo_de_empresa() -> dict[str, dict]:
                     out[str(it["payment_id"])] = {"origen": "comprobante", "id": str(c["_id"]),
                                                   "numero": c.get("numero") or "", "empresa": c.get("empresa") or ""}
         return out
-    return catalogos._cached("pagos_a_cargo_de_empresa", calcular)
+    return catalogos._cached("pagos_a_cargo_de_empresa", calcular, al_dia=True)
 
 
 def a_cargo_de_empresa(pago: dict | None, mapa: dict | None = None) -> dict | None:
@@ -1241,8 +1242,10 @@ def _cumple_comprobante(pago: dict | None, filtro: str) -> bool:
 def periodo_siguiente_con_cobros() -> str:
     """El período posterior al de trabajo que ya tiene cobros («» si ninguno): la primera cuota de quien ingresa a fin
     de año y lo pagado por adelantado. Sin él, un socio nuevo ya pagado no aparecía en Cobranzas."""
-    d = payments_col.find_one({"periodo": {"$gt": catalogos.get_periodo_actual()}}, {"periodo": 1}, sort=[("periodo", 1)])
-    return str((d or {}).get("periodo") or "")
+    def leer():
+        d = payments_col.find_one({"periodo": {"$gt": catalogos.get_periodo_actual()}}, {"periodo": 1}, sort=[("periodo", 1)])
+        return str((d or {}).get("periodo") or "")
+    return catalogos._cached("periodo_siguiente_con_cobros", leer, al_dia=True)
 
 
 def get_conteos_cobranza(periodo_siguiente: str = "") -> dict[str, dict[str, int]]:
@@ -1250,11 +1253,15 @@ def get_conteos_cobranza(periodo_siguiente: str = "") -> dict[str, dict[str, int
     periodo_actual = catalogos.get_periodo_actual()
     periodos = [catalogos.get_periodo_anterior(periodo_actual), periodo_actual] + ([periodo_siguiente] if periodo_siguiente else [])
     out: dict[str, dict[str, int]] = {per: {} for per in periodos}
+    sin_comprobante = dict.fromkeys(periodos, 0)
     for d in payments_col.aggregate([
         {"$match": {"periodo": {"$in": periodos}}},
-        {"$group": {"_id": {"periodo": "$periodo", "estado": "$estado"}, "n": {"$sum": 1}}},
+        {"$group": {"_id": {"periodo": "$periodo", "estado": "$estado"}, "n": {"$sum": 1}, "sin": {"$sum": {"$cond": [{"$and": [
+            {"$ne": ["$comprobante_emitido", True]}, {"$in": [{"$ifNull": ["$comprobante_id", ""]}, [""]]}]}, 1, 0]}}}},
     ]):
         out[d["_id"]["periodo"]][d["_id"]["estado"]] = d["n"]
+        if d["_id"]["estado"] == "pagado":
+            sin_comprobante[d["_id"]["periodo"]] = d["sin"]
     a_cargo = pagos_a_cargo_de_empresa()
     if a_cargo:
         for p in payments_col.find({"_id": {"$in": [ObjectId(x) for x in a_cargo if ObjectId.is_valid(x)]},
@@ -1263,9 +1270,7 @@ def get_conteos_cobranza(periodo_siguiente: str = "") -> dict[str, dict[str, int
                 out[p["periodo"]]["a_cargo_empresa"] = out[p["periodo"]].get("a_cargo_empresa", 0) + 1
     for per, conteo in out.items():
         conteo["con_deuda"] = sum(n for e, n in conteo.items() if e in catalogos.ESTADOS_CON_DEUDA)
-        conteo["sin_comprobante"] = payments_col.count_documents({
-            "periodo": per, "estado": "pagado", "comprobante_emitido": {"$ne": True},
-            "comprobante_id": {"$in": [None, ""]}})
+        conteo["sin_comprobante"] = sin_comprobante[per]
     return out
 
 
@@ -1287,7 +1292,13 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
     columna = {periodo_anterior: "pago_anterior", periodo_actual: "pago_actual", periodo_siguiente: "pago_siguiente"}
 
     # 1. Pagos de esos períodos
-    all_pays = list(payments_col.find({"periodo": {"$in": YEARS}}))
+    from webapp.sitio import ordenes as _ordenes   # pagos informados en la página web, por verificar
+    lecturas = a_la_vez({
+        "pagos": lambda: list(payments_col.find({"periodo": {"$in": YEARS}})),
+        "a_cargo": pagos_a_cargo_de_empresa,
+        "desde": lambda: {m["member_id"]: m for m in members_col.find({"cuota_desde": {"$nin": [None, ""]}}, {"member_id": 1, "cuota_desde": 1})},
+        "por_verificar": _ordenes.pagos_por_verificar})
+    all_pays = lecturas["pagos"]
 
     # 2. Agrupar por socio
     by_mid: dict = {}
@@ -1298,8 +1309,8 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
         by_mid[mid][columna[p["periodo"]]] = p
 
     # 3. Filtros por período (se combinan). Un año antes de su primera cuota no es «sin registro»: aún no era socio.
-    a_cargo = pagos_a_cargo_de_empresa()
-    desde = {m["member_id"]: m for m in members_col.find({"cuota_desde": {"$nin": [None, ""]}}, {"member_id": 1, "cuota_desde": 1})}
+    a_cargo = lecturas["a_cargo"]
+    desde = lecturas["desde"]
 
     def _no_socio(mid, per):
         return primera_cuota_posterior(desde.get(mid), per)
@@ -1353,8 +1364,7 @@ def get_payments_grouped(estado: str = "", empresa: str = "", search: str = "",
         members_map.update(extra_members)
 
     _precios: dict = {}
-    from webapp.sitio import ordenes as _ordenes   # pagos informados en la página web, por verificar
-    por_verificar = _ordenes.pagos_por_verificar()
+    por_verificar = lecturas["por_verificar"]
 
     def _enrich_pay(p: dict, mi: dict) -> dict:
         p["a_cargo_empresa"] = a_cargo_de_empresa(p, a_cargo)
@@ -5817,8 +5827,28 @@ def update_envio_programado_estado(envio_id: str, estado: str,
     if resultado is not None:
         update["resultado"] = resultado
     # Al salir, los adjuntos ya no hacen falta: pesan y la base tiene tope.
-    quitar = {"$unset": {"attachments": ""}} if estado == "enviado" else {}
+    quitar = {"$unset": {"attachments": "", "imagenes_inline": ""}} if estado in ("enviado", "interrumpido") else {}
     programados_col.update_one({"_id": ObjectId(envio_id)}, {"$set": update, **quitar})
+
+
+def tomar_envio_programado(envio_id: str) -> bool:
+    """Reserva un envío para que salga una sola vez (ni dos servidores a la vez ni uno que se acaba de cancelar)."""
+    return bool(programados_col.update_one({"_id": ObjectId(envio_id), "estado": "pendiente"},
+                                           {"$set": {"estado": "enviando", "latido": datetime.now(timezone.utc)}}).modified_count)
+
+
+def avance_envio_programado(envio_id: str, avance: int, destinatarios: list | None = None) -> None:
+    """Hasta quién va el envío y que sigue vivo. Al empezar, guarda la lista definitiva en el orden en que sale."""
+    programados_col.update_one({"_id": ObjectId(envio_id)}, {"$set": {
+        "avance": avance, "latido": datetime.now(timezone.utc),
+        **({"destinatarios": destinatarios, "destinatarios_count": len(destinatarios)} if destinatarios is not None else {})}})
+
+
+def envios_interrumpidos(minutos: int = 10) -> list[dict]:
+    """Envíos que empezaron y dejaron de avanzar: el servidor se reinició a la mitad."""
+    limite = datetime.now(timezone.utc) - _timedelta(minutes=minutos)
+    return _clean(list(programados_col.find({"estado": "enviando", "$or": [
+        {"latido": {"$lt": limite}}, {"latido": {"$exists": False}, "created_at": {"$lt": limite}}]})))
 
 
 def cancel_envio_programado(envio_id: str, todo_el_grupo: bool = False) -> int:
@@ -6905,26 +6935,29 @@ def get_postulantes(search: str = "", etapa: str = "abiertas", tipo_socio: str =
 
     conteo = {k: 0 for k in catalogos.ETAPAS_POSTULANTE}
     q_sin_etapa = {k: v for k, v in q.items() if k != "etapa"}
-    for row in postulantes_col.aggregate([{"$match": q_sin_etapa}, {"$group": {"_id": "$etapa", "n": {"$sum": 1}}}]):
+    lecturas = a_la_vez({
+        "conteo": lambda: list(postulantes_col.aggregate([{"$match": q_sin_etapa}, {"$group": {"_id": "$etapa", "n": {"$sum": 1}}}])),
+        "total": lambda: postulantes_col.count_documents(q),
+        # Primero lo que hay que atender: seguimiento más próximo (los sin fecha al final), luego lo más nuevo.
+        "docs": lambda: list(postulantes_col.aggregate([
+            {"$match": q},
+            {"$addFields": {"_sin_fecha": {"$cond": [{"$in": [{"$ifNull": ["$fecha_seguimiento", ""]}, ["", None]]}, 1, 0]}}},
+            {"$sort": {"_sin_fecha": 1, "fecha_seguimiento": 1, "created_at": -1}},
+            {"$skip": max(page - 1, 0) * per_page}, {"$limit": per_page},
+        ]))})
+    for row in lecturas["conteo"]:
         conteo[row["_id"]] = row["n"]
     conteo["abiertas"] = sum(conteo.get(k, 0) for k in catalogos.ETAPAS_POSTULANTE_ABIERTAS)
     conteo["cerradas"] = sum(conteo.get(k, 0) for k in catalogos.ETAPAS_POSTULANTE_CIERRE)
     conteo["todas"] = sum(v for k, v in conteo.items() if k in catalogos.ETAPAS_POSTULANTE)
 
-    total = postulantes_col.count_documents(q)
-    # Primero lo que hay que atender: seguimiento más próximo (los sin fecha al final), luego lo más nuevo.
-    docs = list(postulantes_col.aggregate([
-        {"$match": q},
-        {"$addFields": {"_sin_fecha": {"$cond": [{"$in": [{"$ifNull": ["$fecha_seguimiento", ""]}, ["", None]]}, 1, 0]}}},
-        {"$sort": {"_sin_fecha": 1, "fecha_seguimiento": 1, "created_at": -1}},
-        {"$skip": max(page - 1, 0) * per_page}, {"$limit": per_page},
-    ]))
+    total, docs = lecturas["total"], lecturas["docs"]
     personas = {str(p["_id"]): p for p in publico_col.find(
         {"_id": {"$in": [ObjectId(d["prospecto_id"]) for d in docs if ObjectId.is_valid(d.get("prospecto_id", ""))]}})}
     requisitos = catalogos.get_catalogo("requisitos_admision")
     docs = [_enriquecer_postulante(d, personas.get(d.get("prospecto_id")), requisitos, hoy) for d in docs]
-    _ultima_comunicacion(docs)
-    pagos = pagos_de_ingreso([d for d in docs if d.get("etapa") in ("aprobado", "socio")])
+    pagos = a_la_vez({"correos": lambda: _ultima_comunicacion(docs),
+                      "pagos": lambda: pagos_de_ingreso([d for d in docs if d.get("etapa") in ("aprobado", "socio")])})["pagos"]
     for d in docs:
         d["ingreso"] = pagos.get(d["_id"])
         d["acciones"] = acciones_de_postulante(d)
@@ -7501,19 +7534,23 @@ def save_red_metrica(cuenta_id: str, plataforma: str, seguidores: int,
     redes_metricas_col.replace_one({"cuenta_id": cuenta_id, "fecha": hoy}, doc, upsert=True)
 
 
+def _metricas_por_cuenta() -> dict[str, list]:
+    """Todas las métricas en una consulta, de la más reciente a la más antigua."""
+    idx: dict[str, list] = {}
+    for m in redes_metricas_col.find({}).sort("fecha", -1):
+        idx.setdefault(m.get("cuenta_id"), []).append(m)
+    return idx
+
+
 def get_redes_metricas_latest() -> list:
     """Último snapshot + anterior por cada cuenta (para las tarjetas del dashboard)."""
     cuentas = get_redes_cuentas()
+    metricas = _metricas_por_cuenta()
     result = []
     for c in cuentas:
-        cid = c["_id"]
-        actual = redes_metricas_col.find_one({"cuenta_id": cid}, sort=[("fecha", -1)])
-        anterior = None
-        if actual:
-            anterior = redes_metricas_col.find_one(
-                {"cuenta_id": cid, "fecha": {"$lt": actual["fecha"]}},
-                sort=[("fecha", -1)],
-            )
+        suyas = metricas.get(c["_id"]) or []
+        actual = suyas[0] if suyas else None
+        anterior = next((m for m in suyas if m.get("fecha") < actual["fecha"]), None) if actual else None
         result.append({
             **c,
             "metrica_actual":   _clean(actual)   if actual   else None,
@@ -7525,10 +7562,11 @@ def get_redes_metricas_latest() -> list:
 def get_redes_metricas_historico() -> dict:
     """Serie temporal agrupada por cuenta — últimos 16 snapshots, para Chart.js."""
     cuentas = get_redes_cuentas(solo_activas=True)
+    metricas = _metricas_por_cuenta()
     out: dict = {}
     for c in cuentas:
         cid = c["_id"]
-        docs = list(redes_metricas_col.find({"cuenta_id": cid}).sort("fecha", -1).limit(16))
+        docs = (metricas.get(cid) or [])[:16]
         docs.reverse()
         out[cid] = {
             "plataforma": c["plataforma"],

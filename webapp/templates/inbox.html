@@ -2,10 +2,8 @@
 {% block title %}Cola de emails — IPIDET{% endblock %}
 {% block heading %}Cola de emails{% endblock %}
 {% block header_actions %}
-<form method="post" action="/inbox/revisar-ahora" x-data="{ enviando: false }" @submit="enviando = true">
-  <button type="submit" class="btn-ghost" :disabled="enviando">
-    <i class="fa-solid" :class="enviando ? 'fa-circle-notch fa-spin' : 'fa-rotate'" aria-hidden="true"></i>
-    <span x-text="enviando ? 'Revisando…' : 'Revisar ahora'">Revisar ahora</span>
+<form method="post" action="/inbox/revisar-ahora" >
+  <button type="submit" class="btn-ghost"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Revisar ahora
   </button>
 </form>
 {% if conteos.atender or conteos.informativos %}<form method="post" action="/inbox/rehacer" data-confirm="¿Volver a redactar los borradores con las FAQs y datos de hoy? No toca los que ya trabajaste ni envía nada.">

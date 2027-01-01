@@ -31,7 +31,7 @@ class Base(unittest.TestCase):
                                                                                          {"evento_id": "e2", "asistio": True, "evento_fecha": _dia(-5)}]})
         self.salidas = []
 
-        async def falso(mensajes, attachments=None, etiqueta=""):
+        async def falso(mensajes, attachments=None, etiqueta="", avance=None):
             self.salidas.append((mensajes, attachments, etiqueta))
             return len(mensajes), 0, [], []
         p = mock.patch.object(mailer, "send_bulk", falso)

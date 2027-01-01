@@ -12,6 +12,8 @@ from starlette.types import ASGIApp, Scope, Receive, Send
 from fastapi.templating import Jinja2Templates
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
+from webapp import bucle as _bucle
+_bucle.instalar()   # las rutas que guardan corren aparte y no detienen a las demás (antes de registrar rutas)
 import webapp.db as pdb
 import webapp.portal_db as portal_db
 import webapp.portal_router as portal_routes
@@ -20,7 +22,8 @@ import webapp.mailer as mailer
 import webapp.scheduler as scheduler
 import webapp.zoom_client as zoom_client
 import webapp.variables_correo as vcorreo
-from webapp import forma_pago, seguridad, tributos
+from webapp import forma_pago, seguridad, tiempos as _tiempos, trabajos as _trabajos, tributos
+from webapp.paralelo import a_la_vez as _a_la_vez
 from datetime import timedelta as _timedelta
 from urllib.parse import quote as _quote, urlencode
 from config import catalogos
@@ -169,13 +172,14 @@ class _AuthMiddleware:
             await response(scope, receive, send)
             return
         # Permisos vigentes desde la base (cambian sin volver a entrar; el consejo rota): auth.acceso
-        acc = auth.acceso(session.get("user_email"))
+        acc = await auth.acceso_sin_bloquear(session.get("user_email"))
         if not acc:   # la cuenta se borró o se desactivó
             session.clear()
             response = RedirectResponse(f"/login?next={path}", status_code=302)
             await response(scope, receive, send)
             return
-        session["user_role"] = acc["role"]
+        if path != "/api/estado":   # el pulso no renueva la cookie: pisaría la de otra respuesta (un aviso, cerrar sesión)
+            session["user_role"] = acc["role"]
         if acc["role"] != "admin":
             metodo = scope.get("method", "GET")
             section = auth.section_for_path(path, metodo)
@@ -221,6 +225,7 @@ app.add_middleware(_AuthMiddleware)
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, https_only=True, same_site="lax", max_age=86400)
 from webapp import dominio as _dominio  # ipidet.org, enlaces antiguos de WordPress y de Render
 app.add_middleware(_dominio.Dominio)
+app.add_middleware(_tiempos.Medidor, omitir=("/static/", "/vendor/", "/api/estado", "/web/estatico/", "/web/img/"))
 app.add_middleware(seguridad.Seguridad,  # va último: envuelve a todos
                    es_publica=lambda ruta: ruta in _PUBLIC_PATHS or ruta.startswith(_PUBLIC_PREFIXES))
 templates = Jinja2Templates(directory="webapp/templates")
@@ -228,6 +233,8 @@ import os as _os
 _static_dir = _os.path.join(_os.path.dirname(__file__), "static")
 if _os.path.isdir(_static_dir):
     app.mount("/static", _estaticos.EstaticosConVersion(directory=_static_dir), name="static")
+from webapp import tailwind as _tailwind
+templates.env.globals["tailwind_al_dia"] = _tailwind.al_dia
 templates.env.globals["v_estatico"] = lambda nombre: _estaticos.version(_static_dir, nombre)
 
 _URL_RE = re.compile(r'(https?://[^\s\|\]>\"\']+)')
@@ -293,8 +300,38 @@ def _pagos_web_por_verificar() -> int:
     return catalogos._cached("pagos_web_por_verificar", lambda: pdb._db.web_ordenes.count_documents({"estado": "en_revision"}))
 
 
+# Contadores del menú: (dirección del enlace, secciones que lo ven, función). Los usan el menú y el pulso de la página.
+_CONTADORES = (
+    ("/inbox", ("inbox",), lambda: catalogos.get_correos_por_atender()),
+    ("/postulantes", ("postulantes",), lambda: catalogos.get_postulantes_por_atender()),
+    ("/sitio/pagos", ("sitio",), _pagos_web_por_verificar),
+    ("/ponentes", ("eventos",), lambda: catalogos.get_ponentes_por_revisar()),
+    ("/alianzas", ("alianzas",), lambda: catalogos.get_alianzas_por_revisar()),
+    ("/faqs", ("faqs",), lambda: catalogos.get_faqs_por_revisar()),
+)
+
+
+@app.get("/api/estado")
+def estado_de_la_pagina(request: Request):
+    """Pulso de la página (ipidet.js lo pide cada minuto si está a la vista): contadores del menú de las secciones que
+    tiene y los trabajos que esta persona dejó en curso. Solo lee; casi siempre sale de la memoria."""
+    acc = auth.acceso(request.session.get("user_email")) or {"role": "", "permisos": {}}
+    suyos = {ruta: f for ruta, secciones, f in _CONTADORES if acc["role"] == "admin" or any(s in acc["permisos"] for s in secciones)}
+    return JSONResponse({"contadores": _a_la_vez(suyos), "trabajos": _trabajos.de(_usuario(request))}, headers={"Cache-Control": "no-store"})
+
+
+def _leer_comun() -> None:
+    """Tras guardar algo la memoria queda vacía: lo que usan todas las pantallas se lee junto, no en fila."""
+    _a_la_vez({str(i): f for i, f in enumerate((
+        *(f for _, _, f in _CONTADORES), catalogos.get_periodos, catalogos.get_periodo_actual, catalogos.get_periodos_cobro,
+        catalogos.get_organizacion, pdb.get_medios_pago, pdb.get_bancos,
+        lambda: catalogos.get_catalogo("tipos_socio"), lambda: catalogos.get_catalogo("tipos_empresa")))}, hilos=14)
+
+
 def _ctx(request: Request, **kwargs):
     _acc = auth.acceso(request.session.get("user_email"))
+    if not catalogos.en_memoria("organizacion"):
+        _leer_comun()
     try:
         inbox_count = catalogos.get_correos_por_atender()
     except Exception:
@@ -344,9 +381,9 @@ def _ctx(request: Request, **kwargs):
 async def _startup():
     auth.seed_admin()
     import asyncio
-    asyncio.create_task(scheduler.run_programados_scheduler())
-    asyncio.create_task(scheduler.run_agente_correo_scheduler())
-    asyncio.create_task(scheduler.run_rebotes_brevo_scheduler())
+    for tarea in (scheduler.run_programados_scheduler, scheduler.run_agente_correo_scheduler, scheduler.run_rebotes_brevo_scheduler):
+        _bucle.lanzar(tarea())
+    app.state.vigilante = asyncio.create_task(_tiempos.vigilar())
     # Backfills de datos históricos: como máximo una vez al día (Render despierta la web muchas veces).
     def _backfills():
         # Sin inferencias (R8): solo se resincroniza lo que ya está ligado por FK.
@@ -668,14 +705,6 @@ def member_detail(request: Request, member_id: str):
         lugar_form=pdb.partes_ubicacion(doc.get("ubicacion")),
         periodos_categoria=sorted(set(catalogos.get_periodos()) | {catalogos.get_periodo_actual()}, reverse=True),
     ))
-
-
-def _a_la_vez(tareas: dict) -> dict:
-    """Corre varias lecturas en paralelo: {nombre: función} → {nombre: resultado}. Solo lecturas."""
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=min(8, len(tareas))) as grupo:
-        futuros = {k: grupo.submit(f) for k, f in tareas.items()}
-        return {k: f.result() for k, f in futuros.items()}
 
 
 def _faltan_datos(doc: dict) -> list[str]:
@@ -1023,7 +1052,8 @@ def billing(request: Request, page: str = "1"):
     pagos = [p for r in rows for p in (r.get("pago_anterior"), r.get("pago_actual"), r.get("pago_siguiente")) if p]
     periodo_anterior = catalogos.get_periodo_anterior()
     periodo_siguiente = pdb.periodo_siguiente_con_cobros()
-    lecturas = _a_la_vez({"recorridos": lambda: recorrido.de_pagos(pagos), "conteos": lambda: pdb.get_conteos_cobranza(periodo_siguiente)})
+    lecturas = _a_la_vez({"recorridos": lambda: recorrido.de_pagos(pagos), "conteos": lambda: pdb.get_conteos_cobranza(periodo_siguiente),
+                          "empresas_lista": lambda: [c.get("nombre") for c in pdb.get_all_companies() if c.get("nombre")]})
     conteos = lecturas.pop("conteos")
     activos = {k: v for k, v in f.items() if v}
     return templates.TemplateResponse(request, "billing.html", _ctx(request,
@@ -1034,7 +1064,6 @@ def billing(request: Request, page: str = "1"):
         conteos_sig=conteos.get(periodo_siguiente, {}),
         conteos_ant=conteos.get(periodo_anterior, {}),
         conteos=conteos.get(catalogos.get_periodo_actual(), {}),
-        empresas_lista=[c.get("nombre") for c in pdb.get_all_companies() if c.get("nombre")],
     ))
 
 
@@ -1492,15 +1521,19 @@ def faqs_list(request: Request):
 async def faqs_buscar_propuestas(request: Request):
     """Lee ahora las respuestas nuevas del equipo (una llamada a Claude, menos de un centavo)."""
     from webapp import agente_aprendizaje, agente_ia
-    try:
-        r = await _en_hilo(agente_aprendizaje.aprender)
-    except agente_ia.AgenteIAError as e:
-        return RedirectResponse("/faqs?" + urlencode({"error": str(e)}), status_code=303)
-    texto = ("No hay respuestas nuevas del equipo por leer" if not r["leidas"] else
-             f"Se leyeron {r['leidas']} respuestas: {r['mejoradas']} FAQ{'s' if r['mejoradas'] != 1 else ''} mejorada{'s' if r['mejoradas'] != 1 else ''} "
-             f"y {r['propuestas'] or 'ninguna'} propuesta{'s' if r['propuestas'] != 1 else ''} por revisar")
-    catalogos.invalidar()
-    return RedirectResponse("/faqs?" + urlencode({"ok": texto}), status_code=303)
+
+    def buscar():
+        try:
+            r = agente_aprendizaje.aprender()
+        except agente_ia.AgenteIAError as e:
+            raise ValueError(str(e))
+        catalogos.invalidar()
+        return ("No hay respuestas nuevas del equipo por leer." if not r["leidas"] else
+                f"Se leyeron {r['leidas']} respuestas: {r['mejoradas']} FAQ{'s' if r['mejoradas'] != 1 else ''} mejorada{'s' if r['mejoradas'] != 1 else ''} "
+                f"y {r['propuestas'] or 'ninguna'} propuesta{'s' if r['propuestas'] != 1 else ''} por revisar.")
+
+    _trabajos.lanzar("Leyendo las respuestas del equipo", _usuario(request), buscar, clave="faqs", enlace="/faqs")
+    return RedirectResponse("/faqs?" + urlencode({"ok": _SIGUE}), status_code=303)
 
 
 @app.post("/faqs/propuestas/{propuesta_id}")
@@ -1999,19 +2032,27 @@ def comprobantes_list(
     estado = estado if estado in ("vigentes", "anulados", "borradores") else ""
     medio = medio.strip()[:80]
     from webapp import por_facturar as _por_facturar
-    docs, total = pdb.get_comprobantes_unified(
-        search=search, tipo=tipo, empresa=empresa, sunat=sunat, origen=origen,
-        sort_by=sort_by, sort_dir=sort_dir, page=page, estado_doc=estado, medio=medio,
-    )
+    from webapp import ingresos as _ingresos
+
+    def _lista():
+        docs, total = pdb.get_comprobantes_unified(
+            search=search, tipo=tipo, empresa=empresa, sunat=sunat, origen=origen,
+            sort_by=sort_by, sort_dir=sort_dir, page=page, estado_doc=estado, medio=medio)
+        deps = _a_la_vez({"banco": lambda: _bancos.marcar_en_banco(docs, "comprobante"),   # ¿su dinero ya aparece en un estado de cuenta conciliado?
+                          "deps": lambda: _ingresos.de_comprobantes([str(d["_id"]) for d in docs if d.get("_tipo_doc") in (None, "comprobante")])})["deps"]
+        return docs, total, deps
+
+    _l = _a_la_vez({
+        "lista": _lista, "stats": pdb.get_comprobante_stats, "empresas": pdb.get_all_companies, "productos": pdb.get_productos_list,
+        "duplicados": pdb.borradores_ya_emitidos, "medios": lambda: pdb.comprobantes_col.distinct("medio_pago"),
+        "meses": lambda: [(e["desde"], e["hasta"]) for e in _bancos.estados_col.find({}, {"desde": 1, "hasta": 1})]})
+    docs, total, _deps = _l["lista"]
     _cache_productos: dict = {}   # una sola consulta de productos para toda la lista
     for d in docs:
         d["impuestos"] = tributos.resumen(d, _cache_productos) if d.get("tipo") in ("boleta", "factura", "nota_credito") else None
-    _bancos.marcar_en_banco(docs, "comprobante")   # ¿su dinero ya aparece en un estado de cuenta conciliado?
-    _meses_banco = [(e["desde"], e["hasta"]) for e in _bancos.estados_col.find({}, {"desde": 1, "hasta": 1})]
+    _meses_banco = _l["meses"]
     from webapp.sunat_client import hoy_lima as _hoy_lima_cm
     request.state.mes_contabilidad = _hoy_lima_cm()[:7]
-    from webapp import ingresos as _ingresos
-    _deps = _ingresos.de_comprobantes([str(d["_id"]) for d in docs if d.get("_tipo_doc") in (None, "comprobante")])
     for d in docs:
         d["banco_estado"] = _bancos.estado_cobro(d, _meses_banco)
         d["depositos"] = _deps.get(str(d["_id"]), [])
@@ -2019,9 +2060,7 @@ def comprobantes_list(
         if d["depositos"]:
             d["por_depositar"] = round(float(d.get("monto_total") or 0) - float(d.get("monto_acreditado") or 0)
                                        - sum(x["monto"] for x in d["depositos"]), 2)
-    stats         = pdb.get_comprobante_stats()
-    empresas      = pdb.get_all_companies()
-    productos_raw = pdb.get_productos_list()
+    stats, empresas, productos_raw = _l["stats"], _l["empresas"], _l["productos"]
     productos_json = [
         {"id": str(p["_id"]), "nombre": p["nombre"], "precio": p.get("precio"),
          "tipo": p.get("tipo", ""), "periodo": p.get("periodo", ""),
@@ -2032,7 +2071,7 @@ def comprobantes_list(
     pages = max(1, (total + 49) // 50)
     return templates.TemplateResponse(request, "comprobantes.html", _ctx(
         request,
-        borradores_duplicados = pdb.borradores_ya_emitidos(),
+        borradores_duplicados = _l["duplicados"],
         ingreso_precarga = _precarga_ingreso(postulante, pago) if postulante else None,
         cobro_precarga = _por_facturar.precarga(cobrar[:4000], parte[:12]) if cobrar else None,
         comprobantes   = docs,
@@ -2050,7 +2089,7 @@ def comprobantes_list(
         medio          = medio,
         # El catálogo y, después, los valores antiguos que aún tienen los comprobantes
         medios_filtro  = list(dict.fromkeys(pdb.get_medios_pago() + sorted(
-            m.strip() for m in pdb.comprobantes_col.distinct("medio_pago") if isinstance(m, str) and m.strip()))),
+            m.strip() for m in _l["medios"] if isinstance(m, str) and m.strip()))),
         origenes       = catalogos.ORIGENES_EMISION,
         motivos_anular = catalogos.MOTIVOS_ANULAR_REGISTRO,
         series_plataforma = list(_series_plataforma().values()),
@@ -3885,7 +3924,7 @@ def comunicaciones_enviados(request: Request):
     programados = pdb.get_envios_programados(60)
     return templates.TemplateResponse(request, "comunicaciones_enviados.html", _ctx(request,
         enviados=pdb.envios_recientes(60), por_salir=sorted((p for p in programados if p.get("estado") in ("pendiente", "enviando")), key=lambda p: p["fecha_envio"]),
-        no_salieron=[p for p in programados if p.get("estado") == "fallido"][:5], cobranza_resultados=cobranza.resultados(5)))
+        no_salieron=[p for p in programados if p.get("estado") in ("fallido", "interrumpido")][:5], cobranza_resultados=cobranza.resultados(5)))
 
 
 @app.get("/comunicaciones/enviados/{envio_id}", response_class=HTMLResponse)
@@ -4120,10 +4159,9 @@ async def comunicaciones_enviar(request: Request):
     lista, fuera, error = await _en_hilo(_envios.validar, data)
     if error:
         return JSONResponse({"error": error}, status_code=422)
-    r = await _envios.enviar(data, lista, _usuario(request))
-    if not r["enviados"]:
-        return JSONResponse({"error": "No se pudo enviar ningún correo. Error: " + (r["errores"] or ["desconocido"])[0]}, status_code=500)
-    return {"ok": True, **r, "fuera": fuera}
+    if not await _en_hilo(_envios.enviar_ahora, data, lista, _usuario(request)):
+        return JSONResponse({"error": "Ese mismo envío ya está saliendo. Mira su avance en «Enviados y programados»."}, status_code=409)
+    return {"ok": True, "en_curso": True, "total": len(lista), "fuera": fuera}
 
 
 @app.get("/api/comunicaciones/buscar-miembro")
@@ -4688,14 +4726,14 @@ async def evento_sync_zoom(request: Request, evento_id: str):
     try:
         # Obtener info del webinar para guardar el título
         try:
-            info = zoom_client.get_webinar(webinar_id)
+            info = await _en_hilo(zoom_client.get_webinar, webinar_id)
             zoom_titulo = info.get("topic", webinar_id)
         except Exception:
             zoom_titulo = ""      # se conserva el que ya tenía
 
-        registrants = zoom_client.get_webinar_registrants(webinar_id)
+        registrants = await _en_hilo(zoom_client.get_webinar_registrants, webinar_id)
         try:
-            participants = zoom_client.get_webinar_participants(webinar_id)
+            participants = await _en_hilo(zoom_client.get_webinar_participants, webinar_id)
         except Exception:
             participants = None  # en vivo o reporte no disponible: se conserva la asistencia ya guardada
 
@@ -5680,6 +5718,9 @@ from webapp.agente_contexto import fecha_lima as _fecha_lima
 templates.env.filters["fecha_hora_lima"] = lambda v: _fecha_lima(v, "%d/%m/%Y %H:%M") if v else "—"
 
 
+_SIGUE = "En marcha. Puedes seguir trabajando: te avisamos aquí cuando termine."
+
+
 async def _en_hilo(fn, *args, **kwargs):
     return await asyncio.get_running_loop().run_in_executor(None, _partial(fn, *args, **kwargs))
 
@@ -5883,14 +5924,17 @@ async def inbox_revisar_ahora(request: Request, recientes: int = Form(0)):
             await _en_hilo(agente_correo.retroceder, recientes)
         except Exception as e:
             return _volver(request, error=f"No se pudo conectar con Gmail: {e}")
-    resumen = await _en_hilo(agente_correo.ciclo, True)
-    if resumen.get("omitido"):
-        return _volver(request, msg=resumen["omitido"])
-    if resumen.get("error"):
-        return _volver(request, error=f"La revisión falló: {resumen['error']}")
-    return _volver(request, ok=(f"Revisión lista: {resumen.get('nuevos', 0)} correos nuevos, "
-                                f"{resumen.get('analizados', 0)} por atender, "
-                                f"{resumen.get('enviados_solos', 0)} respondidos por el agente."))
+
+    def revisar():
+        resumen = agente_correo.ciclo(True)
+        catalogos.invalidar()
+        if resumen.get("error"):
+            raise ValueError(f"La revisión falló: {resumen['error']}")
+        return resumen.get("omitido") or (f"Revisión lista: {resumen.get('nuevos', 0)} correos nuevos, {resumen.get('analizados', 0)} por atender, "
+                                          f"{resumen.get('enviados_solos', 0)} respondidos por el agente.")
+
+    _trabajos.lanzar("Revisando el correo", _usuario(request), revisar, clave="correo", enlace="/inbox")
+    return _volver(request, ok=_SIGUE)
 
 
 @app.post("/inbox/telegram/conectar")
@@ -6004,8 +6048,15 @@ async def inbox_rehacer(request: Request):
     """Vuelve a redactar los borradores que nadie del equipo tocó, con las FAQs y datos de hoy. Nada se envía."""
     n = agente_db.marcar_para_rehacer()
     if n:
-        agente_correo.rehacer_en_segundo_plano()
-    return _volver(request, ok=f"Rehaciendo {n} borradores: tarda unos segundos por correo y puedes seguir trabajando" if n else "",
+        def rehacer():
+            hechos = agente_correo.rehacer_marcados()
+            agente_aprendizaje.preguntar_al_equipo()
+            catalogos.invalidar()
+            return f"{hechos} de {n} borradores rehechos."
+
+        from webapp import agente_aprendizaje
+        _trabajos.lanzar(f"Rehaciendo {n} borradores", _usuario(request), rehacer, clave="borradores", enlace="/inbox")
+    return _volver(request, ok=f"Rehaciendo {n} borradores. Puedes seguir trabajando: te avisamos al terminar" if n else "",
                    msg="" if n else "No hay borradores por rehacer")
 
 
@@ -6709,10 +6760,15 @@ def postulantes_list(request: Request, search: str = "", etapa: str = "", tipo_s
                            convocatoria: str = "", entrevista: str = "", falta: str = "", accion: str = ""):
     accion = accion if accion in pdb.ACCIONES_POSTULANTE else ""
     # Una sola lectura para toda la pantalla: resumen, «Qué toca hoy», pasos y la lista sin filtros
-    todas, _, conteo = pdb.get_postulantes(etapa="todas", per_page=_TOPE_LISTA_POSTULANTES)
+    def _cronograma():
+        lista = _convocatorias.listar()
+        return lista, _convocatorias.resumen(lista=lista)
+
+    lecturas = _a_la_vez({"todas": lambda: pdb.get_postulantes(etapa="todas", per_page=_TOPE_LISTA_POSTULANTES),
+                          "cronograma": _cronograma, "usuarios": _usuarios_equipo})
+    todas, _, conteo = lecturas["todas"]
+    lista_conv, cronograma = lecturas["cronograma"]
     tablero = pdb.tablero_postulantes(todas)
-    lista_conv = _convocatorias.listar()
-    cronograma = _convocatorias.resumen(lista=lista_conv)
     if search:
         etapa = "todas"            # buscar a una persona no depende de la pestaña en la que esté
     elif accion:
@@ -6736,7 +6792,7 @@ def postulantes_list(request: Request, search: str = "", etapa: str = "", tipo_s
         tablero=tablero, acciones_def=pdb.ACCIONES_POSTULANTE, pestanas=_PESTANAS_POSTULANTES,
         etapas=catalogos.ETAPAS_POSTULANTE, cierre=catalogos.ETAPAS_POSTULANTE_CIERRE,
         abiertas=catalogos.ETAPAS_POSTULANTE_ABIERTAS, origenes=catalogos.ORIGENES_POSTULANTE,
-        usuarios=_usuarios_equipo(), requisitos=requisitos,
+        usuarios=lecturas["usuarios"], requisitos=requisitos,
         f={**filtros, "etapa": etapa, "accion": accion},
         cronograma=cronograma, convocatorias=lista_conv,
         resumen=_resumen_admision(cronograma["conv"], todas) if cronograma else None,
@@ -6885,20 +6941,21 @@ def postulante_detalle(request: Request, postulante_id: str):
     d = pdb.get_postulante(postulante_id)
     if not d:
         return RedirectResponse("/postulantes?error=" + _quote("Postulación no encontrada"), status_code=303)
-    return templates.TemplateResponse(request, "postulante_detalle.html", _ctx(request,
-        pos=d, pe=d["persona"], linea=_linea_tiempo(d), etapas=catalogos.ETAPAS_POSTULANTE,
+    lecturas = _a_la_vez({
+        "linea": lambda: _linea_tiempo(d), "usuarios": _usuarios_equipo, "convocatorias": _convocatorias.listar,
+        "web": lambda: _expediente_web(postulante_id), "ingreso": lambda: _ingreso_de_postulante(d),
+        "repetidas": lambda: pdb.posibles_repetidas(d), "titulos": pdb.get_member_titulos,
+        "socio_ingreso": lambda: (pdb.members_col.find_one({"member_id": d["member_id"]}, {"fecha_ingreso": 1}) or {}).get("fecha_ingreso")
+                                 if d.get("member_id") else None})
+    suya = next((c for c in lecturas["convocatorias"] if str(c["_id"]) == str(d.get("convocatoria_id") or "")), None)
+    return templates.TemplateResponse(request, "postulante_detalle.html", _ctx(request, **lecturas,
+        pos=d, pe=d["persona"], etapas=catalogos.ETAPAS_POSTULANTE,
         abiertas=catalogos.ETAPAS_POSTULANTE_ABIERTAS, cierre=catalogos.ETAPAS_POSTULANTE_CIERRE,
         origenes=catalogos.ORIGENES_POSTULANTE, requisitos=catalogos.get_catalogo("requisitos_admision"),
-        usuarios=_usuarios_equipo(), categorias_correo=catalogos.CATEGORIAS_CORREO,
+        categorias_correo=catalogos.CATEGORIAS_CORREO,
         estados_correo=catalogos.ESTADOS_CORREO, hoy=_date_cls.today().isoformat(),
-        convocatorias=_convocatorias.listar(),
-        conv_estado=(lambda c: _convocatorias.estado(c) if c else None)(_convocatorias.por_id(d.get("convocatoria_id") or "")),
-        web=_expediente_web(postulante_id),
-        ingreso=_ingreso_de_postulante(d), falta_alta=pdb.falta_para_alta(d.get("ingreso")),
-        fecha_ingreso=(_convocatorias.por_id(d.get("convocatoria_id") or "") or {}).get("fecha_ingreso") or "",
-        socio_ingreso=(pdb.members_col.find_one({"member_id": d["member_id"]}, {"fecha_ingreso": 1}) or {}).get("fecha_ingreso")
-                      if d.get("member_id") else None,
-        repetidas=pdb.posibles_repetidas(d), titulos=pdb.get_member_titulos(),
+        conv_estado=_convocatorias.estado(suya) if suya else None, falta_alta=pdb.falta_para_alta(d.get("ingreso")),
+        fecha_ingreso=(suya or {}).get("fecha_ingreso") or "",
         tiene_doc=bool(pdb._dni_de_postulante(d, d["persona"]) or pdb._otro_documento_de_postulante(d)),
     ))
 
