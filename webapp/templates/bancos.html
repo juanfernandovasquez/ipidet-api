@@ -76,10 +76,12 @@
           <h3 class="text-sm font-semibold text-slate-700 w-full sm:w-auto sm:flex-1">Abonos y cargos por mes</h3>
           <select x-model="anio" @change="tip = null" class="input text-sm w-auto" aria-label="Año del gráfico">
             {% for x in c.graficos %}<option value="{{ x.clave }}">{{ x.nombre }}</option>{% endfor %}
+            {% if c.comparar %}<option value="comparar">Comparar años</option>{% endif %}
           </select>
-          <span class="flex items-center gap-1.5 text-xs text-slate-600"><span class="w-3 h-3 rounded-sm" style="background:#33703b" aria-hidden="true"></span> Abonos</span>
-          <span class="flex items-center gap-1.5 text-xs text-slate-600"><span class="w-3 h-3 rounded-sm" style="background:#3d6fc4" aria-hidden="true"></span> Cargos</span>
+          <span x-show="anio !== 'comparar'" class="flex items-center gap-1.5 text-xs text-slate-600"><span class="w-3 h-3 rounded-sm" style="background:#33703b" aria-hidden="true"></span> Abonos</span>
+          <span x-show="anio !== 'comparar'" class="flex items-center gap-1.5 text-xs text-slate-600"><span class="w-3 h-3 rounded-sm" style="background:#3d6fc4" aria-hidden="true"></span> Cargos</span>
         </div>
+        {% if c.comparar %}{% include "_bancos_comparar.html" %}{% endif %}
         {% for x in c.graficos %}{% set g = x.g %}
         <div class="relative" data-anio="{{ x.clave }}" x-show="anio === $el.dataset.anio" {% if not loop.first %}x-cloak{% endif %}>
           {% if x.clave %}<p class="text-xs text-slate-500 mb-1">En {{ x.nombre }}: entraron {{ x.abonos | soles }} y salieron {{ x.cargos | soles }}.</p>{% endif %}
@@ -280,6 +282,39 @@
 
 {% block scripts %}
 <script>
+function bancoComparar() {
+  const nombres = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'setiembre', 'octubre', 'noviembre', 'diciembre'];
+  return {
+    datos: {}, a: '', b: '',
+    meses: nombres.map((nombre, i) => ({ n: String(i + 1).padStart(2, '0'), nombre, corto: nombre.slice(0, 3) })),
+    series: [{ clave: 'ingresos', nombre: 'Ingresos', color: '#33703b', antes: '#9cc7a3' }, { clave: 'egresos', nombre: 'Egresos', color: '#3d6fc4', antes: '#a3bfe9' }],
+    init() {
+      this.datos = JSON.parse(this.$el.dataset.anios);
+      const anios = Object.keys(this.datos).sort().reverse();
+      this.$nextTick(() => { this.a = anios[0]; this.b = anios[1]; });
+    },
+    mes(anio, n) { return (this.datos[anio] || {})[n]; },
+    soles(v) { return (v < 0 ? '− ' : '') + 'S/ ' + Math.abs(v).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); },
+    valor(anio, n, k) { const m = this.mes(anio, n); return m ? this.soles(m[k]) + (m.parcial ? ' *' : '') : '—'; },
+    // Solo se suman los meses completos que están en los dos años: así la comparación es justa
+    comunes() { return this.meses.filter(m => [this.a, this.b].every(y => this.mes(y, m.n) && !this.mes(y, m.n).parcial)); },
+    tope(k) { return Math.max(1, ...[this.a, this.b].flatMap(y => Object.values(this.datos[y] || {}).map(m => m[k]))); },
+    barra(anio, n, k, color) { const m = this.mes(anio, n); return 'background:' + color + ';height:' + (m ? Math.max(m[k] * 100 / this.tope(k), m[k] ? 1 : 0) : 0) + '%'; },
+    detalle(m, s) { return m.nombre + ' · ' + [this.b, this.a].map(y => y + ': ' + (this.mes(y, m.n) ? this.valor(y, m.n, s.clave) : 'sin cargar')).join(' · '); },
+    totales() {
+      const suma = (y, k) => this.comunes().reduce((t, m) => t + this.mes(y, m.n)[k], 0);
+      const fila = (nombre, a, b, pct) => ({ nombre, a, b, cambio: pct && b > 0 ? ((a >= b ? '+' : '−') + Math.abs((a - b) * 100 / b).toFixed(0) + ' %') : '' });
+      const [ia, ib, ea, eb] = [suma(this.a, 'ingresos'), suma(this.b, 'ingresos'), suma(this.a, 'egresos'), suma(this.b, 'egresos')];
+      return [fila('Ingresos ' + this.a, ia, ib, true), fila('Egresos ' + this.a, ea, eb, true), fila('Ingresos menos egresos ' + this.a, ia - ea, ib - eb, false)];
+    },
+    nota() {
+      if (this.a === this.b) return 'Elige dos años distintos.';
+      const c = this.comunes();
+      if (!c.length) return 'Aún no hay meses completos cargados en los dos años.';
+      return c.length === 12 ? 'Totales del año completo.' : 'Los totales suman solo los meses cargados en los dos años: ' + c.map(m => m.nombre).join(', ') + '.';
+    },
+  };
+}
 function reglasEditor() {
   return {
     reglas: [], categorias: [],

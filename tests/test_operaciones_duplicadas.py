@@ -125,6 +125,7 @@ class PorAnio(Base):
         self.assertEqual(db.bancos_movimientos.count_documents({}), 3)   # el mismo N.º de operación en tres meses distintos
         anios = bancos.por_anio(bancos.lista_estados())
         self.assertEqual([a["anio"] for a in anios], ["2026", "2025"])
+        self.assertEqual(bancos.datos_comparar(bancos.lista_estados())["2025"]["12"], {"ingresos": 100.0, "egresos": 0.0, "parcial": False})
         g = anios[1]["cuentas"][0]
         self.assertEqual(g["faltan"], ["noviembre 2025"])
         self.assertEqual(g["ultimo"]["resumen"]["saldo_final"], 300.0)
