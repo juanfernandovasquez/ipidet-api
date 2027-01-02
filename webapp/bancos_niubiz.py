@@ -22,6 +22,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 
 from config.mongo_client import db
+from webapp import bancos_bcp
 
 logger = logging.getLogger("bancos_niubiz")
 avisos_col = db.bancos_avisos
@@ -342,7 +343,7 @@ def _fecha_reporte(v) -> tuple[str, str]:
     m = re.match(r"(\d{2})[-/](\d{2})[-/](\d{4})(?:\s+(\d{2}:\d{2}(?::\d{2})?))?", str(v or "").strip())
     if not m:
         return "", ""
-    dia = f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+    dia = bancos_bcp.fecha_real(f"{m.group(3)}-{m.group(2)}-{m.group(1)}")   # Niubiz trae bien el año; por si acaso
     hora = m.group(4) or ""
     return dia, (f"{dia}T{hora}" + (":00" if len(hora) == 5 else "")) if hora else dia
 

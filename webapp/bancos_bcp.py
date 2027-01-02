@@ -13,7 +13,7 @@ los ejemplos de abajo son inventados (el repositorio es público: nunca cuentas,
 - La columna SALDO sale aparte, en el mismo orden: se usa para validar el saldo corrido.
 """
 import re
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 MEDIOS = ("VEN", "CAJ", "POS", "TLC", "INT", "BPT", "BPI")
 _MOV = re.compile(
@@ -39,6 +39,20 @@ def _num(txt: str) -> float:
 def _iso(ddmmyyyy: str) -> str:
     d, m, y = ddmmyyyy.split("/")
     return f"{y}-{m}-{d}"
+
+
+def fecha_real(fecha: str, hoy: date | None = None) -> str:
+    """El BCP descarga en enero los movimientos de diciembre con el año nuevo («31/12/2027» el 1 de enero de 2027). Un
+    movimiento no puede ser del futuro: si pasa de hoy por más de una semana (margen por feriados), es del año anterior."""
+    d = date.fromisoformat(fecha)
+    hoy = hoy or datetime.now(timezone(timedelta(hours=-5))).date()
+    if d <= hoy + timedelta(days=7):
+        return fecha
+    try:
+        antes = d.replace(year=d.year - 1)
+    except ValueError:      # 29 de febrero
+        return fecha
+    return antes.isoformat() if antes <= hoy else fecha
 
 
 def _texto(raw: bytes) -> list[str]:
@@ -236,13 +250,15 @@ def leer_movimientos(raw: bytes) -> dict:
     c_suc, c_op, c_usr = col("sucursal - agencia"), col("nº operación", "n° operación", "no operación"), col("usuario")
     if None in (c_fecha, c_desc, c_monto, c_op):
         raise ErrorEstado("La tabla no tiene las columnas Fecha, Descripción operación, Monto y Nº operación.")
-    movs = []
+    movs, corregidas = [], 0
     for f in filas[ini + 1:]:
         if not f or not texto(cel(f, c_fecha)):
             continue
         try:
             fecha = _iso(texto(cel(f, c_fecha)))
-            date.fromisoformat(fecha)
+            real = fecha_real(fecha)
+            corregidas += real != fecha
+            fecha = real
             monto = round(float(str(cel(f, c_monto)).replace(",", "")), 2)
         except (ValueError, IndexError, TypeError):
             raise ErrorEstado(f"Fila con fecha o monto no válidos: {texto(cel(f, c_fecha))}.")
@@ -253,7 +269,7 @@ def leer_movimientos(raw: bytes) -> dict:
     if not movs:
         raise ErrorEstado("El Excel no trae movimientos.")
     movs.reverse()   # el BCP los lista del más reciente al más antiguo
-    return {"banco": "BCP", "cuenta": m.group(1), "moneda": moneda, "saldo_contable": saldo, "movimientos": movs}
+    return {"banco": "BCP", "cuenta": m.group(1), "moneda": moneda, "saldo_contable": saldo, "movimientos": movs, "anio_corregido": corregidas}
 
 
 def dni_depositante(descripcion: str) -> str:

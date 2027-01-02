@@ -1506,7 +1506,7 @@ def cargar_movimientos(raw: bytes, nombre_archivo: str, usuario: str) -> dict:
     for m in datos["movimientos"]:
         por_mes.setdefault(m["fecha"][:7], []).append(m)
     archivo = {_base_previo(m) for m in datos["movimientos"]}
-    res = {"nuevos": 0, "repetidos": 0, "corridos": 0, "cerrados": 0, "meses": [], "reglas": 0, "ligados": 0,
+    res = {"nuevos": 0, "repetidos": 0, "corridos": 0, "cerrados": 0, "anio_corregido": datos.get("anio_corregido", 0), "meses": [], "reglas": 0, "ligados": 0,
            "desde": datos["movimientos"][0]["fecha"], "hasta": datos["movimientos"][-1]["fecha"], "cuenta": datos["cuenta"]}
     for periodo, movs in sorted(por_mes.items()):
         oficial = estados_col.find_one({"cuenta": datos["cuenta"], "previo": {"$ne": True},
@@ -2171,6 +2171,7 @@ def _cargar_archivos(archivos: list[tuple[str, bytes]], usuario: str) -> tuple[s
         h = cargar_movimientos(raw, nombre, usuario)
         ligados += h["ligados"]
         partes.append(f"BCP: {h['nuevos']} movimiento(s) nuevo(s)"
+                      + (f", a {h['anio_corregido']} el archivo del BCP les ponía el año siguiente (se corrigió)" if h.get("anio_corregido") else "")
                       + (f", a {h['corridos']} el banco le cambió la fecha (se corrigió, sin duplicar)" if h["corridos"] else "")
                       + (f", {h['cerrados']} de un mes que ya tiene estado de cuenta" if h["cerrados"] else ""))
         mes = h["meses"][-1] if h["meses"] else mes

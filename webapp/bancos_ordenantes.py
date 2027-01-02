@@ -78,6 +78,7 @@ def leer(raw: bytes) -> dict:
         try:
             fecha = (cruda.date().isoformat() if isinstance(cruda, datetime)
                      else datetime.strptime(v(c_fecha)[:10], "%d/%m/%Y").date().isoformat())
+            fecha = bancos_bcp.fecha_real(fecha)   # en enero el banco puede poner el año nuevo a los de diciembre
             monto = round(float(v(c_monto).replace(",", "")), 2)
         except ValueError:
             raise ValueError(f"tiene una fila con fecha o monto no válidos: {v(c_fecha)}.")
