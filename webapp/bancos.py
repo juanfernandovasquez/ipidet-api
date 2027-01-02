@@ -2129,7 +2129,11 @@ def ver_lista(request: Request):
         c["estados"].append(e)
     for c in cuentas.values():
         c["ultimo"] = max(c["estados"], key=lambda x: x["desde"])
-        c["grafico"] = grafico_meses(c["estados"])
+        # El gráfico: los últimos 12 meses o un año completo (pedido del usuario, 2027-01-01)
+        del_anio = {a: [x for x in c["estados"] if x["desde"][:4] == a] for a in sorted({x["desde"][:4] for x in c["estados"]}, reverse=True)}
+        c["graficos"] = [{"clave": "", "nombre": "Últimos 12 meses", "g": grafico_meses(c["estados"])}] + [
+            {"clave": a, "nombre": a, "g": grafico_meses(l), "abonos": sum(x["abonos"] for x in l), "cargos": sum(x["cargos"] for x in l)}
+            for a, l in del_anio.items()]
         c["anio"] = c["ultimo"]["desde"][:4]   # lo que falta conciliar de otros años se ve en su año, abajo
         suyos = [x for x in c["estados"] if x["desde"][:4] == c["anio"]]
         c["pendientes"] = sum(x["conc"]["pendientes"] for x in suyos)
