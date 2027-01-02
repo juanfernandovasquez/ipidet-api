@@ -84,7 +84,7 @@
         {% if c.comparar %}{% include "_bancos_comparar.html" %}{% endif %}
         {% for x in c.graficos %}{% set g = x.g %}
         <div class="relative" data-anio="{{ x.clave }}" x-show="anio === $el.dataset.anio" {% if not loop.first %}x-cloak{% endif %}>
-          {% if x.clave %}<p class="text-xs text-slate-500 mb-1">En {{ x.nombre }}: entraron {{ x.abonos | soles }} y salieron {{ x.cargos | soles }}.</p>{% endif %}
+          {% if x.clave %}<p class="text-xs text-slate-500 mb-1">{{ x.nombre }}: {% if x.termino is defined %}empezó con {{ x.empezo | soles }}, entraron {{ x.abonos | soles }}, salieron {{ x.cargos | soles }} y terminó con {{ x.termino | soles }}.{% else %}entraron {{ x.abonos | soles }} y salieron {{ x.cargos | soles }}.{% endif %}</p>{% endif %}
           <svg viewBox="0 0 {{ g.w }} {{ g.h }}" class="w-full h-auto" role="img" aria-label="Abonos y cargos por mes de la cuenta {{ c.cuenta }}, {{ x.nombre }}">
             {% for t in g.eje_y %}
             <line x1="64" x2="{{ g.w - 12 }}" y1="{{ t.y }}" y2="{{ t.y }}" stroke="#e2e8f0" stroke-width="1"></line>
@@ -132,10 +132,11 @@
       {% for g in a.cuentas %}
       <div class="border-t border-slate-100 p-5 space-y-4">
         {% if a.cuentas | length > 1 %}<p class="text-xs text-slate-500 font-mono">{{ g.banco }} {{ g.cuenta }}</p>{% endif %}
-        <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-          <div><dt class="text-xs text-slate-500">Abonos</dt><dd class="font-semibold text-slate-800 tabular-nums">{{ g.abonos | soles }}</dd></div>
-          <div><dt class="text-xs text-slate-500">Cargos</dt><dd class="font-semibold text-slate-800 tabular-nums">{{ g.cargos | soles }}</dd></div>
-          <div><dt class="text-xs text-slate-500">Saldo al {{ g.ultimo.hasta | format_fecha }}</dt><dd class="font-semibold text-slate-800 tabular-nums">{% if g.ultimo.resumen.sin_saldo_anterior %}—{% else %}{{ g.ultimo.resumen.saldo_final | soles }}{% endif %}</dd></div>
+        <dl class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-sm">
+          <div><dt class="text-xs text-slate-500">Saldo al empezar</dt><dd class="font-semibold text-slate-800 tabular-nums">{% if g.primero.resumen.sin_saldo_anterior %}—{% else %}{{ g.primero.resumen.saldo_anterior | soles }}{% endif %}</dd></div>
+          <div><dt class="text-xs text-slate-500">+ Entró (abonos)</dt><dd class="font-semibold text-slate-800 tabular-nums">{{ g.abonos | soles }}</dd></div>
+          <div><dt class="text-xs text-slate-500">− Salió (cargos)</dt><dd class="font-semibold text-slate-800 tabular-nums">{{ g.cargos | soles }}</dd></div>
+          <div><dt class="text-xs text-slate-500">= Saldo al {{ g.ultimo.hasta | format_fecha }}</dt><dd class="font-semibold text-slate-800 tabular-nums">{% if g.ultimo.resumen.sin_saldo_anterior %}—{% else %}{{ g.ultimo.resumen.saldo_final | soles }}{% endif %}</dd></div>
           <div><dt class="text-xs text-slate-500">Conciliado</dt><dd class="font-semibold text-slate-800 tabular-nums">{{ g.avance }} %</dd></div>
         </dl>
         <ol class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-2" aria-label="Meses de {{ a.anio }}">

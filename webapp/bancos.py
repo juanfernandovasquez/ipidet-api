@@ -1922,6 +1922,18 @@ def grafico_saldo(estado: dict, movs: list, w: int = 760, h: int = 220) -> dict:
                       and _dias(p["fecha"], puntos[-1]["fecha"]) > 3] + puntos[-1:]}
 
 
+def _saldos_del_anio(estados: list) -> dict:
+    """{empezo, termino}: saldo con que empezó y terminó el año, solo si explican el movimiento (empezó + entró − salió =
+    terminó). Con un mes sin cargar en medio no cuadra y no se muestran."""
+    l = sorted(estados, key=lambda e: e["desde"])
+    if any((e.get("resumen") or {}).get("sin_saldo_anterior") for e in l):
+        return {}
+    a, b = (l[0].get("resumen") or {}).get("saldo_anterior"), (l[-1].get("resumen") or {}).get("saldo_final")
+    if a is None or b is None or abs(a + sum(e["abonos"] - e["cargos"] for e in l) - b) >= 0.01:
+        return {}
+    return {"empezo": a, "termino": b}
+
+
 def datos_comparar(estados: list) -> dict:
     """{año: {mes «01»…«12»: {ingresos, egresos, parcial}}} de una cuenta, para comparar dos años mes a mes. Un mes en curso
     es parcial: se dibuja, pero no entra en los totales que se comparan."""
@@ -2142,7 +2154,7 @@ def ver_lista(request: Request):
         # El gráfico: los últimos 12 meses o un año completo (pedido del usuario, 2027-01-01)
         del_anio = {a: [x for x in c["estados"] if x["desde"][:4] == a] for a in sorted({x["desde"][:4] for x in c["estados"]}, reverse=True)}
         c["graficos"] = [{"clave": "", "nombre": "Últimos 12 meses", "g": grafico_meses(c["estados"])}] + [
-            {"clave": a, "nombre": a, "g": grafico_meses(l), "abonos": sum(x["abonos"] for x in l), "cargos": sum(x["cargos"] for x in l)}
+            {"clave": a, "nombre": a, "g": grafico_meses(l), "abonos": sum(x["abonos"] for x in l), "cargos": sum(x["cargos"] for x in l), **_saldos_del_anio(l)}
             for a, l in del_anio.items()]
         c["comparar"] = datos_comparar(c["estados"]) if len(del_anio) > 1 else {}
         c["anio"] = c["ultimo"]["desde"][:4]   # lo que falta conciliar de otros años se ve en su año, abajo
