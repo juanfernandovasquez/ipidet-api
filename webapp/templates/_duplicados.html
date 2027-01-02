@@ -1,0 +1,25 @@
+{# Operaciones repetidas entre Comprobantes, Egresos, la página web y el banco (webapp/duplicados.py) #}
+{% set r = revisado %}
+{% if not hallazgos %}
+<div class="flex items-start gap-3 px-5 py-4">
+  <i class="fa-solid fa-circle-check text-brand-600 mt-0.5" aria-hidden="true"></i>
+  <div class="min-w-0">
+    <h2 class="font-semibold text-slate-800">Sin operaciones duplicadas</h2>
+    <p class="text-xs text-slate-500">Se compararon {{ r.movimientos }} movimientos del banco, {{ r.depositos }} depósitos de comprobantes, {{ r.pagos }} pagos de egresos y {{ r.constancias }} constancias.</p>
+  </div>
+</div>
+{% else %}
+<div class="px-5 py-4 border-b border-slate-100">
+  <h2 class="font-semibold text-slate-800"><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1.5" aria-hidden="true"></i>{{ hallazgos | length }} {{ 'operación por revisar' if hallazgos | length == 1 else 'operaciones por revisar' }}</h2>
+  <p class="text-xs text-slate-500">Pueden estar duplicadas. Nada se corrige solo: abre cada una y decide.</p>
+</div>
+<ul class="divide-y divide-slate-100">
+  {% for h in hallazgos[:20] %}
+  <li><a href="{{ h.enlace }}" class="block px-5 py-3 hover:bg-slate-50">
+    <span class="block text-sm font-medium text-slate-800">{{ h.titulo }} <span class="badge badge-gray ml-1">{{ h.donde }}</span></span>
+    <span class="block text-xs text-slate-600 break-words">{{ h.detalle }}</span>
+  </a></li>
+  {% endfor %}
+</ul>
+{% if hallazgos | length > 20 %}<p class="px-5 py-3 text-xs text-slate-500">Y {{ hallazgos | length - 20 }} más.</p>{% endif %}
+{% endif %}

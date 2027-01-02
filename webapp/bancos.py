@@ -543,7 +543,8 @@ def _por_llave(mov: dict, cands: list[dict]) -> dict | None:
     op = bancos_bcp.normal_operacion(mov.get("operacion"))
     if not op:
         return None
-    regs = [r for r in cands if bancos_bcp.normal_operacion(r.get("operacion")) == op]
+    regs = [r for r in cands if bancos_bcp.normal_operacion(r.get("operacion")) == op
+            and bancos_bcp.fechas_cercanas(r.get("fecha"), mov["fecha"], bancos_bcp.DIAS_LLAVE)]   # los mismos 6 dígitos de otro año son otra operación
     contenidas = {k for r in regs for k in r["claves"] if k != r["clave"]}   # el pago de egresos o el depósito ya incluyen los suyos
     regs = [r for r in regs if r["clave"] not in contenidas]
     comision = round(sum(float(r.get("comision") or 0) for r in regs), 2)
@@ -579,7 +580,8 @@ def _puntaje(mov: dict, r: dict, neto: bool) -> tuple[int, list[str]]:
     if cta and any(c and cta[0] in c and cta[1].lstrip("0") in c for c in r.get("cuentas_destino") or []):
         pts += 45
         razones.append("cuenta destino del proveedor")
-    if mov.get("operacion") and r.get("operacion") and mov["operacion"].lstrip("0") == str(r["operacion"]).lstrip("0"):
+    if mov.get("operacion") and r.get("operacion") and mov["operacion"].lstrip("0") == str(r["operacion"]).lstrip("0") \
+            and bancos_bcp.fechas_cercanas(r.get("fecha"), mov["fecha"], bancos_bcp.DIAS_LLAVE):
         pts += 45
         razones.append("número de operación")
     d = _dias(mov["fecha"], r.get("fecha") or "")
@@ -1158,7 +1160,7 @@ def _conciliar_por_partes(mov: dict, vinculos: list[dict], categoria: str, nota:
     if abs(dif) >= TOLERANCIA and not categoria:
         raise ValueError(f"Lo elegido suma {total:,.2f} y el banco dice {mov['monto']:,.2f}: corrige los montos, agrega el "
                          "comprobante que falta o elige qué es la diferencia (p. ej. comisión).")
-    ya = ingresos.depositos_col.find_one({"operacion_n": ingresos.operacion_valida(op), "estado": "vigente"})
+    ya = ingresos.vigente_de(ingresos.operacion_valida(op), mov["fecha"])
     if ya:
         nums = ", ".join(p.get("numero") or "?" for p in ya.get("partes") or [])
         raise ValueError(f"La operación {ya['operacion']} ya está registrada en Comprobantes como el depósito N.º {ya['numero']} "
@@ -1348,8 +1350,8 @@ def ligar_operacion(operacion, fecha: str = "") -> int:
 
 # ── Cargar un estado de cuenta ───────────────────────────────────────────────
 
-def cargar(raw: bytes, nombre_archivo: str, usuario: str) -> tuple[str, dict]:
-    """Lee, valida y guarda. Devuelve (estado_id, resumen de lo hecho). Lanza ValueError si no se puede."""
+def cargar(raw: bytes, nombre_archivo: str, usuario: str, correo: bool = True) -> tuple[str, dict]:
+    """Lee, valida y guarda. `correo=False`: los avisos de Niubiz ya se buscaron (varios meses a la vez). Devuelve (estado_id, resumen de lo hecho). Lanza ValueError si no se puede."""
     huella = hashlib.sha256(raw).hexdigest()
     previo = estados_col.find_one({"huella": huella}, {"_id": 1})
     if previo:
@@ -1360,12 +1362,7 @@ def cargar(raw: bytes, nombre_archivo: str, usuario: str) -> tuple[str, dict]:
                                 {"desde": 1, "hasta": 1})
     if otro:
         raise ValueError(f"Ya hay un estado de cuenta de esa cuenta que cubre esas fechas ({otro['desde']} a {otro['hasta']}).")
-    anterior = estados_col.find_one({"cuenta": datos["cuenta"], "previo": {"$ne": True}, "hasta": {"$lt": datos["desde"]}},
-                                    sort=[("hasta", -1)])
-    aviso = ""
-    if anterior and round(anterior["resumen"]["saldo_final"], 2) != round(datos["resumen"]["saldo_anterior"], 2):
-        aviso = (f"El saldo anterior ({datos['resumen']['saldo_anterior']:,.2f}) no coincide con el saldo final del estado "
-                 f"anterior cargado ({anterior['resumen']['saldo_final']:,.2f}): puede faltar un mes.")
+    aviso = ""   # que los saldos sigan de un mes a otro se revisa al mostrar (`continuidad`): se cargan en cualquier orden
     doc = {k: datos[k] for k in ("banco", "cuenta", "moneda", "desde", "hasta", "resumen", "abonos", "cargos",
                                  "saldos_verificados")}
     doc.update(periodo=datos["hasta"][:7], huella=huella, nombre_archivo=(nombre_archivo or "")[:160],
@@ -1408,17 +1405,25 @@ def cargar(raw: bytes, nombre_archivo: str, usuario: str) -> tuple[str, dict]:
             repetidos += 1
     for p in previos:   # descargado del BCP pero no está en el estado de cuenta: se avisa, nunca se borra solo
         movimientos_col.update_one({"_id": p["_id"]}, {"$set": {"no_en_estado": True, "orden": 10_000 + p.get("orden", 0)}})
-    try:  # los avisos de Niubiz del período, por si alguno no pasó por la cola de correos
-        dias = (date.today() - date.fromisoformat(datos["desde"])).days + 7
-        bancos_niubiz.revisar_correo(dias=max(dias, 15))
-    except Exception as e:
-        print(f"[bancos] avisos de Niubiz: {e}")
+    if correo:
+        _avisos_de_niubiz(datos["desde"])
+    sigue = estados_col.find_one({"cuenta": datos["cuenta"], "previo": True, "desde": {"$gt": datos["hasta"]}}, {"_id": 1}, sort=[("desde", 1)])
+    if sigue:   # los movimientos previos del mes siguiente parten de este saldo final
+        _recalcular_previo(sigue["_id"])
     bancos_ordenantes.unir()
     hechos = auto_conciliar(eid)
     if previos:
         aviso = (aviso + " " if aviso else "") + (f"{len(previos)} movimiento(s) descargado(s) antes no aparecen en el estado "
                                                   "de cuenta: revísalos (marcados en rojo).")
     return str(eid), {"nuevos": nuevos, "repetidos": repetidos, "confirmados": confirmados, "aviso": aviso, **hechos}
+
+
+def _avisos_de_niubiz(desde: str) -> None:
+    """Los avisos de abono de Niubiz desde esa fecha, por si alguno no pasó por la cola de correos."""
+    try:
+        bancos_niubiz.revisar_correo(dias=max((date.today() - date.fromisoformat(desde)).days + 7, 15))
+    except Exception as e:   # noqa: BLE001
+        print(f"[bancos] avisos de Niubiz: {e}")
 
 
 def _par_previo(m: dict, previos: list[dict], del_pdf: list[dict] | tuple = ()) -> dict | None:
@@ -1476,6 +1481,8 @@ def _recalcular_previo(eid) -> None:
     e = estados_col.find_one({"_id": eid})
     movs = list(movimientos_col.find({"estado_id": eid}).sort([("fecha", 1), ("orden", 1)]))
     ant = estados_col.find_one({"cuenta": e["cuenta"], "hasta": {"$lt": e["desde"]}, "_id": {"$ne": eid}}, sort=[("hasta", -1)])
+    if ant and ant["hasta"][:7] != _rango(e["desde"][:7] + "-01", 1, 0)[0][:7]:
+        ant = None   # falta un mes en medio: su saldo no sirve de partida
     # El saldo final del mes anterior; si ese mes también es previo y no sabe su saldo de partida, este tampoco
     sin_base = not ant or (ant.get("previo") and (ant.get("resumen") or {}).get("sin_saldo_anterior"))
     base = None if sin_base else round(float((ant.get("resumen") or {}).get("saldo_final") or 0), 2)
@@ -1732,7 +1739,7 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
     cache: dict = {"lote": lote}
     leido = a_la_vez({"lote": lambda: lote.precargar(*bancos_lote.DEL_MES),
                       "movs": lambda: list(movimientos_col.find({"estado_id": e["_id"]}).sort("orden", 1)),
-                      "hermanos": lambda: list(estados_col.find({"cuenta": e["cuenta"]}, {"desde": 1}))})
+                      "hermanos": lambda: list(estados_col.find({"cuenta": e["cuenta"]}, {"cuenta": 1, "desde": 1, "hasta": 1, "resumen": 1}))})
     movs = leido["movs"]
     for m in movs:
         m["_id"] = str(m["_id"])
@@ -1772,6 +1779,7 @@ def detalle_estado(estado_id: str, ver: str = "", tipo: str = "") -> dict | None
                                    ("Cuenta " + "-".join(bancos_bcp.cuenta_destino(m["descripcion"]))) if bancos_bcp.cuenta_destino(m["descripcion"]) else "")
                        if p]
     e["_id"] = str(e["_id"])
+    e["aviso"] = " ".join(x for x in (e.get("aviso"), continuidad(leido["hermanos"]).get(e["_id"])) if x)
     hermanos = [{"_id": str(x["_id"]), "desde": x["desde"]}
                 for x in leido["hermanos"]]
     return {"estado": e, "movimientos": filtrados, "resumen": resumen, "grafico": grafico_saldo(e, movs),
@@ -1953,7 +1961,76 @@ def lista_estados() -> list[dict]:
         e["conc"] = _resumen_conciliacion(movs)
         e["_id"] = str(e["_id"])
         res.append(e)
+    avisos = continuidad(res)
+    for e in res:
+        e["aviso"] = " ".join(x for x in (e.get("aviso"), avisos.get(e["_id"])) if x)
     return res
+
+
+_NOMBRES_MES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "setiembre", "octubre", "noviembre", "diciembre")
+
+
+def _mes_mas(periodo: str, n: int) -> str:
+    i = int(periodo[:4]) * 12 + int(periodo[5:7]) - 1 + n
+    return f"{i // 12}-{i % 12 + 1:02d}"
+
+
+def _nombre_mes(periodo: str) -> str:
+    return f"{_NOMBRES_MES[int(periodo[5:7]) - 1]} {periodo[:4]}"
+
+
+def continuidad(estados: list[dict]) -> dict[str, str]:
+    """{estado_id: aviso} cuando un mes no sigue al anterior cargado de su cuenta: falta uno en medio o su saldo anterior
+    no es el saldo final de ese mes. Se calcula al mostrar, así vale en cualquier orden de carga."""
+    out, por_cuenta = {}, {}
+    for e in estados:
+        por_cuenta.setdefault(e["cuenta"], []).append(e)
+    for lista in por_cuenta.values():
+        lista = sorted(lista, key=lambda e: e["desde"])
+        for a, b in zip(lista, lista[1:]):
+            debe = _mes_mas(a["desde"][:7], 1)
+            if b["desde"][:7] > debe:
+                ultimo = _mes_mas(b["desde"][:7], -1)
+                out[str(b["_id"])] = ("Falta cargar " + _nombre_mes(debe) + (f" a {_nombre_mes(ultimo)}" if ultimo != debe else "") + ".")
+                continue
+            ra, rb = a.get("resumen") or {}, b.get("resumen") or {}
+            if ra.get("sin_saldo_anterior") or rb.get("sin_saldo_anterior") or "saldo_final" not in ra or "saldo_anterior" not in rb:
+                continue
+            if abs(ra["saldo_final"] - rb["saldo_anterior"]) >= TOLERANCIA:
+                out[str(b["_id"])] = (f"Empieza con {rb['saldo_anterior']:,.2f} y {_nombre_mes(a['desde'][:7])} terminó en "
+                                      f"{ra['saldo_final']:,.2f}: los saldos no siguen.")
+    return out
+
+
+def por_anio(estados: list[dict]) -> list[dict]:
+    """Los estados de cuenta agrupados por año (el más reciente primero) y, dentro, por cuenta: sus 12 meses (cargado, falta
+    o aún no llega), totales y cuánto está conciliado."""
+    hoy, anios = date.today().isoformat()[:7], {}
+    for e in estados:
+        anios.setdefault(e["desde"][:4], {}).setdefault(e["cuenta"], []).append(e)
+    primeros = {c: min(e["desde"][:7] for e in estados if e["cuenta"] == c) for c in {e["cuenta"] for e in estados}}
+    out = []
+    for anio, cuentas in sorted(anios.items(), reverse=True):
+        grupos = []
+        for cuenta, lista in cuentas.items():
+            lista.sort(key=lambda e: e["desde"])
+            de_mes = {e["desde"][5:7]: e for e in lista}
+            meses = []
+            for i, nombre in enumerate(_NOMBRES_MES, 1):
+                e, periodo = de_mes.get(f"{i:02d}"), f"{anio}-{i:02d}"
+                meses.append({"corto": nombre[:3], "nombre": _nombre_mes(periodo), "estado": e,
+                              "falta": not e and primeros[cuenta] < periodo < hoy})
+            sumas = {k: sum(e["conc"][k] for e in lista) for k in ("abonos", "cargos", "abonos_conc", "cargos_conc", "pendientes", "automaticos")}
+            total = sumas["abonos"] + sumas["cargos"]
+            grupos.append({"cuenta": cuenta, "banco": lista[0]["banco"], "moneda": lista[0]["moneda"], "meses": meses,
+                           "estados": lista[::-1], "primero": lista[0], "ultimo": lista[-1],
+                           "abonos": sum(e["abonos"] for e in lista), "cargos": sum(e["cargos"] for e in lista),
+                           "pendientes": sumas["pendientes"], "automaticos": sumas["automaticos"],
+                           "avance": int((sumas["abonos_conc"] + sumas["cargos_conc"]) * 100 / total) if total else 0,
+                           "faltan": [m["nombre"] for m in meses if m["falta"]]})
+        out.append({"anio": anio, "cuentas": grupos, "n": sum(len(g["estados"]) for g in grupos),
+                    "pendientes": sum(g["pendientes"] for g in grupos), "faltan": sum(len(g["faltan"]) for g in grupos)})
+    return out
 
 
 def buscar_registros(mov_id: str, q: str = "") -> list[dict]:
@@ -2053,10 +2130,12 @@ def ver_lista(request: Request):
     for c in cuentas.values():
         c["ultimo"] = max(c["estados"], key=lambda x: x["desde"])
         c["grafico"] = grafico_meses(c["estados"])
-        c["pendientes"] = sum(x["conc"]["pendientes"] for x in c["estados"])
-        c["revisar"] = sum(x["conc"]["automaticos"] for x in c["estados"])
+        c["anio"] = c["ultimo"]["desde"][:4]   # lo que falta conciliar de otros años se ve en su año, abajo
+        suyos = [x for x in c["estados"] if x["desde"][:4] == c["anio"]]
+        c["pendientes"] = sum(x["conc"]["pendientes"] for x in suyos)
+        c["revisar"] = sum(x["conc"]["automaticos"] for x in suyos)
     return templates.TemplateResponse(request, "bancos.html", _ctx(
-        request, estados=estados, cuentas=list(cuentas.values()), reglas=get_reglas(), acciones_regla=ACCIONES_REGLA,
+        request, anios=por_anio(estados), cuentas=list(cuentas.values()), reglas=get_reglas(), acciones_regla=ACCIONES_REGLA,
         **_ctx_comun()))
 
 
@@ -2066,11 +2145,22 @@ def _de_a_una(cargador, *args):
 
 
 @router.post("/bancos/subir")
-async def subir(request: Request, archivo: UploadFile = File(...)):
-    raw = await archivo.read()
-    if len(raw) > 15_000_000:
-        return _volver("/bancos", error="El archivo pesa más de 15 MB.")
-    return _aparte(request, "Cargando el estado de cuenta", _subir_estado, raw, archivo.filename or "", _usuario(request))
+async def subir(request: Request, archivo: list[UploadFile] = File(...)):
+    if len(archivo) > MAX_ESTADOS:
+        return _volver("/bancos", error=f"Sube como máximo {MAX_ESTADOS} estados de cuenta a la vez.")
+    archivos = [(a.filename or "archivo", await a.read()) for a in archivo]
+    if any(len(raw) > 15_000_000 for _, raw in archivos):
+        return _volver("/bancos", error="Un archivo pesa más de 15 MB.")
+    return _aparte(request, "Cargando el estado de cuenta" if len(archivos) == 1 else f"Cargando {len(archivos)} estados de cuenta",
+                   _subir_estados, archivos, _usuario(request))
+
+
+@router.get("/bancos/duplicados", response_class=HTMLResponse)
+def ver_duplicados(request: Request):
+    """Operaciones repetidas entre Comprobantes, Egresos, la página web y el banco (se pide aparte desde /bancos)."""
+    from webapp import duplicados
+    from webapp.app import templates, _ctx
+    return templates.TemplateResponse(request, "_duplicados.html", _ctx(request, **duplicados.revisar()))
 
 
 def _aparte(request: Request, titulo: str, funcion, *args) -> RedirectResponse:
@@ -2079,8 +2169,38 @@ def _aparte(request: Request, titulo: str, funcion, *args) -> RedirectResponse:
     return _volver("/bancos", ok="Archivo recibido. Puedes seguir trabajando: te avisamos aquí cuando esté conciliado.")
 
 
+MAX_ESTADOS = 12   # un año
+
+
+def _subir_estados(archivos: list[tuple[str, bytes]], usuario: str) -> tuple[str, str]:
+    """Uno o varios PDF (p. ej. los 12 de un año), del más antiguo al más reciente sin importar cómo se eligieron. Uno que no
+    sirve no detiene a los demás: se dice cuál y por qué."""
+    buenos, errores = [], []
+    for nombre, raw in archivos:
+        try:
+            buenos.append((bancos_bcp.leer(raw)["desde"], nombre, raw))
+        except ValueError as e:
+            errores.append(f"{nombre}: {e}")
+    if buenos:
+        _avisos_de_niubiz(min(buenos)[0])
+    hechos, destino = [], "/bancos"
+    for desde, nombre, raw in sorted(buenos, key=lambda x: x[0]):
+        try:
+            msg, destino = _subir_estado(raw, nombre, usuario)
+            hechos.append((_nombre_mes(desde[:7]), msg))
+        except ValueError as e:
+            errores.append(f"{nombre}: {e}")
+    if not hechos:
+        raise ValueError(" · ".join(errores) or "No se cargó ningún archivo.")
+    if len(hechos) == 1:
+        msg = hechos[0][1]
+    else:
+        msg, destino = f"Cargados {len(hechos)} estados de cuenta: " + ", ".join(m for m, _ in hechos) + ".", "/bancos"
+    return msg + (" No se cargó: " + " · ".join(errores) if errores else ""), destino
+
+
 def _subir_estado(raw: bytes, nombre: str, usuario: str) -> tuple[str, str]:
-    eid, h = cargar(raw, nombre, usuario)
+    eid, h = cargar(raw, nombre, usuario, correo=False)
     partes = [f"{h['nuevos']} movimientos cargados"]
     if h["repetidos"]:
         partes.append(f"{h['repetidos']} ya estaban")

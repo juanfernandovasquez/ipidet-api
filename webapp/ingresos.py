@@ -131,11 +131,20 @@ def limpiar_constancias(filas, total, fecha: str = "") -> list[dict]:
 
 
 def constancia_repetida(filas: list[dict], comprobante_id: str = "") -> str:
-    """Aviso (no impide guardar) si esa operación ya está anotada en otro comprobante o en un depósito de otro."""
+    """Aviso (no impide guardar) si esa operación, por esas fechas, ya está anotada en otro comprobante o en su depósito."""
     from webapp import db as pdb
     for f in filas or []:
-        otro = pdb.comprobantes_col.find_one({"constancias.operacion_n": f["operacion_n"], "estado": {"$ne": "anulado"},
-                                              "_id": {"$ne": _oid(comprobante_id)}}, {"numero": 1, "empresa": 1, "destinatario_nombre": 1})
+        campos = {"numero": 1, "empresa": 1, "destinatario_nombre": 1}
+        otro = next((c for c in pdb.comprobantes_col.find(
+            {"constancias.operacion_n": f["operacion_n"], "estado": {"$ne": "anulado"}, "_id": {"$ne": _oid(comprobante_id)}},
+            {**campos, "constancias": 1, "fecha_pago": 1, "fecha_emision": 1})
+            if any(x.get("operacion_n") == f["operacion_n"] and bancos_bcp.fechas_cercanas(
+                f.get("fecha"), x.get("fecha") or c.get("fecha_pago") or c.get("fecha_emision")) for x in c["constancias"])), None)
+        if not otro:
+            dep = vigente_de(f["operacion_n"], f.get("fecha"))
+            ajenos = [p["comprobante_id"] for p in (dep or {}).get("partes") or []]
+            if ajenos and str(comprobante_id) not in ajenos:
+                otro = pdb.comprobantes_col.find_one({"_id": _oid(ajenos[0])}, campos)
         if otro:
             quien = f"{otro.get('numero') or 'un borrador'} ({otro.get('empresa') or otro.get('destinatario_nombre') or 'sin nombre'})"
             return (f"La operación {f['operacion']} ya está anotada en {quien}. Si un solo depósito pagó los dos, está bien; "
@@ -187,6 +196,13 @@ def operacion_valida(operacion) -> str:
     return op_n if re.search(r"\d", op_n) else ""
 
 
+def vigente_de(operacion_n: str, fecha: str = "", excepto=None) -> dict | None:
+    """El depósito vigente de esa operación, por esas fechas (`bancos_bcp.fechas_cercanas`)."""
+    if not operacion_n:
+        return None
+    return bancos_bcp.la_mas_cercana(depositos_col.find({"operacion_n": operacion_n, "estado": "vigente", "_id": {"$ne": excepto}}), fecha)
+
+
 def registrar(partes: list[dict], fecha: str, operacion: str, usuario: str, comision=None, cuenta: str = "",
               medio: str = "", origen: str = "comprobantes", movimiento_id: str = "") -> tuple[dict, bool]:
     """Pone uno o varios comprobantes (o cuotas) en el depósito de esa operación del banco. Si la operación ya es un
@@ -197,7 +213,7 @@ def registrar(partes: list[dict], fecha: str, operacion: str, usuario: str, comi
     op_n = operacion_valida(op)
     if not op_n:
         raise ValueError("Escribe el N.º de operación del banco (con sus números, como sale en el estado de cuenta).")
-    existente = depositos_col.find_one({"operacion_n": op_n, "estado": "vigente"})
+    existente = vigente_de(op_n, fecha)
     fecha = existente["fecha"] if existente else _fecha(fecha)
     nuevas = []
     for p in partes:
@@ -286,7 +302,7 @@ def editar(deposito_id: str, datos: dict, usuario: str) -> tuple[dict, bool]:
     op_n = operacion_valida(op)
     if not op_n:
         raise ValueError("Escribe el N.º de operación del banco.")
-    otro = depositos_col.find_one({"operacion_n": op_n, "estado": "vigente", "_id": {"$ne": dep["_id"]}}, {"numero": 1})
+    otro = vigente_de(op_n, _fecha(datos.get("fecha") or dep["fecha"]), excepto=dep["_id"])
     if otro:
         raise ValueError(f"La operación {op} ya es el depósito N.º {otro['numero']}.")
     partes = []
@@ -394,7 +410,13 @@ def resumen(dep: dict) -> dict:
                        for p in dep.get("partes") or []]}
 
 
-def por_operacion(operacion: str) -> dict | None:
-    op_n = bancos_bcp.normal_operacion(operacion)
-    d = depositos_col.find_one({"operacion_n": op_n, "estado": "vigente"}) if op_n else None
+def por_operacion(operacion: str, fecha: str = "") -> dict | None:
+    d = vigente_de(bancos_bcp.normal_operacion(operacion), fecha)
     return resumen(d) if d else None
+
+
+def de_otra_fecha(operacion: str, fecha: str) -> dict | None:
+    """Un depósito con ese número, pero de otra época: {numero, fecha}. Se avisa por si la fecha está mal escrita."""
+    op_n = bancos_bcp.normal_operacion(operacion)
+    d = depositos_col.find_one({"operacion_n": op_n, "estado": "vigente"}, {"numero": 1, "fecha": 1}, sort=[("fecha", -1)]) if op_n else None
+    return {"numero": d["numero"], "fecha": d["fecha"]} if d and not bancos_bcp.fechas_cercanas(d["fecha"], fecha) else None

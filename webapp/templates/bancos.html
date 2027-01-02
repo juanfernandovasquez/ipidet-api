@@ -56,11 +56,11 @@
         </div>
         <dl class="grid grid-cols-2 gap-3 text-sm">
           <div class="rounded-xl bg-slate-50 p-3">
-            <dt class="text-[11px] uppercase tracking-wide text-slate-500">Pendientes</dt>
+            <dt class="text-[11px] uppercase tracking-wide text-slate-500">Pendientes {{ c.anio }}</dt>
             <dd class="text-xl font-bold {{ 'text-amber-700' if c.pendientes else 'text-slate-800' }} tabular-nums">{{ c.pendientes }}</dd>
           </div>
           <div class="rounded-xl bg-slate-50 p-3">
-            <dt class="text-[11px] uppercase tracking-wide text-slate-500">Por revisar</dt>
+            <dt class="text-[11px] uppercase tracking-wide text-slate-500">Por revisar {{ c.anio }}</dt>
             <dd class="text-xl font-bold {{ 'text-blue-700' if c.revisar else 'text-slate-800' }} tabular-nums">{{ c.revisar }}</dd>
           </div>
         </dl>
@@ -109,52 +109,85 @@
   </section>
   {% endfor %}
 
-  <!-- Estados de cuenta cargados -->
-  {% if estados %}
-  <section class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-    <div class="px-5 py-4 border-b border-slate-100">
-      <h2 class="font-semibold text-slate-800">Estados de cuenta cargados</h2>
-    </div>
-    <div class="overflow-x-auto">
-      <table class="w-full text-sm min-w-[820px]">
-        <thead class="text-[11px] text-slate-500 uppercase tracking-wide bg-slate-50">
-          <tr>
-            <th class="text-left px-5 py-2.5 font-semibold">Período</th>
-            <th class="text-left px-3 py-2.5 font-semibold">Cuenta</th>
-            <th class="text-right px-3 py-2.5 font-semibold">Saldo anterior</th>
-            <th class="text-right px-3 py-2.5 font-semibold">Abonos</th>
-            <th class="text-right px-3 py-2.5 font-semibold">Cargos</th>
-            <th class="text-right px-3 py-2.5 font-semibold">Saldo final</th>
-            <th class="text-left px-3 py-2.5 font-semibold w-48">Conciliación</th>
-            <th class="px-5 py-2.5"></th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-slate-100">
-          {% for e in estados %}
-          <tr class="hover:bg-slate-50/60">
-            <td class="px-5 py-3 font-medium text-slate-800 whitespace-nowrap">{{ e.desde | format_fecha }} – {{ e.hasta | format_fecha }}
-              {% if e.previo %}<span class="badge badge-amber ml-1" title="Movimientos descargados del BCP; falta el estado de cuenta del mes">Previo</span>{% endif %}
-              {% if e.aviso %}<i class="fa-solid fa-triangle-exclamation text-amber-600 ml-1" title="{{ e.aviso }}" aria-label="{{ e.aviso }}"></i>{% endif %}</td>
-            <td class="px-3 py-3 text-xs text-slate-600 font-mono">{{ e.banco }} {{ e.cuenta }}</td>
-            <td class="px-3 py-3 text-right tabular-nums text-slate-600">{% if e.resumen.sin_saldo_anterior %}—{% else %}{{ e.resumen.saldo_anterior | soles }}{% endif %}</td>
-            <td class="px-3 py-3 text-right tabular-nums text-brand-700">+ {{ e.abonos | soles }}</td>
-            <td class="px-3 py-3 text-right tabular-nums text-blue-700">− {{ e.cargos | soles }}</td>
-            <td class="px-3 py-3 text-right tabular-nums font-semibold text-slate-800">{% if e.resumen.sin_saldo_anterior %}—{% else %}{{ e.resumen.saldo_final | soles }}{% endif %}</td>
-            <td class="px-3 py-3">
-              <div class="flex items-center gap-2">
-                <div class="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true"><div class="h-full bg-brand-600" style="width: {{ e.conc.avance }}%"></div></div>
-                <span class="text-xs tabular-nums text-slate-600">{{ e.conc.avance }} %</span>
-              </div>
-              <div class="text-[11px] mt-0.5 {{ 'text-amber-700' if e.conc.pendientes else 'text-slate-400' }}">
-                {{ e.conc.pendientes }} pendiente{{ '' if e.conc.pendientes == 1 else 's' }}{% if e.conc.automaticos %} · {{ e.conc.automaticos }} por revisar{% endif %}
-              </div>
-            </td>
-            <td class="px-5 py-3 text-right"><a href="/bancos/{{ e._id }}" class="btn-ghost text-xs">Abrir</a></td>
-          </tr>
+  <!-- Estados de cuenta, por año -->
+  {% if anios %}
+  <section aria-labelledby="eecc-por-anio" class="space-y-3">
+    <h2 id="eecc-por-anio" class="font-semibold text-slate-800">Estados de cuenta por año</h2>
+    {% for a in anios %}
+    <details class="bg-white rounded-2xl border border-slate-200 overflow-hidden group" {% if loop.first %}open{% endif %}>
+      <summary class="px-5 py-4 cursor-pointer flex flex-wrap items-center gap-x-3 gap-y-1">
+        <i class="fa-solid fa-chevron-right text-xs text-slate-400 transition-transform group-open:rotate-90" aria-hidden="true"></i>
+        <span class="text-lg font-bold text-slate-900 tabular-nums">{{ a.anio }}</span>
+        <span class="text-xs text-slate-500">{{ a.n }} {{ 'mes cargado' if a.n == 1 else 'meses cargados' }}</span>
+        {% if a.faltan %}<span class="badge badge-amber">{{ 'Falta 1 mes' if a.faltan == 1 else 'Faltan ' ~ a.faltan ~ ' meses' }}</span>{% endif %}
+        <span class="text-xs {{ 'text-amber-700' if a.pendientes else 'text-slate-500' }} sm:ml-auto">{{ a.pendientes }} por conciliar</span>
+      </summary>
+      {% for g in a.cuentas %}
+      <div class="border-t border-slate-100 p-5 space-y-4">
+        {% if a.cuentas | length > 1 %}<p class="text-xs text-slate-500 font-mono">{{ g.banco }} {{ g.cuenta }}</p>{% endif %}
+        <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+          <div><dt class="text-xs text-slate-500">Abonos</dt><dd class="font-semibold text-slate-800 tabular-nums">{{ g.abonos | soles }}</dd></div>
+          <div><dt class="text-xs text-slate-500">Cargos</dt><dd class="font-semibold text-slate-800 tabular-nums">{{ g.cargos | soles }}</dd></div>
+          <div><dt class="text-xs text-slate-500">Saldo al {{ g.ultimo.hasta | format_fecha }}</dt><dd class="font-semibold text-slate-800 tabular-nums">{% if g.ultimo.resumen.sin_saldo_anterior %}—{% else %}{{ g.ultimo.resumen.saldo_final | soles }}{% endif %}</dd></div>
+          <div><dt class="text-xs text-slate-500">Conciliado</dt><dd class="font-semibold text-slate-800 tabular-nums">{{ g.avance }} %</dd></div>
+        </dl>
+        <ol class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-2" aria-label="Meses de {{ a.anio }}">
+          {% for m in g.meses %}
+          <li>{% if m.estado %}<a href="/bancos/{{ m.estado._id }}" title="{{ m.nombre }}: {{ m.estado.conc.pendientes }} por conciliar" class="block rounded-lg border border-slate-200 hover:bg-slate-50 px-2 py-1.5 text-center">
+              <span class="block text-xs font-medium text-slate-800">{{ m.corto }}</span>
+              <span class="block text-[11px] tabular-nums {{ 'text-amber-700' if m.estado.conc.pendientes else 'text-brand-700' }}">{{ m.estado.conc.avance }} %</span></a>
+            {% elif m.falta %}<a href="#subir-eecc" title="Falta {{ m.nombre }}" class="block rounded-lg border border-dashed border-amber-300 bg-amber-50 px-2 py-1.5 text-center">
+              <span class="block text-xs font-medium text-amber-800">{{ m.corto }}</span><span class="block text-[11px] text-amber-700">Falta</span></a>
+            {% else %}<span class="block rounded-lg bg-slate-50 px-2 py-1.5 text-center"><span class="block text-xs text-slate-400">{{ m.corto }}</span><span class="block text-[11px] text-slate-400">—</span></span>{% endif %}</li>
           {% endfor %}
-        </tbody>
-      </table>
-    </div>
+        </ol>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm min-w-[820px]">
+            <thead class="text-[11px] text-slate-500 uppercase tracking-wide bg-slate-50">
+              <tr>
+                <th class="text-left px-5 py-2.5 font-semibold">Período</th>
+                <th class="text-right px-3 py-2.5 font-semibold">Saldo anterior</th>
+                <th class="text-right px-3 py-2.5 font-semibold">Abonos</th>
+                <th class="text-right px-3 py-2.5 font-semibold">Cargos</th>
+                <th class="text-right px-3 py-2.5 font-semibold">Saldo final</th>
+                <th class="text-left px-3 py-2.5 font-semibold w-48">Conciliación</th>
+                <th class="px-5 py-2.5"></th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              {% for e in g.estados %}
+              <tr class="hover:bg-slate-50/60">
+                <td class="px-5 py-3 font-medium text-slate-800 whitespace-nowrap">{{ e.desde | format_fecha }} – {{ e.hasta | format_fecha }}
+                  {% if e.previo %}<span class="badge badge-amber ml-1" title="Movimientos descargados del BCP; falta el estado de cuenta del mes">Previo</span>{% endif %}
+                  {% if e.aviso %}<i class="fa-solid fa-triangle-exclamation text-amber-600 ml-1" title="{{ e.aviso }}" aria-label="{{ e.aviso }}"></i>{% endif %}</td>
+                <td class="px-3 py-3 text-right tabular-nums text-slate-600">{% if e.resumen.sin_saldo_anterior %}—{% else %}{{ e.resumen.saldo_anterior | soles }}{% endif %}</td>
+                <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap text-brand-700">+ {{ e.abonos | soles }}</td>
+                <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap text-blue-700">− {{ e.cargos | soles }}</td>
+                <td class="px-3 py-3 text-right tabular-nums font-semibold text-slate-800">{% if e.resumen.sin_saldo_anterior %}—{% else %}{{ e.resumen.saldo_final | soles }}{% endif %}</td>
+                <td class="px-3 py-3">
+                  <div class="flex items-center gap-2">
+                    <div class="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true"><div class="h-full bg-brand-600" style="width: {{ e.conc.avance }}%"></div></div>
+                    <span class="text-xs tabular-nums text-slate-600">{{ e.conc.avance }} %</span>
+                  </div>
+                  <div class="text-[11px] mt-0.5 {{ 'text-amber-700' if e.conc.pendientes else 'text-slate-400' }}">
+                    {{ e.conc.pendientes }} pendiente{{ '' if e.conc.pendientes == 1 else 's' }}{% if e.conc.automaticos %} · {{ e.conc.automaticos }} por revisar{% endif %}
+                  </div>
+                </td>
+                <td class="px-5 py-3 text-right"><a href="/bancos/{{ e._id }}" class="btn-ghost text-xs">Abrir</a></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% endfor %}
+    </details>
+    {% endfor %}
+  </section>
+
+  <!-- Operaciones repetidas: se pide aparte -->
+  <section class="bg-white rounded-2xl border border-slate-200 overflow-hidden" aria-busy="true" x-data x-init="cargarAparte($el, '/bancos/duplicados')">
+    <p class="text-sm text-slate-500 p-5">Buscando operaciones duplicadas…</p>
   </section>
   {% endif %}
 
@@ -185,21 +218,21 @@
 
   <!-- Subir -->
   <section id="subir-eecc" class="bg-white rounded-2xl border border-slate-200 p-5 scroll-mt-20"
-           x-data="{ nombre: '' }">
-    <h2 class="font-semibold text-slate-800 mb-1">Subir el estado de cuenta del mes</h2>
-    <p class="text-xs text-slate-500 mb-4">PDF del BCP tal como lo descargas (cuenta corriente). Se valida que el resumen, los movimientos y los saldos cuadren; si no, no se carga nada.
+           x-data="{ nombres: [] }">
+    <h2 class="font-semibold text-slate-800 mb-1">Subir estados de cuenta</h2>
+    <p class="text-xs text-slate-500 mb-4">PDF del BCP tal como lo descargas (cuenta corriente), de cualquier año. Puedes elegir hasta 12 a la vez: se cargan del más antiguo al más reciente. Se valida que el resumen, los movimientos y los saldos cuadren; si no, no se carga nada.
       Si el mes ya tenía movimientos previos, cada uno se confirma con su línea del estado de cuenta y conserva lo conciliado.</p>
     <form method="post" action="/bancos/subir" enctype="multipart/form-data" x-ref="form">
       <label for="archivo-eecc"
              class="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 hover:border-brand-300 hover:bg-slate-50 px-6 py-10 text-center cursor-pointer transition-colors">
         <i class="fa-solid fa-file-pdf text-3xl text-slate-300" aria-hidden="true"></i>
-        <span class="text-sm text-slate-700" x-show="!nombre">Arrastra aquí el PDF o <span class="text-blue-700 underline">elígelo</span></span>
-        <span class="text-sm font-medium text-slate-800" x-show="nombre" x-cloak x-text="nombre"></span>
-        <input id="archivo-eecc" type="file" name="archivo" accept="application/pdf,.pdf" required class="sr-only"
-               @change="nombre = $event.target.files[0]?.name || ''">
+        <span class="text-sm text-slate-700" x-show="nombres.length === 0">Arrastra aquí los PDF o <span class="text-blue-700 underline">elígelos</span></span>
+        <span class="text-sm font-medium text-slate-800 min-w-0 break-words" x-show="nombres.length > 0" x-cloak x-text="nombres.join(' · ')"></span>
+        <input id="archivo-eecc" type="file" name="archivo" multiple accept="application/pdf,.pdf" required class="sr-only"
+               @change="nombres = [...$event.target.files].map(a => a.name)">
       </label>
       <div class="mt-3 flex justify-end">
-        <button type="submit" class="btn-primary" :disabled="!nombre"><i class="fa-solid fa-upload mr-1.5" aria-hidden="true"></i> Cargar y conciliar</button>
+        <button type="submit" class="btn-primary" :disabled="nombres.length === 0"><i class="fa-solid fa-upload mr-1.5" aria-hidden="true"></i> Cargar y conciliar</button>
       </div>
     </form>
   </section>

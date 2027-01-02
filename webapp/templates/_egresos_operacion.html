@@ -7,7 +7,7 @@
      x-data="{ info: null, t: null, lista: null, abierta: false, buscando: false, aviso: '',
        revisar(v) { clearTimeout(this.t); this.t = setTimeout(async () => {
          if (!v) { this.info = null; return; }
-         try { this.info = await (await fetch('/egresos/api/operacion?op=' + encodeURIComponent(v))).json(); } catch (e) { this.info = null; } }, 350); },
+         try { this.info = await (await fetch('/egresos/api/operacion?' + new URLSearchParams({ op: v, fecha: (this.$refs.op.form.querySelector('[name=fecha_pago]') || {}).value || '' }))).json(); } catch (e) { this.info = null; } }, 350); },
        async buscar() {
          const f = this.$refs.op.form;
          const fecha = (f.querySelector('[name=fecha_pago]') || {}).value || '';
@@ -53,6 +53,8 @@
     </ul>
     <p x-show="lista && lista.length" class="px-3 py-1.5 text-[11px] text-slate-500 border-t border-slate-100">Cargos del banco de 4 días antes a 4 después de la fecha de pago; en verde, el monto exacto. Elige el que corresponde.</p>
   </div>
+  <span x-show="info && !info.existe && info.otra_fecha" x-cloak class="block mt-1 text-[11px] leading-snug text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 max-w-xs font-sans"
+        x-text="info && info.otra_fecha ? ('El pago N.º ' + info.otra_fecha.numero + ' del ' + fechaPe(info.otra_fecha.fecha) + ' tiene el mismo número. Si es la misma transferencia, corrige la fecha.') : ''"></span>
   <span x-show="info && info.existe" x-cloak class="block mt-1 text-[11px] leading-snug text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-2 py-1 max-w-xs font-sans">
     <i class="fa-solid fa-circle-info mr-0.5" aria-hidden="true"></i>
     <span x-text="info ? ('Ya es el pago N.º ' + info.numero + (info.beneficiario ? ' a ' + info.beneficiario : '') + ' del ' + fechaPe(info.fecha) + ': ' + info.n + (info.n === 1 ? ' egreso' : ' egresos') + ', S/ ' + Number(info.total).toFixed(2) + '. Lo que registres se suma a ese pago (con su fecha).') : ''"></span>

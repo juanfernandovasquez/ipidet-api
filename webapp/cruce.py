@@ -17,6 +17,7 @@ from webapp import bancos_bcp, bancos_lote, forma_pago
 
 TOLERANCIA = 0.005
 IDENTIDAD = 40      # puntos desde los que una razón dice quién pagó (no solo cuánto)
+DIAS_ANTES = 120    # un abono más antiguo que esto frente al comprobante es de otro pago
 _VACIAS = {"DE", "DEL", "LA", "LAS", "LOS", "EL", "Y", "E", "S", "A", "C", "SA", "SAC", "SRL", "SCRL", "EIRL", "SAA", "SCIV", "RL"}
 # Palabras que comparten muchas empresas: solas no identifican a nadie
 _GENERICAS = {"COMPANIA", "EMPRESA", "SERVICIOS", "GRUPO", "GROUP", "CORPORACION", "CONSULTORES", "CONSULTING", "CONSULTORIA",
@@ -313,6 +314,14 @@ def por_constancia(mov: dict, f: dict) -> dict | None:
     return None
 
 
+def _muy_anterior(mov: dict, f: dict) -> bool:
+    """El dinero entró mucho antes de que existiera el comprobante: es otro pago de la misma persona (p. ej. la cuota de
+    2025 frente a la factura de 2026). No se sugiere; al buscar a mano sale con su aviso."""
+    fechas = [x for x in (f["emision"], f["pago"]) if x]
+    d = _distancia(mov["fecha"], min(fechas)) if fechas else None
+    return d is not None and d < -DIAS_ANTES
+
+
 def comparar(mov: dict, f: dict, previos: dict | None = None) -> dict:
     """{puntos, identidad, exacto, al_dia (fecha de pago registrada ese día o a uno), razones} entre un abono y la ficha de un comprobante."""
     puntos, identidad, razones = 0, 0, []
@@ -366,6 +375,9 @@ def comparar(mov: dict, f: dict, previos: dict | None = None) -> dict:
     elif banco is False:
         puntos -= 30
         razones.append(f"ojo: el comprobante dice que pagaron desde {f['banco_origen']}")
+    if _muy_anterior(mov, f):
+        puntos -= 60
+        razones.append("ojo: el abono es de varios meses antes del comprobante")
     if f["tarjeta"] and not identidad:
         puntos -= 40
         razones.append("figura pagado con tarjeta")
@@ -385,7 +397,7 @@ def comprobantes_para(mov: dict, cache: dict) -> list[dict]:
     previos = _antes_pago(mov, cache)
     out = []
     for f in fichas(cache):
-        if f["libre"]:
+        if f["libre"] and not _muy_anterior(mov, f):
             c = comparar(mov, f, previos)
             if (c["exacto"] and c["puntos"] > 15) or c["identidad"] >= IDENTIDAD:
                 out.append(_fila(f, c, mov))
@@ -451,8 +463,8 @@ def abonos_para(comprobante_id: str, cuota, q: str = "", cache: dict | None = No
             orden = m.get("ordenante") or {}
             texto = " ".join(normal(x) for x in (m.get("descripcion"), orden.get("nombre"), orden.get("ruc"), orden.get("dni"), m.get("operacion")))
             por_op = por_op or (digitos.isdigit() and len(digitos) >= 3 and (digitos.lstrip("0") or "0") in (orden.get("operacion") or ""))
-            fecha = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})(?:[/-]\d{2,4})?", q)
-            por_fecha = bool(fecha) and m["fecha"][5:10] == f"{int(fecha[2]):02d}-{int(fecha[1]):02d}"
+            fecha = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?", q)
+            por_fecha = bool(fecha) and m["fecha"][5:10] == f"{int(fecha[2]):02d}-{int(fecha[1]):02d}" and m["fecha"][:4].endswith(fecha[3] or "")
             if not (por_op or por_fecha or _cumple(q, texto, [round(m["monto"], 2)])):
                 continue
         elif listo:
@@ -465,10 +477,10 @@ def abonos_para(comprobante_id: str, cuota, q: str = "", cache: dict | None = No
                       "con_numero": bool(ingresos.operacion_valida(m.get("operacion"))), "descripcion": m.get("descripcion") or "", "ordenante": (m.get("ordenante") or {}).get("nombre") or "",
                       "monto": round(m["monto"], 2), "exacto": c["exacto"], "razones": c["razones"], "conciliado": listo,
                       "ligado": ligado or (conc.get("categoria") or "" if listo else ""), "varios": bool(regla),
-                      "_puntos": c["puntos"] - (40 if regla else 0), "_identidad": c["identidad"],
+                      "_puntos": c["puntos"] - (40 if regla else 0), "_identidad": 0 if _muy_anterior(m, f) else c["identidad"], "_antes": _muy_anterior(m, f),
                       "_dias": abs(d) if d is not None else 999})
     if not q:
-        probables = [x for x in filas if (x["exacto"] or x["_identidad"] >= IDENTIDAD) and not x["varios"]]
+        probables = [x for x in filas if (x["exacto"] or x["_identidad"] >= IDENTIDAD) and not x["varios"] and not x["_antes"]]
         cerca = not probables
         filas = probables or [x for x in filas if x["_dias"] <= 7]
     else:

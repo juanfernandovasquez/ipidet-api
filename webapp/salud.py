@@ -128,6 +128,13 @@ def revisar(desde: str, ve=lambda seccion: True) -> list[dict]:
                     {"fecha": {"$gte": desde}, "conciliacion.estado": {"$ne": "conciliado"}},
                     {"descripcion": 1, "monto": 1, "fecha": 1, "estado_id": 1})])
 
+        from webapp import duplicados
+        agregar("operaciones", "bancos", "Operaciones del banco que pueden estar duplicadas",
+                "Una operación es una sola transferencia: repetida, el mismo dinero se contaría dos veces.",
+                "Abre cada una y corrige el N.º de operación, la fecha o el monto.",
+                [{"texto": h["titulo"], "detalle": h["detalle"], "fecha": h["fecha"], "enlace": h["enlace"]}
+                 for h in duplicados.revisar()["hallazgos"] if h["fecha"] >= desde])
+
     if ve("egresos"):
         egresos = [e for e in db.egresos.find({"estado": {"$ne": "anulado"}}, {
             "numero": 1, "concepto": 1, "estado": 1, "fecha_pago": 1, "fecha_documento": 1, "proveedor_id": 1, "pago_id": 1, "tipo_doc": 1})

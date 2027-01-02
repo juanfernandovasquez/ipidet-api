@@ -88,7 +88,7 @@
           </label>
           <label class="block" x-show="editando || manual">
             <span class="block text-xs font-medium text-slate-600 mb-1">Fecha del depósito</span>
-            <input type="date" x-model="form.fecha" class="input text-sm w-full" :disabled="!editando && existente !== null">
+            <input type="date" x-model="form.fecha" @change="consultar()" class="input text-sm w-full" :disabled="!editando && existente !== null">
           </label>
           <label class="block">
             <span class="block text-xs font-medium text-slate-600 mb-1">Cuánto es de este comprobante</span>
@@ -100,6 +100,8 @@
           </label>
           <p x-show="existente && !editando" class="text-xs text-blue-700 sm:col-span-2"
              x-text="existente ? 'Se sumará al depósito N.º ' + existente.numero + ' del ' + fechaPe(existente.fecha) + ': ' + existente.partes.map(p => p.numero).join(', ') + ' (S/ ' + Number(existente.total).toFixed(2) + ').' : ''"></p>
+          <p x-show="otraFecha && !editando" x-cloak class="text-xs text-amber-700 sm:col-span-2"
+             x-text="otraFecha ? 'Hay otra operación con ese número: el depósito N.º ' + otraFecha.numero + ' del ' + fechaPe(otraFecha.fecha) + '. Si es la misma, corrige la fecha; si no, se registra aparte.' : ''"></p>
           <button type="button" class="text-xs text-blue-600 hover:underline text-left sm:col-span-2" x-show="manual" @click="manual = false; form.operacion = ''; existente = null">Volver a buscar en el banco</button>
         </div>
         <p x-show="error" class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2" x-text="error"></p>
@@ -118,7 +120,7 @@
 <script>
 function depositoIngreso() {
   return {
-    abierto: false, comp: null, form: {}, existente: null, editando: null, guardando: false, error: '', t: null,
+    abierto: false, comp: null, form: {}, existente: null, otraFecha: null, editando: null, guardando: false, error: '', t: null,
     q: '', movimientos: [], cerca: false, cargando: false, elegido: null, manual: false, pedido: 0,
     abrir(c) {
       this.comp = { ...c, cuotas: c.cuotas || [], depositos: c.depositos || [] };
@@ -143,20 +145,20 @@ function depositoIngreso() {
       const cuotas = this.comp.cuotas || [];
       const pendiente = cuotas.find(c => Number(c.monto) - this.depositadoDe(c.numero) > 0.004);
       this.form = { cuota: pendiente ? pendiente.numero : '', monto: '', fecha: this.comp.fecha || hoyLocal(), operacion: '', comision: '' };
-      this.existente = null; this.error = ''; this.q = ''; this.elegido = null; this.manual = false; this.movimientos = [];
+      this.existente = null; this.otraFecha = null; this.error = ''; this.q = ''; this.elegido = null; this.manual = false; this.movimientos = [];
       this.sugerirMonto();
     },
     corregir(d) {
-      this.editando = d; this.existente = null; this.error = ''; this.elegido = null; this.manual = false;
+      this.editando = d; this.existente = null; this.otraFecha = null; this.error = ''; this.elegido = null; this.manual = false;
       this.form = { cuota: d.cuota || '', monto: Number(d.monto).toFixed(2), fecha: d.fecha, operacion: d.operacion,
                     comision: Number(d.comision || 0).toFixed(2) };
     },
     async consultar() {
-      this.existente = null;
+      this.existente = null; this.otraFecha = null;
       if (!this.form.operacion || this.editando) return;
-      const r = await fetch('/comprobantes/api/operacion?op=' + encodeURIComponent(this.form.operacion));
+      const r = await fetch('/comprobantes/api/operacion?' + new URLSearchParams({ op: this.form.operacion, fecha: this.form.fecha || '' }));
       const d = await r.json().catch(() => ({}));
-      this.existente = d.deposito || null;
+      this.existente = d.deposito || null; this.otraFecha = d.otra_fecha || null;
       if (this.existente) { this.form.fecha = this.existente.fecha; }
     },
     async buscar() {

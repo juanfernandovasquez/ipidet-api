@@ -273,7 +273,10 @@ def _banco(anio: str = "") -> dict:
         out["variacion"] = round(saldo - out["saldo_ant"], 2)
         p = ant.get("periodo") or ""
         out["mes_ant"] = _MESES[int(p[5:7]) - 1] if len(p) >= 7 and p[5:7].isdigit() else ""
-    out["sin_conciliar"] = bc.movimientos_col.count_documents({"conciliacion.estado": {"$ne": "conciliado"},
+    # Del año que se mira; sin año, desde enero del año anterior al último mes: lo más antiguo se ve en Bancos, en su año
+    ult_anio = (ult.get("periodo") or "0000")[:4]
+    desde = ult_anio if anio else str(int(ult_anio) - 1) if ult.get("periodo", "")[5:7] <= "03" else ult_anio
+    out["sin_conciliar"] = bc.movimientos_col.count_documents({"fecha": {"$gte": f"{desde}-01-01", "$lte": f"{ult_anio}-12-31"}, "conciliacion.estado": {"$ne": "conciliado"},
                                                                "no_en_estado": {"$ne": True}})
     return out
 

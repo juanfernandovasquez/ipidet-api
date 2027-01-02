@@ -58,12 +58,25 @@ def asegurar_indices() -> None:
                                   (proveedores_col, [("ruc", 1)], {}),
                                   (egresos_col, [("pago_id", 1)], {"sparse": True}),
                                   (pagos_col, [("numero", 1)], {"unique": True}),
-                                  (pagos_col, [("operacion_n", 1)],
+                                  (pagos_col, [("operacion_n", 1), ("fecha", 1)],   # los 6 dígitos se repiten entre años
                                    {"unique": True, "partialFilterExpression": {"estado": "vigente"}})):
         try:
             col.create_index(claves, **opciones)
         except Exception as e:  # noqa: BLE001
             print(f"[egresos] Aviso: índice {col.name}.{claves}: {e}")
+    try:   # el índice anterior no dejaba que una operación de 2025 terminara en los mismos 6 dígitos que una de 2026
+        if "operacion_n_1" in pagos_col.index_information():
+            pagos_col.drop_index("operacion_n_1")
+    except Exception as e:  # noqa: BLE001
+        print(f"[egresos] Aviso: índice operacion_n_1: {e}")
+
+
+def pago_de(operacion_n: str, fecha: str = "", excepto=None) -> dict | None:
+    """El pago vigente de esa operación del banco, por esas fechas (`bancos_bcp.fechas_cercanas`)."""
+    from webapp import bancos_bcp
+    if not operacion_n:
+        return None
+    return bancos_bcp.la_mas_cercana(pagos_col.find({"operacion_n": operacion_n, "estado": "vigente", "_id": {"$ne": excepto}}), fecha)
 
 
 def ajustes() -> dict:
@@ -237,7 +250,7 @@ def crear_pago(egresos: list[dict], fecha: str, operacion: str, usuario: str, cu
     if not egresos:
         raise ValueError("Elige al menos un egreso.")
     if reembolsar_a_id:   # «Es un reembolso a…»: a estos egresos y a los que ya tiene esa operación (misma transferencia)
-        existente = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente"}, {"egreso_ids": 1})
+        existente = pago_de(op_n, fecha)
         ya_en_pago = list(egresos_col.find({"_id": {"$in": [_oid(i) for i in (existente or {}).get("egreso_ids") or []]}}))
         aplicar_reembolso(egresos + ya_en_pago, reembolsar_a_id, usuario)
     por_benef: dict = {}
@@ -252,7 +265,7 @@ def crear_pago(egresos: list[dict], fecha: str, operacion: str, usuario: str, cu
     if ya:
         raise ValueError(f"El egreso N.º {ya[0]} ya está en otro pago.")
     clave, nombre = next(iter(por_benef))
-    existente = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente"})
+    existente = pago_de(op_n, fecha)
     if existente:   # misma operación = misma transferencia: se suman a ese pago (pedido del usuario, 2026-12-13)
         return _sumar_a_pago(existente, egresos, clave, nombre, usuario, comision, cuenta_origen, medio)
     ultimo = pagos_col.find_one({}, {"numero": 1}, sort=[("numero", -1)])
@@ -363,7 +376,7 @@ def editar_pago(pago_id: str, form, usuario: str) -> tuple[dict, bool]:
     op_n = bancos_bcp.normal_operacion(op)
     if not op_n:
         raise ValueError("Escribe el N.º de operación del banco.")
-    otro = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente", "_id": {"$ne": p["_id"]}}, {"numero": 1})
+    otro = pago_de(op_n, fecha, excepto=p["_id"])
     if otro:
         raise ValueError(f"La operación {op} ya está en el pago N.º {otro['numero']}. Para juntar este egreso con ese pago, "
                          f"usa «Sacar este egreso del pago» y luego «Guardar operación» con {op}: se suma a ese pago.")
@@ -919,7 +932,8 @@ def api_movimientos(fecha: str = "", monto: str = ""):
                                            {"fecha": 1, "operacion": 1, "descripcion": 1, "monto": 1, "conciliacion": 1}))
     ops = {bancos_bcp.normal_operacion(m.get("operacion")) for m in movs if m.get("operacion")}
     pagos = {p["operacion_n"]: p.get("numero") for p in pagos_col.find({"operacion_n": {"$in": list(ops)}, "estado": "vigente"},
-                                                                      {"operacion_n": 1, "numero": 1})}
+                                                                      {"operacion_n": 1, "numero": 1, "fecha": 1})
+             if bancos_bcp.fechas_cercanas(p.get("fecha"), fecha)}
     filas = []
     for m in movs:
         op_n = bancos_bcp.normal_operacion(m.get("operacion"))
@@ -933,13 +947,14 @@ def api_movimientos(fecha: str = "", monto: str = ""):
 
 
 @router.get("/egresos/api/operacion")
-def api_operacion(op: str = ""):
+def api_operacion(op: str = "", fecha: str = ""):
     """Mientras se escribe el N.º de operación: ¿ya es un pago? (a quién, cuántos egresos y por cuánto)."""
     from webapp import bancos_bcp
     op_n = bancos_bcp.normal_operacion(str(op or "")[:40])
-    p = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente"}) if op_n else None
+    p = pago_de(op_n, fecha)
     if not p:
-        return {"existe": False}
+        otro = pagos_col.find_one({"operacion_n": op_n, "estado": "vigente"}, sort=[("fecha", -1)]) if op_n else None
+        return {"existe": False, "otra_fecha": {"numero": otro.get("numero"), "fecha": otro.get("fecha") or ""} if otro else None}
     return {"existe": True, "id": str(p["_id"]), "numero": p.get("numero"), "operacion": p.get("operacion"),
             "beneficiario": p.get("beneficiario") or "", "n": len(p.get("egreso_ids") or []),
             "total": round((p.get("total") or 0) + (p.get("comision") or 0), 2), "fecha": p.get("fecha") or ""}

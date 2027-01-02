@@ -205,6 +205,30 @@ def normal_operacion(valor) -> str:
     return t.lstrip("0")
 
 
+# Los 6 dígitos se repiten con el tiempo (con varios años cargados, una operación de 2025 puede terminar igual que una de
+# 2026): es la misma operación solo si el número coincide y las fechas son cercanas.
+DIAS_MISMA_OPERACION = 45
+DIAS_LLAVE = 120   # al ligar con el banco también coincide el monto exacto: se tolera una fecha registrada con más desfase
+
+
+def fechas_cercanas(a, b, dias: int = DIAS_MISMA_OPERACION) -> bool:
+    """¿Dos registros con el mismo N.º de operación pueden ser la misma? Sin una de las fechas no se descarta."""
+    try:
+        return abs((date.fromisoformat(str(a)[:10]) - date.fromisoformat(str(b)[:10])).days) <= dias
+    except ValueError:
+        return True
+
+
+def la_mas_cercana(docs, fecha) -> dict | None:
+    """De varios registros con la misma operación, el que es de esas fechas (None si todos son de otra época)."""
+    def dias(d):
+        try:
+            return abs((date.fromisoformat(d["fecha"][:10]) - date.fromisoformat(str(fecha)[:10])).days)
+        except (ValueError, KeyError, TypeError):
+            return 0
+    return min((d for d in docs if fechas_cercanas(d.get("fecha"), fecha)), key=dias, default=None)
+
+
 def leer_movimientos(raw: bytes) -> dict:
     """Excel «Últimos movimientos» de la Banca por Internet del BCP (se descarga por rangos durante el mes).
     Cabecera: «Cuenta | 193-… - NOMBRE», «Moneda | Soles», saldos al descargar (Saldo contable) y la tabla

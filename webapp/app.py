@@ -3165,9 +3165,10 @@ async def comprobante_cobrar(comprobante_id: str, request: Request):
 # ── Depósitos de ingresos: el N.º de operación del banco en los comprobantes (webapp/ingresos.py) ──
 
 @app.get("/comprobantes/api/operacion")
-def comprobantes_api_operacion(op: str = ""):
+def comprobantes_api_operacion(op: str = "", fecha: str = ""):
     from webapp import ingresos as _ingresos
-    return {"ok": True, "deposito": _ingresos.por_operacion(op)}
+    dep = _ingresos.por_operacion(op, fecha)
+    return {"ok": True, "deposito": dep, "otra_fecha": None if dep else _ingresos.de_otra_fecha(op, fecha)}
 
 
 @app.get("/comprobantes/api/abonos")
@@ -3192,7 +3193,7 @@ async def comprobante_deposito(comprobante_id: str, request: Request):
         monto = 0.0
     if (mov and (mov.get("conciliacion") or {}).get("estado") != "conciliado" and abs(monto - mov["monto"]) < _bancos.TOLERANCIA
             and str(data.get("operacion") or "").strip() == (mov.get("operacion") or "").strip()
-            and not _ingresos.por_operacion(mov.get("operacion") or "")):
+            and not _ingresos.por_operacion(mov.get("operacion") or "", mov["fecha"])):
         try:
             _bancos.conciliar(str(mov["_id"]), [{"tipo": "comprobante", "id": comprobante_id, "cuota": data.get("cuota"), "monto": monto}],
                               usuario=_usuario(request))
